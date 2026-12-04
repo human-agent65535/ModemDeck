@@ -132,7 +132,14 @@ function remember(record: NewMessageReference): string {
   loadStoredReferences()
   const recordIdentity = identity(record)
   const existing = identityReferences.get(recordIdentity)
-  if (existing) return existing
+  const existingRecord = existing ? referenceRecords.get(existing) : undefined
+  if (existing && existingRecord) {
+    // Map order is the eviction order, so a reused reference becomes the newest.
+    referenceRecords.delete(existing)
+    referenceRecords.set(existing, existingRecord)
+    saveReferences()
+    return existing
+  }
 
   let reference = randomReference()
   while (referenceRecords.has(reference)) reference = randomReference()

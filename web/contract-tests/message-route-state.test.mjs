@@ -4,6 +4,7 @@ import test from 'node:test'
 import { createFixtureGateway } from '../src/api/fixture.ts'
 import { parseCallRecord, parseCalls, parseThread } from '../src/api/normalize.ts'
 import {
+  messageThreadKeyFromReference,
   messageThreadReference,
   visibleMessageThreadKey
 } from '../src/router/messageRoute.ts'
@@ -40,6 +41,23 @@ test('the visible message thread is derived from the router', () => {
     }),
     ''
   )
+})
+
+test('a reused message reference is the last one evicted', () => {
+  // Fill the 128-entry store so earlier tests' references do not shift the window.
+  for (let index = 0; index < 128; index += 1) messageThreadReference(`eviction|prefill-${index}`)
+  const recent = 'eviction|recent'
+  const recentReference = messageThreadReference(recent)
+  const firstFiller = messageThreadReference('eviction|filler-0')
+  for (let index = 1; index < 127; index += 1) messageThreadReference(`eviction|filler-${index}`)
+
+  // Asking again for the oldest reference makes it the newest without changing it.
+  assert.equal(messageThreadReference(recent), recentReference)
+  messageThreadReference('eviction|newest')
+
+  assert.equal(messageThreadKeyFromReference(recentReference), recent)
+  assert.equal(messageThreadKeyFromReference(firstFiller), '')
+  assert.notEqual(messageThreadReference('eviction|filler-0'), firstFiller)
 })
 
 test('thread parsing preserves stable identity and the latest message cursor', () => {
