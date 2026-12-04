@@ -175,11 +175,78 @@ export function contactImportFailureStopsImport(error: unknown): boolean {
 }
 
 function unfoldVCard(source: string): string[] {
-  return source
+  const lines = source
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     .replace(/\n[ \t]/g, '')
     .split('\n')
+  const unfolded: string[] = []
+  for (let index = 0; index < lines.length; index += 1) {
+    let line = lines[index] || ''
+    const property = propertyParts(line)
+    if (property && vCardEncoding(property.parameters) === 'QUOTED-PRINTABLE') {
+      // A quoted-printable soft line break is a trailing '=' that joins the next line.
+      while (/=[ \t]*$/.test(line) && index + 1 < lines.length) {
+        index += 1
+        line = line.replace(/=[ \t]*$/, '') + (lines[index] || '')
+      }
+    }
+    unfolded.push(line)
+  }
+  return unfolded
+}
+
+function vCardParameter(parameters: string, name: string): string {
+  for (const parameter of parameters.split(';')) {
+    const separator = parameter.indexOf('=')
+    if (separator > 0 && parameter.slice(0, separator).trim().toUpperCase() === name) {
+      return parameter.slice(separator + 1).trim()
+    }
+  }
+  return ''
+}
+
+// vCard 2.1 also allows the encoding as a bare parameter, as in TEL;CELL;QUOTED-PRINTABLE.
+const bareVCardEncodings = new Set(['QUOTED-PRINTABLE', 'BASE64', '7BIT', '8BIT'])
+
+function vCardEncoding(parameters: string): string {
+  const declared = vCardParameter(parameters, 'ENCODING')
+  if (declared) return declared.toUpperCase()
+  return (
+    parameters
+      .split(';')
+      .map(parameter => parameter.trim().toUpperCase())
+      .find(parameter => bareVCardEncodings.has(parameter)) || ''
+  )
+}
+
+function decodeQuotedPrintable(value: string, charset: string): string {
+  const bytes: number[] = []
+  const encoder = new TextEncoder()
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index] || ''
+    if (character !== '=') {
+      bytes.push(...encoder.encode(character))
+      continue
+    }
+    const hex = value.slice(index + 1, index + 3)
+    if (!/^[0-9A-Fa-f]{2}$/.test(hex)) {
+      throw new Error(`vCard quoted-printable value has an invalid escape: =${hex}`)
+    }
+    bytes.push(Number.parseInt(hex, 16))
+    index += 2
+  }
+  // An unknown charset or bytes that are not valid in it throw here.
+  return new TextDecoder(charset || 'utf-8', { fatal: true }).decode(Uint8Array.from(bytes))
+}
+
+function vCardTextValue(property: { name: string; parameters: string; value: string }): string {
+  const encoding = vCardEncoding(property.parameters)
+  if (!encoding || encoding === '7BIT' || encoding === '8BIT') return property.value
+  if (encoding === 'QUOTED-PRINTABLE') {
+    return decodeQuotedPrintable(property.value, vCardParameter(property.parameters, 'CHARSET'))
+  }
+  throw new Error(`vCard ${property.name} uses an unsupported encoding: ${encoding}`)
 }
 
 function unescapeVCardText(value: string): string {
@@ -289,19 +356,19 @@ export function parseVCard(
     if (!property) continue
     switch (property.name) {
       case 'FN':
-        current.fn = unescapeVCardText(property.value)
+        current.fn = unescapeVCardText(vCardTextValue(property))
         break
       case 'N':
-        current.structuredName = structuredVCardName(property.value)
+        current.structuredName = structuredVCardName(vCardTextValue(property))
         break
       case 'TEL':
         current.phones.push({
           label: vCardPhoneLabel(property.parameters),
-          number: unescapeVCardText(property.value)
+          number: unescapeVCardText(vCardTextValue(property))
         })
         break
       case 'NOTE':
-        current.notes = unescapeVCardText(property.value)
+        current.notes = unescapeVCardText(vCardTextValue(property))
         break
       case 'PHOTO':
         current.avatar = vCardPhoto(property.parameters, property.value)

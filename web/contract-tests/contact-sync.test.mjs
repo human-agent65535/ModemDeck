@@ -67,6 +67,39 @@ test('vCard transfer falls back to the structured Apple contact name', () => {
   assert.equal(contacts[0]?.display_name, 'Alex Rowan')
 })
 
+test('vCard 2.1 quoted-printable values decode in their declared charset', () => {
+  const contacts = parseVCard([
+    'BEGIN:VCARD',
+    'VERSION:2.1',
+    'N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E5=BC=A0;=E4=B8=89;;;',
+    'FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E5=BC=A0=E4=B8=89',
+    'TEL;CELL:+12025550103',
+    // A trailing '=' is a soft line break: the value continues on the next line.
+    'NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E6=9D=A5=E8=87=AA=',
+    '=E5=8C=97=E4=BA=AC=0A=',
+    'Line two',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:2.1',
+    'FN;CHARSET=GBK;QUOTED-PRINTABLE:=C0=EE=CB=C4',
+    'TEL;CELL:+12025550104',
+    'END:VCARD'
+  ].join('\r\n'))
+
+  assert.equal(contacts[0]?.display_name, '张三')
+  assert.equal(contacts[0]?.notes, '来自北京\nLine two')
+  assert.equal(contacts[0]?.phones[0]?.number, '+12025550103')
+  assert.equal(contacts[1]?.display_name, '李四')
+})
+
+test('vCard text in an unknown encoding or charset is rejected instead of imported raw', () => {
+  const card = line => ['BEGIN:VCARD', 'VERSION:2.1', line, 'TEL:+12025550103', 'END:VCARD'].join('\r\n')
+
+  assert.throws(() => parseVCard(card('FN;ENCODING=BASE64:5byg5LiJ')), /unsupported encoding: BASE64/)
+  assert.throws(() => parseVCard(card('FN;CHARSET=X-UNKNOWN;ENCODING=QUOTED-PRINTABLE:=E5')))
+  assert.throws(() => parseVCard(card('FN;ENCODING=QUOTED-PRINTABLE:=ZZ')), /invalid escape/)
+})
+
 test('imports update a single phone owner and preserve ModemDeck-only preferences', () => {
   const existing = {
     id: 'contact-1',
