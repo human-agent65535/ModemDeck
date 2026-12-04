@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -1156,4 +1156,38 @@ test('foreground work runs from the scene, the lifecycle UIKit actually drives',
     /func sceneDidBecomeActive\(_ scene: UIScene\) \{[^}]*ModemDeckPushCoordinator\.shared\.applicationDidBecomeActive\(\)/
   )
   assert.doesNotMatch(delegate, /applicationDidBecomeActive/)
+})
+
+test('the privacy manifest ships in the App target and declares every required-reason API the app uses', async () => {
+  const [project, manifest] = await Promise.all([
+    source('ios/App/App.xcodeproj/project.pbxproj'),
+    source('ios/App/App/PrivacyInfo.xcprivacy')
+  ])
+  const resources = project.match(/\/\* Resources \*\/ = \{\s*isa = PBXResourcesBuildPhase;[\s\S]*?\n\t\t\};/)?.[0] || ''
+  assert.match(resources, /PrivacyInfo\.xcprivacy in Resources/)
+  assert.match(project, /path = PrivacyInfo\.xcprivacy; sourceTree = "<group>"/)
+  assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/)
+  assert.match(manifest, /<key>NSPrivacyTrackingDomains<\/key>\s*<array\/>/)
+  assert.doesNotMatch(manifest, /<key>NSPrivacyCollectedDataTypeTracking<\/key>\s*<true\/>/)
+
+  const declared = new Map([...manifest.matchAll(
+    /<string>(NSPrivacyAccessedAPICategory\w+)<\/string>\s*<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>([\s\S]*?)<\/array>/g
+  )].map(([, category, reasons]) => [category, [...reasons.matchAll(/<string>([^<]+)<\/string>/g)].map(match => match[1])]))
+  // A category's use anywhere in the app's Swift sources requires its declaration; a new use fails here.
+  const files = (await readdir(new URL('ios/App/App/', root))).filter(name => name.endsWith('.swift'))
+  const appSources = (await Promise.all(files.map(name => source(`ios/App/App/${name}`)))).join('\n')
+  const uses = {
+    NSPrivacyAccessedAPICategoryUserDefaults: /\bUserDefaults\b|@AppStorage/,
+    NSPrivacyAccessedAPICategorySystemBootTime: /\bsystemUptime\b|\bmach_absolute_time\b/,
+    NSPrivacyAccessedAPICategoryFileTimestamp: /creationDate|modificationDate|ModificationDate|CreationDate|getattrlist|\bf?stat\(/,
+    NSPrivacyAccessedAPICategoryDiskSpace: /volumeAvailableCapacity|volumeTotalCapacity|systemFreeSize|systemSize|statfs|statvfs/,
+    NSPrivacyAccessedAPICategoryActiveKeyboards: /activeInputModes/
+  }
+  for (const [category, pattern] of Object.entries(uses)) {
+    assert.equal(declared.has(category), pattern.test(appSources), category)
+  }
+  // Defaults stay in the app's own container; elapsed time is measured, never the boot date.
+  assert.doesNotMatch(appSources, /UserDefaults\(suiteName:/)
+  assert.deepEqual(declared.get('NSPrivacyAccessedAPICategoryUserDefaults'), ['CA92.1'])
+  assert.deepEqual(declared.get('NSPrivacyAccessedAPICategorySystemBootTime'), ['35F9.1'])
 })
