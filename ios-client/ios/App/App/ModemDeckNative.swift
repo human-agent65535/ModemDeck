@@ -1153,7 +1153,9 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
                 case .denied:
                     completion(false)
                 case .undetermined:
-                    session.requestRecordPermission { granted in
+                    // The SDK does not mark this block @Sendable; without the annotation it
+                    // would inherit main-actor isolation, but the system calls it off-main.
+                    session.requestRecordPermission { @Sendable granted in
                         DispatchQueue.main.async { completion(granted) }
                     }
                 @unknown default:

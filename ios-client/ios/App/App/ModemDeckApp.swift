@@ -410,8 +410,9 @@ extension ModemDeckSessionController {
 /// Reads and writes ISO 8601 timestamps, with or without fractional seconds. Each value
 /// owns its formatters, so a background task can build its own instead of sharing the app's.
 ///
-/// `@unchecked Sendable`: the formatters are configured once in their initializers and never
-/// mutated afterwards, and Foundation documents `ISO8601DateFormatter` as thread safe.
+/// `@unchecked Sendable`: the formatters are configured once in their initializers and only
+/// read afterwards. The shared value keeps the cross-thread use the app's static formatters
+/// already had before Swift 6; a task that wants no sharing builds its own parser.
 struct ModemDeckISO8601Parser: @unchecked Sendable {
     private let fractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
