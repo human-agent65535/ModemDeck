@@ -17,6 +17,15 @@ func (p *Provider) hydrateCalls(
 	operation string,
 	objects ManagedObjects,
 ) (ManagedObjects, error) {
+	for _, modemPath := range voiceModemPaths(objects) {
+		if err := p.hydrateModemCalls(ctx, operation, objects, modemPath); err != nil {
+			return nil, err
+		}
+	}
+	return objects, nil
+}
+
+func voiceModemPaths(objects ManagedObjects) []dbus.ObjectPath {
 	modemPaths := make([]dbus.ObjectPath, 0)
 	for path, interfaces := range objects {
 		if _, found := interfaces[modemInterface]; !found {
@@ -29,90 +38,97 @@ func (p *Provider) hydrateCalls(
 	sort.Slice(modemPaths, func(i, j int) bool {
 		return modemPaths[i] < modemPaths[j]
 	})
+	return modemPaths
+}
 
-	for _, modemPath := range modemPaths {
-		voiceProperties := objects[modemPath][voiceInterface]
-		state, stateKnown := modemServiceHydrationState(objects[modemPath])
-		if !stateKnown {
-			return nil, domain.Unavailable(
-				operation,
-				"ModemManager modem state is unavailable for call enumeration",
-				nil,
-			)
-		}
-		if state < modemStateEnabled {
-			if voiceProperties == nil {
-				voiceProperties = Properties{}
-				objects[modemPath][voiceInterface] = voiceProperties
-			}
-			voiceProperties["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{})
-			continue
-		}
-		listedPaths, known := objectPathValuesProperty(voiceProperties, "Calls")
-		if !known {
-			body, err := p.call(
-				ctx,
-				modemPath,
-				voiceInterface+".ListCalls",
-				operation,
-				"ModemManager failed to list calls",
-			)
-			if err != nil {
-				// A ready modem with an unreadable call list is not an empty
-				// authoritative snapshot. Propagate the failure so the App keeps
-				// its last committed call projection.
-				return nil, err
-			} else {
-				if err := dbus.Store(body, &listedPaths); err != nil {
-					return nil, domain.Internal(
-						operation,
-						"ModemManager call list response was malformed",
-						err,
-					)
-				}
-			}
-		}
-
-		listedPaths, err := validCallPaths(operation, listedPaths)
-		if err != nil {
-			return nil, err
-		}
-		hydratedPaths := make([]dbus.ObjectPath, 0, len(listedPaths))
-		for _, callPath := range listedPaths {
-			if interfaces, found := objects[callPath]; found {
-				if _, found := interfaces[callInterface]; found {
-					hydratedPaths = append(hydratedPaths, callPath)
-					continue
-				}
-			}
-
-			properties, found, err := p.readCallProperties(
-				ctx,
-				operation,
-				callPath,
-			)
-			if err != nil {
-				return nil, err
-			}
-			if !found {
-				continue
-			}
-			interfaces := objects[callPath]
-			if interfaces == nil {
-				interfaces = Interfaces{}
-			}
-			interfaces[callInterface] = properties
-			objects[callPath] = interfaces
-			hydratedPaths = append(hydratedPaths, callPath)
-		}
-
+// hydrateModemCalls resolves one modem's Voice.Calls references in place. On
+// error the modem's call list is left as ModemManager exported it.
+func (p *Provider) hydrateModemCalls(
+	ctx context.Context,
+	operation string,
+	objects ManagedObjects,
+	modemPath dbus.ObjectPath,
+) error {
+	voiceProperties := objects[modemPath][voiceInterface]
+	state, stateKnown := modemServiceHydrationState(objects[modemPath])
+	if !stateKnown {
+		return domain.Unavailable(
+			operation,
+			"ModemManager modem state is unavailable for call enumeration",
+			nil,
+		)
+	}
+	if state < modemStateEnabled {
 		if voiceProperties == nil {
 			voiceProperties = Properties{}
 			objects[modemPath][voiceInterface] = voiceProperties
 		}
-		voiceProperties["Calls"] = dbus.MakeVariant(hydratedPaths)
+		voiceProperties["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{})
+		return nil
 	}
-	return objects, nil
+	listedPaths, known := objectPathValuesProperty(voiceProperties, "Calls")
+	if !known {
+		body, err := p.call(
+			ctx,
+			modemPath,
+			voiceInterface+".ListCalls",
+			operation,
+			"ModemManager failed to list calls",
+		)
+		if err != nil {
+			// A ready modem with an unreadable call list is not an empty
+			// authoritative snapshot. Propagate the failure so the App keeps
+			// its last committed call projection.
+			return err
+		}
+		if err := dbus.Store(body, &listedPaths); err != nil {
+			return domain.Internal(
+				operation,
+				"ModemManager call list response was malformed",
+				err,
+			)
+		}
+	}
+
+	listedPaths, err := validCallPaths(operation, listedPaths)
+	if err != nil {
+		return err
+	}
+	hydratedPaths := make([]dbus.ObjectPath, 0, len(listedPaths))
+	for _, callPath := range listedPaths {
+		if interfaces, found := objects[callPath]; found {
+			if _, found := interfaces[callInterface]; found {
+				hydratedPaths = append(hydratedPaths, callPath)
+				continue
+			}
+		}
+
+		properties, found, err := p.readCallProperties(
+			ctx,
+			operation,
+			callPath,
+		)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		interfaces := objects[callPath]
+		if interfaces == nil {
+			interfaces = Interfaces{}
+		}
+		interfaces[callInterface] = properties
+		objects[callPath] = interfaces
+		hydratedPaths = append(hydratedPaths, callPath)
+	}
+
+	if voiceProperties == nil {
+		voiceProperties = Properties{}
+		objects[modemPath][voiceInterface] = voiceProperties
+	}
+	voiceProperties["Calls"] = dbus.MakeVariant(hydratedPaths)
+	return nil
 }
 
 func (p *Provider) readCallProperties(

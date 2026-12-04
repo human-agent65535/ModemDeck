@@ -23,12 +23,11 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 	p.callMu.Lock()
 	defer p.callMu.Unlock()
 
-	parsed, err := p.snapshotContent(ctx, operation)
+	parsed, result, err := p.emergencySnapshot(ctx, operation)
 	if err != nil {
 		return err
 	}
 
-	var result error
 	for _, call := range activeCallsForEmergency(parsed.Calls) {
 		if _, isATCall := parsed.ATCallLines[call.ID]; isATCall {
 			continue
@@ -66,6 +65,43 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 		}
 	}
 	return result
+}
+
+// emergencySnapshot enumerates calls best-effort for the fail-safe. Only
+// failures that leave nothing to enumerate (provider identity, the object
+// list) are fatal. A modem whose calls cannot be hydrated, or a lifecycle
+// change during the read, is reported in partialErr while every other modem
+// and the AT-only lines are still cleaned up. SIM properties are not read:
+// call cleanup does not depend on them.
+func (p *Provider) emergencySnapshot(
+	ctx context.Context,
+	operation string,
+) (parsed ParsedObjects, partialErr error, err error) {
+	identity, err := p.resolveProviderIdentity(ctx, operation)
+	if err != nil {
+		return ParsedObjects{}, nil, err
+	}
+	callWatermark := p.callLifecycle.watermark()
+	objects, err := p.managedObjects(ctx, operation)
+	if err != nil {
+		return ParsedObjects{}, nil, err
+	}
+	for _, modemPath := range voiceModemPaths(objects) {
+		if hydrateErr := p.hydrateModemCalls(ctx, operation, objects, modemPath); hydrateErr != nil {
+			partialErr = errors.Join(
+				partialErr,
+				fmt.Errorf("enumerate calls on modem %s: %w", modemPath, hydrateErr),
+			)
+		}
+	}
+	parsed = ParseManagedObjects(objects, identity)
+	if !p.projectCallLifecycle(&parsed, callWatermark, p.now().UTC()) {
+		partialErr = errors.Join(
+			partialErr,
+			domain.Unavailable(operation, "ModemManager changed during the snapshot", nil),
+		)
+	}
+	return parsed, partialErr, nil
 }
 
 func (p *Provider) emergencyHangupATLine(
