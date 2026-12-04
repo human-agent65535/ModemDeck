@@ -164,6 +164,31 @@ test('outgoing media completions cannot revive a removed call', { skip: process.
   await verify('call-outgoing-stubs.swift', [declaration(source, 'audioSession.onBecameActive = { [weak self, weak audioSession] in'), declaration(source, 'let connected: ModemDeckCallAudioSession.ConnectionCompletion =').replace('let connected: ModemDeckCallAudioSession.ConnectionCompletion =', 'pending =')])
 })
 
+test('a ringing or unfollowed call is read from the server and an unanswered ring is bounded', { skip: process.platform !== 'darwin' }, async () => {
+  const source = await readFile(new URL('../ios/App/App/ModemDeckNative.swift', import.meta.url), 'utf8')
+  const output = await verify('call-ring-backstop-stubs.swift', [
+    'private func isRingingIncomingCall(', 'private func scheduleRingTimeout(', 'private func needsCallStatePoll(',
+    'private func scheduleCallStatePoll(', 'private func pollCallState('
+  ].map(marker => declaration(source, marker).replace('private func', 'func')))
+  assert.match(output, /ring backstop regressions passed/)
+
+  // The product bounds: a ring cap well past normal network ringing, a poll faster than a person gives up.
+  const ringTimeout = Number(source.match(/static let incomingRingTimeout: TimeInterval = (\d+)/)?.[1])
+  const pollInterval = Number(source.match(/static let callStatePollInterval: TimeInterval = (\d+)/)?.[1])
+  assert.ok(ringTimeout >= 60 && ringTimeout <= 180, `ring timeout ${ringTimeout}`)
+  assert.ok(pollInterval > 0 && pollInterval <= 10, `poll interval ${pollInterval}`)
+
+  // Push, stream, poll and bound each close the call: a reported real call starts the bound and the
+  // poll, a lost stream polls every call, and cleanup cancels both.
+  const incoming = declaration(source, 'private func reportIncomingCall(')
+  assert.match(incoming, /startRuntimeCallStream\(forceRestart: true\)\s*self\.scheduleRingTimeout\(uuid\)\s*self\.scheduleCallStatePoll\(uuid\)/)
+  assert.match(declaration(source, 'private func scheduleRuntimeCallReconnect('), /for uuid in Array\(callIDsByUUID\.keys\) \{ scheduleCallStatePoll\(uuid\) \}/)
+  const cleanup = declaration(source, 'private func cleanupCall(')
+  assert.match(cleanup, /ringTimeouts\.removeValue\(forKey: uuid\)\?\.cancel\(\)/)
+  assert.match(cleanup, /callStatePolls\.removeValue\(forKey: uuid\)\?\.cancel\(\)/)
+  assert.match(declaration(source, 'private func handleVoIPPush('), /payload\["modemdeck_call_end"\][\s\S]*reportTerminalCall/)
+})
+
 test('runtime reconciliation accepts ownership-only changes and rejects obsolete streams', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckNative.swift', import.meta.url), 'utf8')
   await verify('call-state-cursor-stubs.swift', [declaration(source, 'private func acceptRuntimeCallState(').replace('private func', 'func')])

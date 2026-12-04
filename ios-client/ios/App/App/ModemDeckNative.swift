@@ -601,6 +601,10 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
     }
 
     private static let maximumRememberedEndedCalls = 64
+    /// The longest an incoming call rings here when nothing from the server ends it.
+    private static let incomingRingTimeout: TimeInterval = 120
+    /// How often the server's call state is read while a call rings or its stream is down.
+    private static let callStatePollInterval: TimeInterval = 5
 
     private let callProvider: CXProvider
     private let callController = CXCallController()
@@ -659,6 +663,8 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
     private var preparationCallUUIDs: Set<UUID> = []
     private var pendingOutgoingCalls: [UUID: PendingOutgoingCall] = [:]
     private var testCallTimeouts: [UUID: DispatchWorkItem] = [:]
+    private var ringTimeouts: [UUID: DispatchWorkItem] = [:]
+    private var callStatePolls: [UUID: DispatchWorkItem] = [:]
     private var endedCallUUIDs: Set<UUID> = []
     private var endedCallOrder: [UUID] = []
     private lazy var testCallTone = ModemDeckTestCallTone()
@@ -929,6 +935,8 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
     private func scheduleRuntimeCallReconnect() {
         ModemDeckDiagnostics.shared.record(.network, "call_stream_reconnect", fields: ["attempt": String(runtimeCallRetryAttempt)])
         dispatchPrecondition(condition: .onQueue(.main))
+        // Until the stream is back, the server's call state is read directly.
+        for uuid in Array(callIDsByUUID.keys) { scheduleCallStatePoll(uuid) }
         guard credentialStore != nil,
               let callID = runtimeCallTargetID,
               callIDsByUUID.contains(where: {
@@ -1568,6 +1576,8 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
                         self.donateCall(number: number, displayName: callerName ?? number, outgoing: false)
                     }
                     self.startRuntimeCallStream(forceRestart: true)
+                    self.scheduleRingTimeout(uuid)
+                    self.scheduleCallStatePoll(uuid)
                     self.publishCallState()
                 } else {
                     self.reportCallEnded(
@@ -2642,6 +2652,78 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: timeout)
     }
 
+    /// A real incoming call nobody here has started to answer.
+    private func isRingingIncomingCall(_ uuid: UUID) -> Bool {
+        callIDsByUUID[uuid] != nil && !testCallUUIDs.contains(uuid) &&
+            !outgoingCallUUIDs.contains(uuid) && !answeredCallUUIDs.contains(uuid) &&
+            !answerRequestedCallUUIDs.contains(uuid) &&
+            !providerCallActions.values.contains { $0 is CXAnswerCallAction && $0.callUUID == uuid }
+    }
+
+    /// Ends the ringing locally once the bound passes. The server is not told: a reject
+    /// would end the call on every other device that still rings for it.
+    private func scheduleRingTimeout(_ uuid: UUID) {
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.ringTimeouts[uuid] = nil
+            guard self.isRingingIncomingCall(uuid) else { return }
+            ModemDeckDiagnostics.shared.record(.callkit, "ring_timed_out", callID: self.callIDsByUUID[uuid])
+            self.reportCallEnded(with: uuid, endedAt: Date(), reason: .unanswered)
+            self.cleanupCall(uuid)
+        }
+        ringTimeouts[uuid]?.cancel()
+        ringTimeouts[uuid] = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.incomingRingTimeout, execute: timeout)
+    }
+
+    /// A real call's server state is read while it rings and while its stream is down,
+    /// so an end the push and the stream both missed still closes CallKit.
+    private func needsCallStatePoll(_ uuid: UUID) -> Bool {
+        guard let callID = callIDsByUUID[uuid], !testCallUUIDs.contains(uuid),
+              !preparationCallUUIDs.contains(uuid) else { return false }
+        let ringing = !outgoingCallUUIDs.contains(uuid) && !answeredCallUUIDs.contains(uuid)
+        let followed = runtimeCallStream != nil && runtimeCallTargetID == callID
+        return ringing || !followed
+    }
+
+    private func scheduleCallStatePoll(_ uuid: UUID) {
+        guard callStatePolls[uuid] == nil, needsCallStatePoll(uuid) else { return }
+        let poll = DispatchWorkItem { [weak self] in self?.pollCallState(uuid) }
+        callStatePolls[uuid] = poll
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.callStatePollInterval, execute: poll)
+    }
+
+    private func pollCallState(_ uuid: UUID) {
+        // The entry stays until the read completes, so no second poll overlaps it.
+        guard let poll = callStatePolls[uuid] else { return }
+        guard needsCallStatePoll(uuid), let callID = callIDsByUUID[uuid],
+              let credential = loadCredential() else {
+            callStatePolls[uuid] = nil
+            return
+        }
+        readCallEndState(target: CallControlTarget(callID: callID, credential: credential)) { [weak self] result in
+            guard let self, self.callStatePolls[uuid] === poll else { return }
+            self.callStatePolls[uuid] = nil
+            guard self.callIDsByUUID[uuid] == callID else { return }
+            switch result {
+            case .success(.ended):
+                let reason: CXCallEndedReason = self.isRingingIncomingCall(uuid) ? .unanswered : .remoteEnded
+                self.reportCallEnded(with: uuid, endedAt: Date(), reason: reason)
+                self.cleanupCall(uuid)
+                return
+            case .success(.occupied):
+                self.reportCallEnded(with: uuid, endedAt: Date(), reason: .answeredElsewhere)
+                self.cleanupCall(uuid, terminationState: "handled_elsewhere")
+                return
+            case .success:
+                break
+            case .failure(let error):
+                ModemDeckDiagnostics.shared.record(.network, "call_state_poll_failed", callID: callID, error: error)
+            }
+            self.scheduleCallStatePoll(uuid)
+        }
+    }
+
     private func rememberEndedCall(_ uuid: UUID) {
         guard endedCallUUIDs.insert(uuid).inserted else { return }
         endedCallOrder.append(uuid)
@@ -2661,6 +2743,8 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         preparationCallUUIDs.remove(uuid)
         callAudioSessions.removeValue(forKey: uuid)?.stop()
         testCallTimeouts.removeValue(forKey: uuid)?.cancel()
+        ringTimeouts.removeValue(forKey: uuid)?.cancel()
+        callStatePolls.removeValue(forKey: uuid)?.cancel()
         callIDsByUUID.removeValue(forKey: uuid)
         presentedCalls.removeValue(forKey: uuid)
         answeredCallUUIDs.remove(uuid)
