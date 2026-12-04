@@ -36,14 +36,14 @@ test('dialing and messages resolve context, contact, and global default lines', 
   const lineSelector = await source('../src/components/LineSelector.vue')
   const workspace = await source('../src/state/workspace.ts')
 
-  assert.match(workspace, /export function resolveLine\(/)
+  assert.match(workspace, /export function resolveCommunicationTarget\(/)
   assert.match(workspace, /const contextLine = byID\(options\.contextKey\)/)
-  assert.match(workspace, /contactForNumber\(options\.number, contactPhoneRegion\(options\.contextKey\)\)\?\.preferred_line_id/)
+  assert.match(workspace, /indexedPhones\.value\.owners\.get\(identity\)\?\.preferred_line_id/)
   assert.match(workspace, /line_settings\.default_line_id/)
   assert.match(workspace, /return line\.id\.trim\(\)/)
   assert.doesNotMatch(workspace, /return line\.id \|\| line\.iccid/)
 
-  assert.match(dialer, /resolveLine\('dial'/)
+  assert.match(dialer, /resolveCommunicationTarget\('dial'/)
   assert.match(dialer, /contextKey: draftContextLineKey\.value/)
   assert.match(dialer, /preferredLineID: selectedContactPreferredLineID\.value/)
   assert.match(dialer, /lineSelectionOverridden/)
@@ -54,7 +54,7 @@ test('dialing and messages resolve context, contact, and global default lines', 
   assert.match(dialer, /lines\.value\.filter\(lineCanPlaceVoiceCall\)/)
   assert.doesNotMatch(dialer, /lines\.length === 1/)
 
-  assert.match(messages, /resolveLine\('message'/)
+  assert.match(messages, /resolveCommunicationTarget\('message'/)
   assert.match(messages, /contextKey: composeContextLineKey\.value/)
   assert.match(messages, /preferredLineID: selectedRecipientPreferredLineID\.value/)
   assert.match(messages, /messageThreadUsesLine\(thread, line\)/)

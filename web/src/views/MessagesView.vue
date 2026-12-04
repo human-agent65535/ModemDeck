@@ -70,7 +70,6 @@ import {
   communicationPeerName,
   CONTACT_NAME_FIRST,
   contactIDForRecord,
-  contactIndexCurrent,
   contactIndexEntry,
   defaultLineID,
   deleteMessageThread,
@@ -95,7 +94,7 @@ import {
   recentIncomingThreadKeys,
   refreshMessageWorkspace,
   resetMissingLineFilter,
-  resolveLine,
+  resolveCommunicationTarget,
   setThreadsFavorite,
   sendMessage,
   threadReadErrors,
@@ -165,6 +164,15 @@ const selectedRecipientPreferredLineID = computed(() =>
   contactIndexEntry(selectedRecipientContactID.value)?.preferred_line_id
 )
 const composeContextLineKey = ref(props.contextLineKey)
+const lineSelectionOverridden = ref(false)
+const resolvedComposeTarget = computed(() => resolveCommunicationTarget('message', {
+  contextKey: composeContextLineKey.value,
+  preferredLineID: selectedRecipientPreferredLineID.value,
+  number: newRecipient.value
+}))
+const composeRecipient = computed(() =>
+  (lineSelectionOverridden.value ? newRecipient.value : resolvedComposeTarget.value.number).trim()
+)
 const lineFilterKey = ref('all')
 const draft = composer.text
 // Long or Unicode replies are billed per SMS part, so the count appears as the draft nears a split.
@@ -239,7 +247,7 @@ const activeLine = computed(() =>
 )
 const existingRecipientThread = computed(() =>
   composingNew.value
-    ? findRecipientThread(threadsResource.data, newRecipient.value, activeLine.value)
+    ? findRecipientThread(threadsResource.data, composeRecipient.value, activeLine.value)
     : undefined
 )
 const replyThreadKey = computed(() => {
@@ -291,7 +299,7 @@ const batchAllFavorite = computed(
     batchThreads.value.every(thread => thread.favorite)
 )
 const activeRecipient = computed(() =>
-  composingNew.value ? newRecipient.value.trim() : selectedThread.value?.peer || ''
+  composingNew.value ? composeRecipient.value : selectedThread.value?.peer || ''
 )
 const activeRecipientIsContactable = computed(() =>
   isContactPhoneCandidate(activeRecipient.value)
@@ -313,7 +321,6 @@ const sendDisabledReason = computed(() => {
   return ''
 })
 
-const lineSelectionOverridden = ref(false)
 let composeReturnThreadKey = ''
 
 function messageFilterFromRoute(value: unknown): MessageReadFilter {
@@ -381,18 +388,12 @@ async function contactSaved(contact: Contact): Promise<void> {
   await loadThreads(true)
 }
 
-const resolvedComposeLine = computed(() => resolveLine('message', {
-  contextKey: composeContextLineKey.value,
-  preferredLineID: selectedRecipientPreferredLineID.value,
-  number: newRecipient.value
-}))
-
 function syncComposeLine(force = false): void {
   if (!composingNew.value) return
   const selectedStillExists = lines.value.some(line => lineKey(line) === selectedLineKey.value)
   if (!selectedStillExists) lineSelectionOverridden.value = false
   if (!force && lineSelectionOverridden.value) return
-  const resolved = resolvedComposeLine.value
+  const resolved = resolvedComposeTarget.value.line
   selectedLineKey.value = resolved ? lineKey(resolved) : ''
 }
 
@@ -406,7 +407,7 @@ watch(
 )
 
 watch(
-  [lines, resolvedComposeLine, composingNew],
+  [lines, () => resolvedComposeTarget.value.line, composingNew],
   () => syncComposeLine()
 )
 
@@ -794,7 +795,6 @@ function chooseRecipient(suggestion: {
   contact: ContactIndexEntry
   phone: { number: string; normalized_number?: string }
 }): void {
-  if (!contactIndexCurrent.value) return
   newRecipient.value = phoneDestination(suggestion.phone)
   newRecipientName.value = suggestion.contact.display_name
   selectedRecipientContactID.value = suggestion.contact.id

@@ -35,14 +35,13 @@ import {
 import {
   bootstrapResource,
   capabilityReason,
-  contactIndexCurrent,
   contactIndexEntry,
   defaultLineID,
   lineCanPlaceVoiceCall,
   lineForKey,
   lineKey,
   loadContactIndex,
-  resolveLine,
+  resolveCommunicationTarget,
   searchableContactIndex
 } from '../state/workspace'
 import { playDTMFTone } from '../state/dtmfAudio'
@@ -162,7 +161,9 @@ const dialUnavailable = computed(() => capabilityReason('dial'))
 const activeCallUnavailable = computed(() => {
   return callState.owned || callTestInProgress.value ? t('dialer.activeCall') : ''
 })
-const dialTarget = computed(() => normalizeDialTarget(number.value))
+const dialTarget = computed(() =>
+  normalizeDialTarget(lineSelectionOverridden.value ? number.value : resolvedDialTarget.value.number)
+)
 const validationError = computed(() => {
   switch (dialTarget.value.error) {
     case 'too_long':
@@ -210,7 +211,7 @@ function focusNumber(): void {
   })
 }
 
-const resolvedDialLine = computed(() => resolveLine('dial', {
+const resolvedDialTarget = computed(() => resolveCommunicationTarget('dial', {
   contextKey: draftContextLineKey.value,
   preferredLineID: selectedContactPreferredLineID.value,
   number: number.value
@@ -229,7 +230,7 @@ function syncResolvedLine(force = false): void {
     return
   }
 
-  const resolved = resolvedDialLine.value
+  const resolved = resolvedDialTarget.value.line
   const supportedResolved =
     resolved &&
     lineCanPlaceVoiceCall(resolved) &&
@@ -324,7 +325,7 @@ watch(
   () => syncResolvedLine(),
   { immediate: true }
 )
-watch(resolvedDialLine, () => {
+watch(() => resolvedDialTarget.value.line, () => {
   if (!lineSelectionOverridden.value) syncResolvedLine(true)
 })
 
@@ -478,7 +479,7 @@ function chooseContact(suggestion?: {
   contact: { id: string; display_name: string }
   phone: { number: string; normalized_number?: string }
 }): void {
-  if (!suggestion || !contactIndexCurrent.value) return
+  if (!suggestion) return
   number.value = phoneDestination(suggestion.phone)
   contactLabel.value = suggestion.contact.display_name
   selectedContactID.value = suggestion.contact.id
@@ -754,7 +755,6 @@ onBeforeUnmount(() => {
                   <button
                     class="dialer-contact-match dialer-keypad-match__best"
                     type="button"
-                    :aria-disabled="!contactIndexCurrent"
                     @mousedown.prevent
                     @click="chooseContact(keypadSuggestions[0])"
                   >

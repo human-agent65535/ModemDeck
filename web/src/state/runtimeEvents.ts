@@ -17,7 +17,9 @@ const state = reactive({
   lastObservedAt: '',
   epoch: '',
   dataRevision: 0,
-  dataWatermark: ''
+  dataWatermark: '',
+  streamRevision: 0,
+  lineIDSignature: ''
 })
 
 let closeStream: (() => void) | undefined
@@ -55,6 +57,10 @@ export function acceptRuntimeState(runtime: RuntimeState): void {
     const signature = stateSignature(runtime.communication)
     if (signature !== lastCommunication) {
       lastCommunication = signature
+      state.lineIDSignature = JSON.stringify([
+        runtime.communication.lines.map(line => line.id).sort(),
+        runtime.communication.line_catalog.map(line => line.id).sort()
+      ])
       acceptRuntimeCommunicationState(runtime.communication)
       void refreshUnconfirmedDeviceConfigurations()
     }
@@ -86,6 +92,7 @@ function openRuntimeEvents(): void {
     onOpen: () => {
       if (currentGeneration !== generation) return
       state.connected = true
+      state.streamRevision += 1
     },
     onHeartbeat: observedAt => {
       if (currentGeneration !== generation) return
@@ -158,4 +165,6 @@ export function shutdownRuntimeEvents(): void {
   state.epoch = ''
   state.dataRevision = 0
   state.dataWatermark = ''
+  state.streamRevision = 0
+  state.lineIDSignature = ''
 }

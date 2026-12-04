@@ -1,4 +1,4 @@
-import { computed, reactive, ref, type Ref } from 'vue'
+import { computed, reactive, type Ref } from 'vue'
 import { gateway } from '../api/client'
 import type {
   BootstrapResponse,
@@ -32,7 +32,6 @@ import { translate } from '../i18n'
 import { errorResourceStatus, LocalizedError, userErrorMessage } from '../utils/errorMessage'
 import { formatPhoneNumber } from '../utils/format'
 import { playOutgoingMessageSound } from './browserSounds'
-import { runtimeEventState } from './runtimeEvents'
 import { contactNumberIdentity, defaultContactPhoneRegion, isContactPhoneCandidate } from '../utils/communicationAddress'
 import { compactPhoneSyntax, lineTagFallback, normalizedPhoneIdentity } from '../utils/lineIdentity'
 import {
@@ -75,14 +74,6 @@ async function load<T>(target: Resource<T>, loader: () => Promise<T>): Promise<T
 export const bootstrapResource = resource<BootstrapResponse | null>(null)
 export const contactsResource = resource<Contact[]>([])
 export const contactIndexResource = resource<ContactIndexEntry[]>([])
-const contactIndexWatermark = ref<string>()
-const contactIndexAtWatermark = computed(() =>
-  contactIndexResource.status === 'ready' &&
-  contactIndexWatermark.value === runtimeEventState.dataWatermark
-)
-export const contactIndexCurrent = computed(() =>
-  Boolean(runtimeEventState.dataWatermark) && contactIndexAtWatermark.value
-)
 export const searchableContactIndex = computed(() =>
   contactIndexResource.status === 'ready' ? contactIndexResource.data : []
 )
@@ -332,14 +323,14 @@ export function lineFallbackFor(lineID: string): string {
   )
 }
 
-export function resolveLine(
+export function resolveCommunicationTarget(
   capability: CommunicationCapabilityName,
   options: {
     contextKey?: string
     preferredLineID?: string
-    number?: string
-  } = {}
-): LineSummary | undefined {
+    number: string
+  }
+): { line: LineSummary | undefined; number: string } {
   const lines = bootstrapResource.data?.lines || []
   const supported = (line: LineSummary | undefined) =>
     line && lineSupports(line, capability) !== false ? line : undefined
@@ -347,17 +338,19 @@ export function resolveLine(
     supported(id ? lines.find(line => lineKey(line) === id.trim()) : undefined)
 
   const explicitlyPreferredLine = byID(options.preferredLineID)
-  if (explicitlyPreferredLine) return explicitlyPreferredLine
+  if (explicitlyPreferredLine) return { line: explicitlyPreferredLine, number: options.number }
 
   const contextLine = byID(options.contextKey)
-  if (contextLine) return contextLine
+  if (contextLine) return { line: contextLine, number: options.number }
 
-  const preferredLine = byID(options.number
-    ? contactForNumber(options.number, contactPhoneRegion(options.contextKey))?.preferred_line_id
-    : undefined)
-  if (preferredLine) return preferredLine
-
-  return byID(bootstrapResource.data?.line_settings.default_line_id)
+  const identity = contactNumberIdentity(options.number, contactPhoneRegion(options.contextKey))
+  const preferredLine = byID(indexedPhones.value.owners.get(identity)?.preferred_line_id)
+  // Keep the identity used for the match when the destination line has another country.
+  if (preferredLine) return { line: preferredLine, number: identity }
+  return {
+    line: byID(bootstrapResource.data?.line_settings.default_line_id),
+    number: options.number
+  }
 }
 
 export function lineSupports(
@@ -494,7 +487,7 @@ export function contactForNumber(number: string, region = ''): ContactIndexEntry
 
 export function contactIDForRecord(number: string, lineID?: string, recordedID?: string): string | undefined {
   if (!isContactPhoneCandidate(number)) return undefined
-  if (contactIndexWatermark.value === undefined) return recordedID
+  if (contactIndexResource.status !== 'ready') return recordedID
   return contactForNumber(number, contactPhoneRegion(lineID))?.id
 }
 
@@ -591,18 +584,9 @@ export function loadContacts(force = false): Promise<Contact[] | null> {
 }
 
 export function loadContactIndex(): Promise<ContactIndexEntry[] | null> {
+  if (contactIndexResource.status === 'ready') return Promise.resolve(contactIndexResource.data)
   if (contactIndexLoad) return contactIndexLoad
-  if (contactIndexAtWatermark.value) return Promise.resolve(contactIndexResource.data)
-  return readContactIndex(contactIndexResource.status !== 'ready')
-}
-
-export function refreshContactIndex(): Promise<ContactIndexEntry[] | null> {
-  return readContactIndex(true)
-}
-
-export function refreshContactIdentity(): Promise<ContactIndexEntry[] | null> {
-  // The runtime watermark also advances for unrelated writes, such as incoming SMS.
-  return readContactIndex(false)
+  return refreshContactIndex()
 }
 
 function acceptContactIndex(data: ContactIndexEntry[]): void {
@@ -628,7 +612,7 @@ function acceptContactIndex(data: ContactIndexEntry[]): void {
 }
 
 export function contactMatchesIndex(contact: Contact): boolean {
-  if (contactIndexWatermark.value === undefined) return true
+  if (contactIndexResource.status !== 'ready') return true
   const entry = contactsByID.value.get(contact.id)
   return Boolean(entry && sameContactVersion(contact, entry))
 }
@@ -639,8 +623,8 @@ function sameContactVersion(previous: ContactIndexEntry | Contact, next: Contact
     (previous.preferred_line_id ?? '') === next.preferred_line_id
 }
 
-function readContactIndex(invalidate: boolean): Promise<ContactIndexEntry[] | null> {
-  if (invalidate || contactIndexResource.status === 'idle') {
+export function refreshContactIndex(): Promise<ContactIndexEntry[] | null> {
+  if (contactIndexResource.status !== 'ready') {
     contactIndexResource.status = 'loading'
     contactIndexResource.error = ''
   }
@@ -648,22 +632,20 @@ function readContactIndex(invalidate: boolean): Promise<ContactIndexEntry[] | nu
     contactIndexRefreshPending = true
     return contactIndexLoad ?? Promise.resolve(null)
   }
+  const generation = workspaceGeneration
+  // Serialize reads so a previous response cannot replace a newer snapshot.
   const previous = contactIndexLoad
   const operation = Promise.resolve(previous).then(async () => {
     if (contactIndexLoad !== operation || contactIndexRefreshPending) return null
-    const watermark = runtimeEventState.dataWatermark
     try {
       const data = await gateway.listContactIndex()
-      if (contactIndexLoad !== operation || contactIndexRefreshPending ||
-        watermark !== runtimeEventState.dataWatermark) return null
+      if (generation !== workspaceGeneration) return null
       acceptContactIndex(data)
-      contactIndexWatermark.value = watermark
       contactIndexResource.status = 'ready'
       contactIndexResource.error = ''
       return contactIndexResource.data
     } catch (error) {
-      if (contactIndexLoad !== operation || contactIndexRefreshPending ||
-        watermark !== runtimeEventState.dataWatermark) return null
+      if (generation !== workspaceGeneration || contactIndexResource.status === 'ready') return null
       contactIndexResource.status = errorResourceStatus(error)
       contactIndexResource.error = userErrorMessage(error, translate('contacts.loadFailed'))
       return null
@@ -685,7 +667,7 @@ export async function deferContactIndexRefresh<T>(mutate: () => Promise<T>): Pro
       contactIndexRefreshHolds -= 1
       if (contactIndexRefreshHolds === 0 && contactIndexRefreshPending) {
         contactIndexRefreshPending = false
-        void refreshContactIdentity()
+        void refreshContactIndex()
       }
     }
   }
@@ -711,7 +693,7 @@ export function loadContactDetails(id: string, force = false): Promise<Contact |
       let contact = await gateway.getContact(id)
       if (!current()) return null
       if (!contactMatchesIndex(contact)) {
-        await (contactIndexLoad ?? refreshContactIdentity())
+        await (contactIndexLoad ?? refreshContactIndex())
         if (!current()) return null
         contact = await gateway.getContact(id)
       }
@@ -1242,7 +1224,6 @@ export function resetWorkspaceState(): void {
   bootstrapLoad = undefined
   contactsLoad = undefined
   contactIndexLoad = undefined
-  contactIndexWatermark.value = undefined
   contactIndexRefreshHolds = 0
   contactIndexRefreshPending = false
   contactDetails.clear()

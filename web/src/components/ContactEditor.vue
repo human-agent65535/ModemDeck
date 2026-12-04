@@ -26,7 +26,6 @@ const props = defineProps<{
   defaultLineId?: string
   initialPhone?: string
   initialPhoneRegion?: string
-  saveDisabled?: boolean
   saving?: boolean
   error?: string
 }>()
@@ -122,7 +121,7 @@ function setPrimary(index: number): void {
 }
 
 function submit(): void {
-  if (!valid.value || props.saving || props.saveDisabled) return
+  if (!valid.value || props.saving) return
   emit('save', {
     display_name: draft.name.trim(),
     avatar: draft.avatar || undefined,
@@ -265,7 +264,7 @@ function submit(): void {
         <button class="secondary-button" type="button" @click="emit('close')">
           {{ t('common.cancel') }}
         </button>
-        <button class="primary-button" type="submit" :disabled="!valid || saving || saveDisabled">
+        <button class="primary-button" type="submit" :disabled="!valid || saving">
           {{ saving ? t('common.saving') : t('common.save') }}
         </button>
       </footer>

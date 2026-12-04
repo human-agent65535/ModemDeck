@@ -15,7 +15,6 @@ import {
   bootstrapResource,
   contactEditingAvailable,
   contactIDForRecord,
-  contactIndexCurrent,
   contactIndexResource,
   contactMatchesIndex,
   contactPhoneRegion,
@@ -59,7 +58,7 @@ const indexFailed = computed(() =>
   contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden'
 )
 const numberIsSaved = computed(() => Boolean(contactID.value || isSavedContactNumber(props.number, region.value)))
-const canEditNumber = computed(() => contactEditingAvailable && contactIndexCurrent.value && !numberIsSaved.value)
+const canEditNumber = computed(() => contactEditingAvailable && indexReady.value && !numberIsSaved.value)
 
 const pageSize = 50
 const sortedContacts = computed(() =>
@@ -89,17 +88,7 @@ const selectedContact = computed(() => {
   return contact && contactMatchesIndex(contact) ? contact : null
 })
 
-function selectContact(id: string): void {
-  if (canEditNumber.value) selectedContactID.value = id
-}
-
 watch(search, () => { page.value = 0 })
-watch(numberIsSaved, saved => {
-  if (saved) {
-    closeCreate()
-    closeAdd()
-  }
-})
 
 watch(numberIsContactable, contactable => {
   if (contactable) {
@@ -141,7 +130,7 @@ function openAdd(): void {
 }
 
 async function createContact(input: ContactInput): Promise<void> {
-  if (!canEditNumber.value || saving.value) return
+  if (saving.value) return
   saving.value = true
   error.value = ''
   try {
@@ -158,7 +147,7 @@ async function createContact(input: ContactInput): Promise<void> {
 
 async function addToContact(): Promise<void> {
   const contact = selectedContact.value
-  if (!contact || !canEditNumber.value || !numberIsContactable.value || saving.value) return
+  if (!contact || !numberIsContactable.value || saving.value) return
   saving.value = true
   error.value = ''
   try {
@@ -196,6 +185,9 @@ async function addToContact(): Promise<void> {
     <p v-if="indexFailed" class="field-error" role="alert">
       {{ contactIndexResource.error || t('contacts.loadFailed') }}
     </p>
+    <button v-if="indexFailed" class="secondary-button" type="button" @click="loadContactIndex()">
+      {{ t('common.retry') }}
+    </button>
     <RouterLink
       v-if="contactID"
       class="secondary-button"
@@ -238,7 +230,6 @@ async function addToContact(): Promise<void> {
     :lines="contactLines"
     :default-line-id="defaultLineID"
     :saving="saving"
-    :save-disabled="!canEditNumber"
     :error="error"
     @close="closeCreate"
     @save="createContact"
@@ -301,8 +292,7 @@ async function addToContact(): Promise<void> {
             type="button"
             role="option"
             :aria-selected="candidate.id === selectedContactID"
-            :disabled="!canEditNumber"
-            @click="selectContact(candidate.id)"
+            @click="selectedContactID = candidate.id"
           >
             <BaseAvatar :name="candidate.display_name" :contact-id="candidate.id" />
             <span>
@@ -333,7 +323,7 @@ async function addToContact(): Promise<void> {
         <button
           class="primary-button"
           type="submit"
-          :disabled="!selectedContact || !canEditNumber || saving"
+          :disabled="!selectedContact || saving"
         >
           {{ saving ? t('common.saving') : t('contacts.addNumber') }}
         </button>

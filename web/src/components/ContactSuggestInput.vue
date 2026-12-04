@@ -3,7 +3,7 @@ import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search } from '@lucide/vue'
 import type { ContactIndexEntry, ContactIndexPhone } from '../api/types'
-import { contactDetailResource, contactIndexCurrent, contactIndexResource, loadContactIndex, searchableContactIndex } from '../state/workspace'
+import { contactDetailResource, contactIndexResource, loadContactIndex, searchableContactIndex } from '../state/workspace'
 import { phoneDestination } from '../utils/format'
 import { dialSuggestions, type DialSuggestion } from '../utils/dialSearch'
 import BaseAvatar from './BaseAvatar.vue'
@@ -87,7 +87,7 @@ watch(suggestions, () => {
 })
 
 function choose(suggestion: Suggestion): void {
-  if (!contactIndexCurrent.value || !suggestions.value.includes(suggestion)) return
+  if (!suggestions.value.includes(suggestion)) return
   emit('update:modelValue', phoneDestination(suggestion.phone))
   emit('select', suggestion)
   focused.value = false
@@ -176,13 +176,14 @@ function onBlur(event: FocusEvent): void {
         @keydown="onKeydown"
       />
     </div>
-    <small
-      v-if="focused && (contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden')"
-      class="field-error"
-      role="alert"
-    >
-      {{ contactIndexResource.error || t('contacts.loadFailed') }}
-    </small>
+    <div v-if="contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden'">
+      <small class="field-error" role="alert">
+        {{ contactIndexResource.error || t('contacts.loadFailed') }}
+      </small>
+      <button class="secondary-button" type="button" @click="loadContactIndex()">
+        {{ t('common.retry') }}
+      </button>
+    </div>
     <PopoverTransition>
       <div v-if="showSuggestions" :id="listboxId" class="suggest-menu" role="listbox">
         <button
@@ -194,7 +195,6 @@ function onBlur(event: FocusEvent): void {
           type="button"
           role="option"
           :aria-selected="index === activeIndex"
-          :aria-disabled="!contactIndexCurrent"
           @mousedown.prevent="choose(suggestion)"
         >
           <BaseAvatar

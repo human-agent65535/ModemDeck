@@ -70,7 +70,6 @@ import {
   communicationPeerName,
   contactEditingAvailable,
   contactIDForRecord,
-  contactIndexCurrent,
   contactsResource,
   defaultLineID,
   deleteCall,
@@ -630,7 +629,6 @@ function createContact(): void {
 }
 
 async function saveNewContact(input: ContactInput): Promise<void> {
-  if (!contactIndexCurrent.value) return
   contactSaving.value = true
   contactEditorError.value = ''
   try {
@@ -1228,7 +1226,6 @@ onMounted(() => {
     :lines="contactLines"
     :default-line-id="defaultLineID"
     :saving="contactSaving"
-    :save-disabled="!contactIndexCurrent"
     :error="contactEditorError"
     @close="contactEditorOpen = false"
     @save="saveNewContact"

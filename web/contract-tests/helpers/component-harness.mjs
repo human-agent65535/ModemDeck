@@ -7,12 +7,22 @@ import { createRenderer, h, toRaw } from 'vue'
 // Nodes are plain objects: props and listeners are recorded, and `contains`
 // and `getRootNode` follow the parent chain like their DOM counterparts.
 function createTestNode(fields) {
+  const listeners = new Map()
   return {
     children: [],
     props: {},
     style: {},
     parent: null,
-    addEventListener() {},
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set())
+      listeners.get(type).add(listener)
+    },
+    removeEventListener(type, listener) {
+      listeners.get(type)?.delete(listener)
+    },
+    dispatchEvent(event) {
+      for (const listener of listeners.get(event.type) || []) listener.call(this, event)
+    },
     focus() {},
     contains(other) {
       // A template ref holds a reactive proxy of the node, so compare raw objects.

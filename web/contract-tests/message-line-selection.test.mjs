@@ -78,7 +78,7 @@ test('message loads, reads, and post-send reconciliation use backend line identi
 test('new messages retain contact preference then global default resolution', async () => {
   const source = await readFile(messagesView, 'utf8')
 
-  assert.match(source, /resolveLine\('message', \{/)
+  assert.match(source, /resolveCommunicationTarget\('message', \{/)
   assert.match(source, /contextKey: composeContextLineKey\.value/)
   assert.match(source, /preferredLineID: selectedRecipientPreferredLineID\.value/)
   assert.match(source, /number: newRecipient\.value/)

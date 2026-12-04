@@ -52,7 +52,6 @@ import {
   contactsResource,
   contactsPagination,
   contactEditingAvailable,
-  contactIndexCurrent,
   contactMatchesIndex,
   defaultLineID,
   deleteContact,
@@ -160,7 +159,6 @@ function openEdit(contact: Contact): void {
 }
 
 async function save(input: ContactInput): Promise<void> {
-  if (!contactIndexCurrent.value || (editing.value && !contactMatchesIndex(editing.value))) return
   saving.value = true
   editorError.value = ''
   try {
@@ -616,7 +614,6 @@ onMounted(() => {
     :lines="contactLines"
     :default-line-id="defaultLineID"
     :saving="saving"
-    :save-disabled="!contactIndexCurrent || Boolean(editing && !contactMatchesIndex(editing))"
     :error="editorError"
     @close="editorOpen = false"
     @save="save"

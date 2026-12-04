@@ -57,13 +57,12 @@ import {
 } from '../state/staleAssetRecovery'
 import { openDialer, showCallSurface, uiState } from '../state/ui'
 import { messageComposeRoute } from '../router/messageRoute'
-import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
+import { useContactIndexRefresh } from '../composables/useContactIndexRefresh'
 import {
   bootstrapResource,
   capabilityReason,
   loadBootstrap,
-  loadContactIndex,
-  refreshContactIdentity
+  loadContactIndex
 } from '../state/workspace'
 import { NON_MODAL_DIALER_QUERY, PERSISTENT_DIALER_QUERY } from '../utils/breakpoints'
 import AccountMenu from './AccountMenu.vue'
@@ -78,7 +77,7 @@ import OverlayDialog from './OverlayDialog.vue'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-useDurablePageRefresh(refreshContactIdentity, { includeFirstWatermark: true })
+useContactIndexRefresh()
 const permanentDialer = ref(false)
 const nonModalDialer = ref(false)
 const mobileMoreOpen = ref(false)

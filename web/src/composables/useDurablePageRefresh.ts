@@ -1,7 +1,7 @@
-import { getCurrentScope, onScopeDispose, watch } from 'vue'
+import { getCurrentScope, onScopeDispose, watch, type WatchSource } from 'vue'
 import { runtimeEventState } from '../state/runtimeEvents'
 
-type VisibilityTarget = Pick<
+export type VisibilityTarget = Pick<
   Document,
   'visibilityState' | 'addEventListener' | 'removeEventListener'
 >
@@ -10,6 +10,8 @@ type DurablePageRefreshOptions = {
   enabled?: () => boolean
   documentTarget?: VisibilityTarget
   includeFirstWatermark?: boolean
+  refreshOnForeground?: boolean
+  additionalSignals?: WatchSource<string | number>[]
 }
 
 export function useDurablePageRefresh(
@@ -50,16 +52,20 @@ export function useDurablePageRefresh(
   }
 
   const stop = watch(
-    () => runtimeEventState.dataWatermark,
-    (watermark, previous) => {
-      if (!watermark || watermark === previous || (!previous && !options.includeFirstWatermark)) return
-      void request()
+    [() => runtimeEventState.dataWatermark, ...(options.additionalSignals ?? [])],
+    ([watermark, ...signals], [previous, ...previousSignals]) => {
+      const durableChanged = watermark && watermark !== previous &&
+        (previous || options.includeFirstWatermark)
+      const signalChanged = signals.some((signal, i) => signal && signal !== previousSignals[i])
+      if (durableChanged || signalChanged) void request()
     },
     { immediate: options.includeFirstWatermark }
   )
 
   const resumeVisiblePage = () => {
-    if (documentTarget?.visibilityState === 'visible' && pending) void request()
+    if (documentTarget?.visibilityState === 'visible' && (pending || options.refreshOnForeground)) {
+      void request()
+    }
   }
   documentTarget?.addEventListener('visibilitychange', resumeVisiblePage)
 

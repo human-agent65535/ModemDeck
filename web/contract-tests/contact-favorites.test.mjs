@@ -17,7 +17,7 @@ import {
   contactForNumber,
   contactIndexResource,
   displayPhoneNumber,
-  resolveLine
+  resolveCommunicationTarget
 } from '../src/state/workspace.ts'
 
 const editor = new URL('../src/components/ContactEditor.vue', import.meta.url)
@@ -305,13 +305,13 @@ test('contact lookup associates only one canonical owner', () => {
       line_catalog: [],
       line_settings: { default_line_id: 'line-default' }
     }
-    assert.equal(resolveLine('dial', { number: '+819012345678' })?.id, 'line-default')
+    assert.equal(resolveCommunicationTarget('dial', { number: '+819012345678' }).line?.id, 'line-default')
     assert.equal(
-      resolveLine('dial', {
+      resolveCommunicationTarget('dial', {
         contextKey: 'line-default',
         number: '+819012345678',
         preferredLineID: 'line-secondary'
-      })?.id,
+      }).line?.id,
       'line-secondary'
     )
   } finally {
