@@ -165,6 +165,27 @@ EOF
 cat >"${test_root}/bin/docker" <<'EOF'
 #!/bin/sh
 printf 'docker|%s\n' "$*" >>"${MODEMDECK_TEST_COMMAND_LOG}"
+# Images and containers follow Docker's identity semantics: a reference
+# resolves to an image ID ("REFERENCE ID" lines; an unrecorded reference
+# stands for an image present before the test), a build moves its tag to a
+# new ID, and a container keeps the ID it was created from ("CONTAINER ID").
+image_state=${MODEMDECK_TEST_IMAGE_STATE}
+container_state=${MODEMDECK_TEST_CONTAINER_STATE}
+
+image_id() {
+    if [ -n "${MODEMDECK_TEST_MISSING_IMAGE:-}" ] &&
+        [ "$1" = "$MODEMDECK_TEST_MISSING_IMAGE" ]
+    then
+        return 1
+    fi
+    recorded_id=$(awk -v ref="$1" '$1 == ref { id = $2 } END { print id }' \
+        "$image_state" 2>/dev/null)
+    if [ -z "$recorded_id" ]; then
+        recorded_id="sha256:present-$(printf '%s' "$1" | cksum | awk '{ print $1 }')"
+    fi
+    printf '%s\n' "$recorded_id"
+}
+
 case "${1:-}" in
     info)
         exit 0
@@ -206,6 +227,14 @@ case "${1:-}" in
             container_id=$argument
         done
         case "$*" in
+            *'{{.Image}}'*)
+                created_from=$(awk -v id="$container_id" \
+                    '$1 == id { image = $2 } END { print image }' \
+                    "$container_state" 2>/dev/null)
+                [ -n "$created_from" ] || exit 1
+                printf '%s\n' "$created_from"
+                exit 0
+                ;;
             *'{{.State.Running}}'*)
                 printf '%s\n' true
                 exit 0
@@ -253,13 +282,13 @@ case "${1:-}" in
         for argument in "$@"; do
             image_name=$argument
         done
-        if [ "${2:-}" = inspect ] &&
-            [ -n "${MODEMDECK_TEST_MISSING_IMAGE:-}" ] &&
-            [ "$image_name" = "$MODEMDECK_TEST_MISSING_IMAGE" ]
-        then
-            exit 1
+        if [ "${2:-}" = inspect ]; then
+            inspected_id=$(image_id "$image_name") || exit 1
         fi
         case "$*" in
+            *'{{.Id}}'*)
+                printf '%s\n' "$inspected_id"
+                ;;
             *RepoDigests*)
                 image_repository=${image_name%:*}
                 printf '%s@sha256:%064d\n' "$image_repository" 1
@@ -276,10 +305,16 @@ action=
 hash_service=
 env_file=
 compose_files=
+services=
 previous_argument=
 for argument in "$@"; do
     if [ "$previous_argument" = --hash ]; then
         hash_service=$argument
+    elif [ -n "$action" ]; then
+        case "$argument" in
+            -*) ;;
+            *) services="${services} ${argument}" ;;
+        esac
     fi
     if [ "$previous_argument" = --env-file ]; then
         env_file=$argument
@@ -289,11 +324,53 @@ for argument in "$@"; do
     fi
     case "$argument" in
         version|config|ps|build|run|up|down|start|stop|logs)
-            action=$argument
+            [ -n "$action" ] || action=$argument
             ;;
     esac
     previous_argument=$argument
 done
+
+# env_value NAME interpolates like Compose: the shell environment first.
+env_value() {
+    interpolated=$(printenv "$1" || true)
+    if [ -z "$interpolated" ] && [ -n "$env_file" ]; then
+        interpolated=$(sed -n "s/^${1}=//p" "$env_file" | tail -n 1)
+    fi
+    printf '%s' "$interpolated"
+}
+
+# service_image SERVICE prints the image reference the Compose files name.
+service_image() {
+    case "$1" in
+        hardware) image_prefix=MODEMDECK_HARDWARE image_default=modemdeck-hardware ;;
+        api) image_prefix=MODEMDECK_API image_default=modemdeck ;;
+        modemdeck) image_prefix=MODEMDECK_WEB image_default=modemdeck-web ;;
+        *)
+            printf '%s-image\n' "$1"
+            return
+            ;;
+    esac
+    service_ref=$(env_value "${image_prefix}_IMAGE_REF")
+    if [ -z "$service_ref" ]; then
+        if [ "$1" = api ]; then
+            image_repository=$(env_value MODEMDECK_IMAGE)
+        else
+            image_repository=$(env_value "${image_prefix}_IMAGE")
+        fi
+        image_tag=$(env_value "${image_prefix}_VERSION")
+        service_ref="${image_repository:-$image_default}:${image_tag:-dev}"
+    fi
+    printf '%s\n' "$service_ref"
+}
+
+container_for() {
+    case "$1" in
+        hardware) printf '%s\n' hardware-id ;;
+        api) printf '%s\n' app-id ;;
+        modemdeck) printf '%s\n' web-id ;;
+        *) printf '%s-id\n' "$1" ;;
+    esac
+}
 # Like Compose, refuse the whole project when a ${NAME:?...} variable is set
 # neither in the shell environment nor in the --env-file.
 # shellcheck disable=SC2086
@@ -311,12 +388,30 @@ do
     fi
 done
 case "$action" in
-    version|build|run|start|stop|logs)
+    version|run|start|stop|logs)
+        exit 0
+        ;;
+    build)
+        for service in $services; do
+            built_count=$(wc -l <"$image_state" 2>/dev/null || printf '%s' 0)
+            printf '%s sha256:built-%s\n' \
+                "$(service_image "$service")" "$((built_count + 1))" \
+                >>"$image_state"
+        done
         exit 0
         ;;
     config)
         if [ -n "$hash_service" ]; then
             printf '%s %s-hash\n' "$hash_service" "$hash_service"
+        elif [ -n "$services" ]; then
+            # Canonical YAML; Compose also renders the services a selected
+            # service depends on.
+            printf '%s\n' 'name: modemdeck' 'services:'
+            for service in api hardware modemdeck; do
+                printf '  %s:\n    image: %s\n    networks:\n      default: null\n' \
+                    "$service" "$(service_image "$service")"
+            done
+            printf '%s\n' 'networks:' '  default:' '    name: modemdeck_default'
         fi
         ;;
     ps)
@@ -335,8 +430,20 @@ case "$action" in
         fi
         ;;
     up)
-        # Record which Compose environment the running containers use.
+        # Record which Compose environment the running containers use, and
+        # the image ID each created container runs.
         printf '%s\n' "$env_file" >"${MODEMDECK_TEST_DOCKER_UP_MARKER}"
+        if [ -z "$services" ]; then
+            services='hardware api modemdeck'
+            case "$compose_files" in
+                *docker-compose.cloudflare.yml*) services="${services} cloudflared" ;;
+            esac
+            [ "${COMPOSE_PROFILES:-}" != ota ] || services="${services} updater"
+        fi
+        for service in $services; do
+            printf '%s %s\n' "$(container_for "$service")" \
+                "$(image_id "$(service_image "$service")")" >>"$container_state"
+        done
         ;;
     down)
         rm -f -- "${MODEMDECK_TEST_DOCKER_UP_MARKER}"
@@ -466,6 +573,8 @@ common_env() {
         MODEMDECK_TEST_DOCKER_UP_MARKER="${test_root}/docker-up" \
         MODEMDECK_TEST_SYSTEMCTL_STATE_DIR="${test_root}/systemctl" \
         MODEMDECK_TEST_UPDATER_STATE_DIR="${test_root}/updater-state" \
+        MODEMDECK_TEST_IMAGE_STATE="${test_root}/images" \
+        MODEMDECK_TEST_CONTAINER_STATE="${test_root}/containers" \
         MODEMDECK_HOST_SYS_ROOT="${test_root}/sys" \
         MODEMDECK_HOST_DEV_ROOT="${test_root}/dev" \
         MODEMDECK_HOST_PROC_ROOT="${test_root}/proc" \
@@ -991,7 +1100,7 @@ if grep -F -- "--env-file ${fixture}/.env " "${test_root}/commands.log" |
 then
     fail "rollback recreated Hardware from its overwritten image tag"
 fi
-grep -Fq "rollback: hardware cannot be restored: this update rebuilt its image under the previous tag" \
+grep -Fq "rollback: hardware cannot be restored: the image its previous configuration names is no longer the image it ran" \
     "${test_root}/same-tag-output.log" ||
     fail "rollback did not report that the previous Hardware image is gone"
 grep -Fq 'ROLLBACK FAILED: services hardware' "${test_root}/same-tag-output.log" ||
@@ -1001,6 +1110,57 @@ if grep -Fq 'replaced services were restored' "${test_root}/same-tag-output.log"
 fi
 cmp -s "${fixture}/.env" "${test_root}/before-same-tag.env" ||
     fail "failed same-tag update changed the installed Compose environment"
+git -C "$fixture" reset --quiet --hard HEAD~1
+
+# A Release install pins Hardware by digest. A later --git rebuild under the
+# same version tag leaves that digest-addressed image in place, so the
+# rollback restores Hardware onto it.
+printf '%s\n' '# same-tag rebuild after a Release install' \
+    >>"${fixture}/hardware/Dockerfile"
+git -C "$fixture" \
+    -c user.name=ModemDeck \
+    -c user.email=modemdeck@example.invalid \
+    commit --quiet -am 'change Hardware input after a Release install'
+release_hardware_ref="modemdeck-hardware@sha256:$(printf '%064d' 7)"
+grep -v '^MODEMDECK_HARDWARE_IMAGE_REF=' "${test_root}/before-same-tag.env" \
+    >"${fixture}/.env"
+printf 'MODEMDECK_HARDWARE_IMAGE_REF=%s\n' "$release_hardware_ref" \
+    >>"${fixture}/.env"
+cp "${fixture}/.env" "${test_root}/before-digest.env"
+printf '%s sha256:release-hardware\n' "$release_hardware_ref" \
+    >>"${test_root}/images"
+printf '%s\n' 'hardware-id sha256:release-hardware' >>"${test_root}/containers"
+: >"${test_root}/commands.log"
+if common_env \
+    MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
+    MODEMDECK_TEST_PREVIOUS_ENV="${fixture}/.env" \
+    "${fixture}/install.sh" \
+        --git \
+        --mode simple \
+        --version "$same_tag" \
+        --media-bindings-file "${test_root}/media-bindings.json" \
+        >"${test_root}/digest-output.log" 2>&1
+then
+    fail "failed same-tag Hardware rebuild after a Release install was reported as successful"
+fi
+grep -Eq '^docker\|compose .* build hardware( |$)' "${test_root}/commands.log" ||
+    fail "digest case did not rebuild Hardware"
+grep -F -- "--env-file ${fixture}/.env " "${test_root}/commands.log" |
+    grep -Eq ' up --detach --no-build --no-deps --force-recreate hardware$' ||
+    fail "rollback did not restore Hardware onto its digest-pinned image"
+if grep -Fq 'cannot be restored' "${test_root}/digest-output.log" ||
+    grep -Fq 'ROLLBACK FAILED' "${test_root}/digest-output.log"
+then
+    fail "rollback treated a digest-pinned Hardware image as overwritten"
+fi
+grep -Fq 'replaced services were restored' "${test_root}/digest-output.log" ||
+    fail "rollback onto the digest-pinned Hardware image was not reported"
+awk '$1 == "hardware-id" { image = $2 } END { print image }' \
+    "${test_root}/containers" | grep -qx 'sha256:release-hardware' ||
+    fail "restored Hardware does not run its previous digest-pinned image"
+cmp -s "${fixture}/.env" "${test_root}/before-digest.env" ||
+    fail "failed digest-pinned update changed the installed Compose environment"
+cp "${test_root}/before-same-tag.env" "${fixture}/.env"
 git -C "$fixture" reset --quiet --hard HEAD~1
 
 # If an independently retained image was pruned, rebuild that component from

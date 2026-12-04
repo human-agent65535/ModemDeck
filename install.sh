@@ -44,6 +44,7 @@ legacy_cloudflared_id=
 deployment_was_running=false
 replaced_services=
 created_services=
+previous_container_images=
 
 usage() {
     cat <<'EOF'
@@ -170,9 +171,41 @@ container_health_wait() {
     return 1
 }
 
+# previous_image_restorable SERVICE succeeds when the image the previous
+# Compose environment names for SERVICE is still the image its replaced
+# container ran. A build that retagged that reference, or a removed image,
+# makes the previous container unrecoverable.
+previous_image_restorable() {
+    restorable_service=$1
+    restorable_recorded=
+    for restorable_entry in $previous_container_images; do
+        case "$restorable_entry" in
+            "${restorable_service}="*) restorable_recorded=${restorable_entry#*=} ;;
+        esac
+    done
+    [ -n "$restorable_recorded" ] || return 1
+    # The canonical configuration of SERVICE also lists its dependencies;
+    # take the image of SERVICE itself.
+    restorable_ref=$(previous_compose config "$restorable_service" 2>/dev/null |
+        awk -v service="$restorable_service" '
+            /^[^ ]/ { in_services = ($0 == "services:"); in_service = 0; next }
+            in_services && /^  [^ ]/ { in_service = ($0 == "  " service ":"); next }
+            in_service && /^    image: / {
+                sub(/^    image: /, "")
+                gsub(/^["\047]|["\047]$/, "")
+                print
+                exit
+            }
+        ') || return 1
+    [ -n "$restorable_ref" ] || return 1
+    restorable_id=$(docker image inspect --format '{{.Id}}' "$restorable_ref" \
+        2>/dev/null) || return 1
+    [ "$restorable_id" = "$restorable_recorded" ]
+}
+
 # Put every container this invocation replaced back on the previous Compose
 # environment, and remove services it newly created. A service whose previous
-# image tag was overwritten by this run's build cannot be restored.
+# image is no longer the one its container ran cannot be restored.
 rollback_selective_update() {
     rollback_ok=true
     if [ -n "$created_services" ]; then
@@ -183,16 +216,13 @@ rollback_selective_update() {
     fi
     rollback_services=
     for rollback_service in $replaced_services; do
-        case " $overwritten_image_services " in
-            *" $rollback_service "*)
-                printf 'install.sh: rollback: %s cannot be restored: this update rebuilt its image under the previous tag, so the previous image no longer exists\n' \
-                    "$rollback_service" >&2
-                rollback_ok=false
-                ;;
-            *)
-                rollback_services="${rollback_services:+${rollback_services} }${rollback_service}"
-                ;;
-        esac
+        if previous_image_restorable "$rollback_service"; then
+            rollback_services="${rollback_services:+${rollback_services} }${rollback_service}"
+        else
+            printf 'install.sh: rollback: %s cannot be restored: the image its previous configuration names is no longer the image it ran (this update rebuilt or removed it)\n' \
+                "$rollback_service" >&2
+            rollback_ok=false
+        fi
     done
     if [ -n "$rollback_services" ]; then
         # shellcheck disable=SC2086
@@ -862,12 +892,6 @@ api_version=$(env_or_default MODEMDECK_API_VERSION "$installed_version")
 web_version=$(env_or_default MODEMDECK_WEB_VERSION "$installed_version")
 hardware_version=$(env_or_default MODEMDECK_HARDWARE_VERSION "$installed_version")
 updater_version=$(env_or_default MODEMDECK_UPDATER_VERSION "$installed_version")
-previous_api_version=$api_version
-previous_web_version=$web_version
-previous_hardware_version=$hardware_version
-# Services whose image this --git run rebuilds under the tag the previous .env
-# already uses. The build replaces that tag, so a rollback cannot restore them.
-overwritten_image_services=
 api_image_ref=
 web_image_ref=
 hardware_image_ref=
@@ -958,19 +982,6 @@ if ! docker image inspect \
 then
     hardware_version=$version
     build_hardware=true
-fi
-if [ -f "$env_file" ]; then
-    if [ "$build_hardware" = true ] &&
-        [ "$hardware_version" = "$previous_hardware_version" ]
-    then
-        overwritten_image_services="${overwritten_image_services} hardware"
-    fi
-    if [ "$build_api" = true ] && [ "$api_version" = "$previous_api_version" ]; then
-        overwritten_image_services="${overwritten_image_services} api"
-    fi
-    if [ "$build_web" = true ] && [ "$web_version" = "$previous_web_version" ]; then
-        overwritten_image_services="${overwritten_image_services} modemdeck"
-    fi
 fi
 else
     api_version=$version
@@ -1187,6 +1198,19 @@ existing_cloudflared_id=$(docker ps -aq \
     --filter 'label=com.docker.compose.project=modemdeck' \
     --filter 'label=com.docker.compose.service=cloudflared' 2>/dev/null |
     sed -n '1p')
+# Record the image each existing container runs before any build can retag
+# it; a rollback restores a service only onto that same image.
+record_container_image() {
+    [ -n "$2" ] || return 0
+    record_image_id=$(docker inspect --format '{{.Image}}' "$2" 2>/dev/null ||
+        true)
+    previous_container_images="${previous_container_images} ${1}=${record_image_id}"
+}
+record_container_image hardware "$existing_hardware_id"
+record_container_image api "$existing_api_id"
+record_container_image modemdeck "$existing_web_id"
+record_container_image updater "$existing_updater_id"
+record_container_image cloudflared "$existing_cloudflared_id"
 if [ -n "$existing_hardware_id" ] &&
     [ -n "$existing_api_id" ] &&
     [ -n "$existing_web_id" ]
