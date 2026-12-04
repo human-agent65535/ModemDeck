@@ -221,7 +221,7 @@ test('microphone testing resumes AudioContext and stops after 30 seconds', async
   const audio = await source('../src/state/audio.ts')
   const microphoneTest = section(
     audio,
-    'export async function startMicrophoneTest(): Promise<void> {',
+    'export async function startMicrophoneTest(owner: object): Promise<void> {',
     '\n}'
   )
 

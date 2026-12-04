@@ -234,6 +234,8 @@ let microphonePermissionGranted = false
 // Only a newer request for the same element should cancel an in-flight request.
 const outputApplyGenerations = new WeakMap<HTMLMediaElement, number>()
 let microphoneTestGeneration = 0
+// The controls that started the current test; leaving them stops only their own test.
+let microphoneTestOwner: object | undefined
 let microphoneTestStream: MediaStream | undefined
 let microphoneTestContext: AudioContext | undefined
 let microphoneTestAnalyser: AnalyserNode | undefined
@@ -624,6 +626,7 @@ function releaseMicrophoneTestResources(): void {
 
 export function stopMicrophoneTest(): void {
   microphoneTestGeneration += 1
+  microphoneTestOwner = undefined
   releaseMicrophoneTestResources()
   audioState.microphoneTestStatus = 'idle'
   audioState.microphoneTestLevel = 0
@@ -644,8 +647,14 @@ function microphoneTestError(error: unknown): string {
   return error instanceof Error ? error.message : translate('runtime.microphoneTestFailed')
 }
 
-export async function startMicrophoneTest(): Promise<void> {
+/** Stops the microphone test only when `owner` started it. */
+export function stopOwnedMicrophoneTest(owner: object): void {
+  if (microphoneTestOwner === owner) stopMicrophoneTest()
+}
+
+export async function startMicrophoneTest(owner: object): Promise<void> {
   stopMicrophoneTest()
+  microphoneTestOwner = owner
   const token = microphoneTestGeneration
   audioState.microphoneTestStatus = 'requesting'
 

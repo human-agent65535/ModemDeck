@@ -10,7 +10,8 @@ import {
   setSelectedAudioInput,
   setSelectedAudioOutput,
   startMicrophoneTest,
-  stopMicrophoneTest
+  stopMicrophoneTest,
+  stopOwnedMicrophoneTest
 } from '../state/audio'
 import SelectControl from './SelectControl.vue'
 import { callMediaState } from '../state/callMedia'
@@ -92,9 +93,12 @@ function useDefaultOutput(): void {
   setSelectedAudioOutput('')
 }
 
+// Settings, the header menu and the call surface each mount these controls.
+const microphoneTestOwner = {}
+
 function toggleMicrophoneTest(): void {
   if (microphoneTestRunning.value) stopMicrophoneTest()
-  else void startMicrophoneTest()
+  else void startMicrophoneTest(microphoneTestOwner)
 }
 
 onMounted(() => {
@@ -102,7 +106,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  stopMicrophoneTest()
+  stopOwnedMicrophoneTest(microphoneTestOwner)
 })
 </script>
 

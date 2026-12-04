@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AudioLines, LoaderCircle, X } from '@lucide/vue'
-import { audioState, stopMicrophoneTest } from '../state/audio'
+import { audioState } from '../state/audio'
 import AudioDeviceControls from './AudioDeviceControls.vue'
 import PopoverTransition from './PopoverTransition.vue'
 
@@ -28,14 +28,14 @@ function toggle(): void {
   else void openDialog()
 }
 
+// Closing unmounts the menu's AudioDeviceControls, which stops only a test it started.
 function close(restoreFocus = false): void {
   open.value = false
-  stopMicrophoneTest()
   if (restoreFocus) void nextTick(() => trigger.value?.focus())
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
-  if (root.value && !root.value.contains(event.target as Node)) close()
+  if (open.value && root.value && !root.value.contains(event.target as Node)) close()
 }
 
 function onDocumentFocusIn(event: FocusEvent): void {
