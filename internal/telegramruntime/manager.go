@@ -27,6 +27,8 @@ const (
 	notificationDeliveryTimeout = 15 * time.Second
 	defaultAPIRetryAfter        = 30 * time.Second
 	retryReconcileBackoff       = 5 * time.Second
+	transientRetryInitial       = 5 * time.Second
+	transientRetryMax           = 5 * time.Minute
 )
 
 type Settings interface {
@@ -57,6 +59,16 @@ type Manager struct {
 	notificationEvery time.Duration
 	runtimeEvents     runtimeevents.Publisher
 	commandMenus      map[string][sha256.Size]byte
+	transientFailures map[string]int
+	unitExits         chan unitExit
+}
+
+// unitExit reports a poller that stopped on its own. done identifies the
+// runtime it belonged to, so an exit from a replaced runtime is ignored.
+type unitExit struct {
+	unitID string
+	done   chan struct{}
+	err    error
 }
 
 type unitRuntime struct {
@@ -112,12 +124,18 @@ func New(
 		notificationEvery: notificationEvery,
 		runtimeEvents:     options.RuntimeEvents,
 		commandMenus:      make(map[string][sha256.Size]byte),
+		transientFailures: make(map[string]int),
+		unitExits:         make(chan unitExit),
 	}, nil
 }
 
 // Run reconciles enabled units once at startup and after committed settings
-// or user-access changes. Telegram API rate limits are retried at their
-// per-unit deadlines; other failures wait for an explicit settings boundary.
+// or user-access changes. A unit that fails to start, or whose poller stops,
+// is started again at a per-unit deadline: Telegram API rate limits at the
+// server's deadline, and network, DNS, timeout or 5xx failures with an
+// exponential backoff from 5s capped at 5 minutes, without limit. Credential
+// and other failures (such as 401, 403 or 404) wait for an explicit settings
+// boundary.
 func (m *Manager) Run(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -139,7 +157,7 @@ func (m *Manager) Run(ctx context.Context) error {
 		<-retryTimer.C
 	}
 	defer retryTimer.Stop()
-	retryEvents := resetRetryTimer(retryTimer, retryDeadlines)
+	retryEvents := resetRetryTimer(retryTimer, retryDeadlines, m.now())
 
 	notifications := time.NewTicker(m.notificationEvery)
 	defer notifications.Stop()
@@ -155,16 +173,19 @@ func (m *Manager) Run(ctx context.Context) error {
 			} else {
 				runtimes = next
 			}
-			retryEvents = resetRetryTimer(retryTimer, retryDeadlines)
+			retryEvents = resetRetryTimer(retryTimer, retryDeadlines, m.now())
 		case <-retryEvents:
 			next, err := m.reconcile(ctx, runtimes, retryDeadlines, true)
 			if err != nil {
 				m.logger.Error("retry Telegram runtime", "error_class", classifyError(err))
-				postponeDueRetries(retryDeadlines, retryReconcileBackoff)
+				postponeDueRetries(retryDeadlines, retryReconcileBackoff, m.now())
 			} else {
 				runtimes = next
 			}
-			retryEvents = resetRetryTimer(retryTimer, retryDeadlines)
+			retryEvents = resetRetryTimer(retryTimer, retryDeadlines, m.now())
+		case exit := <-m.unitExits:
+			m.handleUnitExit(runtimes, retryDeadlines, exit)
+			retryEvents = resetRetryTimer(retryTimer, retryDeadlines, m.now())
 		case <-notifications.C:
 			if err := m.dispatchNotifications(ctx, runtimes); err != nil {
 				m.logger.Error("dispatch Telegram notifications", "error_class", classifyError(err))
@@ -216,6 +237,11 @@ func (m *Manager) reconcile(
 			delete(retryDeadlines, unitID)
 		}
 	}
+	for unitID := range m.transientFailures {
+		if _, exists := desiredUnitIDs[unitID]; !exists {
+			delete(m.transientFailures, unitID)
+		}
+	}
 	for unitID := range m.commandMenus {
 		if _, exists := knownUnitIDs[unitID]; !exists {
 			delete(m.commandMenus, unitID)
@@ -224,7 +250,7 @@ func (m *Manager) reconcile(
 
 	next := make(map[string]unitRuntime, len(desired))
 	handledCurrent := make(map[string]struct{}, len(current))
-	now := time.Now()
+	now := m.now()
 	for _, unit := range desired {
 		existing, exists := current[unit.id]
 		if retryOnly {
@@ -254,19 +280,17 @@ func (m *Manager) reconcile(
 
 		if !retryOnly {
 			delete(retryDeadlines, unit.id)
+			delete(m.transientFailures, unit.id)
 		}
 
 		runtime, err := m.startUnit(ctx, unit.id, unit.config)
 		if err != nil {
 			m.recordFailure(unit.id, err)
-			if delay, retry := telegramAPIRetryDelay(err); retry {
-				retryDeadlines[unit.id] = time.Now().Add(delay)
-			} else {
-				delete(retryDeadlines, unit.id)
-			}
+			m.scheduleRetry(unit.id, err, retryDeadlines)
 			continue
 		}
 		delete(retryDeadlines, unit.id)
+		delete(m.transientFailures, unit.id)
 		next[unit.id] = runtime
 	}
 	for unitID, runtime := range current {
@@ -375,6 +399,10 @@ func (m *Manager) startUnit(
 			return
 		}
 		m.recordFailure(unitID, err)
+		select {
+		case m.unitExits <- unitExit{unitID: unitID, done: done, err: err}:
+		case <-unitContext.Done():
+		}
 	}()
 	return unitRuntime{
 		cancel:          cancel,
@@ -418,6 +446,50 @@ func (m *Manager) recordFailure(unitID string, err error) {
 	m.logger.Warn("Telegram unit stopped", logFields...)
 }
 
+// handleUnitExit schedules a restart for a unit whose current poller stopped
+// with err. The stopped runtime stays in runtimes until that restart.
+func (m *Manager) handleUnitExit(
+	runtimes map[string]unitRuntime,
+	retryDeadlines map[string]time.Time,
+	exit unitExit,
+) {
+	runtime, exists := runtimes[exit.unitID]
+	if !exists || runtime.done != exit.done {
+		return
+	}
+	m.scheduleRetry(exit.unitID, exit.err, retryDeadlines)
+}
+
+// scheduleRetry sets when a unit that failed with err is started again, or
+// clears it when only a settings change can fix the failure.
+func (m *Manager) scheduleRetry(
+	unitID string,
+	err error,
+	retryDeadlines map[string]time.Time,
+) {
+	if delay, retry := telegramAPIRetryDelay(err); retry {
+		retryDeadlines[unitID] = m.now().Add(delay)
+		return
+	}
+	if !telegram.TransientFailure(err) {
+		delete(retryDeadlines, unitID)
+		delete(m.transientFailures, unitID)
+		return
+	}
+	m.transientFailures[unitID]++
+	retryDeadlines[unitID] = m.now().Add(transientRetryDelay(m.transientFailures[unitID]))
+}
+
+// transientRetryDelay is the wait before the given consecutive transient
+// failure's restart: 5s, doubling, capped at transientRetryMax.
+func transientRetryDelay(failures int) time.Duration {
+	delay := transientRetryInitial
+	for step := 1; step < failures && delay < transientRetryMax; step++ {
+		delay *= 2
+	}
+	return min(delay, transientRetryMax)
+}
+
 func telegramAPIRetryDelay(err error) (time.Duration, bool) {
 	var apiError *telegram.APIError
 	if !errors.As(err, &apiError) || apiError.Code != 429 {
@@ -432,6 +504,7 @@ func telegramAPIRetryDelay(err error) (time.Duration, bool) {
 func resetRetryTimer(
 	timer *time.Timer,
 	deadlines map[string]time.Time,
+	now time.Time,
 ) <-chan time.Time {
 	if !timer.Stop() {
 		select {
@@ -443,7 +516,7 @@ func resetRetryTimer(
 	if !exists {
 		return nil
 	}
-	delay := time.Until(deadline)
+	delay := deadline.Sub(now)
 	if delay < 0 {
 		delay = 0
 	}
@@ -461,8 +534,7 @@ func earliestRetryDeadline(deadlines map[string]time.Time) (time.Time, bool) {
 	return earliest, !earliest.IsZero()
 }
 
-func postponeDueRetries(deadlines map[string]time.Time, delay time.Duration) {
-	now := time.Now()
+func postponeDueRetries(deadlines map[string]time.Time, delay time.Duration, now time.Time) {
 	next := now.Add(delay)
 	for unitID, deadline := range deadlines {
 		if !deadline.After(now) {

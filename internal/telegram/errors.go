@@ -136,6 +136,25 @@ func errorClass(err error) string {
 	}
 }
 
+// TransientFailure reports whether err is a network, DNS, timeout or Telegram
+// server-side (5xx) failure that can clear without any configuration change.
+// Rate limits are not included: they carry their own server deadline.
+func TransientFailure(err error) bool {
+	var transportErr *TransportError
+	if errors.As(err, &transportErr) {
+		return true
+	}
+	var statusErr *HTTPStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.StatusCode >= 500
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Code >= 500
+	}
+	return false
+}
+
 // maxServerRetryAfter bounds a wait Telegram asks for, so one bad answer cannot
 // stop a bot for longer than a day.
 const maxServerRetryAfter = 24 * time.Hour

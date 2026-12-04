@@ -97,3 +97,33 @@ func TestServerRetryAfterIsBoundedAndOnlyForServerInstructions(t *testing.T) {
 		}
 	}
 }
+
+func TestTransientFailureCoversOnlyNetworkAndServerErrors(t *testing.T) {
+	t.Parallel()
+
+	transport := &TransportError{Method: "getMe", Err: errors.New("dial tcp: lookup api.telegram.org: no such host")}
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "transport", err: transport, want: true},
+		{name: "wrapped transport", err: &OperationError{Operation: "verify_bot", Kind: "transport", Err: transport}, want: true},
+		{name: "polling transport", err: &PollingError{Failures: 5, Err: transport}, want: true},
+		{name: "http 502", err: &HTTPStatusError{StatusCode: 502}, want: true},
+		{name: "api 500", err: &APIError{Code: 500}, want: true},
+		{name: "http 404", err: &HTTPStatusError{StatusCode: 404}, want: false},
+		{name: "api 401", err: &APIError{Code: 401}, want: false},
+		{name: "api 403", err: &APIError{Code: 403}, want: false},
+		{name: "api 404", err: &APIError{Code: 404}, want: false},
+		{name: "api 429", err: &APIError{Code: 429, RetryAfter: time.Second}, want: false},
+		{name: "protocol", err: &ProtocolError{Method: "getMe", Reason: "bad"}, want: false},
+		{name: "other", err: errors.New("other"), want: false},
+		{name: "nil", err: nil, want: false},
+	}
+	for _, test := range cases {
+		if got := TransientFailure(test.err); got != test.want {
+			t.Errorf("TransientFailure(%s) = %v, want %v", test.name, got, test.want)
+		}
+	}
+}

@@ -608,6 +608,200 @@ func TestManagerRetriesTelegramRateLimitAtServerDeadline(t *testing.T) {
 	}
 }
 
+func TestManagerRetriesTransientStartFailureWithBoundedBackoff(t *testing.T) {
+	t.Parallel()
+
+	transport := &telegram.TransportError{Method: "getMe", Err: errors.New("lookup api.telegram.org: no such host")}
+	want := []time.Duration{
+		5 * time.Second,
+		10 * time.Second,
+		20 * time.Second,
+		40 * time.Second,
+		80 * time.Second,
+		160 * time.Second,
+		5 * time.Minute,
+		5 * time.Minute,
+	}
+	bot := &fakeBot{pollStarted: make(chan struct{}, 1)}
+	for range want {
+		bot.getMeErrors = append(bot.getMeErrors, transport)
+	}
+	clock := &fakeClock{now: time.Date(2026, time.December, 4, 8, 0, 0, 0, time.UTC)}
+	manager := newRetryTestManager(t, bot, clock)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	deadlines := make(map[string]time.Time)
+	runtimes, err := manager.reconcile(ctx, nil, deadlines, false)
+	for attempt, delay := range want {
+		if attempt > 0 {
+			runtimes, err = manager.reconcile(ctx, runtimes, deadlines, true)
+		}
+		if err != nil {
+			t.Fatalf("attempt %d: reconcile() error = %v", attempt+1, err)
+		}
+		if len(runtimes) != 0 {
+			t.Fatalf("attempt %d: runtimes = %d, want none while the network is down", attempt+1, len(runtimes))
+		}
+		if got, wantDeadline := deadlines["unit-1"], clock.Now().Add(delay); !got.Equal(wantDeadline) {
+			t.Fatalf("attempt %d: retry deadline = %s, want %s", attempt+1, got, wantDeadline)
+		}
+		clock.Advance(delay - time.Nanosecond)
+		if runtimes, err = manager.reconcile(ctx, runtimes, deadlines, true); err != nil {
+			t.Fatalf("attempt %d: early reconcile() error = %v", attempt+1, err)
+		}
+		if got := bot.getMeCallCount(); got != attempt+1 {
+			t.Fatalf("attempt %d: getMe calls before the deadline = %d, want %d", attempt+1, got, attempt+1)
+		}
+		clock.Advance(time.Nanosecond)
+	}
+
+	runtimes, err = manager.reconcile(ctx, runtimes, deadlines, true)
+	if err != nil {
+		t.Fatalf("recovery reconcile() error = %v", err)
+	}
+	defer stopRuntimes(runtimes)
+	if len(runtimes) != 1 || len(deadlines) != 0 {
+		t.Fatalf("after recovery runtimes = %d, deadlines = %v, want one runtime and no retry", len(runtimes), deadlines)
+	}
+	select {
+	case <-bot.pollStarted:
+	case <-time.After(time.Second):
+		t.Fatal("polling did not start after the network recovered")
+	}
+}
+
+func TestManagerWaitsForSettingsAfterCredentialFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, code := range []int{401, 403, 404} {
+		bot := &fakeBot{getMeErrors: []error{&telegram.APIError{Code: code}}}
+		clock := &fakeClock{now: time.Date(2026, time.December, 4, 8, 0, 0, 0, time.UTC)}
+		manager := newRetryTestManager(t, bot, clock)
+
+		deadlines := make(map[string]time.Time)
+		runtimes, err := manager.reconcile(context.Background(), nil, deadlines, false)
+		if err != nil {
+			t.Fatalf("%d: reconcile() error = %v", code, err)
+		}
+		if len(runtimes) != 0 || len(deadlines) != 0 {
+			t.Fatalf("%d: runtimes = %d, deadlines = %v, want a stopped unit with no retry", code, len(runtimes), deadlines)
+		}
+		clock.Advance(time.Hour)
+		if _, err := manager.reconcile(context.Background(), runtimes, deadlines, true); err != nil {
+			t.Fatalf("%d: retry reconcile() error = %v", code, err)
+		}
+		if got := bot.getMeCallCount(); got != 1 {
+			t.Fatalf("%d: getMe calls = %d, want 1", code, got)
+		}
+	}
+}
+
+func TestManagerRestartsPollerAfterTransientPollingFailure(t *testing.T) {
+	t.Parallel()
+
+	bot := &fakeBot{
+		updateErrors: []error{&telegram.TransportError{Method: "getUpdates", Err: errors.New("connection reset")}},
+		pollStarted:  make(chan struct{}, 1),
+	}
+	clock := &fakeClock{now: time.Date(2026, time.December, 4, 8, 0, 0, 0, time.UTC)}
+	manager := newRetryTestManager(t, bot, clock)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	deadlines := make(map[string]time.Time)
+	runtimes, err := manager.reconcile(ctx, nil, deadlines, false)
+	if err != nil || len(runtimes) != 1 {
+		t.Fatalf("reconcile() runtimes = %d, error = %v", len(runtimes), err)
+	}
+	var exit unitExit
+	select {
+	case exit = <-manager.unitExits:
+	case <-time.After(time.Second):
+		t.Fatal("poller exit was not reported")
+	}
+	manager.handleUnitExit(runtimes, deadlines, exit)
+	if got, want := deadlines["unit-1"], clock.Now().Add(5*time.Second); !got.Equal(want) {
+		t.Fatalf("restart deadline = %s, want %s", got, want)
+	}
+
+	clock.Advance(5 * time.Second)
+	runtimes, err = manager.reconcile(ctx, runtimes, deadlines, true)
+	if err != nil {
+		t.Fatalf("restart reconcile() error = %v", err)
+	}
+	defer stopRuntimes(runtimes)
+	if len(runtimes) != 1 || len(deadlines) != 0 {
+		t.Fatalf("after restart runtimes = %d, deadlines = %v", len(runtimes), deadlines)
+	}
+	if got := bot.getMeCallCount(); got != 2 {
+		t.Fatalf("getMe calls = %d, want 2", got)
+	}
+	select {
+	case <-bot.pollStarted:
+	case <-time.After(time.Second):
+		t.Fatal("polling did not resume after the restart")
+	}
+}
+
+func newRetryTestManager(t *testing.T, bot *fakeBot, clock *fakeClock) *Manager {
+	t.Helper()
+	settings := &fakeSettings{
+		changes: make(chan struct{}, 1),
+		units: []telegramsettings.Unit{{
+			ID:               "unit-1",
+			Enabled:          true,
+			EffectiveEnabled: true,
+		}},
+		config: telegram.Config{
+			Enabled:  true,
+			BotToken: "100001:abcdefghijklmnopqrstuvwxyz",
+			ChatID:   10,
+			AdminID:  20,
+		},
+	}
+	manager, err := New(
+		settings,
+		fakeCommunications{},
+		&fakeRepository{},
+		Options{
+			BotFactory: func(string) (telegram.BotAPI, error) {
+				return bot, nil
+			},
+			PollOptions: telegram.PollOptions{
+				LongPollTimeout:        time.Second,
+				BatchSize:              1,
+				MinFailureBackoff:      10 * time.Millisecond,
+				MaxFailureBackoff:      10 * time.Millisecond,
+				MaxConsecutiveFailures: 1,
+				MinimumEmptyInterval:   10 * time.Millisecond,
+			},
+			Now: clock.Now,
+		},
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	return manager
+}
+
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Advance(delay time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(delay)
+}
+
 func TestManagerFailureLogIncludesSafeTelegramAPIFields(t *testing.T) {
 	t.Parallel()
 
@@ -970,12 +1164,22 @@ type fakeBot struct {
 	configured    chan struct{}
 	pollStarted   chan struct{}
 	getMeCalls    int
+	getMeErrors   []error
+	updateErrors  []error
 }
 
 func (b *fakeBot) GetMe(context.Context) (telegram.BotUser, error) {
 	b.mu.Lock()
 	b.getMeCalls++
+	var err error
+	if len(b.getMeErrors) > 0 {
+		err = b.getMeErrors[0]
+		b.getMeErrors = b.getMeErrors[1:]
+	}
 	b.mu.Unlock()
+	if err != nil {
+		return telegram.BotUser{}, err
+	}
 	return telegram.BotUser{
 		ID:       100001,
 		IsBot:    true,
@@ -1037,6 +1241,16 @@ func (b *fakeBot) GetUpdates(
 	ctx context.Context,
 	_ telegram.GetUpdatesRequest,
 ) ([]telegram.Update, error) {
+	b.mu.Lock()
+	var err error
+	if len(b.updateErrors) > 0 {
+		err = b.updateErrors[0]
+		b.updateErrors = b.updateErrors[1:]
+	}
+	b.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	if b.pollStarted != nil {
 		select {
 		case b.pollStarted <- struct{}{}:
