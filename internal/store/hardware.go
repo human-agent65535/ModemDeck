@@ -1005,16 +1005,7 @@ func upsertHardwareMessage(
 			return Message{}, false, fmt.Errorf("update hardware message: %w", err)
 		}
 		if nextPeer != existing.Peer {
-			if err := upgradeLineMessagePeerIdentity(
-				ctx,
-				transaction,
-				existing.LineID,
-				existing.Peer,
-				nextPeer,
-			); err != nil {
-				return Message{}, false, err
-			}
-			if err := mergeMessageThreadPeer(
+			if err := rewriteLineMessageThreadPeer(
 				ctx,
 				transaction,
 				existing.LineID,
@@ -1176,130 +1167,6 @@ func updateMessageThread(
 		databaseTime(message.ObservedAt),
 	); err != nil {
 		return fmt.Errorf("update message thread: %w", err)
-	}
-	return nil
-}
-
-func mergeMessageThreadPeer(
-	ctx context.Context,
-	transaction *sql.Tx,
-	lineID,
-	previousPeer,
-	canonicalPeer string,
-) error {
-	lineID = strings.TrimSpace(lineID)
-	previousPeer = strings.TrimSpace(previousPeer)
-	canonicalPeer = strings.TrimSpace(canonicalPeer)
-	if lineID == "" || previousPeer == "" || canonicalPeer == "" ||
-		previousPeer == canonicalPeer {
-		return nil
-	}
-	if _, err := transaction.ExecContext(
-		ctx,
-		`INSERT INTO sms_contacts (
-			line_id, imsi, iccid, peer, last_sms_id, last_timestamp,
-			last_content, last_type, unread_count, marked_unread, is_favorite,
-			created_at, updated_at
-		 )
-		 SELECT line_id, imsi, iccid, ?, last_sms_id, last_timestamp,
-			last_content, last_type, unread_count, marked_unread, is_favorite,
-			created_at, updated_at
-		 FROM sms_contacts
-		 WHERE line_id = ? AND peer = ?
-		 ON CONFLICT(line_id, peer) DO UPDATE SET
-			imsi = CASE
-				WHEN COALESCE(excluded.last_timestamp, '') >=
-					COALESCE(sms_contacts.last_timestamp, '')
-				THEN excluded.imsi ELSE sms_contacts.imsi
-			END,
-			iccid = CASE
-				WHEN COALESCE(excluded.last_timestamp, '') >=
-					COALESCE(sms_contacts.last_timestamp, '')
-				THEN excluded.iccid ELSE sms_contacts.iccid
-			END,
-			last_sms_id = CASE
-				WHEN COALESCE(excluded.last_timestamp, '') >=
-					COALESCE(sms_contacts.last_timestamp, '')
-				THEN excluded.last_sms_id ELSE sms_contacts.last_sms_id
-			END,
-			last_timestamp = CASE
-				WHEN COALESCE(excluded.last_timestamp, '') >=
-					COALESCE(sms_contacts.last_timestamp, '')
-				THEN excluded.last_timestamp ELSE sms_contacts.last_timestamp
-			END,
-			last_content = CASE
-				WHEN COALESCE(excluded.last_timestamp, '') >=
-					COALESCE(sms_contacts.last_timestamp, '')
-				THEN excluded.last_content ELSE sms_contacts.last_content
-			END,
-			last_type = CASE
-				WHEN COALESCE(excluded.last_timestamp, '') >=
-					COALESCE(sms_contacts.last_timestamp, '')
-				THEN excluded.last_type ELSE sms_contacts.last_type
-			END,
-			unread_count = sms_contacts.unread_count + excluded.unread_count,
-			marked_unread = MAX(sms_contacts.marked_unread, excluded.marked_unread),
-			is_favorite = MAX(sms_contacts.is_favorite, excluded.is_favorite),
-			created_at = CASE
-				WHEN sms_contacts.created_at IS NULL THEN excluded.created_at
-				WHEN excluded.created_at IS NULL THEN sms_contacts.created_at
-				WHEN excluded.created_at < sms_contacts.created_at THEN excluded.created_at
-				ELSE sms_contacts.created_at
-			END,
-			updated_at = CASE
-				WHEN sms_contacts.updated_at IS NULL THEN excluded.updated_at
-				WHEN excluded.updated_at IS NULL THEN sms_contacts.updated_at
-				WHEN excluded.updated_at > sms_contacts.updated_at THEN excluded.updated_at
-				ELSE sms_contacts.updated_at
-			END`,
-		canonicalPeer,
-		lineID,
-		previousPeer,
-	); err != nil {
-		return fmt.Errorf("merge message thread phone identity: %w", err)
-	}
-	if _, err := transaction.ExecContext(
-		ctx,
-		`DELETE FROM sms_contacts
-		 WHERE line_id = ? AND peer = ?`,
-		lineID,
-		previousPeer,
-	); err != nil {
-		return fmt.Errorf("remove superseded message thread phone identity: %w", err)
-	}
-	return nil
-}
-
-func upgradeLineMessagePeerIdentity(
-	ctx context.Context,
-	transaction *sql.Tx,
-	lineID,
-	previousPeer,
-	canonicalPeer string,
-) error {
-	lineID = strings.TrimSpace(lineID)
-	previousPeer = strings.TrimSpace(previousPeer)
-	canonicalPeer = strings.TrimSpace(canonicalPeer)
-	if lineID == "" ||
-		previousPeer == "" ||
-		!strings.HasPrefix(canonicalPeer, "+") ||
-		strings.HasPrefix(previousPeer, "+") {
-		return nil
-	}
-	if _, err := transaction.ExecContext(
-		ctx,
-		`UPDATE sms
-		 SET peer = ?,
-			sender = CASE WHEN type = 1 THEN ? ELSE sender END,
-			recipient = CASE WHEN type = 2 THEN ? ELSE recipient END
-		 WHERE line_id = ? AND peer = ?`,
-		canonicalPeer,
-		canonicalPeer,
-		canonicalPeer,
-		lineID,
-		previousPeer,
-	); err != nil {
-		return fmt.Errorf("upgrade line message peer identity: %w", err)
 	}
 	return nil
 }

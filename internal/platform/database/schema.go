@@ -37,6 +37,9 @@ func InitializeSchema(ctx context.Context, database *sql.DB) (bool, error) {
 		if err := ValidateSchema(ctx, database); err != nil {
 			return false, err
 		}
+		if err := repairOrphanedMessageThreadState(ctx, database); err != nil {
+			return false, err
+		}
 		return false, nil
 	}
 	if err := createSchema(ctx, database); err != nil {

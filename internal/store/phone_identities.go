@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/human-agent65535/modemdeck/internal/phone"
@@ -87,7 +86,7 @@ func canonicalizeLinePhoneIdentities(
 	if err := canonicalizeLineMessagePhones(ctx, transaction, lineID, region); err != nil {
 		return err
 	}
-	return canonicalizeLineMessageThreads(ctx, transaction, lineID, region)
+	return canonicalizeLineMessageThreadPeers(ctx, transaction, lineID, region)
 }
 
 func canonicalizeLineCallPhones(
@@ -176,7 +175,6 @@ func canonicalizeLineMessagePhones(
 	}
 	type update struct {
 		id        int64
-		peer      string
 		reported  string
 		local     string
 		sender    string
@@ -214,8 +212,7 @@ func canonicalizeLineMessagePhones(
 		case 2:
 			nextSender, nextRecipient = nextLocal, nextPeer
 		}
-		if nextPeer == peer &&
-			nextReported == reported &&
+		if nextReported == reported &&
 			nextLocal == local &&
 			nextSender == sender &&
 			nextRecipient == recipient {
@@ -223,7 +220,6 @@ func canonicalizeLineMessagePhones(
 		}
 		updates = append(updates, update{
 			id:        id,
-			peer:      nextPeer,
 			reported:  nextReported,
 			local:     nextLocal,
 			sender:    nextSender,
@@ -240,10 +236,9 @@ func canonicalizeLineMessagePhones(
 		if _, err := transaction.ExecContext(
 			ctx,
 			`UPDATE sms
-			 SET peer = ?, reported_peer = ?, local_phone = ?,
+			 SET reported_peer = ?, local_phone = ?,
 				sender = ?, recipient = ?
 			 WHERE id = ?`,
-			update.peer,
 			update.reported,
 			update.local,
 			update.sender,
@@ -256,22 +251,10 @@ func canonicalizeLineMessagePhones(
 	return nil
 }
 
-type canonicalMessageThread struct {
-	imsi          string
-	iccid         string
-	peer          string
-	lastSMSID     int64
-	lastTimestamp sql.NullString
-	lastContent   string
-	lastType      int64
-	unreadCount   int64
-	markedUnread  bool
-	favorite      bool
-	createdAt     sql.NullString
-	updatedAt     sql.NullString
-}
-
-func canonicalizeLineMessageThreads(
+// canonicalizeLineMessageThreadPeers moves every thread key of a line to its
+// canonical peer. A key can exist in sms, sms_contacts and user thread state
+// independently, so all three are scanned.
+func canonicalizeLineMessageThreadPeers(
 	ctx context.Context,
 	transaction *sql.Tx,
 	lineID,
@@ -279,48 +262,27 @@ func canonicalizeLineMessageThreads(
 ) error {
 	rows, err := transaction.QueryContext(
 		ctx,
-		`SELECT imsi, iccid, peer, last_sms_id, last_timestamp,
-			last_content, last_type, unread_count, marked_unread, is_favorite,
-			created_at, updated_at
-		 FROM sms_contacts
-		 WHERE line_id = ?`,
+		`SELECT peer FROM sms WHERE line_id = ?
+		 UNION
+		 SELECT peer FROM sms_contacts WHERE line_id = ?
+		 UNION
+		 SELECT peer FROM modemdeck_user_message_thread_state WHERE line_id = ?
+		 ORDER BY peer`,
+		lineID,
+		lineID,
 		lineID,
 	)
 	if err != nil {
 		return fmt.Errorf("read line message thread identities: %w", err)
 	}
-	merged := make(map[string]canonicalMessageThread)
-	changed := false
+	peers := make([]string, 0)
 	for rows.Next() {
-		var thread canonicalMessageThread
-		if err := rows.Scan(
-			&thread.imsi,
-			&thread.iccid,
-			&thread.peer,
-			&thread.lastSMSID,
-			&thread.lastTimestamp,
-			&thread.lastContent,
-			&thread.lastType,
-			&thread.unreadCount,
-			&thread.markedUnread,
-			&thread.favorite,
-			&thread.createdAt,
-			&thread.updatedAt,
-		); err != nil {
+		var peer string
+		if err := rows.Scan(&peer); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("scan line message thread identity: %w", err)
 		}
-		canonicalPeer := canonicalSubscriberOrOriginal(thread.peer, region)
-		if canonicalPeer != thread.peer {
-			changed = true
-		}
-		thread.peer = canonicalPeer
-		if existing, exists := merged[canonicalPeer]; exists {
-			changed = true
-			merged[canonicalPeer] = mergeCanonicalMessageThreads(existing, thread)
-		} else {
-			merged[canonicalPeer] = thread
-		}
+		peers = append(peers, peer)
 	}
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("close line message thread identities: %w", err)
@@ -328,97 +290,173 @@ func canonicalizeLineMessageThreads(
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read line message thread identities: %w", err)
 	}
-	if !changed {
-		return nil
-	}
-	if _, err := transaction.ExecContext(
-		ctx,
-		`DELETE FROM sms_contacts WHERE line_id = ?`,
-		lineID,
-	); err != nil {
-		return fmt.Errorf("replace line message thread identities: %w", err)
-	}
-	peers := make([]string, 0, len(merged))
-	for peer := range merged {
-		peers = append(peers, peer)
-	}
-	sort.Strings(peers)
 	for _, peer := range peers {
-		thread := merged[peer]
-		if _, err := transaction.ExecContext(
+		canonicalPeer := canonicalSubscriberOrOriginal(peer, region)
+		if canonicalPeer == peer {
+			continue
+		}
+		if err := rewriteLineMessageThreadPeer(
 			ctx,
-			`INSERT INTO sms_contacts (
-				line_id, imsi, iccid, peer, last_sms_id, last_timestamp,
-				last_content, last_type, unread_count, marked_unread, is_favorite,
-				created_at, updated_at
-			 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			transaction,
 			lineID,
-			thread.imsi,
-			thread.iccid,
-			thread.peer,
-			thread.lastSMSID,
-			thread.lastTimestamp,
-			thread.lastContent,
-			thread.lastType,
-			thread.unreadCount,
-			thread.markedUnread,
-			thread.favorite,
-			thread.createdAt,
-			thread.updatedAt,
+			peer,
+			canonicalPeer,
 		); err != nil {
-			return fmt.Errorf("insert canonical line message thread: %w", err)
+			return err
 		}
 	}
 	return nil
 }
 
-func mergeCanonicalMessageThreads(
-	left,
-	right canonicalMessageThread,
-) canonicalMessageThread {
-	latest, older := left, right
-	if canonicalMessageThreadIsNewer(right, left) {
-		latest, older = right, left
+// rewriteLineMessageThreadPeer is the single place that changes a message
+// thread key (line_id, peer). Messages, the shared thread summary and every
+// user's thread state move together; a key collision merges both sides.
+func rewriteLineMessageThreadPeer(
+	ctx context.Context,
+	transaction *sql.Tx,
+	lineID,
+	previousPeer,
+	canonicalPeer string,
+) error {
+	lineID = strings.TrimSpace(lineID)
+	previousPeer = strings.TrimSpace(previousPeer)
+	canonicalPeer = strings.TrimSpace(canonicalPeer)
+	if lineID == "" || previousPeer == "" || canonicalPeer == "" ||
+		previousPeer == canonicalPeer {
+		return nil
 	}
-	latest.unreadCount += older.unreadCount
-	latest.markedUnread = latest.markedUnread || older.markedUnread
-	latest.favorite = latest.favorite || older.favorite
-	latest.createdAt = earliestNullableTime(left.createdAt, right.createdAt)
-	latest.updatedAt = latestNullableTime(left.updatedAt, right.updatedAt)
-	return latest
-}
-
-func canonicalMessageThreadIsNewer(left, right canonicalMessageThread) bool {
-	if left.lastTimestamp.String != right.lastTimestamp.String {
-		return left.lastTimestamp.String > right.lastTimestamp.String
+	if _, err := transaction.ExecContext(
+		ctx,
+		`UPDATE sms
+		 SET peer = ?,
+			sender = CASE WHEN type = 1 THEN ? ELSE sender END,
+			recipient = CASE WHEN type = 2 THEN ? ELSE recipient END
+		 WHERE line_id = ? AND peer = ?`,
+		canonicalPeer,
+		canonicalPeer,
+		canonicalPeer,
+		lineID,
+		previousPeer,
+	); err != nil {
+		return fmt.Errorf("rewrite line message peer identity: %w", err)
 	}
-	return left.lastSMSID > right.lastSMSID
-}
-
-func earliestNullableTime(left, right sql.NullString) sql.NullString {
-	switch {
-	case !left.Valid:
-		return right
-	case !right.Valid:
-		return left
-	case left.String <= right.String:
-		return left
-	default:
-		return right
+	if _, err := transaction.ExecContext(
+		ctx,
+		`INSERT INTO sms_contacts (
+			line_id, imsi, iccid, peer, last_sms_id, last_timestamp,
+			last_content, last_type, unread_count, marked_unread, is_favorite,
+			created_at, updated_at
+		 )
+		 SELECT line_id, imsi, iccid, ?, last_sms_id, last_timestamp,
+			last_content, last_type, unread_count, marked_unread, is_favorite,
+			created_at, updated_at
+		 FROM sms_contacts
+		 WHERE line_id = ? AND peer = ?
+		 ON CONFLICT(line_id, peer) DO UPDATE SET
+			imsi = CASE
+				WHEN COALESCE(excluded.last_timestamp, '') >=
+					COALESCE(sms_contacts.last_timestamp, '')
+				THEN excluded.imsi ELSE sms_contacts.imsi
+			END,
+			iccid = CASE
+				WHEN COALESCE(excluded.last_timestamp, '') >=
+					COALESCE(sms_contacts.last_timestamp, '')
+				THEN excluded.iccid ELSE sms_contacts.iccid
+			END,
+			last_sms_id = CASE
+				WHEN COALESCE(excluded.last_timestamp, '') >=
+					COALESCE(sms_contacts.last_timestamp, '')
+				THEN excluded.last_sms_id ELSE sms_contacts.last_sms_id
+			END,
+			last_timestamp = CASE
+				WHEN COALESCE(excluded.last_timestamp, '') >=
+					COALESCE(sms_contacts.last_timestamp, '')
+				THEN excluded.last_timestamp ELSE sms_contacts.last_timestamp
+			END,
+			last_content = CASE
+				WHEN COALESCE(excluded.last_timestamp, '') >=
+					COALESCE(sms_contacts.last_timestamp, '')
+				THEN excluded.last_content ELSE sms_contacts.last_content
+			END,
+			last_type = CASE
+				WHEN COALESCE(excluded.last_timestamp, '') >=
+					COALESCE(sms_contacts.last_timestamp, '')
+				THEN excluded.last_type ELSE sms_contacts.last_type
+			END,
+			unread_count = sms_contacts.unread_count + excluded.unread_count,
+			marked_unread = MAX(sms_contacts.marked_unread, excluded.marked_unread),
+			is_favorite = MAX(sms_contacts.is_favorite, excluded.is_favorite),
+			created_at = CASE
+				WHEN sms_contacts.created_at IS NULL THEN excluded.created_at
+				WHEN excluded.created_at IS NULL THEN sms_contacts.created_at
+				WHEN excluded.created_at < sms_contacts.created_at THEN excluded.created_at
+				ELSE sms_contacts.created_at
+			END,
+			updated_at = CASE
+				WHEN sms_contacts.updated_at IS NULL THEN excluded.updated_at
+				WHEN excluded.updated_at IS NULL THEN sms_contacts.updated_at
+				WHEN excluded.updated_at > sms_contacts.updated_at THEN excluded.updated_at
+				ELSE sms_contacts.updated_at
+			END`,
+		canonicalPeer,
+		lineID,
+		previousPeer,
+	); err != nil {
+		return fmt.Errorf("merge message thread phone identity: %w", err)
 	}
-}
-
-func latestNullableTime(left, right sql.NullString) sql.NullString {
-	switch {
-	case !left.Valid:
-		return right
-	case !right.Valid:
-		return left
-	case left.String >= right.String:
-		return left
-	default:
-		return right
+	if _, err := transaction.ExecContext(
+		ctx,
+		`DELETE FROM sms_contacts
+		 WHERE line_id = ? AND peer = ?`,
+		lineID,
+		previousPeer,
+	); err != nil {
+		return fmt.Errorf("remove superseded message thread phone identity: %w", err)
 	}
+	if _, err := transaction.ExecContext(
+		ctx,
+		`INSERT INTO modemdeck_user_message_thread_state (
+			user_id, line_id, peer, last_read_sms_id,
+			marked_unread, is_favorite, updated_at
+		 )
+		 SELECT
+			user_id, line_id, ?, last_read_sms_id,
+			marked_unread, is_favorite, updated_at
+		 FROM modemdeck_user_message_thread_state
+		 WHERE line_id = ? AND peer = ?
+		 ON CONFLICT(user_id, line_id, peer) DO UPDATE SET
+			last_read_sms_id = MAX(
+				modemdeck_user_message_thread_state.last_read_sms_id,
+				excluded.last_read_sms_id
+			),
+			marked_unread = MAX(
+				modemdeck_user_message_thread_state.marked_unread,
+				excluded.marked_unread
+			),
+			is_favorite = MAX(
+				modemdeck_user_message_thread_state.is_favorite,
+				excluded.is_favorite
+			),
+			updated_at = MAX(
+				modemdeck_user_message_thread_state.updated_at,
+				excluded.updated_at
+			)`,
+		canonicalPeer,
+		lineID,
+		previousPeer,
+	); err != nil {
+		return fmt.Errorf("merge user message thread state phone identity: %w", err)
+	}
+	if _, err := transaction.ExecContext(
+		ctx,
+		`DELETE FROM modemdeck_user_message_thread_state
+		 WHERE line_id = ? AND peer = ?`,
+		lineID,
+		previousPeer,
+	); err != nil {
+		return fmt.Errorf("remove superseded user message thread state: %w", err)
+	}
+	return nil
 }
 
 func canonicalSubscriberOrOriginal(value, region string) string {
