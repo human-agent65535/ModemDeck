@@ -467,6 +467,140 @@ func TestRuntimeStartupRecoversAndDrainsSendingDelivery(t *testing.T) {
 	}
 }
 
+func TestRuntimeEndsCallKitOnDevicesThatRang(t *testing.T) {
+	now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
+	repository := newFakePushRepository()
+	sender := &fakePushSender{
+		bundleID: "com.example.modemdeck",
+		wake:     make(chan struct{}, 4),
+	}
+	calls := callevents.NewBuffer(4)
+	runtime, err := NewRuntime(repository, sender, messageevents.NewBuffer(2), calls, Options{
+		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:             func() time.Time { return now },
+		DeliveryTimeout: time.Second,
+		RetryDelay:      time.Millisecond,
+		SweepInterval:   time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rang := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
+	rang.EventKey = "incoming-call:call-example"
+	rang.ResourceID = "call-example"
+	rang.CredentialID = "ios-rang"
+	rang.DeviceToken = strings.Repeat("cd", 32)
+	repository.add(rang, store.NotificationPending, now)
+	if !runtime.deliverOutboxEntry(context.Background(), rang) {
+		t.Fatal("incoming call delivery was not claimed")
+	}
+	rejected := rang
+	rejected.CredentialID = "ios-rejected"
+	rejected.DeviceToken = strings.Repeat("ef", 32)
+	repository.add(rejected, store.NotificationPending, now)
+	sender.mu.Lock()
+	sender.errors = []error{&ResponseError{StatusCode: 400, Reason: "BadDeviceToken"}}
+	sender.mu.Unlock()
+	if !runtime.deliverOutboxEntry(context.Background(), rejected) {
+		t.Fatal("rejected incoming call delivery was not claimed")
+	}
+	for len(sender.wake) > 0 {
+		<-sender.wake
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	ready := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.RunReady(ctx, ready)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	<-ready
+	calls.Publish(callevents.Event{
+		Kind:         callevents.KindTerminal,
+		CallID:       "call-other",
+		LineID:       "line-example",
+		RemoteNumber: "+12025550107",
+		ObservedAt:   now,
+	})
+	calls.Publish(callevents.Event{
+		Kind:         callevents.KindTerminal,
+		CallID:       "call-example",
+		LineID:       "line-example",
+		RemoteNumber: "+12025550106",
+		DisplayName:  "Example Contact",
+		Revision:     4,
+		Phase:        "ended",
+		WasAnswered:  true,
+		ObservedAt:   now,
+	})
+	select {
+	case <-sender.wake:
+	case <-time.After(time.Second):
+		t.Fatal("terminal call push was not sent")
+	}
+	calls.Publish(callevents.Event{
+		Kind:       callevents.KindTerminal,
+		CallID:     "call-example",
+		ObservedAt: now,
+	})
+	select {
+	case <-sender.wake:
+		t.Fatal("terminal call push was sent twice")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	notifications := sender.sent()
+	if len(notifications) != 3 {
+		t.Fatalf("notifications = %+v", notifications)
+	}
+	terminal := notifications[2]
+	callUUID := deterministicUUID("callkit", "call-example")
+	if terminal.PushType != PushTypeVoIP ||
+		terminal.DeviceToken != rang.DeviceToken ||
+		terminal.CollapseID != callUUID ||
+		terminal.APNSID == callUUID {
+		t.Fatalf("terminal notification = %+v", terminal)
+	}
+	payload, _ := json.Marshal(terminal.Payload)
+	for _, expected := range []string{
+		`"modemdeck_call_end":{`,
+		`"event":"ended"`,
+		`"call_id":"call-example"`,
+		`"uuid":"` + callUUID + `"`,
+		`"reason":"answered_elsewhere"`,
+		`"phase":"ended"`,
+		`"was_answered":true`,
+	} {
+		if !jsonContains(t, payload, expected) {
+			t.Fatalf("terminal payload %s does not contain %q", payload, expected)
+		}
+	}
+}
+
+func TestCallEndedReasonMatchesCallKitReasons(t *testing.T) {
+	for _, test := range []struct {
+		event callevents.Event
+		want  string
+	}{
+		{callevents.Event{EndReason: "rejected"}, "declined_elsewhere"},
+		{callevents.Event{FailureCode: "rejected", WasAnswered: true}, "declined_elsewhere"},
+		{callevents.Event{WasAnswered: true}, "answered_elsewhere"},
+		{callevents.Event{EndReason: "no_answer"}, "unanswered"},
+		{callevents.Event{Phase: "failed"}, "failed"},
+		{callevents.Event{FailureCode: "network"}, "failed"},
+		{callevents.Event{Phase: "ended"}, "remote_ended"},
+	} {
+		if got := callEndedReason(test.event); got != test.want {
+			t.Errorf("callEndedReason(%+v) = %q, want %q", test.event, got, test.want)
+		}
+	}
+}
+
 func TestRuntimeSendsSyntheticTestCallOnlyToRequestedCredential(t *testing.T) {
 	now := time.Date(2026, time.August, 9, 7, 0, 0, 0, time.UTC)
 	repository := newFakePushRepository()

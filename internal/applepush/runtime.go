@@ -26,6 +26,7 @@ const (
 	maximumAlertRunes       = 240
 	deliveryBatchSize       = 100
 	maximumDeliveryAttempts = 5
+	maximumTrackedCalls     = 64
 )
 
 var (
@@ -99,6 +100,11 @@ type Runtime struct {
 	retryDelay      time.Duration
 	sweepInterval   time.Duration
 	wake            chan struct{}
+	// callTargets holds, per ringing call, the devices whose incoming-call
+	// VoIP push APNs accepted, so the terminal push reaches exactly them.
+	callTargetsMu   sync.Mutex
+	callTargets     map[string][]store.IOSPushTarget
+	callTargetOrder []string
 }
 
 func NewRuntime(
@@ -142,6 +148,7 @@ func NewRuntime(
 		retryDelay:      retryDelay,
 		sweepInterval:   sweepInterval,
 		wake:            make(chan struct{}, 1),
+		callTargets:     make(map[string][]store.IOSPushTarget),
 	}, nil
 }
 
@@ -232,7 +239,9 @@ func (runtime *Runtime) consumeCallEvents(
 			return
 		case event, open := <-events:
 			if open {
-				_ = event
+				if event.Kind == callevents.KindTerminal {
+					runtime.deliverTerminalCall(ctx, event)
+				}
 				runtime.wakeOutbox(wake)
 				continue
 			}
@@ -368,6 +377,16 @@ func (runtime *Runtime) deliverOutboxEntry(
 	}
 
 	status, errorClass, nextAttempt, deliveryErr := runtime.sendOutboxDelivery(ctx, delivery)
+	if status == store.NotificationAccepted &&
+		delivery.EventType == store.NotificationIncomingCall {
+		runtime.rememberCallTarget(delivery.ResourceID, store.IOSPushTarget{
+			CredentialID: delivery.CredentialID,
+			UserID:       delivery.UserID,
+			Token:        delivery.DeviceToken,
+			Environment:  delivery.Environment,
+			BundleID:     delivery.BundleID,
+		})
+	}
 	finishContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	finishErr := runtime.repository.FinishApplePushDelivery(
 		finishContext,
@@ -638,6 +657,177 @@ func applePushErrorClass(err error) string {
 		return fmt.Sprintf("apns_http_%d", responseError.StatusCode)
 	}
 	return "request_rejected"
+}
+
+// deliverTerminalCall ends CallKit on every device that accepted the incoming
+// VoIP push for the call: the caller hung up, or another device answered or
+// declined. It needs no runtime stream on the phone.
+func (runtime *Runtime) deliverTerminalCall(ctx context.Context, event callevents.Event) {
+	callID := strings.TrimSpace(event.CallID)
+	targets := runtime.takeCallTargets(callID)
+	if len(targets) == 0 {
+		runtime.logger.Debug(
+			"skipped terminal call push without accepted incoming targets",
+			"component", "apple_push",
+			"call_id", callID,
+		)
+		return
+	}
+	now := runtime.now().UTC()
+	observedAt := event.ObservedAt.UTC()
+	if observedAt.IsZero() {
+		observedAt = now
+	}
+	callUUID := deterministicUUID("callkit", callID)
+	payload := struct {
+		APS     struct{} `json:"aps"`
+		CallEnd struct {
+			Event        string `json:"event"`
+			CallID       string `json:"call_id"`
+			UUID         string `json:"uuid"`
+			LineID       string `json:"line_id"`
+			RemoteNumber string `json:"remote_number,omitempty"`
+			DisplayName  string `json:"display_name,omitempty"`
+			Revision     int64  `json:"revision,omitempty"`
+			Phase        string `json:"phase,omitempty"`
+			Reason       string `json:"reason"`
+			EndReason    string `json:"end_reason,omitempty"`
+			FailureCode  string `json:"failure_code,omitempty"`
+			WasAnswered  bool   `json:"was_answered"`
+			OccurredAt   string `json:"occurred_at"`
+		} `json:"modemdeck_call_end"`
+	}{}
+	payload.CallEnd.Event = "ended"
+	payload.CallEnd.CallID = callID
+	payload.CallEnd.UUID = callUUID
+	payload.CallEnd.LineID = strings.TrimSpace(event.LineID)
+	payload.CallEnd.RemoteNumber = strings.TrimSpace(event.RemoteNumber)
+	payload.CallEnd.DisplayName = strings.TrimSpace(event.DisplayName)
+	payload.CallEnd.Revision = event.Revision
+	payload.CallEnd.Phase = strings.ToLower(strings.TrimSpace(event.Phase))
+	payload.CallEnd.Reason = callEndedReason(event)
+	payload.CallEnd.EndReason = strings.ToLower(strings.TrimSpace(event.EndReason))
+	payload.CallEnd.FailureCode = strings.ToLower(strings.TrimSpace(event.FailureCode))
+	payload.CallEnd.WasAnswered = event.WasAnswered
+	payload.CallEnd.OccurredAt = observedAt.Format(time.RFC3339Nano)
+
+	for _, target := range targets {
+		if target.BundleID != runtime.sender.BundleID() {
+			runtime.logger.Warn(
+				"skipped terminal call push with mismatched app topic",
+				"component", "apple_push",
+				"call_id", callID,
+				"credential_id", target.CredentialID,
+			)
+			continue
+		}
+		notification := Notification{
+			DeviceToken: target.Token,
+			Environment: target.Environment,
+			PushType:    PushTypeVoIP,
+			APNSID:      deterministicUUID("callkit-end", callID),
+			CollapseID:  callUUID,
+			Expiration:  now.Add(30 * time.Second),
+			Payload:     payload,
+		}
+		deliveryContext, cancel := context.WithTimeout(ctx, runtime.deliveryTimeout)
+		err := runtime.sendWithRetry(deliveryContext, notification)
+		cancel()
+		if err == nil {
+			continue
+		}
+		if InvalidatesToken(err) {
+			clearContext, clearCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			clearErr := runtime.repository.ClearIOSPushToken(
+				clearContext,
+				target.UserID,
+				store.IOSPushTokenVoIP,
+				target.Token,
+			)
+			clearCancel()
+			if clearErr != nil {
+				runtime.logger.Warn(
+					"invalid Apple push token could not be cleared",
+					"component", "apple_push",
+					"user_id", target.UserID,
+					"credential_id", target.CredentialID,
+					"error", clearErr,
+				)
+			}
+		}
+		runtime.logger.Warn(
+			"terminal call push delivery failed",
+			"component", "apple_push",
+			"call_id", callID,
+			"credential_id", target.CredentialID,
+			"error", err,
+		)
+	}
+}
+
+func (runtime *Runtime) rememberCallTarget(callID string, target store.IOSPushTarget) {
+	callID = strings.TrimSpace(callID)
+	if callID == "" {
+		return
+	}
+	runtime.callTargetsMu.Lock()
+	defer runtime.callTargetsMu.Unlock()
+	targets, exists := runtime.callTargets[callID]
+	if !exists {
+		for len(runtime.callTargetOrder) >= maximumTrackedCalls {
+			oldest := runtime.callTargetOrder[0]
+			runtime.callTargetOrder = runtime.callTargetOrder[1:]
+			delete(runtime.callTargets, oldest)
+		}
+		runtime.callTargetOrder = append(runtime.callTargetOrder, callID)
+	}
+	for index, existing := range targets {
+		if existing.CredentialID == target.CredentialID {
+			targets[index] = target
+			return
+		}
+	}
+	runtime.callTargets[callID] = append(targets, target)
+}
+
+func (runtime *Runtime) takeCallTargets(callID string) []store.IOSPushTarget {
+	callID = strings.TrimSpace(callID)
+	if callID == "" {
+		return nil
+	}
+	runtime.callTargetsMu.Lock()
+	defer runtime.callTargetsMu.Unlock()
+	targets := runtime.callTargets[callID]
+	delete(runtime.callTargets, callID)
+	for index, trackedCallID := range runtime.callTargetOrder {
+		if trackedCallID == callID {
+			runtime.callTargetOrder = append(
+				runtime.callTargetOrder[:index],
+				runtime.callTargetOrder[index+1:]...,
+			)
+			break
+		}
+	}
+	return targets
+}
+
+func callEndedReason(event callevents.Event) string {
+	endReason := strings.ToLower(strings.TrimSpace(event.EndReason))
+	failureCode := strings.ToLower(strings.TrimSpace(event.FailureCode))
+	if endReason == "rejected" || failureCode == "rejected" {
+		return "declined_elsewhere"
+	}
+	if event.WasAnswered {
+		return "answered_elsewhere"
+	}
+	switch endReason {
+	case "timeout", "timed_out", "no_answer", "unanswered":
+		return "unanswered"
+	}
+	if strings.EqualFold(strings.TrimSpace(event.Phase), "failed") || failureCode != "" {
+		return "failed"
+	}
+	return "remote_ended"
 }
 
 // SendTestCall sends a synthetic CallKit wake-up to the current user's paired
