@@ -6,7 +6,9 @@ ARG RUNTIME_IMAGE=alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca
 ARG NGINX_IMAGE=nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900
 ARG DOCKER_CLI_IMAGE=docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
 
-FROM ${NODE_IMAGE} AS web-builder
+# The Web bundle is static and identical for every target platform, so it is
+# built once on the build host instead of under emulation.
+FROM --platform=${BUILDPLATFORM} ${NODE_IMAGE} AS web-builder
 
 ARG VERSION=dev
 
