@@ -72,7 +72,9 @@ Options:
                           Enable cloudflared using a remotely-managed Tunnel
                           token read from FILE
   --disable-cloudflare    Disable the installed Tunnel connector and iOS pairing
-  --version TAG           Published vX.Y.Z tag; with --git, local image tag
+  --version TAG           Published vX.Y.Z tag, required to install a release
+                          older than the installed one; with --git, local
+                          image tag
   --git                   Build from this Git checkout instead of pulling the
                           published release images; automatic apply is disabled
   --rebuild-all           Rebuild every image and force-recreate every container;
@@ -766,6 +768,55 @@ transaction_state="${work_dir}/host-services.before"
 changed_paths_file="${work_dir}/changed-paths"
 
 installed_version=$(env_or_default MODEMDECK_VERSION "")
+
+# The updater records the release it applied in its state volume; OTA updates
+# change that file and .env but never this checkout's VERSION.
+# find_updater_installed_version sets updater_installed_version_file, or fails
+# when the volume does not exist yet.
+find_updater_installed_version() {
+    if ! updater_state_mountpoint=$(docker volume inspect \
+        --format '{{.Mountpoint}}' "$updater_state_volume" 2>/dev/null)
+    then
+        updater_installed_version_file=
+        return 1
+    fi
+    case "$updater_state_mountpoint" in
+        /*) ;;
+        *) fail "updater state volume has no host mountpoint: $updater_state_volume" ;;
+    esac
+    [ -d "$updater_state_mountpoint" ] ||
+        fail "updater state volume mountpoint is not a directory: $updater_state_mountpoint"
+    updater_installed_version_file="${updater_state_mountpoint}/installed-version"
+}
+
+# version_is_older A B succeeds when stable release A precedes release B.
+version_is_older() {
+    awk -v older="${1#v}" -v newer="${2#v}" 'BEGIN {
+        split(older, a, ".")
+        split(newer, b, ".")
+        for (part = 1; part <= 3; part++) {
+            if (a[part] + 0 < b[part] + 0) exit 0
+            if (a[part] + 0 > b[part] + 0) exit 1
+        }
+        exit 1
+    }'
+}
+
+if [ "$git_deployment" != true ]; then
+    deployed_release=$installed_version
+    if find_updater_installed_version &&
+        [ -f "$updater_installed_version_file" ]
+    then
+        deployed_release=$(tr -d '\r\n' <"$updater_installed_version_file")
+    fi
+    if [ -z "$version_arg" ] &&
+        printf '%s\n' "$deployed_release" |
+            grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' &&
+        version_is_older "$version" "$deployed_release"
+    then
+        fail "this checkout's release $version is older than the installed $deployed_release (an update applied it without changing this checkout); update the checkout, or pass --version $version to downgrade deliberately"
+    fi
+fi
 installed_vcs_ref=$(env_or_default MODEMDECK_VCS_REF "")
 installed_cloudflare_enabled=$(env_or_default MODEMDECK_CLOUDFLARE_ENABLED false)
 previous_source=$(env_or_default MODEMDECK_DEPLOYMENT_SOURCE "$deployment_source")
@@ -1613,6 +1664,17 @@ if [ -n "$legacy_cloudflared_id" ] &&
     log "Stopping the superseded manual Cloudflare Tunnel connector"
     docker stop --time 20 "$legacy_cloudflared_id" >/dev/null ||
         warn "the superseded manual connector is still running: $legacy_cloudflared_id"
+fi
+
+if [ "$git_deployment" != true ]; then
+    # Keep the updater's record of the installed release in step with what
+    # this invocation deployed, including a deliberate downgrade.
+    find_updater_installed_version ||
+        fail "updater state volume is unavailable: $updater_state_volume"
+    printf '%s\n' "$version" >"${updater_installed_version_file}.install"
+    chmod 0600 "${updater_installed_version_file}.install"
+    mv -f -- "${updater_installed_version_file}.install" \
+        "$updater_installed_version_file"
 fi
 
 repo_uid=$(stat -c %u "$repo_dir")

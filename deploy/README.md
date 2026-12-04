@@ -29,7 +29,11 @@ Keep real assignment JSON outside the repository; `deploy/` also ignores
 `device-assignments.json` and `*.local.json` as a last-line safeguard.
 
 Re-running the installer preserves SQLite data, settings secrets, certificates,
-and saved Cloudflare credentials.
+and saved Cloudflare credentials. Updates applied from **Settings > About** do
+not change this checkout's `VERSION`, so a release install refuses to deploy a
+release older than the installed one (the updater's record, else `.env`)
+unless `--version` names it explicitly; it then records the deployed release
+for the updater.
 
 The default install uses published images. Use `sudo ./install.sh --git` to
 build the current checkout instead.

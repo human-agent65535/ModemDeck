@@ -37,7 +37,8 @@ mkdir -p \
     "${test_root}/run/udev" \
     "${test_root}/state" \
     "${test_root}/sys" \
-    "${test_root}/tmp"
+    "${test_root}/tmp" \
+    "${test_root}/updater-state"
 cp "${source_repo}/install.sh" "${fixture}/install.sh"
 cp "${source_repo}/docker-compose.yml" "${fixture}/docker-compose.yml"
 cp "${source_repo}/docker-compose.advanced.yml" \
@@ -203,6 +204,12 @@ case "${1:-}" in
         else
             printf '%s\n' healthy
         fi
+        exit 0
+        ;;
+    volume)
+        # The updater state volume exists once a release deployment ran.
+        [ -d "${MODEMDECK_TEST_UPDATER_STATE_DIR}" ] || exit 1
+        printf '%s\n' "${MODEMDECK_TEST_UPDATER_STATE_DIR}"
         exit 0
         ;;
     ps)
@@ -411,6 +418,7 @@ common_env() {
         MODEMDECK_TEST_COMMAND_LOG="${test_root}/commands.log" \
         MODEMDECK_TEST_DOCKER_UP_MARKER="${test_root}/docker-up" \
         MODEMDECK_TEST_SYSTEMCTL_STATE_DIR="${test_root}/systemctl" \
+        MODEMDECK_TEST_UPDATER_STATE_DIR="${test_root}/updater-state" \
         MODEMDECK_HOST_SYS_ROOT="${test_root}/sys" \
         MODEMDECK_HOST_DEV_ROOT="${test_root}/dev" \
         MODEMDECK_HOST_PROC_ROOT="${test_root}/proc" \
@@ -992,6 +1000,8 @@ do
 done
 grep -qx 'MODEMDECK_UPDATER_URL=http://updater:8081' "${fixture}/.env" ||
     fail "default release deployment did not enable the updater control plane"
+grep -qx 'v1.9.3' "${test_root}/updater-state/installed-version" ||
+    fail "release deployment did not record its version for the updater"
 
 # A new release can reuse hardware content. Cover both modern digest-only
 # references and an installed tag@digest pin from an older installer.
@@ -1009,5 +1019,53 @@ common_env MODEMDECK_TEST_DOCKER_HEALTH=healthy \
     fail "unchanged API digest changed its Compose image reference"
 [ "$(sed -n 's/^MODEMDECK_HARDWARE_IMAGE_REF=//p' "${fixture}/.env")" = "$legacy_hardware_ref" ] ||
     fail "unchanged hardware digest changed its legacy Compose image reference"
+
+# An update applied by the updater leaves this checkout's VERSION behind.
+# Re-running the installer must not silently deploy the older release.
+printf '%s\n' v1.10.0 >"${test_root}/updater-state/installed-version"
+cp "${fixture}/.env" "${test_root}/before-downgrade.env"
+: >"${test_root}/commands.log"
+if common_env MODEMDECK_TEST_DOCKER_HEALTH=healthy \
+    "${fixture}/install.sh" --mode simple \
+    >"${test_root}/implicit-downgrade.log" 2>&1
+then
+    fail "installer silently downgraded an updated deployment"
+fi
+grep -Fq "release v1.9.4 is older than the installed v1.10.0" \
+    "${test_root}/implicit-downgrade.log" ||
+    fail "implicit downgrade refusal did not explain the versions"
+if grep -Eq '^docker\|(pull|compose .* up)' "${test_root}/commands.log"; then
+    fail "refused downgrade pulled images or replaced containers"
+fi
+cmp -s "${fixture}/.env" "${test_root}/before-downgrade.env" ||
+    fail "refused downgrade changed the installed Compose environment"
+grep -qx 'v1.10.0' "${test_root}/updater-state/installed-version" ||
+    fail "refused downgrade changed the updater's installed version"
+
+# Without updater state, the installed .env version is authoritative.
+rm -f -- "${test_root}/updater-state/installed-version"
+sed 's/^MODEMDECK_VERSION=.*/MODEMDECK_VERSION=v1.10.0/' \
+    "${test_root}/before-downgrade.env" >"${fixture}/.env"
+if common_env MODEMDECK_TEST_DOCKER_HEALTH=healthy \
+    "${fixture}/install.sh" --mode simple --check \
+    >"${test_root}/implicit-env-downgrade.log" 2>&1
+then
+    fail "installer accepted a downgrade from the installed .env version"
+fi
+grep -Fq "release v1.9.4 is older than the installed v1.10.0" \
+    "${test_root}/implicit-env-downgrade.log" ||
+    fail "downgrade check ignored the installed .env version"
+
+# An explicit --version is a deliberate downgrade; afterwards the updater
+# reports the release that actually runs.
+printf '%s\n' v1.10.0 >"${test_root}/updater-state/installed-version"
+common_env MODEMDECK_TEST_DOCKER_HEALTH=healthy \
+    "${fixture}/install.sh" --mode simple --version v1.9.4 \
+    >"${test_root}/explicit-downgrade.log" 2>&1 ||
+    fail "explicit --version downgrade was refused"
+grep -qx 'MODEMDECK_VERSION=v1.9.4' "${fixture}/.env" ||
+    fail "explicit downgrade did not install the requested release"
+grep -qx 'v1.9.4' "${test_root}/updater-state/installed-version" ||
+    fail "explicit downgrade left the updater reporting another installed version"
 
 printf '%s\n' "install-behavior-test: ok"
