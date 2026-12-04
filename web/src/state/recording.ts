@@ -598,7 +598,7 @@ export function loadMoreRecordingEntries(): Promise<RecordingEntry[] | null> {
 }
 
 export async function refreshRecordingEntries(
-  query = recordingCatalogState.query
+  query: string
 ): Promise<RecordingEntry[] | null> {
   const normalizedQuery = query.trim()
   if (normalizedQuery !== recordingCatalogState.query) {
@@ -637,8 +637,10 @@ export async function refreshRecordingEntries(
 }
 
 export async function refreshRecordingWorkspace(includeActive = true): Promise<void> {
+  // Calls and Dashboard read recording markers and delete warnings from the
+  // catalog, so they refresh it unfiltered rather than with a Recordings search.
   const requests: Promise<unknown>[] = [
-    refreshRecordingEntries()
+    refreshRecordingEntries('')
   ]
   if (includeActive && callRecordingState.callID) {
     if (activeSnapshotEligible) {

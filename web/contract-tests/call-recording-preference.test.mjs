@@ -557,3 +557,25 @@ test('real outgoing gateway uses prepare then idempotent commit and scoped lease
     assert.equal(requests.some(request=>request.path==='/api/v1/calls'),false)
   } finally {globalThis.fetch=originalFetch}
 })
+
+test('a Recordings search does not filter the catalog other pages refresh', async t => {
+  const { loadRecordingEntries, recordingCatalogState, resetRecordingState } =
+    await import('../src/state/recording.ts')
+  const originalListRecordings = gateway.listRecordings
+  t.after(() => {
+    gateway.listRecordings = originalListRecordings
+    resetRecordingState()
+  })
+  const queries = []
+  gateway.listRecordings = async query => {
+    queries.push(query?.q || '')
+    return { items: [], meta: { limit: 50, next_cursor: '', has_more: false } }
+  }
+
+  await loadRecordingEntries('Alice')
+  // Calls and Dashboard refresh the catalog for recording markers and delete warnings.
+  await refreshRecordingWorkspace(false)
+
+  assert.deepEqual(queries, ['Alice', ''])
+  assert.equal(recordingCatalogState.query, '')
+})
