@@ -73,12 +73,13 @@ func TestServiceCreatesToggleSegmentsForEnabledIncomingCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !state.Enabled || state.Status != store.RecordingStateRecording {
+	if !state.Enabled || !recordingStarting(state.Status) {
 		t.Fatalf("re-enabled state = %+v", state)
 	}
 	receiveWriter(t, fixture.writers.created)
 	receiveRecordingChange(t, fixture.changes)
 	receiveRecordingChange(t, fixture.changes)
+	waitForRecordingStatus(t, fixture, "call-default", store.RecordingStateRecording)
 	if got := fixture.endpoint.startCalls.Load(); got != 1 {
 		t.Fatalf("endpoint starts after second segment = %d, want 1", got)
 	}
@@ -262,6 +263,7 @@ func TestServicePersistsDialingToggleBeforeCallBecomesActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	receiveWriter(t, fixture.writers.created)
+	waitForRecordingStatus(t, fixture, "call-dialing-toggle", store.RecordingStateRecording)
 	state, err = fixture.repository.CallRecordingState(
 		context.Background(),
 		"call-dialing-toggle",
@@ -652,10 +654,11 @@ func TestServiceDoesNotRetryInterruptedGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if retried.Generation != state.Generation+2 ||
-		retried.Status != store.RecordingStateRecording {
+		!recordingStarting(retried.Status) {
 		t.Fatalf("explicit retry state = %+v", retried)
 	}
 	receiveWriter(t, fixture.writers.created)
+	waitForRecordingStatus(t, fixture, "call-interrupted", store.RecordingStateRecording)
 }
 
 func TestServiceRemoteCallRemovalFinalizesRecording(t *testing.T) {
@@ -672,6 +675,7 @@ func TestServiceRemoteCallRemovalFinalizesRecording(t *testing.T) {
 		t.Fatal(err)
 	}
 	receiveWriter(t, fixture.writers.created)
+	waitForRecordingStatus(t, fixture, "call-remote-end", store.RecordingStateRecording)
 	if err := fixture.publish(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -685,6 +689,135 @@ func TestServiceRemoteCallRemovalFinalizesRecording(t *testing.T) {
 	})
 	if got := fixture.endpoint.closeCalls.Load(); got != 1 {
 		t.Fatalf("endpoint closes = %d, want 1", got)
+	}
+}
+
+func TestServiceReconcileDoesNotWaitForEndpointStart(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	gate := make(chan struct{})
+	fixture.endpoint.startGate = gate
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	applyServiceTestCall(t, fixture.repository, "call-slow-start", "", "incoming", true)
+	if _, err := fixture.repository.SetCallRecordingEnabled(
+		context.Background(),
+		"call-slow-start",
+		true,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	reconciled := make(chan error, 1)
+	go func() {
+		reconciled <- fixture.reconcile(context.Background())
+	}()
+	select {
+	case err := <-reconciled:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(recordingTestTimeout):
+		t.Fatal("reconcile waited for the endpoint START")
+	}
+	eventuallyRecording(t, func() bool {
+		return fixture.endpoint.startCalls.Load() == 1
+	})
+	state, err := fixture.repository.CallRecordingState(context.Background(), "call-slow-start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != store.RecordingStatePending {
+		t.Fatalf("state while endpoint starts = %+v", state)
+	}
+	if err := fixture.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	release()
+	writer := receiveWriter(t, fixture.writers.created)
+	waitForRecordingStatus(t, fixture, "call-slow-start", store.RecordingStateRecording)
+	fixture.endpoint.capture <- make([]byte, fixture.endpoint.format.FrameBytes())
+	select {
+	case <-writer.writes:
+	case <-time.After(recordingTestTimeout):
+		t.Fatal("recording frame was not written after the endpoint started")
+	}
+	if got := fixture.writers.count(); got != 1 {
+		t.Fatalf("writer attempts = %d, want 1", got)
+	}
+}
+
+func TestServiceCallEndingDuringEndpointStartCleansUp(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	fixture.endpoint.startGate = make(chan struct{})
+	applyServiceTestCall(t, fixture.repository, "call-ends-starting", "", "incoming", true)
+	if _, err := fixture.repository.SetCallRecordingEnabled(
+		context.Background(),
+		"call-ends-starting",
+		true,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	writer := receiveWriter(t, fixture.writers.created)
+	eventuallyRecording(t, func() bool {
+		return fixture.endpoint.startCalls.Load() == 1
+	})
+
+	ended := make(chan error, 1)
+	go func() {
+		ended <- fixture.publish(context.Background(), nil)
+	}()
+	select {
+	case err := <-ended:
+		// The worker may finish before the reconcile reaches it; either way
+		// the stop must not surface anything but the empty recording.
+		if err != nil && !errors.Is(err, ErrNoAudio) {
+			t.Fatalf("publish() error = %v, want nil or ErrNoAudio", err)
+		}
+	case <-time.After(recordingTestTimeout):
+		t.Fatal("ending the call waited for the endpoint START")
+	}
+
+	segments, err := fixture.repository.RecordingSegments(
+		context.Background(),
+		"call-ends-starting",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(segments) != 1 ||
+		segments[0].Status != store.RecordingSegmentFailed ||
+		segments[0].FailureCode != "no_audio" {
+		t.Fatalf("segments after call ended during start = %+v", segments)
+	}
+	state, err := fixture.repository.CallRecordingState(
+		context.Background(),
+		"call-ends-starting",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != store.RecordingStateFailed || state.ActiveSegmentID != "" {
+		t.Fatalf("state after call ended during start = %+v", state)
+	}
+	writer.mu.Lock()
+	finished := writer.finished
+	writer.mu.Unlock()
+	if !finished {
+		t.Fatal("writer was not aborted")
+	}
+	if got := fixture.endpoint.closeCalls.Load(); got != 1 {
+		t.Fatalf("endpoint closes = %d, want 1", got)
+	}
+	fixture.service.mu.Lock()
+	workers := len(fixture.service.workers)
+	fixture.service.mu.Unlock()
+	if workers != 0 {
+		t.Fatalf("recording workers after call ended = %d, want 0", workers)
 	}
 }
 
@@ -1006,6 +1139,9 @@ type recordingEndpoint struct {
 	capture chan []byte
 	started chan struct{}
 	closed  chan struct{}
+	// startGate, when set, holds Start until it is closed or the endpoint's
+	// context ends, like a slow Agent START.
+	startGate chan struct{}
 
 	startOnce  sync.Once
 	closeOnce  sync.Once
@@ -1026,8 +1162,15 @@ func (e *recordingEndpoint) Format() callmedia.PCMFormat {
 	return e.format
 }
 
-func (e *recordingEndpoint) Start(context.Context) error {
+func (e *recordingEndpoint) Start(ctx context.Context) error {
 	e.startCalls.Add(1)
+	if e.startGate != nil {
+		select {
+		case <-e.startGate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	e.startOnce.Do(func() { close(e.started) })
 	return nil
 }
@@ -1154,6 +1297,24 @@ func receiveRecordingChange(t *testing.T, changes <-chan struct{}) {
 	case <-time.After(recordingTestTimeout):
 		t.Fatal("timed out waiting for recording change notification")
 	}
+}
+
+// recordingStarting reports whether a call recording state is either waiting
+// for its worker to start the endpoint or already recording.
+func recordingStarting(status string) bool {
+	return status == store.RecordingStatePending || status == store.RecordingStateRecording
+}
+
+func waitForRecordingStatus(
+	t *testing.T,
+	fixture *serviceFixture,
+	callID, status string,
+) {
+	t.Helper()
+	eventuallyRecording(t, func() bool {
+		state, err := fixture.repository.CallRecordingState(context.Background(), callID)
+		return err == nil && state.Status == status
+	})
 }
 
 func eventuallyRecording(t *testing.T, condition func() bool) {

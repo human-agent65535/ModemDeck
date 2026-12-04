@@ -52,8 +52,6 @@ type recordingWorker struct {
 	segmentID    string
 	relativePath string
 	generation   int64
-	subscription *callmedia.DuplexSubscription
-	writer       segmentWriter
 	cancel       context.CancelFunc
 	done         chan struct{}
 	result       error
@@ -553,6 +551,9 @@ func (s *Service) Close(ctx context.Context) error {
 	return result
 }
 
+// startTarget records the intent to record one segment and returns at once.
+// Opening and starting the hardware endpoint can take seconds, so it runs on
+// the segment's own worker goroutine instead of under reconcileMu.
 func (s *Service) startTarget(target store.RecordingTarget) error {
 	if !target.MediaAvailable {
 		return ErrMediaUnavailable
@@ -581,73 +582,12 @@ func (s *Service) startTarget(target store.RecordingTarget) error {
 	if err != nil {
 		return translateStoreError(err)
 	}
-	fail := func(code string, cause error) error {
-		failContext, cancel := context.WithTimeout(
-			context.Background(),
-			workerFinishTimeout,
-		)
-		defer cancel()
-		failErr := s.repository.FailRecordingSegment(
-			failContext,
-			target.CallID,
-			segment.ID,
-			code,
-			s.now().UTC(),
-		)
-		if failErr == nil {
-			s.notifyChanged()
-		}
-		return errors.Join(cause, translateStoreError(failErr))
-	}
-	subscription, err := s.media.SubscribeDuplex(s.ctx, callmedia.ActiveCall{
-		ID:    target.CallID,
-		State: callmedia.CallStateActive,
-	})
-	if err != nil {
-		translated := translateMediaError(err)
-		return fail(recordingFailureCode(translated), translated)
-	}
-	writer, writerPath, err := s.writers.New(
-		s.files,
-		target.CallID,
-		segment.ID,
-		subscription.Format(),
-		s.codecs,
-	)
-	if err != nil {
-		_ = subscription.Close()
-		return fail(recordingFailureCode(err), err)
-	}
-	if writerPath != relativePath {
-		_ = writer.Abort()
-		_ = subscription.Close()
-		return fail("storage_io", ErrStorage)
-	}
-	if err := subscription.Start(s.ctx); err != nil {
-		_ = writer.Abort()
-		_ = subscription.Close()
-		translated := translateMediaError(err)
-		return fail(recordingFailureCode(translated), translated)
-	}
-	startedAt := s.now().UTC()
-	if err := s.repository.MarkRecordingSegmentStarted(
-		s.ctx,
-		target.CallID,
-		segment.ID,
-		startedAt,
-	); err != nil {
-		_ = writer.Abort()
-		_ = subscription.Close()
-		return fail("database_write", translateStoreError(err))
-	}
 	workerContext, cancel := context.WithCancel(s.ctx)
 	worker := &recordingWorker{
 		callID:       target.CallID,
 		segmentID:    segment.ID,
 		relativePath: relativePath,
 		generation:   target.State.Generation,
-		subscription: subscription,
-		writer:       writer,
 		cancel:       cancel,
 		done:         make(chan struct{}),
 	}
@@ -655,71 +595,17 @@ func (s *Service) startTarget(target store.RecordingTarget) error {
 	if s.closed {
 		s.mu.Unlock()
 		cancel()
-		_ = writer.Abort()
-		_ = subscription.Close()
-		return fail("service_closed", ErrClosed)
+		return s.failSegment(worker, "service_closed", ErrClosed)
 	}
 	s.workers[target.CallID] = worker
 	s.mu.Unlock()
 	go s.runWorker(workerContext, worker)
-	s.notifyChanged()
 	return nil
 }
 
 func (s *Service) runWorker(ctx context.Context, worker *recordingWorker) {
 	defer close(worker.done)
-	defer worker.subscription.Close()
-	var runErr error
-	for {
-		frame, err := worker.subscription.Next(ctx)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
-				break
-			}
-			runErr = translateMediaError(err)
-			break
-		}
-		if err := worker.writer.Write(frame); err != nil {
-			runErr = err
-			break
-		}
-	}
-	finishContext, cancel := context.WithTimeout(context.Background(), workerFinishTimeout)
-	defer cancel()
-	if runErr == nil {
-		duration, size, err := worker.writer.Finalize()
-		if err == nil {
-			err = s.repository.CompleteRecordingSegment(
-				finishContext,
-				worker.callID,
-				worker.segmentID,
-				s.now().UTC(),
-				duration.Milliseconds(),
-				size,
-			)
-		}
-		if err != nil {
-			_ = s.files.remove(worker.relativePath)
-			runErr = err
-		} else {
-			s.notifyChanged()
-		}
-	} else {
-		_ = worker.writer.Abort()
-	}
-	if runErr != nil {
-		failErr := s.repository.FailRecordingSegment(
-			finishContext,
-			worker.callID,
-			worker.segmentID,
-			recordingFailureCode(runErr),
-			s.now().UTC(),
-		)
-		if failErr == nil {
-			s.notifyChanged()
-		}
-		runErr = errors.Join(runErr, translateStoreError(failErr))
-	}
+	runErr := s.recordSegment(ctx, worker)
 	worker.result = runErr
 	s.mu.Lock()
 	if s.workers[worker.callID] == worker {
@@ -734,6 +620,139 @@ func (s *Service) runWorker(ctx context.Context, worker *recordingWorker) {
 			runErr,
 		))
 	}
+}
+
+func (s *Service) recordSegment(ctx context.Context, worker *recordingWorker) error {
+	subscription, writer, code, err := s.startSegment(ctx, worker)
+	if err != nil {
+		return s.failSegment(worker, code, err)
+	}
+	s.notifyChanged()
+	defer subscription.Close()
+	var runErr error
+	for {
+		frame, err := subscription.Next(ctx)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
+				break
+			}
+			runErr = translateMediaError(err)
+			break
+		}
+		if err := writer.Write(frame); err != nil {
+			runErr = err
+			break
+		}
+	}
+	if runErr != nil {
+		_ = writer.Abort()
+		return s.failSegment(worker, recordingFailureCode(runErr), runErr)
+	}
+	finishContext, cancel := context.WithTimeout(context.Background(), workerFinishTimeout)
+	defer cancel()
+	duration, size, err := writer.Finalize()
+	if err == nil {
+		err = s.repository.CompleteRecordingSegment(
+			finishContext,
+			worker.callID,
+			worker.segmentID,
+			s.now().UTC(),
+			duration.Milliseconds(),
+			size,
+		)
+	}
+	if err != nil {
+		_ = s.files.remove(worker.relativePath)
+		return s.failSegment(worker, recordingFailureCode(err), err)
+	}
+	s.notifyChanged()
+	return nil
+}
+
+// startSegment opens and starts the call's media endpoint for one segment. A
+// cancellation while starting, of the worker or of the call's media hub,
+// means the call ended, recording was disabled, or the service closed before
+// any audio was recorded.
+func (s *Service) startSegment(
+	ctx context.Context,
+	worker *recordingWorker,
+) (*callmedia.DuplexSubscription, segmentWriter, string, error) {
+	startFailure := func(code string, cause error) (
+		*callmedia.DuplexSubscription,
+		segmentWriter,
+		string,
+		error,
+	) {
+		if ctx.Err() != nil || errors.Is(cause, callmedia.ErrCanceled) {
+			s.mu.Lock()
+			closed := s.closed
+			s.mu.Unlock()
+			if closed {
+				cause = ErrClosed
+			} else {
+				cause = ErrNoAudio
+			}
+			code = recordingFailureCode(cause)
+		}
+		return nil, nil, code, cause
+	}
+	subscription, err := s.media.SubscribeDuplex(ctx, callmedia.ActiveCall{
+		ID:    worker.callID,
+		State: callmedia.CallStateActive,
+	})
+	if err != nil {
+		translated := translateMediaError(err)
+		return startFailure(recordingFailureCode(translated), translated)
+	}
+	writer, writerPath, err := s.writers.New(
+		s.files,
+		worker.callID,
+		worker.segmentID,
+		subscription.Format(),
+		s.codecs,
+	)
+	if err != nil {
+		_ = subscription.Close()
+		return startFailure(recordingFailureCode(err), err)
+	}
+	if writerPath != worker.relativePath {
+		_ = writer.Abort()
+		_ = subscription.Close()
+		return startFailure("storage_io", ErrStorage)
+	}
+	if err := subscription.Start(ctx); err != nil {
+		_ = writer.Abort()
+		_ = subscription.Close()
+		translated := translateMediaError(err)
+		return startFailure(recordingFailureCode(translated), translated)
+	}
+	if err := s.repository.MarkRecordingSegmentStarted(
+		ctx,
+		worker.callID,
+		worker.segmentID,
+		s.now().UTC(),
+	); err != nil {
+		_ = writer.Abort()
+		_ = subscription.Close()
+		return startFailure("database_write", translateStoreError(err))
+	}
+	return subscription, writer, "", nil
+}
+
+func (s *Service) failSegment(worker *recordingWorker, code string, cause error) error {
+	failContext, cancel := context.WithTimeout(context.Background(), workerFinishTimeout)
+	defer cancel()
+	failErr := s.repository.FailRecordingSegment(
+		failContext,
+		worker.callID,
+		worker.segmentID,
+		code,
+		s.now().UTC(),
+	)
+	if failErr == nil {
+		s.notifyChanged()
+	}
+	return errors.Join(cause, translateStoreError(failErr))
 }
 
 func (s *Service) stopWorker(ctx context.Context, callID string) error {
