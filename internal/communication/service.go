@@ -1348,8 +1348,13 @@ func (s *Service) Run(ctx context.Context, every time.Duration, report func(erro
 	}
 	maintenanceTimer := time.NewTimer(every)
 	defer maintenanceTimer.Stop()
-	controlLeaseTicker := time.NewTicker(controlLeaseRenewInterval)
-	defer controlLeaseTicker.Stop()
+	// Renewal runs apart from refresh and commit work so a stall under
+	// coordinatorMu cannot let the Agent expire the lease and hang up calls.
+	renewalDone := make(chan struct{})
+	go func() {
+		defer close(renewalDone)
+		s.runAgentControlLeaseRenewal(ctx, report)
+	}()
 	changeEvents := make(chan struct{}, 1)
 	var changeTimer *time.Timer
 	var changeTimerC <-chan time.Time
@@ -1414,6 +1419,7 @@ func (s *Service) Run(ctx context.Context, every time.Duration, report func(erro
 	for {
 		select {
 		case <-ctx.Done():
+			<-renewalDone
 			releaseContext, cancel := context.WithTimeout(
 				context.Background(),
 				controlLeaseRequestTimeout,
@@ -1471,13 +1477,37 @@ func (s *Service) Run(ctx context.Context, every time.Duration, report func(erro
 				reportDistinct(s.refreshTelemetry(ctx), &lastTelemetryError)
 			}
 			maintenanceTimer.Reset(every)
-		case <-controlLeaseTicker.C:
-			if s.agentControlLeaseRenewable() {
-				reportDistinct(
-					s.renewAgentControlLease(ctx),
-					&lastControlLeaseError,
-				)
+		}
+	}
+}
+
+// runAgentControlLeaseRenewal renews the Agent control lease on its own
+// goroutine. It never takes coordinatorMu, so blocking refresh or commit work
+// cannot delay it; if the whole process stalls the lease still expires.
+func (s *Service) runAgentControlLeaseRenewal(
+	ctx context.Context,
+	report func(error),
+) {
+	ticker := time.NewTicker(controlLeaseRenewInterval)
+	defer ticker.Stop()
+	lastError := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !s.agentControlLeaseRenewable() {
+				continue
 			}
+			err := s.renewAgentControlLease(ctx)
+			if err == nil {
+				lastError = ""
+				continue
+			}
+			if report != nil && err.Error() != lastError {
+				report(err)
+			}
+			lastError = err.Error()
 		}
 	}
 }

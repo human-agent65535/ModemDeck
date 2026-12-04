@@ -418,6 +418,52 @@ func TestRunReleasesControlLeaseWhenAgentEventStreamDisconnects(t *testing.T) {
 	}
 }
 
+func TestRunRenewsControlLeaseWhileRefreshIsBlocked(t *testing.T) {
+	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
+	baseAgent := connectedAgent(now)
+	baseAgent.health.Provider.Capabilities.ControlLease = true
+	agent := &controlLeaseEventAgent{fakeAgent: baseAgent}
+	service, err := New(agent, &fakeRepository{}, messageevents.NewBuffer(8))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if _, err := service.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh() error = %v", err)
+	}
+	if err := service.ensureAgentControlLease(context.Background()); err != nil {
+		t.Fatalf("ensureAgentControlLease() error = %v", err)
+	}
+
+	// Hold the commit lock as a slow call command would; maintenance refresh
+	// then blocks on it for longer than the Agent lease would survive.
+	service.coordinatorMu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		service.Run(ctx, 10*time.Millisecond, func(err error) {
+			t.Logf("Run() report = %v", err)
+		})
+	}()
+	defer func() {
+		cancel()
+		service.coordinatorMu.Unlock()
+		<-done
+	}()
+
+	before := agent.renewals.Load()
+	deadline := time.Now().Add(4 * controlLeaseRenewInterval)
+	for agent.renewals.Load() < before+2 {
+		if time.Now().After(deadline) {
+			t.Fatalf(
+				"control lease renewals while refresh blocked = %d, want at least 2",
+				agent.renewals.Load()-before,
+			)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestFailedControlReleaseIsNotRenewed(t *testing.T) {
 	t.Parallel()
 
