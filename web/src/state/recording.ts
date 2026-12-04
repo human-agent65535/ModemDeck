@@ -23,7 +23,7 @@ import {
   replaceFirstPage,
   resetPagination
 } from './pagination'
-import { callsResource, refreshCalls } from './workspace'
+import { callsResource, refreshCallsAfterChange } from './workspace'
 
 type DialerRecordingStatus = 'idle' | 'loading' | 'ready' | 'error'
 type ActiveRecordingStatus = 'idle' | 'initializing' | 'ready' | 'error'
@@ -678,9 +678,11 @@ export async function deleteRecordings(
       recording => !deleted.has(recording.id)
     )
   }
-  // Only the server knows whether a call still has other recordings.
+  // Only the server knows whether a call still has other recordings. The
+  // refresh replaces the loaded pages with the server's first page, so no
+  // listed call keeps the old flag.
   const callIDs = new Set(unique.map(recording => recording.call_id))
-  if (callsResource.data.some(call => callIDs.has(call.id))) void refreshCalls()
+  if (callsResource.data.some(call => callIDs.has(call.id))) void refreshCallsAfterChange()
 }
 
 export async function setRecordingsFavorite(

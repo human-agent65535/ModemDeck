@@ -646,6 +646,12 @@ export function refreshCalls(): Promise<CallRecord[] | null> {
   return callsRefreshRequest
 }
 
+/** Refreshes calls after a change the server has applied; a refresh already in flight may predate it. */
+export async function refreshCallsAfterChange(): Promise<CallRecord[] | null> {
+  if (callsRefreshRequest) await callsRefreshRequest
+  return refreshCalls()
+}
+
 export function markMissedCallsRead(): Promise<void> {
   if (!callsResource.data.some(call => call.missed && !call.read)) {
     return Promise.resolve()

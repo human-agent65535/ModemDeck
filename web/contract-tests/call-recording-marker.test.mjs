@@ -4,7 +4,7 @@ import test from 'node:test'
 import { gateway } from '../src/api/client.ts'
 import { parseCalls } from '../src/api/normalize.ts'
 import { deleteRecordings, recordingCatalogState, resetRecordingState } from '../src/state/recording.ts'
-import { callsResource, loadCalls, resetWorkspaceState } from '../src/state/workspace.ts'
+import { callsResource, loadCalls, loadMoreCalls, refreshCalls, resetWorkspaceState } from '../src/state/workspace.ts'
 
 const recordedCall = {
   id: 'call-old',
@@ -19,8 +19,19 @@ const recordedCall = {
   has_recordings: true
 }
 
-function page(items) {
-  return { items, meta: { limit: 50, next_cursor: '', has_more: false } }
+function page(items, nextCursor = '') {
+  return { items, meta: { limit: 50, next_cursor: nextCursor, has_more: Boolean(nextCursor) } }
+}
+
+function restoreGateway(t) {
+  const originalListCalls = gateway.listCalls
+  const originalUpdateRecordings = gateway.updateRecordings
+  t.after(() => {
+    gateway.listCalls = originalListCalls
+    gateway.updateRecordings = originalUpdateRecordings
+    resetRecordingState()
+    resetWorkspaceState()
+  })
 }
 
 test('every call record states whether it has recordings', () => {
@@ -80,4 +91,55 @@ test('deleting a listed call recording refreshes that call record from the serve
 
   assert.equal(callListRequests, 2)
   assert.equal(callsResource.data[0].has_recordings, false)
+})
+
+test('a call list refresh already in flight when recordings are deleted does not keep the old marker', async t => {
+  restoreGateway(t)
+  let stored = { ...recordedCall }
+  const requests = []
+  gateway.listCalls = () => {
+    // Each request answers with the server state it was started against.
+    const snapshot = { ...stored }
+    return new Promise(resolve => requests.push(() => resolve(page([snapshot]))))
+  }
+  gateway.updateRecordings = async () => {
+    stored = { ...stored, has_recordings: false }
+  }
+
+  const loaded = loadCalls(true)
+  requests.shift()()
+  await loaded
+  // An event or focus refresh starts before the delete reaches the server.
+  const earlier = refreshCalls()
+  await deleteRecordings([{ call_id: 'call-old', id: 'segment-1' }])
+  requests.shift()()
+  await earlier
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(requests.length, 1)
+  requests.shift()()
+  await new Promise(resolve => setTimeout(resolve, 0))
+
+  assert.equal(callsResource.data[0].has_recordings, false)
+})
+
+test('deleting recordings of a call on a later loaded page leaves no stale marker in the list', async t => {
+  restoreGateway(t)
+  const newer = { ...recordedCall, id: 'call-new', has_recordings: false }
+  let stored = { ...recordedCall }
+  gateway.listCalls = async (_filter, options) =>
+    options?.cursor ? page([{ ...stored }]) : page([{ ...newer }], 'page-2')
+  gateway.updateRecordings = async () => {
+    stored = { ...stored, has_recordings: false }
+  }
+
+  await loadCalls(true)
+  await loadMoreCalls()
+  assert.equal(callsResource.data.find(call => call.id === 'call-old').has_recordings, true)
+
+  await deleteRecordings([{ call_id: 'call-old', id: 'segment-1' }])
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.ok(callsResource.data.every(call => call.has_recordings === false))
+
+  await loadMoreCalls()
+  assert.equal(callsResource.data.find(call => call.id === 'call-old').has_recordings, false)
 })
