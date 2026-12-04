@@ -56,6 +56,8 @@ cp "${source_repo}/deploy/advanced-assignment.example.json" \
     "${fixture}/deploy/advanced-assignment.example.json"
 cp "${source_repo}/deploy/release-manifest.json" \
     "${fixture}/deploy/release-manifest.json"
+cp "${source_repo}/deploy/component-paths.sh" \
+    "${fixture}/deploy/component-paths.sh"
 cp "${source_repo}/VERSION" "${fixture}/VERSION"
 cp "${source_repo}/.gitignore" "${fixture}/.gitignore"
 chmod 0755 \
@@ -704,12 +706,12 @@ grep -qx 'database-before' "${test_root}/data/modemdeck.db" ||
     fail "simple installation replaced the database"
 
 # A release that changes only API/Web inputs must retain the running hardware
-# image and container. VERSION is consumed by both application images but not
-# by the independently versioned hardware image.
+# image and container. The root Dockerfile builds both application images but
+# not the independently versioned hardware image.
 hardware_version_before=$(sed -n \
     's/^MODEMDECK_HARDWARE_VERSION=//p' "${fixture}/.env")
-printf '%s\n' 'selective-v2' >"${fixture}/VERSION"
-git -C "$fixture" add VERSION
+printf '%s\n' '# selective-v2' >>"${fixture}/Dockerfile"
+git -C "$fixture" add Dockerfile
 git -C "$fixture" \
     -c user.name=ModemDeck \
     -c user.email=modemdeck@example.invalid \
@@ -838,6 +840,38 @@ for component_key in \
 do
     grep -qx "${component_key}=full-v2" "${fixture}/.env" ||
         fail "--rebuild-all did not advance $component_key"
+done
+
+# Selective --git rebuilds use the same path-to-component map as the release
+# planner; run the shared cases through the installer.
+case_number=0
+grep -v '^#' "${tests_dir}/component-paths.cases" |
+while IFS='|' read -r case_path expected; do
+    case_number=$((case_number + 1))
+    case_version="paths-${case_number}"
+    mkdir -p "${fixture}/$(dirname -- "$case_path")"
+    printf '%s\n' "$case_version" >>"${fixture}/${case_path}"
+    git -C "$fixture" add -- "$case_path"
+    git -C "$fixture" \
+        -c user.name=ModemDeck \
+        -c user.email=modemdeck@example.invalid \
+        commit --quiet -m "$case_version"
+    expected_build=
+    case ",${expected}," in *,hardware,*) expected_build=hardware ;; esac
+    case ",${expected}," in
+        *,api,*) expected_build="${expected_build:+${expected_build} }api" ;;
+    esac
+    case ",${expected}," in
+        *,web,*) expected_build="${expected_build:+${expected_build} }modemdeck" ;;
+    esac
+    common_env MODEMDECK_TEST_DOCKER_HEALTH=healthy \
+        "${fixture}/install.sh" --git --mode simple --version "$case_version" \
+        >"${test_root}/component-path-output.log" 2>&1 ||
+        fail "installer failed for changed path $case_path"
+    actual_build=$(sed -n 's/^Build images:  //p' \
+        "${test_root}/component-path-output.log")
+    [ "$actual_build" = "$expected_build" ] ||
+        fail "$case_path rebuilt '${actual_build}', expected '${expected_build}'"
 done
 
 # Without --git, the installer pulls the published release and pins every

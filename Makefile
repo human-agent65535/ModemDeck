@@ -189,7 +189,8 @@ deployment-shellcheck:
 		$(SHELLCHECK_IMAGE) \
 		install.sh deploy/tests/run.sh deploy/tests/static-test.sh \
 		deploy/tests/release-workflow-test.sh deploy/tests/release-image-plan-test.sh \
-		deploy/release-image-plan.sh deploy/tests/install-check-test.sh \
+		deploy/release-image-plan.sh deploy/component-paths.sh \
+		deploy/tests/component-paths-test.sh deploy/tests/install-check-test.sh \
 		deploy/tests/install-behavior-test.sh
 
 web-install:

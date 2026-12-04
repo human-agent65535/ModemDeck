@@ -25,6 +25,7 @@ mkdir -p \
     "${fixture}/agent/cmd/modemdeck-agent" \
     "${fixture}/hardware/bin"
 cp "${source_repo}/deploy/release-image-plan.sh" "${fixture}/deploy/release-image-plan.sh"
+cp "${source_repo}/deploy/component-paths.sh" "${fixture}/deploy/component-paths.sh"
 chmod 0755 "${fixture}/deploy/release-image-plan.sh"
 
 write_manifest() {
@@ -113,5 +114,27 @@ plan=$(cd "$fixture" && deploy/release-image-plan.sh \
     v1.9.10 HEAD v1.9.9 human-agent65535 false)
 [ "$(printf '%s' "$plan" | jq -r '.include | map(select(.mode == "build") | .component) | join(",")')" = api,web ] ||
     fail "Shared audio source change did not rebuild API and Web: $plan"
+
+# The planner applies the same path-to-component map as install.sh; run the
+# shared cases through the real planner.
+previous_release=v1.9.10
+case_patch=0
+grep -v '^#' "${tests_dir}/component-paths.cases" |
+while IFS='|' read -r case_path expected; do
+    case_patch=$((case_patch + 1))
+    case_release="v2.0.${case_patch}"
+    mkdir -p "${fixture}/$(dirname -- "$case_path")"
+    printf '%s\n' "$case_release" >>"${fixture}/${case_path}"
+    git -C "$fixture" add -- "$case_path"
+    git -C "$fixture" commit --quiet -m "$case_release"
+    git -C "$fixture" tag -a "$case_release" -m "$case_release"
+    plan=$(cd "$fixture" && deploy/release-image-plan.sh \
+        "$case_release" HEAD "$previous_release" human-agent65535 false)
+    actual=$(printf '%s' "$plan" |
+        jq -r '.include | map(select(.mode == "build") | .component) | join(",")')
+    [ "$actual" = "$expected" ] ||
+        fail "$case_path rebuilt '${actual}', expected '${expected}'"
+    previous_release=$case_release
+done
 
 printf '%s\n' 'release-image-plan-test: ok'

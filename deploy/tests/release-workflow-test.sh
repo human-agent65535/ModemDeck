@@ -62,12 +62,12 @@ grep -Fq 'append_component "$component" build' "$planner" ||
     fail "planner does not mark changed components for rebuild"
 grep -Fq 'append_component "$component" retain' "$planner" ||
     fail "planner does not retain unchanged component images"
-grep -Fq 'internal/ota/**' "$planner" ||
-    fail "updater source changes are not isolated"
-grep -Fq 'web/src/**' "$planner" ||
-    fail "Web source changes are not isolated"
-grep -Fq 'agent/**' "$planner" ||
-    fail "Hardware source changes are not isolated"
+# Per-component path rules live in the shared map and its case table
+# (component-paths-test.sh, release-image-plan-test.sh).
+grep -Fq '/component-paths.sh"' "$planner" ||
+    fail "planner does not use the shared path-to-component map"
+grep -Fq 'modemdeck_path_affects "$component"' "$planner" ||
+    fail "planner does not classify changed paths per component"
 grep -Fq 'release manifest must pin the tested Cloudflared tag and sha256 digest' \
     "$workflow" || fail "release workflow does not validate the Cloudflared pin"
 grep -Fq 'matrix: ${{ fromJSON(needs.release.outputs.image-matrix) }}' "$workflow" ||

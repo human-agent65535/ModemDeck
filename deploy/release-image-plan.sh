@@ -10,71 +10,25 @@ force_hardware=${5:-false}
 manifest=deploy/release-manifest.json
 stable_tag='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
-component_changed() {
-    local component=$1
-    [[ -n "$previous_tag" ]] || return 0
+# shellcheck source=deploy/component-paths.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/component-paths.sh"
 
-    local -a paths
-    case "$component" in
-        api)
-            paths=(
-                Dockerfile .dockerignore go.mod go.sum
-                LICENSE NOTICE.md THIRD_PARTY_NOTICES.md
-                scripts/docker-entrypoint.sh
-                ':(glob)third_party/audio/**'
-                ':(glob)cmd/modemdeck/*.go'
-                ':(glob)cmd/modemdeck/**/*.go'
-                ':(glob)internal/**'
-                ':(exclude,glob)internal/**/*_test.go'
-                ':(exclude,glob)internal/ota/**'
-                ':(exclude,glob)internal/**/.DS_Store'
-            )
-            ;;
-        web)
-            paths=(
-                Dockerfile .dockerignore
-                LICENSE NOTICE.md THIRD_PARTY_NOTICES.md
-                scripts/nginx-entrypoint.sh
-                scripts/build-audio-core.mjs
-                ':(glob)scripts/audio-core/**'
-                ':(glob)internal/audiocore/native/**'
-                ':(glob)third_party/audio/**'
-                web/index.html web/nginx.conf web/package.json web/package-lock.json
-                web/tsconfig.json web/tsconfig.typescript7.json web/vite.config.ts
-                ':(glob)web/public/**'
-                ':(glob)web/src/**'
-            )
-            ;;
-        updater)
-            paths=(
-                Dockerfile .dockerignore go.mod go.sum
-                LICENSE NOTICE.md THIRD_PARTY_NOTICES.md
-                ':(glob)cmd/modemdeck-updater/*.go'
-                ':(glob)cmd/modemdeck-updater/**/*.go'
-                ':(glob)internal/ota/**'
-                ':(glob)internal/updatecheck/**'
-                ':(exclude,glob)**/*_test.go'
-            )
-            ;;
-        hardware)
-            paths=(
-                hardware/Dockerfile hardware/Dockerfile.dockerignore
-                ':(glob)hardware/bin/**'
-                ':(glob)hardware/dbus/**'
-                ':(glob)hardware/ownership/**'
-                ':(glob)agent/**'
-                ':(exclude,glob)**/*_test.go'
-                ':(exclude,glob)agent/README.md'
-                ':(exclude,glob)hardware/ownership/**/.DS_Store'
-                ':(exclude,glob)agent/**/.DS_Store'
-            )
-            ;;
-        *)
-            printf 'unknown release component: %s\n' "$component" >&2
-            return 2
-            ;;
-    esac
-    ! git diff --quiet "${previous_tag}^{commit}" "$vcs_ref" -- "${paths[@]}"
+changed_paths=
+if [[ -n "$previous_tag" ]]; then
+    changed_paths=$(git -c core.quotePath=false diff --no-renames --name-only \
+        "${previous_tag}^{commit}" "$vcs_ref" --)
+fi
+
+component_changed() {
+    local component=$1 path
+    [[ -n "$previous_tag" ]] || return 0
+    while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        if modemdeck_path_affects "$component" "$path"; then
+            return 0
+        fi
+    done <<<"$changed_paths"
+    return 1
 }
 
 append_component() {

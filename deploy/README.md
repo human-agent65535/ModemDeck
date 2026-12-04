@@ -88,6 +88,8 @@ or cloudflared changes retain the running Hardware/ModemManager
 container. Agent/Hardware inputs, Hardware mode, device assignments, and media
 bindings select Hardware for replacement. `--rebuild-all` is the explicit
 escape hatch that rebuilds every image and force-recreates the complete stack.
+Which changed paths select which image is defined once, in
+`deploy/component-paths.sh`, and shared with the release image planner.
 
 ## Apple Push (APNs and PushKit)
 
@@ -157,7 +159,8 @@ requires the existing tag to be annotated, and builds only that historical
 source. Never move or recreate a published release tag.
 
 `VERSION` is the only ModemDeck release version. The release workflow compares
-each container's runtime inputs with the previous published stable release.
+each container's runtime inputs (`deploy/component-paths.sh`) with the
+previous published stable release.
 Draft releases and tags without a published release cannot supply retained images.
 Changed containers are rebuilt; unchanged multi-architecture manifests are copied to the new tag
 without rebuilding. The updater compares each container's immutable digest from

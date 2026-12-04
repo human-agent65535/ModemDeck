@@ -323,9 +323,15 @@ do
         fail "required repository file is missing: $required_file"
 done
 if [ "$git_deployment" = true ]; then
-    for build_file in "${repo_dir}/Dockerfile" "${repo_dir}/hardware/Dockerfile"; do
+    for build_file in \
+        "${repo_dir}/Dockerfile" \
+        "${repo_dir}/hardware/Dockerfile" \
+        "${repo_dir}/deploy/component-paths.sh"
+    do
         [ -f "$build_file" ] || fail "required Git build file is missing: $build_file"
     done
+    # shellcheck source=deploy/component-paths.sh
+    . "${repo_dir}/deploy/component-paths.sh"
 fi
 if [ "$git_deployment" != true ]; then
     [ -f "${repo_dir}/deploy/release-manifest.json" ] ||
@@ -716,42 +722,23 @@ elif printf '%s\n' "$installed_vcs_ref" |
     git_command cat-file -e "${installed_vcs_ref}^{commit}" 2>/dev/null
 then
     selective_images=true
-    git_command diff --no-renames --name-only "$installed_vcs_ref" -- \
+    git_command -c core.quotePath=false diff --no-renames --name-only \
+        "$installed_vcs_ref" -- \
         >"$changed_paths_file"
     if [ "$checkout_dirty" = true ]; then
-        git_command ls-files --others --exclude-standard \
+        git_command -c core.quotePath=false ls-files --others --exclude-standard \
             >>"$changed_paths_file"
     fi
     while IFS= read -r changed_path; do
-        case "$changed_path" in
-            .dockerignore)
-                build_api=true
-                build_web=true
-                build_hardware=true
-                continue
-                ;;
-            Dockerfile|VERSION|LICENSE|NOTICE.md|THIRD_PARTY_NOTICES.md)
-                build_api=true
-                build_web=true
-                continue
-                ;;
-        esac
-        case "$changed_path" in
-            go.mod|go.sum|cmd/modemdeck|cmd/modemdeck/*|internal|internal/*|\
-            scripts/docker-entrypoint.sh)
-                build_api=true
-                ;;
-        esac
-        case "$changed_path" in
-            web|web/*|scripts/nginx-entrypoint.sh)
-                build_web=true
-                ;;
-        esac
-        case "$changed_path" in
-            agent|agent/*|hardware|hardware/*)
-                build_hardware=true
-                ;;
-        esac
+        if modemdeck_path_affects api "$changed_path"; then
+            build_api=true
+        fi
+        if modemdeck_path_affects web "$changed_path"; then
+            build_web=true
+        fi
+        if modemdeck_path_affects hardware "$changed_path"; then
+            build_hardware=true
+        fi
     done <"$changed_paths_file"
 else
     warn "the previous deployed Git revision is unavailable; rebuilding every image"

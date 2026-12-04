@@ -1,0 +1,43 @@
+# Shared cases for deploy/component-paths.sh. Every consumer of the map
+# (component-paths-test.sh, release-image-plan-test.sh, and
+# install-behavior-test.sh) runs these same cases.
+# Format: changed path|rebuilt components in api,web,updater,hardware order
+Dockerfile|api,web,updater
+.dockerignore|api,web,updater
+LICENSE|api,web,updater
+THIRD_PARTY_NOTICES.md|api,web,updater
+go.mod|api,updater
+go.sum|api,updater
+VERSION|
+README.md|
+scripts/docker-entrypoint.sh|api
+scripts/nginx-entrypoint.sh|web
+scripts/build-audio-core.mjs|web
+scripts/audio-core/sources.mjs|web
+scripts/check-repository-hygiene.sh|
+third_party/audio/upstream.json|api,web
+third_party/audio/LICENSES.txt|api,web,updater
+cmd/modemdeck/main.go|api
+cmd/modemdeck/main_test.go|
+cmd/modemdeck-updater/main.go|updater
+internal/httpapi/auth.go|api
+internal/httpapi/auth_test.go|
+internal/audiocore/native/CMakeLists.txt|api,web
+internal/ota/manifest.go|updater
+internal/updatecheck/checker.go|api,updater
+internal/jsonrequest/jsonrequest.go|api,updater
+web/src/main.ts|web
+web/public/favicon.svg|web
+web/THIRD_PARTY_NOTICES.md|web
+web/.npmrc|web
+web/contract-tests/pagination.test.mjs|
+web/README.md|
+agent/cmd/modemdeck-agent/main.go|hardware
+agent/internal/operator/mcc-mnc-table.json|hardware
+agent/README.md|
+hardware/Dockerfile|hardware
+hardware/ownership/go.mod|hardware
+hardware/bin/modemdeck-hardware-entrypoint|hardware
+hardware/README.md|
+hardware/tests/run.sh|
+docs/deployment.md|
