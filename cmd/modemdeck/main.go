@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -408,14 +409,7 @@ func run(
 	go func() {
 		networkDone <- networkRuntime.Run(signals)
 	}()
-	server := &http.Server{
-		Addr:              listenAddress,
-		Handler:           api,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       90 * time.Second,
-	}
+	server := newHTTPServer(listenAddress, api)
 	serverErrors := make(chan error, 1)
 	go func() {
 		logger.Info(
@@ -544,4 +538,23 @@ func maintainTLSCertificates(
 			}
 		}
 	}
+}
+
+// newHTTPServer cancels every request context when Shutdown starts, so
+// long-lived streaming handlers return instead of holding Shutdown open.
+func newHTTPServer(address string, handler http.Handler) *http.Server {
+	requests, cancelRequests := context.WithCancel(context.Background())
+	server := &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return requests
+		},
+	}
+	server.RegisterOnShutdown(cancelRequests)
+	return server
 }
