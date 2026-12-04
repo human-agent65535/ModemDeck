@@ -90,6 +90,43 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -ldflags="-s -w -X main.version=${updater_version}" \
     -o /out/modemdeck-updater ./cmd/modemdeck-updater
 
+# Ship the license and notice files of every module linked into each binary,
+# listed with the same build settings, plus the Go distribution's own.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    set -eu; \
+    collect_go_licenses() { \
+      dest="$1"; shift; \
+      go_version="$(go env GOVERSION)"; \
+      mkdir -p "${dest}/std@${go_version}"; \
+      cp "$(go env GOROOT)/LICENSE" "$(go env GOROOT)/PATENTS" "${dest}/std@${go_version}/"; \
+      go list -mod=readonly -deps \
+        -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}} {{$.Dir}}{{end}}{{end}}' \
+        "$@" > /tmp/go-license-packages; \
+      sort -u -o /tmp/go-license-packages /tmp/go-license-packages; \
+      while read -r module module_dir package_dir; do \
+        for dir in "${module_dir}" "${package_dir}"; do \
+          target="${dest}/${module}${dir#"${module_dir}"}"; \
+          mkdir -p "${target}"; \
+          find "${dir}" -maxdepth 1 -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' \
+            -o -iname 'NOTICE*' -o -iname 'PATENTS*' -o -iname 'AUTHORS*' \) \
+            -exec cp {} "${target}/" \; ; \
+        done; \
+        if ! find "${dest}/${module}" -maxdepth 1 -type f -iname 'LICEN[CS]E*' | grep -q .; then \
+          echo "module ${module} has no license file" >&2; exit 1; \
+        fi; \
+      done < /tmp/go-license-packages; \
+      find "${dest}" -type d -empty -delete; \
+      chmod -R u+w,a+rX "${dest}"; \
+      rm /tmp/go-license-packages; \
+    }; \
+    export GOOS="${TARGETOS}" GOARCH="${TARGETARCH}"; \
+    collect_go_licenses /out/licenses/modemdeck -tags=netgo,osusergo ./cmd/modemdeck; \
+    (export CGO_ENABLED=0; collect_go_licenses /out/licenses/modemdeck-updater \
+      -tags=netgo,osusergo ./cmd/modemdeck-updater); \
+    ls /out/licenses/modemdeck/std@go*/LICENSE \
+      /out/licenses/modemdeck/modernc.org/sqlite@*/LICENSE \
+      /out/licenses/modemdeck-updater/std@go*/LICENSE >/dev/null
+
 
 FROM scratch AS modemdeck-artifact
 
@@ -103,6 +140,7 @@ ARG BUILD_DATE=unknown
 ARG VCS_REF=unknown
 
 COPY --from=app-builder /out/modemdeck-updater /usr/local/bin/modemdeck-updater
+COPY --from=app-builder /out/licenses/modemdeck-updater/ /usr/share/licenses/modemdeck/go-modules/
 COPY LICENSE NOTICE.md THIRD_PARTY_NOTICES.md /usr/share/licenses/modemdeck/
 COPY third_party/audio/LICENSES.txt /usr/share/licenses/modemdeck/audio-LICENSES.txt
 
@@ -169,6 +207,7 @@ RUN apk add --no-cache ca-certificates=20261020-r0 \
     && chmod 0750 /run/modemdeck
 
 COPY --from=app-builder /out/modemdeck /usr/local/bin/modemdeck
+COPY --from=app-builder /out/licenses/modemdeck/ /usr/share/licenses/modemdeck/go-modules/
 COPY --chmod=0755 scripts/docker-entrypoint.sh /usr/local/bin/modemdeck-entrypoint
 COPY LICENSE NOTICE.md THIRD_PARTY_NOTICES.md /usr/share/licenses/modemdeck/
 COPY third_party/audio/LICENSES.txt /usr/share/licenses/modemdeck/audio-LICENSES.txt

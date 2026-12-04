@@ -51,6 +51,52 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -o /out/modemdeck-device-owner .
 
 
+# Ship the license and notice files of every module linked into the Go
+# binaries, listed with the same build settings, plus the Go distribution's own.
+FROM --platform=${BUILDPLATFORM} ${GO_IMAGE} AS go-licenses
+
+ARG TARGETOS
+ARG TARGETARCH
+
+ENV GOTOOLCHAIN=local \
+    CGO_ENABLED=0
+WORKDIR /workspace
+
+COPY agent/ ./agent/
+COPY hardware/ownership/ ./hardware/ownership/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    set -eu; \
+    collect_go_licenses() { \
+      dest="$1"; shift; \
+      go_version="$(go env GOVERSION)"; \
+      mkdir -p "${dest}/std@${go_version}"; \
+      cp "$(go env GOROOT)/LICENSE" "$(go env GOROOT)/PATENTS" "${dest}/std@${go_version}/"; \
+      go list -mod=readonly -deps \
+        -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}} {{$.Dir}}{{end}}{{end}}' \
+        "$@" > /tmp/go-license-packages; \
+      sort -u -o /tmp/go-license-packages /tmp/go-license-packages; \
+      while read -r module module_dir package_dir; do \
+        for dir in "${module_dir}" "${package_dir}"; do \
+          target="${dest}/${module}${dir#"${module_dir}"}"; \
+          mkdir -p "${target}"; \
+          find "${dir}" -maxdepth 1 -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' \
+            -o -iname 'NOTICE*' -o -iname 'PATENTS*' -o -iname 'AUTHORS*' \) \
+            -exec cp {} "${target}/" \; ; \
+        done; \
+        if ! find "${dest}/${module}" -maxdepth 1 -type f -iname 'LICEN[CS]E*' | grep -q .; then \
+          echo "module ${module} has no license file" >&2; exit 1; \
+        fi; \
+      done < /tmp/go-license-packages; \
+      find "${dest}" -type d -empty -delete; \
+      chmod -R u+w,a+rX "${dest}"; \
+      rm /tmp/go-license-packages; \
+    }; \
+    export GOOS="${TARGETOS}" GOARCH="${TARGETARCH}"; \
+    (cd agent; go mod download; \
+      collect_go_licenses /out/licenses ./cmd/modemdeck-agent ./cmd/modemdeck-call-watchdog); \
+    (cd hardware/ownership; go mod download; collect_go_licenses /out/licenses .)
+
+
 FROM ${DEBIAN_IMAGE} AS modemmanager-builder
 
 ARG MODEMMANAGER_DEBIAN_VERSION=1.24.0-1+deb13u1
@@ -103,11 +149,52 @@ RUN source_dir="$(find /source -mindepth 1 -maxdepth 1 \
             "libqmi_build_version=$(dpkg-query -W -f='${Version}' libqmi-glib5)" \
             "libmbim_build_version=$(dpkg-query -W -f='${Version}' libmbim-glib4)"; \
        } > /out/usr/share/modemdeck/modemmanager-build-options \
+    && install -d /out/usr/share/licenses/modemmanager \
+    && install -m 0644 \
+        "${source_dir}/COPYING" \
+        "${source_dir}/COPYING.LIB" \
+        "${source_dir}/debian/copyright" \
+        /out/usr/share/licenses/modemmanager/ \
+    && (cd /source && sha256sum modemmanager_*) \
+        > /out/usr/share/licenses/modemmanager/SOURCE.sha256 \
+    && printf '%s\n' \
+        "ModemManager ${MODEMMANAGER_DEBIAN_VERSION} in this image is built from the" \
+        "unmodified Debian source package listed in SOURCE.sha256 (GPL-2.0-or-later;" \
+        "libmm-glib LGPL-2.1-or-later). Build options: /usr/share/modemdeck/modemmanager-build-options." \
+        "The matching ModemDeck GitHub Release carries this source as" \
+        "modemmanager-${MODEMMANAGER_DEBIAN_VERSION}-source.tar; it is also available from" \
+        "https://snapshot.debian.org/package/modemmanager/$(printf '%s' "${MODEMMANAGER_DEBIAN_VERSION}" | sed 's/+/%2B/g')/" \
+        > /out/usr/share/licenses/modemmanager/SOURCE \
     && rm -rf \
         /out/etc/dbus-1 \
         /out/lib/udev \
         /out/usr/lib/systemd \
         /out/usr/share/dbus-1/system-services
+
+
+# The corresponding source of the ModemManager build, for the GitHub Release:
+# packaging/modemmanager-source.sh exports the modemmanager-source stage.
+FROM modemmanager-builder AS modemmanager-source-bundle
+
+COPY hardware/Dockerfile /tmp/modemdeck-hardware.Dockerfile
+RUN version="$(sed -n 's/^debian_source_version=//p' \
+        /out/usr/share/modemdeck/modemmanager-build-options)" \
+    && test -n "${version}" \
+    && bundle="modemmanager-${version}-source" \
+    && install -d "/bundle/${bundle}" \
+    && cp /source/modemmanager_* "/bundle/${bundle}/" \
+    && cp /out/usr/share/licenses/modemmanager/SOURCE.sha256 "/bundle/${bundle}/SHA256SUMS" \
+    && cp /out/usr/share/licenses/modemmanager/SOURCE "/bundle/${bundle}/README" \
+    && cp /out/usr/share/modemdeck/modemmanager-build-options "/bundle/${bundle}/" \
+    && cp /tmp/modemdeck-hardware.Dockerfile "/bundle/${bundle}/modemdeck-hardware.Dockerfile" \
+    && (cd "/bundle/${bundle}" && sha256sum --check --strict SHA256SUMS) \
+    && tar -C /bundle --sort=name --owner=0 --group=0 --numeric-owner \
+        --mtime='1970-01-01 00:00:00Z' -cf "/bundle/${bundle}.tar" "${bundle}"
+
+
+FROM scratch AS modemmanager-source
+
+COPY --from=modemmanager-source-bundle /bundle/*.tar /
 
 
 FROM ${DEBIAN_IMAGE} AS runtime
@@ -158,6 +245,10 @@ COPY --chmod=0755 hardware/bin/modemdeck-hardware-entrypoint \
 COPY --chmod=0755 hardware/bin/modemdeck-hardware-healthcheck \
     /usr/local/bin/modemdeck-hardware-healthcheck
 COPY hardware/dbus/modemdeck-system.conf /etc/dbus-1/modemdeck-system.conf
+COPY --from=modemmanager-builder /out/usr/share/licenses/modemmanager/ \
+    /usr/share/licenses/modemmanager/
+COPY --from=go-licenses /out/licenses/ /usr/share/licenses/modemdeck/go-modules/
+COPY LICENSE NOTICE.md THIRD_PARTY_NOTICES.md /usr/share/licenses/modemdeck/
 
 RUN ldd /usr/sbin/ModemManager | tee /tmp/modemmanager-ldd \
     && ! grep -q 'not found' /tmp/modemmanager-ldd \
@@ -176,6 +267,15 @@ RUN ldd /usr/sbin/ModemManager | tee /tmp/modemmanager-ldd \
     && test -x /usr/local/bin/modemdeck-agent \
     && test -x /usr/local/bin/modemdeck-call-watchdog \
     && test -x /usr/local/bin/modemdeck-device-owner \
+    && test -s /usr/share/licenses/modemdeck/LICENSE \
+    && test -s /usr/share/licenses/modemdeck/NOTICE.md \
+    && test -s /usr/share/licenses/modemdeck/THIRD_PARTY_NOTICES.md \
+    && test -s /usr/share/licenses/modemmanager/COPYING \
+    && test -s /usr/share/licenses/modemmanager/COPYING.LIB \
+    && test -s /usr/share/licenses/modemmanager/SOURCE.sha256 \
+    && ls /usr/share/licenses/modemdeck/go-modules/std@go*/LICENSE \
+        /usr/share/licenses/modemdeck/go-modules/github.com/godbus/dbus/v5@*/LICENSE \
+        >/dev/null \
     && adb version | grep -Fq 'Android Debug Bridge' \
     && install -d -m 0700 /var/lib/ModemManager \
     && install -d -m 0770 /run/dbus \

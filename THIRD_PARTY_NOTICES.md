@@ -38,6 +38,58 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Go modules linked into the binaries
+
+The Go binaries are statically linked. Each published image ships the
+`LICENSE`, `NOTICE`, `PATENTS`, `COPYING` and `AUTHORS` files of every module
+linked into its binaries, and those of the Go distribution, under
+`/usr/share/licenses/modemdeck/go-modules/<module>@<version>/`. The image
+build collects them with `go list -deps` and the same build settings as the
+binaries, and fails if a linked module has no license file. `go.mod` and
+`agent/go.mod` record the exact versions.
+
+All binaries include the Go standard library and runtime (BSD 3-Clause, with
+the Go patent grant).
+
+API image (`modemdeck`):
+
+| Module | License |
+| --- | --- |
+| `github.com/dustin/go-humanize` | MIT |
+| `github.com/google/uuid` | BSD 3-Clause |
+| `github.com/gorilla/websocket` | BSD 2-Clause |
+| `github.com/nyaruka/phonenumbers/v2` | MIT; embeds phone number metadata from Google's [libphonenumber](https://github.com/google/libphonenumber), Apache License 2.0 |
+| `github.com/remyoudompheng/bigfft` | BSD 3-Clause |
+| `golang.org/x/crypto`, `golang.org/x/sys` | BSD 3-Clause |
+| `google.golang.org/protobuf` | BSD 3-Clause |
+| `modernc.org/libc` | BSD 3-Clause; includes code from musl libc (MIT) and Go, listed in its `LICENSE-3RD-PARTY.md` |
+| `modernc.org/mathutil`, `modernc.org/memory` | BSD 3-Clause |
+| `modernc.org/sqlite` | BSD 3-Clause; contains SQLite (public domain) and sqlite-vec (MIT), listed in its `LICENSE-3RD-PARTY.md` |
+
+The Updater image (`modemdeck-updater`) links only the Go standard library.
+
+Hardware image (`modemdeck-hardware`: Agent, call watchdog and device owner):
+
+| Module | License |
+| --- | --- |
+| `github.com/godbus/dbus/v5` | BSD 2-Clause |
+| `github.com/insomniacslk/dhcp` | BSD 3-Clause |
+| `github.com/josharian/native` | MIT |
+| `github.com/mdlayher/ndp`, `github.com/mdlayher/packet`, `github.com/mdlayher/socket` | MIT |
+| `github.com/pierrec/lz4/v4` | BSD 3-Clause |
+| `github.com/things-go/go-socks5` | MIT |
+| `github.com/u-root/uio` | BSD 3-Clause |
+| `github.com/vishvananda/netlink`, `github.com/vishvananda/netns` | Apache License 2.0 |
+| `golang.org/x/net`, `golang.org/x/sync`, `golang.org/x/sys`, `golang.org/x/text` | BSD 3-Clause |
+
+## Static C and C++ runtime in the API binary
+
+The API binary is linked with `-extldflags=-static` on Debian 12. Besides the
+shared call audio core below, it therefore contains parts of the GNU C Library
+(LGPL-2.1-or-later, with the exceptions in its `COPYING.LIB`) and of the GCC
+runtime libraries `libstdc++` and `libgcc` (GPL-3.0 with the GCC Runtime
+Library Exception) from the Debian 12 `golang` build image.
+
 ## Web application
 
 - Vue.js, Vue Router, and Vue I18n — MIT License
@@ -91,16 +143,37 @@ and the runtime directory includes `COPYING-GPL-2.0` and
 `MODULE-REPORT.md`. Deployments that provide these files must retain the
 corresponding license and notice material.
 
-## Runtime and hardware image
+## ModemManager in the hardware image
 
-The application and hardware images include Go, ModemManager, Alpine Linux,
-Debian, and their transitive system libraries and utilities. Their individual
-licenses and copyright notices are provided by the corresponding upstream
-projects and by the package metadata installed in each image.
+The hardware image runs ModemManager and `mmcli` 1.24.0 (GPL-2.0-or-later)
+and `libmm-glib` (LGPL-2.1-or-later), compiled in the image build from the
+unmodified Debian source package `modemmanager` version `1.24.0-1+deb13u1`
+(Debian 13 "trixie") with the options in `hardware/Dockerfile`. The image
+carries the license texts (`COPYING`, `COPYING.LIB`, `debian/copyright`), the
+SHA-256 sums of the source package files and a source note under
+`/usr/share/licenses/modemmanager/`, and the build options in
+`/usr/share/modemdeck/modemmanager-build-options`.
 
-This file does not replace any third-party license or notice. When redistributing
-a ModemDeck image, retain this file together with the license and notice files
-provided by its packaged dependencies.
+The corresponding source is attached to each GitHub Release that publishes a
+hardware image, as `modemmanager-1.24.0-1+deb13u1-source.tar`. It holds the
+Debian source package (`.dsc`, `.orig.tar.xz`, `.debian.tar.xz`), its
+SHA-256 sums, the build options and the hardware Dockerfile, and
+`packaging/modemmanager-source.sh` builds it from the same Dockerfile stage
+the image compiles. The source package is also available from
+<https://snapshot.debian.org/package/modemmanager/1.24.0-1%2Bdeb13u1/>.
+
+## Base images and system packages
+
+The images are built on Alpine Linux (API), the official `docker` CLI image
+(Updater), `nginx` on Alpine (Web) and Debian 13 (hardware). The system
+packages installed from those distributions keep their license and copyright
+files in the package metadata of each image (`/usr/share/doc/*/copyright` on
+Debian, the APK database on Alpine).
+
+ModemDeck's own `LICENSE`, `NOTICE.md` and this file are in
+`/usr/share/licenses/modemdeck/` in every image. This file does not replace
+any third-party license or notice. When redistributing a ModemDeck image,
+retain this file together with the license and notice files it ships.
 
 ## Ogg recording container
 
