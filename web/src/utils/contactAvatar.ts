@@ -6,18 +6,13 @@ const MAX_AVATAR_BYTES = 256 << 10
 const OUTPUT_SIZES = [384, 320, 256, 192]
 const OUTPUT_QUALITIES = [0.86, 0.8, 0.74, 0.68]
 
-function loadImage(file: File): Promise<{ image: HTMLImageElement; release: () => void }> {
-  const url = URL.createObjectURL(file)
-  const image = new Image()
-  image.decoding = 'async'
-  return new Promise((resolve, reject) => {
-    image.onload = () => resolve({ image, release: () => URL.revokeObjectURL(url) })
-    image.onerror = () => {
-      URL.revokeObjectURL(url)
-      reject(new LocalizedError(translate('runtime.imageReadFailed')))
-    }
-    image.src = url
-  })
+// Decoding the file directly avoids a blob: URL, which the production CSP's img-src blocks.
+async function decodeImage(file: File): Promise<ImageBitmap> {
+  try {
+    return await createImageBitmap(file)
+  } catch {
+    throw new LocalizedError(translate('runtime.imageReadFailed'))
+  }
 }
 
 function encodeCanvas(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
@@ -49,10 +44,10 @@ export async function createContactAvatar(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) throw new LocalizedError(translate('runtime.selectImage'))
   if (file.size > MAX_SOURCE_BYTES) throw new LocalizedError(translate('runtime.imageTooLarge'))
 
-  const { image, release } = await loadImage(file)
+  const image = await decodeImage(file)
   try {
-    const sourceWidth = image.naturalWidth
-    const sourceHeight = image.naturalHeight
+    const sourceWidth = image.width
+    const sourceHeight = image.height
     if (!sourceWidth || !sourceHeight) {
       throw new LocalizedError(translate('runtime.invalidImageDimensions'))
     }
@@ -93,7 +88,7 @@ export async function createContactAvatar(file: File): Promise<string> {
       }
     }
   } finally {
-    release()
+    image.close()
   }
   throw new LocalizedError(translate('runtime.imageTooComplex'))
 }
