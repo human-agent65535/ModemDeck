@@ -91,6 +91,13 @@ escape hatch that rebuilds every image and force-recreates the complete stack.
 Which changed paths select which image is defined once, in
 `deploy/component-paths.sh`, and shared with the release image planner.
 
+When a replaced service of a running deployment does not become healthy,
+`install.sh` recreates every service it replaced with the previous `.env`
+(which it leaves unchanged), removes services it newly created, and reports an
+error if those services do not become healthy again. It does not snapshot or
+roll back application data, so a database migration made by a failed API is not
+undone.
+
 ## Apple Push (APNs and PushKit)
 
 The API can send standard APNs alerts for incoming SMS and PushKit VoIP pushes

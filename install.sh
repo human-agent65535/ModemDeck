@@ -40,6 +40,8 @@ baseline_created=false
 installation_complete=false
 legacy_cloudflared_id=
 deployment_was_running=false
+replaced_services=
+created_services=
 
 usage() {
     cat <<'EOF'
@@ -104,22 +106,99 @@ fail() {
     exit 1
 }
 
-compose() {
-    if [ "$git_deployment" = true ]; then
+# compose_with ENV_FILE SOURCE CLOUDFLARE MODE ARGS...
+compose_with() {
+    compose_env=$1
+    compose_source=$2
+    compose_cloudflare=$3
+    compose_mode=$4
+    shift 4
+    if [ "$compose_source" = git ]; then
         unset COMPOSE_PROFILES
     else
         COMPOSE_PROFILES=ota
         export COMPOSE_PROFILES
     fi
     set -- -f "$ota_compose_file" "$@"
-    if [ "$cloudflare_enabled" = true ]; then
+    if [ "$compose_cloudflare" = true ]; then
         set -- -f "$cloudflare_compose_file" "$@"
     fi
-    if [ "$mode" = advanced ]; then
+    if [ "$compose_mode" = advanced ]; then
         set -- -f "$advanced_compose_file" "$@"
     fi
-    docker compose --project-directory "$repo_dir" --env-file "$env_work" \
+    docker compose --project-directory "$repo_dir" --env-file "$compose_env" \
         -f "$compose_file" "$@"
+}
+
+compose() {
+    compose_with "$env_work" "$deployment_source" "$cloudflare_enabled" "$mode" "$@"
+}
+
+# The deployment as installed before this invocation, from the unchanged .env.
+previous_compose() {
+    compose_with "$env_file" "$previous_source" \
+        "$installed_cloudflare_enabled" "$previous_mode" "$@"
+}
+
+# container_health_wait ID ATTEMPTS succeeds once the container is healthy and
+# leaves its last status in health_status.
+container_health_wait() {
+    health_container=$1
+    health_attempts=$2
+    health_attempt=0
+    health_status=starting
+    while [ "$health_attempt" -lt "$health_attempts" ]; do
+        health_status=$(docker inspect \
+            --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
+            "$health_container" 2>/dev/null || printf '%s' missing)
+        case "$health_status" in
+            healthy)
+                return 0
+                ;;
+            exited|dead|missing|unhealthy)
+                return 1
+                ;;
+        esac
+        health_attempt=$((health_attempt + 1))
+        sleep 2
+    done
+    return 1
+}
+
+# Put every container this invocation replaced back on the previous Compose
+# environment, and remove services it newly created.
+rollback_selective_update() {
+    rollback_ok=true
+    if [ -n "$created_services" ]; then
+        # The services are listed unquoted to pass one argument per name.
+        # shellcheck disable=SC2086
+        compose rm --stop --force $created_services >/dev/null 2>&1 ||
+            rollback_ok=false
+    fi
+    if [ -n "$replaced_services" ]; then
+        # shellcheck disable=SC2086
+        if previous_compose up \
+            --detach \
+            --no-build \
+            --no-deps \
+            --force-recreate \
+            $replaced_services >/dev/null
+        then
+            for rollback_service in $replaced_services; do
+                rollback_id=$(previous_compose ps -q "$rollback_service" 2>/dev/null || true)
+                if [ -z "$rollback_id" ] ||
+                    ! container_health_wait "$rollback_id" 60
+                then
+                    printf 'install.sh: rollback: %s did not become healthy on the previous configuration\n' \
+                        "$rollback_service" >&2
+                    rollback_ok=false
+                fi
+            done
+        else
+            rollback_ok=false
+        fi
+    fi
+    [ "$rollback_ok" = true ]
 }
 
 restore_service_state() {
@@ -185,8 +264,23 @@ finish() {
             api_quiesced=false
         fi
         if [ "$compose_started" = true ] && [ "$compose_ready" = true ]; then
-            if [ "$deployment_was_running" = true ]; then
-                warn "Docker update failed; retaining the existing deployment and previous Compose environment"
+            if [ "$deployment_was_running" = true ] && [ "$rebuild_all" = true ]; then
+                warn "Docker update failed after --rebuild-all recreated every container; the previous containers were not restored"
+            elif [ "$deployment_was_running" = true ] &&
+                [ -n "${replaced_services}${created_services}" ]
+            then
+                warn "Docker update failed; restoring replaced services (${replaced_services:-none}) with the previous Compose environment"
+                if [ -n "$created_services" ]; then
+                    warn "removing newly created services: $created_services"
+                fi
+                if rollback_selective_update; then
+                    warn "replaced services were restored; the previous Compose environment is unchanged"
+                else
+                    printf '%s\n' \
+                        "install.sh: ROLLBACK FAILED: services ${replaced_services:-none} may still run the failed update while $env_file describes the previous deployment; inspect them with docker compose ps and docker compose logs" >&2
+                fi
+            elif [ "$deployment_was_running" = true ]; then
+                warn "Docker update failed before any container was replaced; retaining the existing deployment and previous Compose environment"
             else
                 warn "Docker startup failed; removing the incomplete deployment"
                 compose down --remove-orphans >/dev/null 2>&1 || true
@@ -674,6 +768,8 @@ changed_paths_file="${work_dir}/changed-paths"
 installed_version=$(env_or_default MODEMDECK_VERSION "")
 installed_vcs_ref=$(env_or_default MODEMDECK_VCS_REF "")
 installed_cloudflare_enabled=$(env_or_default MODEMDECK_CLOUDFLARE_ENABLED false)
+previous_source=$(env_or_default MODEMDECK_DEPLOYMENT_SOURCE "$deployment_source")
+previous_mode=$(env_or_default MODEMDECK_HARDWARE_MODE "$mode")
 # Upgrade-only migration flag; no old token is opened or validated.
 installed_turn_configured=false
 if [ -n "$(env_or_default MODEMDECK_CLOUDFLARE_TURN_KEY_ID "")" ] ||
@@ -1425,29 +1521,38 @@ fi
 
 wait_for_healthy() {
     health_service=$1
-    health_attempts=$2
     health_id=$(compose ps -q "$health_service")
     [ -n "$health_id" ] ||
         fail "Docker Compose did not create service: $health_service"
-    health_attempt=0
-    health_status=starting
-    while [ "$health_attempt" -lt "$health_attempts" ]; do
-        health_status=$(docker inspect \
-            --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
-            "$health_id" 2>/dev/null || printf '%s' missing)
-        case "$health_status" in
-            healthy)
-                return 0
-                ;;
-            exited|dead|missing|unhealthy)
-                break
-                ;;
-        esac
-        health_attempt=$((health_attempt + 1))
-        sleep 2
-    done
+    container_health_wait "$health_id" "$2" && return 0
     compose logs --tail=150 "$health_service" >&2 || true
     fail "$health_service did not become healthy (status: $health_status)"
+}
+
+# selective_update SERVICE EXISTING_CONTAINER_ID
+selective_update() {
+    selective_service=$1
+    if [ -n "$2" ]; then
+        replaced_services="${replaced_services:+${replaced_services} }${selective_service}"
+    else
+        created_services="${created_services:+${created_services} }${selective_service}"
+    fi
+    if [ "$remove_cloudflared" = true ]; then
+        # --remove-orphans removes the disabled connector with the first update.
+        case " $replaced_services " in
+            *" cloudflared "*) ;;
+            *) replaced_services="${replaced_services} cloudflared" ;;
+        esac
+    fi
+    compose_started=true
+    compose up \
+        --detach \
+        --no-build \
+        --no-deps \
+        --force-recreate \
+        --remove-orphans \
+        "$selective_service"
+    wait_for_healthy "$selective_service" 60
 }
 
 if [ "$rebuild_all" = true ]; then
@@ -1467,65 +1572,25 @@ else
     selected_update=false
     if [ "$update_hardware" = true ]; then
         selected_update=true
-        compose_started=true
-        compose up \
-            --detach \
-            --no-build \
-            --no-deps \
-            --force-recreate \
-            --remove-orphans \
-            hardware
-        wait_for_healthy hardware 60
+        selective_update hardware "$existing_hardware_id"
     fi
     if [ "$update_api" = true ]; then
         selected_update=true
-        compose_started=true
-        compose up \
-            --detach \
-            --no-build \
-            --no-deps \
-            --force-recreate \
-            --remove-orphans \
-            api
-        wait_for_healthy api 60
+        selective_update api "$existing_api_id"
     fi
     if [ "$update_web" = true ]; then
         selected_update=true
-        compose_started=true
-        compose up \
-            --detach \
-            --no-build \
-            --no-deps \
-            --force-recreate \
-            --remove-orphans \
-            modemdeck
-        wait_for_healthy modemdeck 60
+        selective_update modemdeck "$existing_web_id"
     fi
     if [ "$cloudflare_enabled" = true ] &&
         [ "$update_cloudflared" = true ]
     then
         selected_update=true
-        compose_started=true
-        compose up \
-            --detach \
-            --no-build \
-            --no-deps \
-            --force-recreate \
-            --remove-orphans \
-            cloudflared
-        wait_for_healthy cloudflared 60
+        selective_update cloudflared "$existing_cloudflared_id"
     fi
     if [ "$git_deployment" != true ] && [ "$update_updater" = true ]; then
         selected_update=true
-        compose_started=true
-        compose up \
-            --detach \
-            --no-build \
-            --no-deps \
-            --force-recreate \
-            --remove-orphans \
-            updater
-        wait_for_healthy updater 60
+        selective_update updater "$existing_updater_id"
     fi
     if [ "$selected_update" != true ]; then
         printf '%s\n' 'No running container needs replacement.'

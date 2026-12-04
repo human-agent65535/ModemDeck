@@ -193,8 +193,11 @@ case "${1:-}" in
                 exit 0
                 ;;
         esac
-        if [ "${MODEMDECK_TEST_DOCKER_HEALTH:-healthy}" = fail ] &&
-            [ "$container_id" = hardware-id ]
+        if [ "$container_id" = hardware-id ] &&
+            { [ "${MODEMDECK_TEST_DOCKER_HEALTH:-healthy}" = fail ] ||
+                { [ "${MODEMDECK_TEST_DOCKER_HEALTH:-healthy}" = fail-new ] &&
+                    [ "$(cat "${MODEMDECK_TEST_DOCKER_UP_MARKER}")" != \
+                        "${MODEMDECK_TEST_PREVIOUS_ENV:-}" ]; }; }
         then
             printf '%s\n' unhealthy
         else
@@ -237,10 +240,14 @@ esac
 
 action=
 hash_service=
+env_file=
 previous_argument=
 for argument in "$@"; do
     if [ "$previous_argument" = --hash ]; then
         hash_service=$argument
+    fi
+    if [ "$previous_argument" = --env-file ]; then
+        env_file=$argument
     fi
     case "$argument" in
         version|config|ps|build|run|up|down|start|stop|logs)
@@ -274,7 +281,8 @@ case "$action" in
         fi
         ;;
     up)
-        : >"${MODEMDECK_TEST_DOCKER_UP_MARKER}"
+        # Record which Compose environment the running containers use.
+        printf '%s\n' "$env_file" >"${MODEMDECK_TEST_DOCKER_UP_MARKER}"
         ;;
     down)
         rm -f -- "${MODEMDECK_TEST_DOCKER_UP_MARKER}"
@@ -786,6 +794,62 @@ fi
 grep -Eq '^docker\|compose .* up .* --force-recreate .* hardware( |$)' \
     "${test_root}/commands.log" ||
     fail "external media-binding update did not replace Hardware"
+
+# A failed selective update puts the replaced container back on the previous
+# Compose environment, which stays installed unchanged.
+cp "${test_root}/media-bindings.json" "${test_root}/media-bindings.before"
+cp "${fixture}/.env" "${test_root}/before-failed-update.env"
+printf '\n' >>"${test_root}/media-bindings.json"
+: >"${test_root}/commands.log"
+if common_env \
+    MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
+    MODEMDECK_TEST_PREVIOUS_ENV="${fixture}/.env" \
+    "${fixture}/install.sh" \
+        --git \
+        --mode simple \
+        --version selective-v2 \
+        --media-bindings-file "${test_root}/media-bindings.json" \
+        >"${test_root}/failed-update-output.log" 2>&1
+then
+    fail "failed Hardware update was reported as successful"
+fi
+grep -F -- "--env-file ${fixture}/.env " "${test_root}/commands.log" |
+    grep -Eq ' up --detach --no-build --no-deps --force-recreate hardware$' ||
+    fail "failed Hardware update did not recreate Hardware on the previous environment"
+if grep -Eq '^docker\|compose .* up .* (api|modemdeck)( |$)' "${test_root}/commands.log"; then
+    fail "failed Hardware update rolled back a service it did not replace"
+fi
+grep -Fq 'restoring replaced services (hardware) with the previous Compose environment' \
+    "${test_root}/failed-update-output.log" ||
+    fail "failed update did not report the rollback"
+grep -Fq 'replaced services were restored' "${test_root}/failed-update-output.log" ||
+    fail "successful rollback was not reported"
+if grep -Fq 'retaining the existing deployment' "${test_root}/failed-update-output.log"; then
+    fail "failed update claimed the replaced deployment was retained"
+fi
+cmp -s "${fixture}/.env" "${test_root}/before-failed-update.env" ||
+    fail "failed update changed the installed Compose environment"
+
+# A rollback that cannot restore a healthy service is an explicit error.
+: >"${test_root}/commands.log"
+if common_env \
+    MODEMDECK_TEST_DOCKER_HEALTH=fail \
+    "${fixture}/install.sh" \
+        --git \
+        --mode simple \
+        --version selective-v2 \
+        --media-bindings-file "${test_root}/media-bindings.json" \
+        >"${test_root}/failed-rollback-output.log" 2>&1
+then
+    fail "failed Hardware update with a failed rollback was reported as successful"
+fi
+grep -Fq 'rollback: hardware did not become healthy on the previous configuration' \
+    "${test_root}/failed-rollback-output.log" ||
+    fail "failed rollback did not name the unhealthy service"
+grep -Fq 'ROLLBACK FAILED: services hardware may still run the failed update' \
+    "${test_root}/failed-rollback-output.log" ||
+    fail "failed rollback was not reported as an error"
+cp "${test_root}/media-bindings.before" "${test_root}/media-bindings.json"
 
 # If an independently retained image was pruned, rebuild that component from
 # current source under the requested version instead of silently reusing its
