@@ -32,7 +32,7 @@ type Repository interface {
 	BindTelegramReply(context.Context, int64, int64, int64, store.TelegramReplyBinding) error
 	ResolveTelegramReply(context.Context, int64, int64, int64) (store.TelegramReplyBinding, error)
 	UpdateTelegramRuntimeStatus(context.Context, string, string, string, string) error
-	PendingTelegramNotificationDeliveries(context.Context, int) ([]store.TelegramNotificationDelivery, error)
+	PendingTelegramNotificationDeliveries(context.Context, []string, int) ([]store.TelegramNotificationDelivery, error)
 	MarkSendingTelegramNotificationsIndeterminate(context.Context) error
 	ClaimTelegramNotificationDelivery(context.Context, string, string, string) (bool, error)
 	FinishTelegramNotificationDelivery(context.Context, string, string, string, string, string) error

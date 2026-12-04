@@ -362,7 +362,8 @@ func TestNotificationOutboxAllocatesScopedDeliveryOnce(t *testing.T) {
 		t.Fatalf("replay UpsertHardwareMessage() created = %v, error = %v", created, err)
 	}
 
-	deliveries, err := repository.PendingTelegramNotificationDeliveries(ctx, 10)
+	allUnits := []string{"matching", "other-line", "disabled"}
+	deliveries, err := repository.PendingTelegramNotificationDeliveries(ctx, allUnits, 10)
 	if err != nil {
 		t.Fatalf("PendingTelegramNotificationDeliveries() error = %v", err)
 	}
@@ -392,7 +393,7 @@ func TestNotificationOutboxAllocatesScopedDeliveryOnce(t *testing.T) {
 	); err != nil {
 		t.Fatalf("FinishTelegramNotificationDelivery() error = %v", err)
 	}
-	deliveries, err = repository.PendingTelegramNotificationDeliveries(ctx, 10)
+	deliveries, err = repository.PendingTelegramNotificationDeliveries(ctx, allUnits, 10)
 	if err != nil || len(deliveries) != 0 {
 		t.Fatalf("pending after finish = %+v, error = %v", deliveries, err)
 	}
@@ -493,7 +494,8 @@ func TestNotificationOutboxFollowsAssignedUserAccess(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertHardwareMessage(assigned) error = %v", err)
 	}
-	deliveries, err := repository.PendingTelegramNotificationDeliveries(ctx, 10)
+	userUnits := []string{"assigned-user", "unassigned-user", "selected-other-line"}
+	deliveries, err := repository.PendingTelegramNotificationDeliveries(ctx, userUnits, 10)
 	if err != nil {
 		t.Fatalf("PendingTelegramNotificationDeliveries() error = %v", err)
 	}
@@ -540,7 +542,7 @@ func TestNotificationOutboxFollowsAssignedUserAccess(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertHardwareMessage(disabled) error = %v", err)
 	}
-	deliveries, err = repository.PendingTelegramNotificationDeliveries(ctx, 10)
+	deliveries, err = repository.PendingTelegramNotificationDeliveries(ctx, userUnits, 10)
 	if err != nil || len(deliveries) != 0 {
 		t.Fatalf("disabled user deliveries = %+v, error = %v", deliveries, err)
 	}
@@ -591,7 +593,7 @@ func TestNotificationOutboxMarksInterruptedDeliveryIndeterminate(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertHardwareMessage() error = %v", err)
 	}
-	deliveries, err := repository.PendingTelegramNotificationDeliveries(ctx, 10)
+	deliveries, err := repository.PendingTelegramNotificationDeliveries(ctx, []string{"unit-1"}, 10)
 	if err != nil || len(deliveries) != 1 {
 		t.Fatalf("pending = %+v, error = %v", deliveries, err)
 	}
@@ -620,5 +622,107 @@ func TestNotificationOutboxMarksInterruptedDeliveryIndeterminate(t *testing.T) {
 	}
 	if status != NotificationIndeterminate || errorClass != "process_interrupted" {
 		t.Fatalf("status = %q, error class = %q", status, errorClass)
+	}
+}
+
+func TestPendingTelegramNotificationsAreScopedToRequestedUnits(t *testing.T) {
+	t.Parallel()
+
+	repository := newHardwareTestStore(t)
+	ctx := context.Background()
+	observed := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
+	line := HardwareLine{
+		ID:                  "endpoint-notification-scoped",
+		EquipmentIdentifier: "990000000000304",
+		ICCID:               "8901000000000000304",
+		IMSI:                "440500000000304",
+	}
+	if err := repository.ApplyHardwareSnapshot(ctx, HardwareSnapshot{
+		BootEpoch:  "notification-scoped",
+		Revision:   "notification-scoped-line",
+		ObservedAt: observed,
+		Lines:      []HardwareLine{line},
+	}); err != nil {
+		t.Fatalf("ApplyHardwareSnapshot() error = %v", err)
+	}
+	for index, unitID := range []string{"stalled", "healthy"} {
+		if _, err := repository.CreateTelegramUnit(ctx, TelegramUnitRecord{
+			ID:                 unitID,
+			DisplayName:        unitID,
+			Enabled:            true,
+			BotID:              int64(100010 + index),
+			BotTokenNonce:      []byte("nonce"),
+			BotTokenCiphertext: []byte("ciphertext"),
+			ChatID:             int64(20 + index),
+			AdminID:            int64(40 + index),
+			IncomingSMS:        true,
+		}); err != nil {
+			t.Fatalf("CreateTelegramUnit(%s) error = %v", unitID, err)
+		}
+	}
+	const backlog = 25
+	for index := 0; index < backlog; index++ {
+		at := observed.Add(time.Duration(index) * time.Second)
+		if _, _, err := repository.UpsertHardwareMessage(ctx, HardwareMessage{
+			LineID:            line.ID,
+			EndpointMessageID: fmt.Sprintf("message-scoped-%02d", index),
+			Number:            "+818012345678",
+			Text:              "backlog",
+			Direction:         "incoming",
+			State:             "received",
+			Timestamp:         at,
+			ObservedAt:        at,
+		}); err != nil {
+			t.Fatalf("UpsertHardwareMessage(%d) error = %v", index, err)
+		}
+	}
+	// The healthy unit already delivered the backlog; only the stalled unit's
+	// copies remain pending, and they are the oldest rows in the outbox.
+	if _, err := repository.database.ExecContext(
+		ctx,
+		`UPDATE modemdeck_notification_deliveries SET status = ? WHERE unit_id = 'healthy'`,
+		NotificationSent,
+	); err != nil {
+		t.Fatalf("mark healthy backlog sent: %v", err)
+	}
+	if _, err := repository.database.ExecContext(
+		ctx,
+		`UPDATE modemdeck_notification_deliveries SET created_at = '2000-01-01 00:00:00' WHERE unit_id = 'stalled'`,
+	); err != nil {
+		t.Fatalf("age stalled backlog: %v", err)
+	}
+	fresh := observed.Add(time.Hour)
+	if _, _, err := repository.UpsertHardwareMessage(ctx, HardwareMessage{
+		LineID:            line.ID,
+		EndpointMessageID: "message-scoped-fresh",
+		Number:            "+818012345678",
+		Text:              "fresh",
+		Direction:         "incoming",
+		State:             "received",
+		Timestamp:         fresh,
+		ObservedAt:        fresh,
+	}); err != nil {
+		t.Fatalf("UpsertHardwareMessage(fresh) error = %v", err)
+	}
+
+	deliveries, err := repository.PendingTelegramNotificationDeliveries(ctx, []string{"healthy"}, 20)
+	if err != nil {
+		t.Fatalf("PendingTelegramNotificationDeliveries(healthy) error = %v", err)
+	}
+	if len(deliveries) != 1 || deliveries[0].UnitID != "healthy" || deliveries[0].Body != "fresh" {
+		t.Fatalf("healthy deliveries = %+v, want the fresh delivery only", deliveries)
+	}
+	deliveries, err = repository.PendingTelegramNotificationDeliveries(ctx, nil, 20)
+	if err != nil || len(deliveries) != 0 {
+		t.Fatalf("deliveries without units = %+v, error = %v", deliveries, err)
+	}
+	deliveries, err = repository.PendingTelegramNotificationDeliveries(ctx, []string{"stalled"}, 20)
+	if err != nil || len(deliveries) != 20 {
+		t.Fatalf("stalled deliveries = %d, error = %v, want 20", len(deliveries), err)
+	}
+	for _, delivery := range deliveries {
+		if delivery.UnitID != "stalled" {
+			t.Fatalf("stalled query returned unit %q", delivery.UnitID)
+		}
 	}
 }

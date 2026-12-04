@@ -564,21 +564,26 @@ func (m *Manager) dispatchNotifications(
 	ctx context.Context,
 	runtimes map[string]unitRuntime,
 ) error {
-	if len(runtimes) == 0 {
+	unitIDs := make([]string, 0, len(runtimes))
+	for unitID, runtime := range runtimes {
+		if runtime.service != nil {
+			unitIDs = append(unitIDs, unitID)
+		}
+	}
+	if len(unitIDs) == 0 {
 		return nil
 	}
+	sort.Strings(unitIDs)
 	deliveries, err := m.repository.PendingTelegramNotificationDeliveries(
 		ctx,
+		unitIDs,
 		notificationDeliveryLimit,
 	)
 	if err != nil {
 		return err
 	}
 	for _, delivery := range deliveries {
-		runtime, ok := runtimes[delivery.UnitID]
-		if !ok || runtime.service == nil {
-			continue
-		}
+		runtime := runtimes[delivery.UnitID]
 		attemptToken, err := identity.New("")
 		if err != nil {
 			return err

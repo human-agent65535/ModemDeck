@@ -341,11 +341,24 @@ func (s *Store) FinishApplePushDelivery(
 	return nil
 }
 
+// PendingTelegramNotificationDeliveries returns the oldest pending deliveries
+// for the given units only, so units that cannot deliver do not occupy the
+// window of units that can.
 func (s *Store) PendingTelegramNotificationDeliveries(
 	ctx context.Context,
+	unitIDs []string,
 	limit int,
 ) ([]TelegramNotificationDelivery, error) {
+	if len(unitIDs) == 0 {
+		return []TelegramNotificationDelivery{}, nil
+	}
 	limit = boundedLimit(limit)
+	arguments := make([]any, 0, len(unitIDs)+2)
+	arguments = append(arguments, NotificationPending)
+	for _, unitID := range unitIDs {
+		arguments = append(arguments, unitID)
+	}
+	arguments = append(arguments, limit)
 	rows, err := s.database.QueryContext(
 		ctx,
 		`SELECT
@@ -353,11 +366,10 @@ func (s *Store) PendingTelegramNotificationDeliveries(
 			e.line_id, e.peer, e.body, e.occurred_at
 		 FROM modemdeck_notification_deliveries d
 		 JOIN modemdeck_notification_events e ON e.event_key = d.event_key
-		 WHERE d.status = ?
+		 WHERE d.status = ? AND d.unit_id IN (`+placeholders(len(unitIDs))+`)
 		 ORDER BY d.created_at ASC, d.event_key ASC, d.unit_id ASC
 		 LIMIT ?`,
-		NotificationPending,
-		limit,
+		arguments...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query pending Telegram notifications: %w", err)
