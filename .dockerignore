@@ -19,6 +19,7 @@ scripts
 !scripts/
 scripts/*
 !scripts/docker-entrypoint.sh
+!scripts/collect-go-licenses.sh
 !scripts/nginx-entrypoint.sh
 !scripts/build-audio-core.mjs
 !scripts/audio-core/

@@ -4,13 +4,15 @@
 # Format: changed path|rebuilt components in api,web,updater,hardware order
 Dockerfile|api,web,updater
 .dockerignore|api,web,updater
-LICENSE|api,web,updater
-THIRD_PARTY_NOTICES.md|api,web,updater
+LICENSE|api,web,updater,hardware
+NOTICE.md|api,web,updater,hardware
+THIRD_PARTY_NOTICES.md|api,web,updater,hardware
 go.mod|api,updater
 go.sum|api,updater
 VERSION|
 README.md|
 scripts/docker-entrypoint.sh|api
+scripts/collect-go-licenses.sh|api,updater,hardware
 scripts/nginx-entrypoint.sh|web
 scripts/build-audio-core.mjs|web
 scripts/audio-core/sources.mjs|web

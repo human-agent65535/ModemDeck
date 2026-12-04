@@ -22,8 +22,8 @@ modemdeck_path_affects() {
         api)
             case "$mpa_path" in
                 Dockerfile|.dockerignore|LICENSE|NOTICE.md|THIRD_PARTY_NOTICES.md|\
-                go.mod|go.sum|scripts/docker-entrypoint.sh|third_party/audio/*|\
-                cmd/modemdeck/*.go)
+                go.mod|go.sum|scripts/docker-entrypoint.sh|scripts/collect-go-licenses.sh|\
+                third_party/audio/*|cmd/modemdeck/*.go)
                     return 0
                     ;;
                 internal/ota/*)
@@ -49,7 +49,7 @@ modemdeck_path_affects() {
         updater)
             case "$mpa_path" in
                 Dockerfile|.dockerignore|LICENSE|NOTICE.md|THIRD_PARTY_NOTICES.md|\
-                go.mod|go.sum|third_party/audio/LICENSES.txt|\
+                go.mod|go.sum|third_party/audio/LICENSES.txt|scripts/collect-go-licenses.sh|\
                 cmd/modemdeck-updater/*.go|internal/ota/*|internal/updatecheck/*|\
                 internal/jsonrequest/*)
                     return 0
@@ -62,7 +62,8 @@ modemdeck_path_affects() {
                     return 1
                     ;;
                 hardware/Dockerfile|hardware/Dockerfile.dockerignore|hardware/bin/*|\
-                hardware/dbus/*|hardware/ownership/*|agent/*)
+                hardware/dbus/*|hardware/ownership/*|agent/*|LICENSE|NOTICE.md|\
+                THIRD_PARTY_NOTICES.md|scripts/collect-go-licenses.sh)
                     return 0
                     ;;
             esac

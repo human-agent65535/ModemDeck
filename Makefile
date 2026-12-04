@@ -191,7 +191,7 @@ deployment-shellcheck:
 		deploy/tests/release-workflow-test.sh deploy/tests/release-image-plan-test.sh \
 		deploy/release-image-plan.sh deploy/component-paths.sh \
 		deploy/tests/component-paths-test.sh deploy/tests/install-check-test.sh \
-		deploy/tests/install-behavior-test.sh
+		deploy/tests/install-behavior-test.sh scripts/collect-go-licenses.sh
 
 web-install:
 	# Docker needs the nested volume mountpoint before the source becomes read-only.

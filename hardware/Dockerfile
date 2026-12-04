@@ -64,37 +64,13 @@ WORKDIR /workspace
 
 COPY agent/ ./agent/
 COPY hardware/ownership/ ./hardware/ownership/
+COPY --chmod=0755 scripts/collect-go-licenses.sh /usr/local/bin/collect-go-licenses
 RUN --mount=type=cache,target=/go/pkg/mod \
     set -eu; \
-    collect_go_licenses() { \
-      dest="$1"; shift; \
-      go_version="$(go env GOVERSION)"; \
-      mkdir -p "${dest}/std@${go_version}"; \
-      cp "$(go env GOROOT)/LICENSE" "$(go env GOROOT)/PATENTS" "${dest}/std@${go_version}/"; \
-      go list -mod=readonly -deps \
-        -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}} {{$.Dir}}{{end}}{{end}}' \
-        "$@" > /tmp/go-license-packages; \
-      sort -u -o /tmp/go-license-packages /tmp/go-license-packages; \
-      while read -r module module_dir package_dir; do \
-        for dir in "${module_dir}" "${package_dir}"; do \
-          target="${dest}/${module}${dir#"${module_dir}"}"; \
-          mkdir -p "${target}"; \
-          find "${dir}" -maxdepth 1 -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' \
-            -o -iname 'NOTICE*' -o -iname 'PATENTS*' -o -iname 'AUTHORS*' \) \
-            -exec cp {} "${target}/" \; ; \
-        done; \
-        if ! find "${dest}/${module}" -maxdepth 1 -type f -iname 'LICEN[CS]E*' | grep -q .; then \
-          echo "module ${module} has no license file" >&2; exit 1; \
-        fi; \
-      done < /tmp/go-license-packages; \
-      find "${dest}" -type d -empty -delete; \
-      chmod -R u+w,a+rX "${dest}"; \
-      rm /tmp/go-license-packages; \
-    }; \
     export GOOS="${TARGETOS}" GOARCH="${TARGETARCH}"; \
     (cd agent; go mod download; \
-      collect_go_licenses /out/licenses ./cmd/modemdeck-agent ./cmd/modemdeck-call-watchdog); \
-    (cd hardware/ownership; go mod download; collect_go_licenses /out/licenses .)
+      collect-go-licenses /out/licenses ./cmd/modemdeck-agent ./cmd/modemdeck-call-watchdog); \
+    (cd hardware/ownership; go mod download; collect-go-licenses /out/licenses .)
 
 
 FROM ${DEBIAN_IMAGE} AS modemmanager-builder
