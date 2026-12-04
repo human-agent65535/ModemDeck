@@ -24,6 +24,7 @@ type fakeNetlinkController struct {
 	linkDownCalls      int
 	mtuValues          []int
 	addedAddrs         []string
+	replacedAddrs      []string
 	deletedAddrs       []string
 	addedRoutes        []netlink.Route
 	deletedRoutes      []netlink.Route
@@ -88,6 +89,33 @@ func (fake *fakeNetlinkController) AddrAdd(
 	for _, existing := range fake.existingAddrs[family] {
 		if existing.Equal(*address) {
 			return unix.EEXIST
+		}
+	}
+	fake.existingAddrs[family] = append(
+		fake.existingAddrs[family],
+		*address,
+	)
+	return nil
+}
+
+// AddrReplace follows NLM_F_CREATE|NLM_F_REPLACE: it rewrites the lifetimes
+// and flags of an existing address or creates a missing one.
+func (fake *fakeNetlinkController) AddrReplace(
+	_ netlink.Link,
+	address *netlink.Addr,
+) error {
+	fake.replacedAddrs = append(fake.replacedAddrs, address.String())
+	if fake.existingAddrs == nil {
+		fake.existingAddrs = make(map[int][]netlink.Addr)
+	}
+	family := netlink.FAMILY_V6
+	if address.IP.To4() != nil {
+		family = netlink.FAMILY_V4
+	}
+	for index, existing := range fake.existingAddrs[family] {
+		if existing.Equal(*address) {
+			fake.existingAddrs[family][index] = *address
+			return nil
 		}
 	}
 	fake.existingAddrs[family] = append(

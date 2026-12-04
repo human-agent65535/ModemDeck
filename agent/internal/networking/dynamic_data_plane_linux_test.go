@@ -738,6 +738,58 @@ func TestLinuxDataPlaneRetriesPendingLeaseApplication(t *testing.T) {
 	}
 }
 
+func TestLinuxDataPlaneRefreshExtendsKernelAddressLifetime(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 7, 26, 11, 15, 0, 0, time.UTC)
+	clock := &fakeClock{now: start}
+	fake := newFakeNetlink("wwan-lifetime", 44)
+	initial := dhcp4Lease(
+		start,
+		"10.44.0.2",
+		"10.44.0.1",
+		time.Minute,
+		time.Hour,
+	)
+	refreshed := dhcp4Lease(
+		start.Add(time.Minute),
+		"10.44.0.2",
+		"10.44.0.1",
+		30*time.Minute,
+		2*time.Hour,
+	)
+	session := &fakeLeaseSession{
+		lease:   initial,
+		refresh: []leaseRefreshResult{{lease: refreshed}},
+	}
+	dataPlane := mustTestDataPlane(
+		t,
+		fake,
+		&fakeDynamicAcquirer{ipv4: []acquireResult{{session: session}}},
+		clock.Now,
+	)
+	timers := newManualTimerFactory()
+	dataPlane.newTimer = timers.New
+	if err := dataPlane.Configure(
+		context.Background(),
+		"line-lifetime",
+		dhcp4Connection("wwan-lifetime"),
+	); err != nil {
+		t.Fatalf("Configure() error = %v", err)
+	}
+	if got := fakeAddressValidLifetime(t, fake, netlink.FAMILY_V4, "10.44.0.2/24"); got != 3600 {
+		t.Fatalf("initial valid lifetime = %d, want 3600", got)
+	}
+	first := timers.next(t)
+	first.Timer.channel <- clock.Advance(time.Minute)
+	_ = timers.next(t)
+	if got := fakeAddressValidLifetime(t, fake, netlink.FAMILY_V4, "10.44.0.2/24"); got != 7200 {
+		t.Fatalf("refreshed valid lifetime = %d, want 7200", got)
+	}
+	if err := dataPlane.Release(context.Background(), "line-lifetime"); err != nil {
+		t.Fatalf("Release() error = %v", err)
+	}
+}
+
 func TestLinuxDataPlaneSLAACRefreshRetainsPreparation(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 7, 26, 11, 30, 0, 0, time.UTC)
@@ -1398,6 +1450,26 @@ func fakeHasAddress(
 		}
 	}
 	return false
+}
+
+func fakeAddressValidLifetime(
+	t *testing.T,
+	fake *fakeNetlinkController,
+	family int,
+	expected string,
+) int {
+	t.Helper()
+	address, err := netlink.ParseAddr(expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range fake.existingAddrs[family] {
+		if candidate.Equal(*address) {
+			return candidate.ValidLft
+		}
+	}
+	t.Fatalf("address %s is not configured", expected)
+	return 0
 }
 
 func mustIPNet(t *testing.T, value string) *net.IPNet {

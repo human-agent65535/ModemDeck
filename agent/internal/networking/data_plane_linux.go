@@ -38,6 +38,7 @@ type netlinkController interface {
 	LinkSetMTU(netlink.Link, int) error
 	AddrList(netlink.Link, int) ([]netlink.Addr, error)
 	AddrAdd(netlink.Link, *netlink.Addr) error
+	AddrReplace(netlink.Link, *netlink.Addr) error
 	AddrDel(netlink.Link, *netlink.Addr) error
 	RouteListFiltered(int, *netlink.Route, uint64) ([]netlink.Route, error)
 	RouteAdd(*netlink.Route) error
@@ -83,6 +84,10 @@ func (systemNetlink) AddrList(link netlink.Link, family int) ([]netlink.Addr, er
 
 func (systemNetlink) AddrAdd(link netlink.Link, address *netlink.Addr) error {
 	return netlink.AddrAdd(link, address)
+}
+
+func (systemNetlink) AddrReplace(link netlink.Link, address *netlink.Addr) error {
+	return netlink.AddrReplace(link, address)
 }
 
 func (systemNetlink) AddrDel(link netlink.Link, address *netlink.Addr) error {
@@ -1543,22 +1548,22 @@ func (dataPlane *linuxDataPlane) apply(
 		applied.AppliedMTU = network.AppliedMTU
 	}
 	for _, value := range network.AuxiliaryAddrs {
-		if err := dataPlane.addAddress(link, network, value, true); err != nil {
-			if errors.Is(err, unix.EEXIST) && ownsAddress(owned, value) {
-				continue
-			}
+		replace := ownsAddress(owned, value)
+		if err := dataPlane.addAddress(link, network, value, true, replace); err != nil {
 			return fmt.Errorf("configure bearer auxiliary address %s: %w", value, err)
 		}
-		applied.AuxiliaryAddrs = append(applied.AuxiliaryAddrs, value)
+		if !replace {
+			applied.AuxiliaryAddrs = append(applied.AuxiliaryAddrs, value)
+		}
 	}
 	for _, value := range network.Addresses {
-		if err := dataPlane.addAddress(link, network, value, false); err != nil {
-			if errors.Is(err, unix.EEXIST) && ownsAddress(owned, value) {
-				continue
-			}
+		replace := ownsAddress(owned, value)
+		if err := dataPlane.addAddress(link, network, value, false, replace); err != nil {
 			return fmt.Errorf("configure bearer address %s: %w", value, err)
 		}
-		applied.Addresses = append(applied.Addresses, value)
+		if !replace {
+			applied.Addresses = append(applied.Addresses, value)
+		}
 	}
 	for _, value := range network.Routes {
 		route, err := netlinkRoute(link, network.Table, value)
@@ -1594,6 +1599,7 @@ func (dataPlane *linuxDataPlane) addAddress(
 	network appliedNetwork,
 	value string,
 	auxiliary bool,
+	replace bool,
 ) error {
 	address, err := netlink.ParseAddr(value)
 	if err != nil {
@@ -1617,6 +1623,10 @@ func (dataPlane *linuxDataPlane) addAddress(
 				address.Flags |= unix.IFA_F_NODAD
 			}
 		}
+	}
+	if replace {
+		// Refreshed leases must rewrite the kernel lifetimes of owned addresses.
+		return dataPlane.netlink.AddrReplace(link, address)
 	}
 	return dataPlane.netlink.AddrAdd(link, address)
 }
