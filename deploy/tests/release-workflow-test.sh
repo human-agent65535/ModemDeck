@@ -138,4 +138,62 @@ done
 [ -f "${repo_dir}/deploy/release-signing-key.pub" ] ||
     fail "release signing public key is missing"
 
+# workflow_job NAME prints one top-level job of the release workflow.
+workflow_job() {
+    awk -v job="  $1:" '
+        $0 == job { found = 1; print; next }
+        found && /^  [A-Za-z0-9_-]+:/ { exit }
+        found { print }
+    ' "$workflow"
+}
+publish_job=$(workflow_job publish)
+manifest_job=$(workflow_job manifest)
+[ -n "$publish_job" ] || fail "release workflow has no publish job"
+[ -n "$manifest_job" ] || fail "release workflow has no manifest job"
+
+# The manifest is signed only after the checks and every publish leg succeed,
+# and it signs the digests those legs produced, never a re-read mutable tag.
+for manifest_need in '      - checks' '      - publish'; do
+    printf '%s\n' "$manifest_job" | grep -Fxq -- "$manifest_need" ||
+        fail "manifest job does not need${manifest_need#*-}"
+done
+printf '%s\n' "$manifest_job" |
+    grep -Fxq "    if: needs.checks.result == 'success' && needs.publish.result == 'success'" ||
+    fail "manifest job does not require successful checks and publish jobs"
+for forbidden in 'always()' '!cancelled()' 'failure()' "'skipped'" \
+    'imagetools inspect' 'docker/login-action' 'packages: read'
+do
+    if printf '%s\n' "$manifest_job" | grep -Fq -- "$forbidden"; then
+        fail "manifest job must not use: ${forbidden}"
+    fi
+done
+printf '%s\n' "$manifest_job" | grep -Fq 'pattern: image-digest-*' ||
+    fail "manifest job does not collect the publish jobs' digests"
+printf '%s\n' "$manifest_job" | grep -Fq 'digest_file="image-digest/${component}"' ||
+    fail "manifest job does not sign the handed-over digests"
+printf '%s\n' "$publish_job" | grep -Fq 'BUILT_DIGEST: ${{ steps.build.outputs.digest }}' ||
+    fail "publish job does not take a rebuilt digest from its own build"
+printf '%s\n' "$publish_job" | grep -Fq 'name: image-digest-${{ matrix.component }}' ||
+    fail "publish job does not hand its digest to the manifest job"
+printf '%s\n' "$publish_job" | grep -Fq 'printf '"'"'%s\n'"'"' "${digest}" > "image-digest/${COMPONENT}"' ||
+    fail "publish job does not record the digest it resolved"
+
+# Every Release carries the ModemManager source that the hardware image's
+# notices promise, built by the packaging script and uploaded with the
+# manifest.
+[ -x "${repo_dir}/packaging/modemmanager-source.sh" ] ||
+    fail "ModemManager source packaging script is missing or not executable"
+printf '%s\n' "$manifest_job" |
+    grep -Fq 'bundle="$(packaging/modemmanager-source.sh dist | tail -n 1)"' ||
+    fail "release does not build the ModemManager source tar"
+printf '%s\n' "$manifest_job" |
+    grep -Fq 'MODEMMANAGER_SOURCE: ${{ steps.modemmanager-source.outputs.bundle }}' ||
+    fail "release upload does not receive the ModemManager source tar"
+printf '%s\n' "$manifest_job" | awk '
+    /gh release upload/ { upload = 1 }
+    upload && /"\$\{MODEMMANAGER_SOURCE\}"/ { found = 1 }
+    upload && !/\\$/ { upload = 0 }
+    END { exit !found }
+' || fail "release upload does not attach the ModemManager source tar"
+
 printf '%s\n' "release-workflow-test: ok"

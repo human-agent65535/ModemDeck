@@ -294,6 +294,20 @@ jobs:
           merge-multiple: true
           path: image-digest
 
+      # THIRD_PARTY_NOTICES.md and the hardware image's SOURCE note promise
+      # this tar on the Release; it is built from the same Dockerfile stage.
+      - name: Build the ModemManager corresponding source
+        id: modemmanager-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$(packaging/modemmanager-source.sh dist | tail -n 1)"
+          if [[ "${bundle}" != dist/modemmanager-*-source.tar || ! -s "${bundle}" ]]; then
+            echo "packaging/modemmanager-source.sh did not produce the source tar" >&2
+            exit 1
+          fi
+          echo "bundle=${bundle}" >> "${GITHUB_OUTPUT}"
+
       - name: Build and sign the release manifest
         shell: bash
         env:
@@ -362,10 +376,11 @@ jobs:
           printf '\n' >> dist/release-manifest.json.sig
           cat dist/release-manifest.json
 
-      - name: Attach the signed manifest to the GitHub Release
+      - name: Attach the signed manifest and ModemManager source to the GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          MODEMMANAGER_SOURCE: ${{ steps.modemmanager-source.outputs.bundle }}
           RELEASE_TAG: ${{ needs.release.outputs.release-tag }}
         run: |
           set -euo pipefail
@@ -377,4 +392,5 @@ jobs:
           fi
           gh release upload "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --clobber \
             dist/release-manifest.json \
-            dist/release-manifest.json.sig
+            dist/release-manifest.json.sig \
+            "${MODEMMANAGER_SOURCE}"

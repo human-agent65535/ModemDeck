@@ -154,10 +154,11 @@ SHA-256 sums of the source package files and a source note under
 `/usr/share/licenses/modemmanager/`, and the build options in
 `/usr/share/modemdeck/modemmanager-build-options`.
 
-The corresponding source is attached to each GitHub Release that publishes a
-hardware image, as `modemmanager-1.24.0-1+deb13u1-source.tar`. It holds the
+The release workflow attaches the corresponding source to the GitHub Release
+of every image set it publishes, starting with the first release that carries
+this notice, as `modemmanager-1.24.0-1+deb13u1-source.tar`. It holds the
 Debian source package (`.dsc`, `.orig.tar.xz`, `.debian.tar.xz`), its
-SHA-256 sums, the build options and the hardware Dockerfile, and
+SHA-256 sums, the build options and the hardware Dockerfile;
 `packaging/modemmanager-source.sh` builds it from the same Dockerfile stage
 the image compiles. The source package is also available from
 <https://snapshot.debian.org/package/modemmanager/1.24.0-1%2Bdeb13u1/>.
