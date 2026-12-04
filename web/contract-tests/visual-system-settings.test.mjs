@@ -231,7 +231,8 @@ test('review fixes: dialer keeps names intact, edits at the caret, and Clear fil
     source('../src/views/MessagesView.vue')
   ])
 
-  assert.match(dialer, /if \(!isDialEntry\(value\)\) \{\s*number\.value = value\s*return/)
+  assert.match(dialer, /if \(!isDialEntry\(value\)\) \{\s*updateNumber\(value\)\s*return/)
+  assert.match(dialer, /function updateNumber\(value: string\): void \{[^}]*number\.value = value/)
   assert.match(dialer, /next = stripped\.slice\(0, digitsBeforeCaret - 1\) \+ stripped\.slice\(digitsBeforeCaret\)/)
   assert.match(dialer, /input\.setSelectionRange\(position, position\)/)
   assert.match(messages, /function clearFilters\(\): void \{[\s\S]*?delete query\.filter\s*delete query\.favorite\s*void router\.replace/)

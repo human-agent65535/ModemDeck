@@ -80,6 +80,7 @@ const selectedContactPreferredLineID = computed(() =>
 )
 const inputAutofocus = ref(false)
 const draftContextLineKey = ref('')
+const numberSourceLineID = ref('')
 const lineSelectionOverridden = ref(false)
 const numberFocused = ref(false)
 const numberTouched = ref(false)
@@ -214,6 +215,8 @@ function focusNumber(): void {
 const resolvedDialTarget = computed(() => resolveCommunicationTarget('dial', {
   contextKey: draftContextLineKey.value,
   preferredLineID: selectedContactPreferredLineID.value,
+  sourceLineID: numberSourceLineID.value,
+  availableLines: availableDialLines.value,
   number: number.value
 }))
 
@@ -230,14 +233,8 @@ function syncResolvedLine(force = false): void {
     return
   }
 
-  const resolved = resolvedDialTarget.value.line
-  const supportedResolved =
-    resolved &&
-    lineCanPlaceVoiceCall(resolved) &&
-    !occupiedLineIDs.value.has(lineKey(resolved))
-      ? resolved
-      : availableDialLines.value[0] || dialLines.value[0]
-  selectedLineId.value = supportedResolved ? lineKey(supportedResolved) : ''
+  const resolved = resolvedDialTarget.value.line ?? dialLines.value[0]
+  selectedLineId.value = resolved ? lineKey(resolved) : ''
 }
 
 function beginDraft(target = '', label = '', focus = false, contextLineKey = ''): void {
@@ -246,6 +243,7 @@ function beginDraft(target = '', label = '', focus = false, contextLineKey = '')
   contactLabel.value = label
   selectedContactID.value = ''
   draftContextLineKey.value = contextLineKey
+  numberSourceLineID.value = ''
   lineSelectionOverridden.value = false
   numberTouched.value = false
   validationAttempted.value = false
@@ -337,9 +335,16 @@ watch(number, (value, previous) => {
   void resetDialerRecording()
 })
 
+function updateNumber(value: string): void {
+  if (value === number.value) return
+  // Keep the line used to interpret this edit even if the contact changes the sending line.
+  numberSourceLineID.value = value.trim() ? selectedLineId.value : ''
+  number.value = value
+}
+
 function appendDigit(digit: string): void {
   typedOnKeypad.value = true
-  number.value += digit
+  updateNumber(number.value + digit)
   contactLabel.value = ''
   selectedContactID.value = ''
   void playDTMFTone(digit)
@@ -433,7 +438,7 @@ function preventZeroContextMenu(digit: string, event: MouseEvent): void {
 }
 
 function removeDigit(): void {
-  number.value = Array.from(number.value).slice(0, -1).join('')
+  updateNumber(Array.from(number.value).slice(0, -1).join(''))
   contactLabel.value = ''
   selectedContactID.value = ''
 }
@@ -447,7 +452,7 @@ function editNumber(value: string): void {
   const stripped = stripDialFormatting(value)
   // The field also searches contacts by name: only a dialable entry loses its grouping.
   if (!isDialEntry(value)) {
-    number.value = value
+    updateNumber(value)
     return
   }
   const input = document.activeElement instanceof HTMLInputElement &&
@@ -462,7 +467,7 @@ function editNumber(value: string): void {
     next = stripped.slice(0, digitsBeforeCaret - 1) + stripped.slice(digitsBeforeCaret)
     digitsBeforeCaret -= 1
   }
-  number.value = next
+  updateNumber(next)
   if (!input) return
   // Regrouping rewrites the text; keep the caret after the same digit.
   void nextTick(() => {
@@ -502,6 +507,7 @@ function blurNumberInput(): void {
 
 async function placeCall(): Promise<void> {
   validationAttempted.value = true
+  if (!lineSelectionOverridden.value) syncResolvedLine(true)
   if (
     callState.busy ||
     callUnavailableReason.value ||

@@ -328,10 +328,12 @@ export function resolveCommunicationTarget(
   options: {
     contextKey?: string
     preferredLineID?: string
+    sourceLineID?: string
+    availableLines?: readonly LineSummary[]
     number: string
   }
 ): { line: LineSummary | undefined; number: string } {
-  const lines = bootstrapResource.data?.lines || []
+  const lines = options.availableLines ?? bootstrapResource.data?.lines ?? []
   const supported = (line: LineSummary | undefined) =>
     line && lineSupports(line, capability) !== false ? line : undefined
   const byID = (id?: string) =>
@@ -340,17 +342,20 @@ export function resolveCommunicationTarget(
   const explicitlyPreferredLine = byID(options.preferredLineID)
   if (explicitlyPreferredLine) return { line: explicitlyPreferredLine, number: options.number }
 
+  const inputLine = byID(options.sourceLineID)
   const contextLine = byID(options.contextKey)
-  if (contextLine) return { line: contextLine, number: options.number }
+  if (contextLine && (!inputLine || inputLine === contextLine)) {
+    return { line: contextLine, number: options.number }
+  }
 
-  const identity = contactNumberIdentity(options.number, contactPhoneRegion(options.contextKey))
+  const sourceLine = inputLine ??
+    byID(bootstrapResource.data?.line_settings.default_line_id) ??
+    options.availableLines?.[0]
+  const identity = contactNumberIdentity(options.number, sourceLine?.home_country_iso ?? '')
   const preferredLine = byID(indexedPhones.value.owners.get(identity)?.preferred_line_id)
   // Keep the identity used for the match when the destination line has another country.
   if (preferredLine) return { line: preferredLine, number: identity }
-  return {
-    line: byID(bootstrapResource.data?.line_settings.default_line_id),
-    number: options.number
-  }
+  return { line: sourceLine, number: options.number }
 }
 
 export function lineSupports(

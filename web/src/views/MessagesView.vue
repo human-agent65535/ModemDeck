@@ -164,10 +164,12 @@ const selectedRecipientPreferredLineID = computed(() =>
   contactIndexEntry(selectedRecipientContactID.value)?.preferred_line_id
 )
 const composeContextLineKey = ref(props.contextLineKey)
+const recipientSourceLineID = ref('')
 const lineSelectionOverridden = ref(false)
 const resolvedComposeTarget = computed(() => resolveCommunicationTarget('message', {
   contextKey: composeContextLineKey.value,
   preferredLineID: selectedRecipientPreferredLineID.value,
+  sourceLineID: recipientSourceLineID.value,
   number: newRecipient.value
 }))
 const composeRecipient = computed(() =>
@@ -416,6 +418,7 @@ function openCompose(contextKey: string, context: MessageComposeContext, restart
   newRecipientName.value = context.name
   selectedRecipientContactID.value = ''
   composeContextLineKey.value = context.lineKey
+  recipientSourceLineID.value = ''
   lineSelectionOverridden.value = false
   syncComposeLine(true)
 }
@@ -802,6 +805,7 @@ function chooseRecipient(suggestion: {
 }
 
 function editRecipient(value: string): void {
+  if (value !== newRecipient.value) recipientSourceLineID.value = value.trim() ? selectedLineKey.value : ''
   newRecipient.value = value
   newRecipientName.value = ''
   selectedRecipientContactID.value = ''
@@ -829,6 +833,7 @@ function changeSendingLine(): void {
 }
 
 async function submit(): Promise<void> {
+  syncComposeLine()
   if (sendDisabledReason.value || sending.value) return
   const replyKey = replyThreadKey.value
   const send = composer.beginSend({

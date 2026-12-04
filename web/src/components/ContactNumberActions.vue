@@ -21,6 +21,7 @@ import {
   defaultLineID,
   isSavedContactNumber,
   lineKey,
+  loadContactDetails,
   loadContactIndex,
   saveContact
 } from '../state/workspace'
@@ -269,20 +270,7 @@ async function addToContact(): Promise<void> {
         <input v-model="phoneLabel" :aria-label="t('contacts.phoneType')" />
       </label>
       <SearchField v-model="search" :placeholder="t('contacts.search')" />
-      <p
-        v-if="!indexReady && !indexFailed"
-        class="quick-contact-state"
-      >
-        {{ t('contacts.loading') }}
-      </p>
-      <p
-        v-else-if="indexFailed"
-        class="field-error"
-        role="alert"
-      >
-        {{ contactIndexResource.error || t('contacts.loadFailed') }}
-      </p>
-      <template v-else-if="visibleContacts.length">
+      <template v-if="visibleContacts.length">
         <div :key="currentPage" class="quick-contact-list" role="listbox">
           <button
             v-for="candidate in visibleContacts"
@@ -312,9 +300,12 @@ async function addToContact(): Promise<void> {
         </div>
       </template>
       <p v-else class="quick-contact-state">{{ t('contacts.noMatches') }}</p>
-      <p v-if="selectedContactDetails?.error" class="field-error" role="alert">
-        {{ selectedContactDetails.error }}
-      </p>
+      <template v-if="selectedContactDetails?.error">
+        <p class="field-error" role="alert">{{ selectedContactDetails.error }}</p>
+        <button class="secondary-button" type="button" @click="loadContactDetails(selectedContactID)">
+          {{ t('common.retry') }}
+        </button>
+      </template>
       <p v-if="error" class="field-error" role="alert">{{ error }}</p>
       <footer class="dialog-actions">
         <button class="secondary-button" type="button" :disabled="saving" @click="closeAdd">

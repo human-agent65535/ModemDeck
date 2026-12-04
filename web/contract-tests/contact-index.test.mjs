@@ -294,7 +294,11 @@ test('the add-to-existing picker finds a later contact and edits its full record
   ]
   gateway.listContactIndex = async () => crowdedIndex
   const requestedIDs = []
-  gateway.getContact = async id => { requestedIDs.push(id); return fullContact }
+  gateway.getContact = async id => {
+    requestedIDs.push(id)
+    if (requestedIDs.length === 1) throw new ApiError('Detail offline', 503)
+    return fullContact
+  }
   const updates = []
   gateway.updateContact = async (id, input) => {
     updates.push({ id, input })
@@ -327,8 +331,15 @@ test('the add-to-existing picker finds a later contact and edits its full record
   assert.ok(candidate)
   assert.ok(findNodes(candidate, node => node.text === target.display_name).length)
   candidate.props.onClick()
-  await new Promise(resolve => setImmediate(resolve))
+  await flush()
   assert.deepEqual(requestedIDs, [target.id])
+  const submit = () => visibleNodes(view, node => node.props.type === 'submit')[0]
+  assert.equal(submit().props.disabled, true)
+  assert.ok(visibleNodes(view, node => node.props.role === 'alert').length)
+  pageButton('common.retry').props.onClick()
+  await flush()
+  assert.deepEqual(requestedIDs, [target.id, target.id])
+  assert.equal(submit().props.disabled, false)
   const [form] = findNodes(view.container, node => node.tag === 'form')
   form.props.onSubmit({ preventDefault() {} })
   await new Promise(resolve => setImmediate(resolve))
@@ -867,7 +878,10 @@ async function mountDialer(t, overrides = {}, extraLineID) {
   await workspace.loadContactIndex()
   const view = mountComponent(await component('DialerPanel', {
     globals: browser,
-    components: { './ContactSuggestInput.vue': await component('ContactSuggestInput') }
+    components: {
+      './ContactSuggestInput.vue': await component('ContactSuggestInput'),
+      './LineSelector.vue': await component('LineSelector')
+    }
   }), { props: { permanent: true }, plugins: [i18n] })
   t.after(() => { view.unmount(); resetUIState(); shutdownCallRuntime() })
   await flush()
@@ -886,7 +900,8 @@ async function frenchAndSwissBootstrap() {
   const bootstrap = await createFixtureGateway().getBootstrap()
   const defaultLine = bootstrap.lines.find(line => line.id === bootstrap.line_settings.default_line_id)
   defaultLine.home_country_iso = 'FR'
-  bootstrap.lines.push({ ...defaultLine, id: swissLineID, home_country_iso: 'CH' })
+  defaultLine.line_label = 'France'
+  bootstrap.lines.push({ ...defaultLine, id: swissLineID, home_country_iso: 'CH', line_label: 'Switzerland' })
   return bootstrap
 }
 
@@ -947,6 +962,7 @@ test('dialing a French national number on an automatically selected Swiss line s
       throw new Error('synthetic preparation failure before dialing')
     }
   })
+  assert.ok(visibleNodes(view, node => node.props['aria-label'] === `${i18n.global.t('dialer.line')}: France`).length)
   const [input] = visibleNodes(view, node => node.props.role === 'combobox')
   input.props.onInput({ target: { value: frenchNationalNumber } })
   await flush()
@@ -955,6 +971,37 @@ test('dialing a French national number on an automatically selected Swiss line s
   call.props.onClick()
   await flush()
   assert.deepEqual(prepared, [{ line: swissLineID, number: frenchCanonicalNumber }])
+})
+
+test('with the French default lacking browser voice, the selected Swiss line interprets national input', async t => {
+  const prepared = []
+  const { view, lines } = await mountDialer(t, {
+    getBootstrap: async () => {
+      const bootstrap = await frenchAndSwissBootstrap()
+      const france = bootstrap.lines.find(line => line.id === bootstrap.line_settings.default_line_id)
+      france.capabilities = { ...france.capabilities, media: false }
+      bootstrap.lines = [france, bootstrap.lines.find(line => line.id === swissLineID)]
+      return bootstrap
+    },
+    listContactIndex: async () => [frenchContact],
+    prepareCall: async (line, number) => {
+      prepared.push({ line, number })
+      throw new Error('synthetic preparation failure before dialing')
+    }
+  })
+  const lineLabel = `${i18n.global.t('dialer.line')}: Switzerland`
+  assert.ok(visibleNodes(view, node => node.props['aria-label'] === lineLabel).length)
+  const [input] = visibleNodes(view, node => node.props.role === 'combobox')
+  input.props.onInput({ target: { value: frenchNationalNumber } })
+  await flush()
+  assert.ok(visibleNodes(view, node => node.props['aria-label'] === lineLabel).length)
+  const [call] = action(view, 'calls.dial')
+  assert.equal(call.props.disabled, false)
+  call.props.onClick()
+  await flush()
+  assert.deepEqual(prepared, [{ line: swissLineID, number: frenchNationalNumber }])
+  const sendingLine = lines.find(line => line.id === prepared[0].line)
+  assert.equal(contactNumberIdentity(prepared[0].number, sendingLine.home_country_iso), '+41612345678')
 })
 
 test('dialer keypad matches and selects a T9 result from beyond the first page', async t => {
@@ -976,11 +1023,11 @@ test('dialer keypad matches and selects a T9 result from beyond the first page',
   assert.ok(visibleNodes(view, node => node.text === target.display_name).length)
 })
 
-async function mountMessageCompose(t) {
+async function mountMessageCompose(t, lineKey = '') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { name: 'messages', path: '/messages/:threadRef?', component: {} }
   ] })
-  await router.push(messageComposeRoute({ recipient: '', name: '', lineKey: '' }))
+  await router.push(messageComposeRoute({ recipient: '', name: '', lineKey }))
   const view = mountComponent(await loadComponent(new URL('../src/views/MessagesView.vue', import.meta.url), {
     globals: browser,
     components: {
@@ -1044,6 +1091,35 @@ test('sending a French national number on an automatically selected Swiss line s
   send.props.onClick()
   await flush()
   assert.deepEqual(sent, [{ line_id: swissLineID, to: frenchCanonicalNumber }])
+})
+
+test('editing the SMS recipient uses the current Swiss line after a suggestion changes the original French line', async t => {
+  const sent = []
+  substituteGateway(t, {
+    ...createFixtureGateway(),
+    getBootstrap: frenchAndSwissBootstrap,
+    listContactIndex: async () => [frenchContact],
+    sendMessage: async ({ line_id, to }) => {
+      sent.push({ line_id, to })
+      throw new Error('synthetic send failure')
+    }
+  })
+  const view = await mountMessageCompose(t, 'line-fixture-main')
+  const [recipient] = visibleNodes(view, node => node.props.role === 'combobox')
+  recipient.props.onFocus({})
+  recipient.props.onInput({ target: { value: 'zhangwei' } })
+  await nextTick()
+  options(view)[0].props.onMousedown({ preventDefault() {} })
+  await nextTick()
+  assert.equal(visibleNodes(view, node => node.props['data-line-selector'])[0]?.text, swissLineID)
+  recipient.props.onInput({ target: { value: frenchNationalNumber } })
+  const [draft] = visibleNodes(view, node => node.tag === 'textarea')
+  draft.value = 'Test message'
+  draft.dispatchEvent({ type: 'input', target: draft })
+  await nextTick()
+  action(view, 'messages.send')[0].props.onClick()
+  await flush()
+  assert.deepEqual(sent, [{ line_id: swissLineID, to: frenchNationalNumber }])
 })
 
 test('contact mutations refresh the index even if an older read is in flight', async t => {
