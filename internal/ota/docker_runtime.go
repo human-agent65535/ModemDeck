@@ -173,6 +173,21 @@ func (runtime *DockerRuntime) StartWorker(
 	return err
 }
 
+// WorkerActive reports whether the one-shot update worker container is
+// running.
+func (runtime *DockerRuntime) WorkerActive(ctx context.Context) (bool, error) {
+	output, err := runtime.runner.Run(
+		ctx,
+		"docker",
+		"ps", "--quiet",
+		"--filter", "name=^"+workerContainerName+"$",
+	)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(output)) != "", nil
+}
+
 func (runtime *DockerRuntime) Apply(
 	ctx context.Context,
 	plan Plan,

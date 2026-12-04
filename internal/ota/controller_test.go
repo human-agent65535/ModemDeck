@@ -115,6 +115,86 @@ func TestCheckCanAdvanceReleaseWithoutChangingAContainer(t *testing.T) {
 	}
 }
 
+func TestApplyFailsOperationLeftRunningByMissingWorker(t *testing.T) {
+	t.Parallel()
+	runtime := &fakeRuntime{images: map[string]string{
+		"api":       "ghcr.io/human-agent65535/modemdeck:v1.9.2@" + testDigest("1"),
+		"modemdeck": "ghcr.io/human-agent65535/modemdeck-web:v1.9.2@" + testDigest("2"),
+		"hardware":  "ghcr.io/human-agent65535/modemdeck-hardware:v1.9.2@" + testDigest("9"),
+		"updater":   "ghcr.io/human-agent65535/modemdeck-updater:v1.9.2@" + testDigest("4"),
+	}}
+	controller := newTestController(t, runtime, testManifest(testDigest("8")), testDigest("9"))
+	operations := controller.operations.(*memoryOperationStore)
+	stale := updatecheck.Operation{
+		ID:            "operation-killed",
+		State:         updatecheck.OperationRunning,
+		TargetVersion: "v2.0.0",
+		StartedAt:     "2026-08-01T00:00:00Z",
+		Components: []updatecheck.OperationComponent{
+			{Name: "api", State: updatecheck.OperationComponentReady},
+			{Name: "web", State: updatecheck.OperationComponentRestarting},
+		},
+	}
+	operations.operation = &stale
+
+	runtime.workerActive = true
+	if _, err := controller.Apply(context.Background(), updatecheck.ApplyRequest{Version: "v2.0.0"}); !errors.Is(err, ErrOperationRunning) {
+		t.Fatalf("Apply() with live worker error = %v, want ErrOperationRunning", err)
+	}
+	if operations.operation.State != updatecheck.OperationRunning || runtime.started != nil {
+		t.Fatalf("live worker operation = %+v; started = %+v", operations.operation, runtime.started)
+	}
+
+	runtime.workerActive = false
+	operation, err := controller.Apply(context.Background(), updatecheck.ApplyRequest{Version: "v2.0.0"})
+	if err != nil {
+		t.Fatalf("Apply() after worker loss error = %v", err)
+	}
+	if operation.ID == stale.ID || operation.State != updatecheck.OperationRunning || runtime.started == nil {
+		t.Fatalf("new operation = %+v; worker = %+v", operation, runtime.started)
+	}
+}
+
+func TestRecoverInterruptedOperationMarksMissingWorkerFailed(t *testing.T) {
+	t.Parallel()
+	runtime := &fakeRuntime{}
+	controller := newTestController(t, runtime, testManifest(testDigest("8")), testDigest("9"))
+	operations := controller.operations.(*memoryOperationStore)
+	operations.operation = &updatecheck.Operation{
+		ID:            "operation-killed",
+		State:         updatecheck.OperationRunning,
+		TargetVersion: "v2.0.0",
+		StartedAt:     "2026-08-01T00:00:00Z",
+		Components: []updatecheck.OperationComponent{
+			{Name: "api", State: updatecheck.OperationComponentReady},
+			{Name: "web", State: updatecheck.OperationComponentRestarting},
+		},
+	}
+
+	runtime.workerErr = errors.New("docker unavailable")
+	if err := controller.RecoverInterruptedOperation(context.Background()); err == nil {
+		t.Fatal("RecoverInterruptedOperation() error = nil with failed worker inspection")
+	}
+	if operations.operation.State != updatecheck.OperationRunning {
+		t.Fatalf("operation changed without worker inspection: %+v", operations.operation)
+	}
+
+	runtime.workerErr = nil
+	if err := controller.RecoverInterruptedOperation(context.Background()); err != nil {
+		t.Fatalf("RecoverInterruptedOperation() error = %v", err)
+	}
+	recovered := operations.operation
+	if recovered.State != updatecheck.OperationFailed ||
+		recovered.ErrorCode != "worker_interrupted" ||
+		recovered.FinishedAt != "2026-08-01T01:00:00Z" {
+		t.Fatalf("recovered operation = %+v", recovered)
+	}
+	if recovered.Components[0].State != updatecheck.OperationComponentReady ||
+		recovered.Components[1].State != updatecheck.OperationComponentFailed {
+		t.Fatalf("recovered components = %+v", recovered.Components)
+	}
+}
+
 func TestEnvironmentUpdateRetainsUnrelatedConfiguration(t *testing.T) {
 	t.Parallel()
 	updated, err := upsertEnvironment([]byte("# keep\nMODEMDECK_PORT=7577\nMODEMDECK_API_VERSION=v1.0.0\n"), map[string]string{
@@ -158,9 +238,11 @@ func (loader fakeManifestLoader) Load(context.Context, string) (ReleaseManifest,
 }
 
 type fakeRuntime struct {
-	cloudflared bool
-	images      map[string]string
-	started     *WorkerRequest
+	cloudflared  bool
+	images       map[string]string
+	started      *WorkerRequest
+	workerActive bool
+	workerErr    error
 }
 
 func (runtime *fakeRuntime) CurrentImage(_ context.Context, service string) (string, bool, error) {
@@ -175,6 +257,10 @@ func (runtime *fakeRuntime) Managed(service string) bool {
 func (runtime *fakeRuntime) StartWorker(_ context.Context, request WorkerRequest) error {
 	runtime.started = &request
 	return nil
+}
+
+func (runtime *fakeRuntime) WorkerActive(context.Context) (bool, error) {
+	return runtime.workerActive, runtime.workerErr
 }
 
 func (*fakeRuntime) Apply(context.Context, Plan, ProgressReporter) error {

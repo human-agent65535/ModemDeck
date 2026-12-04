@@ -123,6 +123,27 @@ func TestDockerRuntimeWorkerUsesRestrictedOneShotContainer(t *testing.T) {
 	}
 }
 
+func TestDockerRuntimeWorkerActiveLooksUpRunningWorkerByExactName(t *testing.T) {
+	t.Parallel()
+	runner := &recordingRunner{}
+	runtime := newDockerRuntimeForTest(t, runner, t.TempDir())
+	active, err := runtime.WorkerActive(context.Background())
+	if err != nil || active {
+		t.Fatalf("WorkerActive() without container = %v, %v", active, err)
+	}
+	if len(runner.commands) != 1 ||
+		!slices.Equal(runner.commands[0], []string{
+			"docker", "ps", "--quiet", "--filter", "name=^" + workerContainerName + "$",
+		}) {
+		t.Fatalf("commands = %q", runner.commands)
+	}
+	runner.psOutput = []byte("0123456789ab\n")
+	active, err = runtime.WorkerActive(context.Background())
+	if err != nil || !active {
+		t.Fatalf("WorkerActive() with container = %v, %v", active, err)
+	}
+}
+
 func TestDockerRuntimeAdvancesMetadataWithoutTouchingContainers(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
@@ -174,6 +195,7 @@ type recordingRunner struct {
 	commands      [][]string
 	composeErrors []error
 	composeCalls  int
+	psOutput      []byte
 }
 
 func (runner *recordingRunner) Run(
@@ -183,6 +205,9 @@ func (runner *recordingRunner) Run(
 ) ([]byte, error) {
 	command := append([]string{name}, arguments...)
 	runner.commands = append(runner.commands, command)
+	if len(arguments) > 0 && arguments[0] == "ps" {
+		return runner.psOutput, nil
+	}
 	if len(arguments) == 0 || arguments[0] != "compose" {
 		return nil, nil
 	}

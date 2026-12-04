@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -29,6 +31,7 @@ type Runtime interface {
 	CurrentImage(context.Context, string) (string, bool, error)
 	Managed(string) bool
 	StartWorker(context.Context, WorkerRequest) error
+	WorkerActive(context.Context) (bool, error)
 	Apply(context.Context, Plan, ProgressReporter) error
 }
 
@@ -45,6 +48,7 @@ type Options struct {
 	Runtime    Runtime
 	Operations OperationStore
 	Now        func() time.Time
+	Logger     *slog.Logger
 }
 
 type Controller struct {
@@ -54,6 +58,7 @@ type Controller struct {
 	runtime      Runtime
 	operations   OperationStore
 	now          func() time.Time
+	logger       *slog.Logger
 	mu           sync.Mutex
 }
 
@@ -95,6 +100,10 @@ func New(options Options) (*Controller, error) {
 	if now == nil {
 		now = time.Now
 	}
+	logger := options.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	return &Controller{
 		tunnelClient: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		checker:      options.Checker,
@@ -102,6 +111,7 @@ func New(options Options) (*Controller, error) {
 		runtime:      options.Runtime,
 		operations:   options.Operations,
 		now:          now,
+		logger:       logger,
 	}, nil
 }
 
@@ -141,7 +151,13 @@ func (controller *Controller) Apply(
 
 	if operation, err := controller.operations.Load(); err == nil &&
 		operation != nil && operation.State == updatecheck.OperationRunning {
-		return updatecheck.Operation{}, ErrOperationRunning
+		interrupted, err := controller.failInterruptedOperation(ctx)
+		if err != nil {
+			return updatecheck.Operation{}, err
+		}
+		if !interrupted {
+			return updatecheck.Operation{}, ErrOperationRunning
+		}
 	}
 	plan, err := controller.applyPlan(ctx, request.TunnelDigest)
 	if err != nil {
@@ -179,6 +195,56 @@ func (controller *Controller) Apply(
 		return updatecheck.Operation{}, err
 	}
 	return operation, nil
+}
+
+// RecoverInterruptedOperation marks a running operation failed when no update
+// worker exists to finish it, for example after the worker was killed.
+func (controller *Controller) RecoverInterruptedOperation(ctx context.Context) error {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+
+	operation, err := controller.operations.Load()
+	if err != nil {
+		return err
+	}
+	if operation == nil || operation.State != updatecheck.OperationRunning {
+		return nil
+	}
+	_, err = controller.failInterruptedOperation(ctx)
+	return err
+}
+
+// failInterruptedOperation reports whether the recorded operation is no longer
+// running because its worker is gone. The caller holds controller.mu.
+func (controller *Controller) failInterruptedOperation(ctx context.Context) (bool, error) {
+	active, err := controller.runtime.WorkerActive(ctx)
+	if err != nil {
+		return false, fmt.Errorf("inspect update worker: %w", err)
+	}
+	if active {
+		return false, nil
+	}
+	// Reload after the worker check: a worker that exited normally has already
+	// written its terminal state.
+	operation, err := controller.operations.Load()
+	if err != nil {
+		return false, err
+	}
+	if operation == nil || operation.State != updatecheck.OperationRunning {
+		return true, nil
+	}
+	operation.FinishedAt = controller.now().UTC().Format(time.RFC3339)
+	markOperationFailed(operation, "worker_interrupted")
+	if err := controller.operations.Save(*operation); err != nil {
+		return false, err
+	}
+	controller.logger.Warn(
+		"software update worker ended without recording a result",
+		"operation_id", operation.ID,
+		"target_version", operation.TargetVersion,
+		"started_at", operation.StartedAt,
+	)
+	return true, nil
 }
 
 func (controller *Controller) Status() (updatecheck.Operation, error) {
@@ -222,14 +288,7 @@ func (controller *Controller) RunWorker(
 	}
 	operation.FinishedAt = controller.now().UTC().Format(time.RFC3339)
 	if err != nil {
-		operation.State = updatecheck.OperationFailed
-		operation.ErrorCode = applyErrorCode(err)
-		for index := range operation.Components {
-			if operation.Components[index].State != updatecheck.OperationComponentReady &&
-				operation.Components[index].State != updatecheck.OperationComponentRolledBack {
-				operation.Components[index].State = updatecheck.OperationComponentFailed
-			}
-		}
+		markOperationFailed(&operation, applyErrorCode(err))
 	} else {
 		operation.State = updatecheck.OperationSucceeded
 		operation.ErrorCode = ""
@@ -241,6 +300,17 @@ func (controller *Controller) RunWorker(
 		return errors.Join(err, saveErr)
 	}
 	return err
+}
+
+func markOperationFailed(operation *updatecheck.Operation, errorCode string) {
+	operation.State = updatecheck.OperationFailed
+	operation.ErrorCode = errorCode
+	for index := range operation.Components {
+		if operation.Components[index].State != updatecheck.OperationComponentReady &&
+			operation.Components[index].State != updatecheck.OperationComponentRolledBack {
+			operation.Components[index].State = updatecheck.OperationComponentFailed
+		}
+	}
 }
 
 func operationComponents(targets []Target) []updatecheck.OperationComponent {
