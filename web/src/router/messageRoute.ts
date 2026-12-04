@@ -135,9 +135,11 @@ function remember(record: NewMessageReference): string {
   const existingRecord = existing ? referenceRecords.get(existing) : undefined
   if (existing && existingRecord) {
     // Map order is the eviction order, so a reused reference becomes the newest.
-    referenceRecords.delete(existing)
-    referenceRecords.set(existing, existingRecord)
-    saveReferences()
+    if ([...referenceRecords.keys()].at(-1) !== existing) {
+      referenceRecords.delete(existing)
+      referenceRecords.set(existing, existingRecord)
+      saveReferences()
+    }
     return existing
   }
 

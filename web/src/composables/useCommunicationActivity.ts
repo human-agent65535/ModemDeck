@@ -29,23 +29,28 @@ export function communicationActivities(
   threads: readonly MessageThread[],
   limit = 30
 ): CommunicationActivity[] {
-  const callActivities: CommunicationActivity[] = calls.map(call => ({
-    key: `call:${call.id}`,
-    kind: 'call',
-    timestamp: call.started_at,
-    call
-  }))
-  const messageActivities: CommunicationActivity[] = threads.map(thread => ({
-    key: `message:${messageThreadReference(thread.key)}`,
-    kind: 'message',
-    timestamp: thread.last_timestamp,
-    thread
-  }))
+  type Entry =
+    | { kind: 'call'; timestamp: string; call: CallRecord }
+    | { kind: 'message'; timestamp: string; thread: MessageThread }
+  const entries: Entry[] = [
+    ...calls.map(call => ({ kind: 'call' as const, timestamp: call.started_at, call })),
+    ...threads.map(thread => ({
+      kind: 'message' as const,
+      timestamp: thread.last_timestamp,
+      thread
+    }))
+  ]
 
-  return callActivities
-    .concat(messageActivities)
+  // Message references are a bounded store, so only the activities that are
+  // actually returned may create or refresh one.
+  return entries
     .sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp))
     .slice(0, Math.max(0, Math.floor(limit)))
+    .map(entry =>
+      entry.kind === 'call'
+        ? { key: `call:${entry.call.id}`, ...entry }
+        : { key: `message:${messageThreadReference(entry.thread.key)}`, ...entry }
+    )
 }
 
 export function useCommunicationActivity(sources: CommunicationActivitySources) {

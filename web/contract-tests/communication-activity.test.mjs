@@ -6,7 +6,10 @@ import {
   communicationActivities,
   useCommunicationActivity
 } from '../src/composables/useCommunicationActivity.ts'
-import { messageThreadReference } from '../src/router/messageRoute.ts'
+import {
+  messageThreadKeyFromReference,
+  messageThreadReference
+} from '../src/router/messageRoute.ts'
 
 function call(id, startedAt) {
   return {
@@ -56,6 +59,40 @@ test('communication activity is one ordered projection of calls and message thre
       `message:${messageThreadReference(message.key)}`
     ]
   )
+})
+
+test('dashboard message keys stay resolvable with more loaded threads than stored references', () => {
+  const calls = reactive({ status: 'ready', data: [], error: '' })
+  // 150 loaded threads, newest first, as the threads resource holds them.
+  const threads = reactive({
+    status: 'ready',
+    data: Array.from({ length: 150 }, (_, index) =>
+      thread(
+        `line-main|+81900000${String(index).padStart(4, '0')}`,
+        new Date(Date.parse('2026-08-02T08:00:00Z') - index * 60_000).toISOString()
+      )
+    ),
+    error: ''
+  })
+  const scope = effectScope()
+  const activity = scope.run(() =>
+    useCommunicationActivity({ calls, threads, recentIncomingThreadKeys: {} })
+  )
+
+  // Recompute as a live update would, then read the rows the Dashboard shows.
+  void activity.activities.value
+  threads.data = [...threads.data]
+  const shown = activity.activities.value
+
+  assert.equal(shown.length, 30)
+  assert.equal(shown[0].thread.key, threads.data[0].key)
+  for (const item of shown) {
+    assert.equal(
+      messageThreadKeyFromReference(item.key.slice('message:'.length)),
+      item.thread.key
+    )
+  }
+  scope.stop()
 })
 
 test('communication activity shares initial-load and live-arrival semantics', () => {
