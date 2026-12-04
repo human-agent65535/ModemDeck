@@ -607,6 +607,52 @@ func TestNetworkSnapshotKeepsInterfaceCountersWhenDNSIsMissing(t *testing.T) {
 	}
 }
 
+func TestNetworkSnapshotReportsLineWhoseDataPlaneWasNotRestored(t *testing.T) {
+	source := &fakeNetworkSource{
+		lines: []domain.Line{{ID: "line-failed"}, {ID: "line-healthy"}},
+		configurations: map[string]domain.LineNetworkConfiguration{
+			"line-failed": {
+				LineID:         "line-failed",
+				DataPlaneError: "reconcile_data_plane: owned bearer network state could not be restored",
+			},
+			"line-healthy": {LineID: "line-healthy"},
+		},
+	}
+	manager, err := newManager(source, managerOptions{
+		statsReader:        fakeStatsReader{},
+		runnerFactory:      (&fakeRunnerFactory{}).new,
+		interfaceReadiness: alwaysReadyBearer,
+		epoch:              deterministicEpoch(),
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	t.Cleanup(func() { _ = manager.Close() })
+
+	snapshot, err := manager.NetworkSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("network snapshot: %v", err)
+	}
+	if len(snapshot.Lines) != 2 {
+		t.Fatalf("line count = %d", len(snapshot.Lines))
+	}
+	for _, line := range snapshot.Lines {
+		switch line.LineID {
+		case "line-failed":
+			if line.Error != "host network state could not be restored: "+
+				"reconcile_data_plane: owned bearer network state could not be restored" {
+				t.Fatalf("failed line error = %q", line.Error)
+			}
+		case "line-healthy":
+			if line.Error != "" {
+				t.Fatalf("healthy line error = %q", line.Error)
+			}
+		default:
+			t.Fatalf("unexpected line %q", line.LineID)
+		}
+	}
+}
+
 func TestNetworkSnapshotIncludesSelectedBearerAddresses(t *testing.T) {
 	source := &fakeNetworkSource{
 		lines: []domain.Line{{ID: "line-main"}},

@@ -69,6 +69,7 @@ func (p *Provider) NetworkConfigurations(
 		configurations = append(configurations, domain.LineNetworkConfiguration{
 			LineID:          line.ID,
 			DataConnections: connections,
+			DataPlaneError:  p.dataPlaneErrs.get(line.ID),
 		})
 	}
 	sort.Slice(configurations, func(i, j int) bool {

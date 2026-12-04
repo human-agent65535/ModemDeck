@@ -48,6 +48,7 @@ type Provider struct {
 	ids           *instanceIDs
 	identityMu    sync.Mutex
 	dataPlane     DataPlane
+	dataPlaneErrs *dataPlaneFailures
 	ownedBearers  *bearerOwnershipStore
 	radioStates   *radioStateStore
 	usbRecovery   USBRecovery
@@ -188,12 +189,17 @@ func newProviderWithOptions(
 	if epoch := ids.providerEpoch(); epoch != "" {
 		resolver = staticProviderEpochResolver{epoch: epoch}
 	}
+	dataPlaneFailures := newDataPlaneFailures()
 	provider := &Provider{
-		caller:             caller,
-		epochResolver:      resolver,
-		now:                time.Now,
-		ids:                ids,
-		dataPlane:          options.DataPlane,
+		caller:        caller,
+		epochResolver: resolver,
+		now:           time.Now,
+		ids:           ids,
+		dataPlane: failureClearingDataPlane{
+			DataPlane: options.DataPlane,
+			failures:  dataPlaneFailures,
+		},
+		dataPlaneErrs:      dataPlaneFailures,
 		ownedBearers:       ownedBearers,
 		radioStates:        radioStates,
 		usbRecovery:        options.USBRecovery,

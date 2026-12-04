@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -19,6 +20,10 @@ const (
 // ReconcileDataPlane restores only network state backed by an exact
 // ModemDeck-owned bearer in the current ModemManager process. Stale records
 // from a previous D-Bus owner are released without touching modem objects.
+// A line whose network state cannot be restored or released is logged and
+// reported through its network status, and the other lines are still
+// reconciled; the line recovers through a later successful Configure or
+// Release. Only failures that are not tied to a line are returned.
 func (p *Provider) ReconcileDataPlane(ctx context.Context) error {
 	const operation = "reconcile_data_plane"
 	if _, err := p.resolveProviderIdentity(ctx, operation); err != nil {
@@ -36,74 +41,96 @@ func (p *Provider) ReconcileDataPlane(ctx context.Context) error {
 			continue
 		}
 		if err := p.dataPlane.Release(ctx, lineID); err != nil {
-			return domain.VerificationFailed(
+			p.dataPlaneRestoreFailed(lineID, domain.VerificationFailed(
 				operation,
 				"orphaned ModemDeck network state could not be removed",
 				err,
-			)
+			))
 		}
 	}
 	for _, owned := range p.ownedBearers.list() {
-		if err := ctx.Err(); err != nil {
-			return domain.Unavailable(operation, "data plane reconciliation was canceled", err)
+		if err := p.reconcileOwnedBearer(ctx, operation, providerEpoch, owned); err != nil {
+			p.dataPlaneRestoreFailed(owned.LineID, err)
 		}
-		if owned.ProviderEpoch != providerEpoch {
-			if err := p.releaseStaleOwnedBearer(owned.LineID); err != nil {
-				return domain.VerificationFailed(
-					operation,
-					"stale network state could not be removed",
-					err,
-				)
-			}
-			continue
-		}
-		connection, found, err := p.readBearerConnection(
-			ctx,
-			owned.BearerPath,
-			operation,
-		)
-		if err != nil {
-			return err
-		}
-		if !found || !connection.Connected {
-			if err := p.dataPlane.Release(ctx, owned.LineID); err != nil {
-				return domain.VerificationFailed(
-					operation,
-					"disconnected bearer network state could not be removed",
-					err,
-				)
-			}
-			if !found {
-				if err := p.ownedBearers.remove(owned.LineID); err != nil {
-					return domain.VerificationFailed(
-						operation,
-						"missing bearer ownership state could not be removed",
-						err,
-					)
-				}
-			}
-			continue
-		}
-		if !bearerConnectionReady(connection) {
-			return domain.FailedPrecondition(
+	}
+	return nil
+}
+
+func (p *Provider) dataPlaneRestoreFailed(lineID string, err error) {
+	slog.Error(
+		"line network state could not be restored",
+		"component", "data_plane",
+		"line_id", lineID,
+		"error", err,
+	)
+	p.dataPlaneErrs.record(lineID, err)
+}
+
+func (p *Provider) reconcileOwnedBearer(
+	ctx context.Context,
+	operation string,
+	providerEpoch string,
+	owned ownedBearer,
+) error {
+	if err := ctx.Err(); err != nil {
+		return domain.Unavailable(operation, "data plane reconciliation was canceled", err)
+	}
+	if owned.ProviderEpoch != providerEpoch {
+		if err := p.releaseStaleOwnedBearer(owned.LineID); err != nil {
+			return domain.VerificationFailed(
 				operation,
-				fmt.Sprintf(
-					"owned bearer %s is connected without complete IP configuration",
-					owned.BearerPath,
-				),
-				nil,
-			)
-		}
-		if err := p.dataPlane.Configure(ctx, owned.LineID, connection); err != nil {
-			return domain.FailedPrecondition(
-				operation,
-				fmt.Sprintf(
-					"owned bearer %s network state could not be restored",
-					owned.BearerPath,
-				),
+				"stale network state could not be removed",
 				err,
 			)
 		}
+		return nil
+	}
+	connection, found, err := p.readBearerConnection(
+		ctx,
+		owned.BearerPath,
+		operation,
+	)
+	if err != nil {
+		return err
+	}
+	if !found || !connection.Connected {
+		if err := p.dataPlane.Release(ctx, owned.LineID); err != nil {
+			return domain.VerificationFailed(
+				operation,
+				"disconnected bearer network state could not be removed",
+				err,
+			)
+		}
+		if !found {
+			if err := p.ownedBearers.remove(owned.LineID); err != nil {
+				return domain.VerificationFailed(
+					operation,
+					"missing bearer ownership state could not be removed",
+					err,
+				)
+			}
+		}
+		return nil
+	}
+	if !bearerConnectionReady(connection) {
+		return domain.FailedPrecondition(
+			operation,
+			fmt.Sprintf(
+				"owned bearer %s is connected without complete IP configuration",
+				owned.BearerPath,
+			),
+			nil,
+		)
+	}
+	if err := p.dataPlane.Configure(ctx, owned.LineID, connection); err != nil {
+		return domain.FailedPrecondition(
+			operation,
+			fmt.Sprintf(
+				"owned bearer %s network state could not be restored",
+				owned.BearerPath,
+			),
+			err,
+		)
 	}
 	return nil
 }

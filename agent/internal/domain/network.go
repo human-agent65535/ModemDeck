@@ -54,6 +54,9 @@ type LineNetworkStatus struct {
 type LineNetworkConfiguration struct {
 	LineID          string
 	DataConnections []DataConnection
+	// DataPlaneError is set while the line's host network state could not be
+	// restored at Agent startup.
+	DataPlaneError string
 }
 
 type ProxyNetworkStatus struct {

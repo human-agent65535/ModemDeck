@@ -499,6 +499,20 @@ func (manager *Manager) lineStatuses(
 func (manager *Manager) lineStatus(
 	configuration domain.LineNetworkConfiguration,
 ) domain.LineNetworkStatus {
+	status := manager.bearerStatus(configuration)
+	if configuration.DataPlaneError != "" {
+		message := "host network state could not be restored: " + configuration.DataPlaneError
+		if status.Error != "" {
+			message += "; " + status.Error
+		}
+		status.Error = message
+	}
+	return status
+}
+
+func (manager *Manager) bearerStatus(
+	configuration domain.LineNetworkConfiguration,
+) domain.LineNetworkStatus {
 	status := domain.LineNetworkStatus{
 		LineID:    configuration.LineID,
 		Addresses: []string{},
