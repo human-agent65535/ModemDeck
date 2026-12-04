@@ -10,6 +10,8 @@ compose_file="${repo_dir}/docker-compose.yml"
 advanced_compose_file="${repo_dir}/docker-compose.advanced.yml"
 cloudflare_compose_file="${repo_dir}/docker-compose.cloudflare.yml"
 ota_compose_file="${repo_dir}/docker-compose.ota.yml"
+# The updater reads the same Release assets (internal/ota/manifest.go).
+release_manifest_url_template=https://github.com/human-agent65535/ModemDeck/releases/download/%s/release-manifest.json
 assignment_example="${repo_dir}/deploy/advanced-assignment.example.json"
 
 mode_arg=
@@ -430,8 +432,14 @@ if [ "$git_deployment" = true ]; then
     . "${repo_dir}/deploy/component-paths.sh"
 fi
 if [ "$git_deployment" != true ]; then
-    [ -f "${repo_dir}/deploy/release-manifest.json" ] ||
-        fail "release manifest is missing: ${repo_dir}/deploy/release-manifest.json"
+    for release_file in \
+        "${repo_dir}/Dockerfile" \
+        "${repo_dir}/deploy/release-signing-key.pub" \
+        "${repo_dir}/deploy/verify-release-manifest.mjs"
+    do
+        [ -f "$release_file" ] ||
+            fail "required release verification file is missing: $release_file"
+    done
 fi
 
 for command_name in \
@@ -934,22 +942,21 @@ else
     hardware_version=$version
     updater_version=$version
 
+    # pin_release_image COMPONENT IMAGE ENV_KEY pulls the digest that the
+    # verified release manifest publishes for COMPONENT.
     pin_release_image() {
-        pin_image=$1
-        pin_version=$2
-        pin_tagged_ref="${pin_image}:${pin_version}"
-        docker pull "$pin_tagged_ref" >/dev/null
-        pin_digest=$(docker image inspect \
-            --format '{{range .RepoDigests}}{{println .}}{{end}}' \
-            "$pin_tagged_ref" |
-            awk -F@ -v image="$pin_image" '
-                $1 == image && $2 ~ /^sha256:[0-9a-f]{64}$/ {
-                    print $2
-                    found = 1
-                    exit
-                }
-                END { if (!found) exit 1 }
-            ') || fail "pulled image has no immutable repository digest: $pin_tagged_ref"
+        pin_image=$2
+        pin_digest=$(awk -v component="$1" -v image="$pin_image" '
+            $1 == component {
+                found = 1
+                if ($2 != image || $3 !~ /^sha256:[0-9a-f]{64}$/) exit 2
+                print $3
+                exit
+            }
+            END { if (!found) exit 1 }
+        ' "$verified_release_digests") ||
+            fail "the signed $version manifest does not publish $1 as $pin_image"
+        docker pull "${pin_image}@${pin_digest}" >/dev/null
         pin_previous_ref=$(env_or_default "$3" "")
         case "$pin_previous_ref" in
             "$pin_image"@"$pin_digest"|"$pin_image":*@"$pin_digest")
@@ -967,11 +974,35 @@ else
         hardware_image_ref="${hardware_image}:${hardware_version}"
         updater_image_ref="${updater_image}:${updater_version}"
     else
-        log "Pulling published release images"
-        api_image_ref=$(pin_release_image "$image_name" "$api_version" MODEMDECK_API_IMAGE_REF)
-        web_image_ref=$(pin_release_image "$web_image" "$web_version" MODEMDECK_WEB_IMAGE_REF)
-        hardware_image_ref=$(pin_release_image "$hardware_image" "$hardware_version" MODEMDECK_HARDWARE_IMAGE_REF)
-        updater_image_ref=$(pin_release_image "$updater_image" "$updater_version" MODEMDECK_UPDATER_IMAGE_REF)
+        # The signed manifest, not the mutable registry tag, names the images.
+        # Node from the digest-pinned build image verifies it, so the host
+        # needs no further tools.
+        verifier_image=$(sed -n 's/^ARG NODE_IMAGE=//p' "${repo_dir}/Dockerfile")
+        printf '%s\n' "$verifier_image" |
+            grep -Eq '^[^@[:space:]]+@sha256:[0-9a-f]{64}$' ||
+            fail "the Dockerfile does not pin NODE_IMAGE by digest"
+        log "Verifying the signed release manifest for $version"
+        verified_release_digests="${work_dir}/release-digests"
+        docker run --rm -i \
+            --read-only \
+            --user 65534:65534 \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --entrypoint node \
+            "$verifier_image" \
+            --input-type=module - \
+            "$version" \
+            "$(cat "${repo_dir}/deploy/release-signing-key.pub")" \
+            "$release_manifest_url_template" \
+            <"${repo_dir}/deploy/verify-release-manifest.mjs" \
+            >"$verified_release_digests" ||
+            fail "the $version release manifest failed verification; no image was pulled"
+
+        log "Pulling published release images by verified digest"
+        api_image_ref=$(pin_release_image api "$image_name" MODEMDECK_API_IMAGE_REF)
+        web_image_ref=$(pin_release_image web "$web_image" MODEMDECK_WEB_IMAGE_REF)
+        hardware_image_ref=$(pin_release_image hardware "$hardware_image" MODEMDECK_HARDWARE_IMAGE_REF)
+        updater_image_ref=$(pin_release_image updater "$updater_image" MODEMDECK_UPDATER_IMAGE_REF)
     fi
 fi
 
@@ -1082,7 +1113,7 @@ else
     printf ', %s:%s\n' "$updater_image" "$updater_version"
 fi
 if [ "$git_deployment" != true ]; then
-    printf '%s\n' 'Update plan:   pull immutable release images; retain unchanged digests'
+    printf '%s\n' 'Update plan:   pull the digests of the signed release manifest; retain unchanged digests'
 fi
 
 if [ "$rebuild_all" = true ]; then

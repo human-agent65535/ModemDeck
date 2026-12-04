@@ -197,6 +197,15 @@ a tampered registry tag or release asset from reaching devices; it does not
 protect against someone who can run this repository's workflows, since the
 private key is a workflow secret.
 
+A release-mode `install.sh` applies the same check before it pulls anything:
+it runs `deploy/verify-release-manifest.mjs` in the digest-pinned Node image
+from the `Dockerfile`, verifies the Release's manifest and signature against
+`deploy/release-signing-key.pub`, requires the manifest's `release` to be the
+version being installed and its images to be the configured repositories, and
+then pulls each `image@digest`. Any failure stops the installation; there is no
+option to skip it. `--git` builds do not use published images and are
+unaffected.
+
 Store the PEM PKCS#8 Ed25519 private key as the `MODEMDECK_RELEASE_SIGNING_KEY`
 repository secret; the workflow fails without it. To rotate the key, add the new
 public key to `trustedReleaseSigningKeys` and ship a release still signed with

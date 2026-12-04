@@ -59,6 +59,10 @@ cp "${source_repo}/deploy/release-manifest.json" \
     "${fixture}/deploy/release-manifest.json"
 cp "${source_repo}/deploy/component-paths.sh" \
     "${fixture}/deploy/component-paths.sh"
+cp "${source_repo}/deploy/verify-release-manifest.mjs" \
+    "${fixture}/deploy/verify-release-manifest.mjs"
+cp "${source_repo}/deploy/release-signing-key.pub" \
+    "${fixture}/deploy/release-signing-key.pub"
 cp "${source_repo}/VERSION" "${fixture}/VERSION"
 cp "${source_repo}/.gitignore" "${fixture}/.gitignore"
 chmod 0755 \
@@ -163,6 +167,29 @@ cat >"${test_root}/bin/docker" <<'EOF'
 printf 'docker|%s\n' "$*" >>"${MODEMDECK_TEST_COMMAND_LOG}"
 case "${1:-}" in
     info)
+        exit 0
+        ;;
+    run)
+        # The release manifest verifier receives its script on stdin and
+        # prints the signed digests (deploy/tests/release-manifest-verifier-test.mjs
+        # covers the verifier itself).
+        case "$*" in
+            *' --input-type=module - '*) ;;
+            *) exit 0 ;;
+        esac
+        grep -q 'verify(null, manifestBytes, publicKey, signature)' ||
+            exit 70
+        if [ "${MODEMDECK_TEST_MANIFEST_FAILURE:-false}" = true ]; then
+            printf '%s\n' 'release manifest: signature verification failed' >&2
+            exit 1
+        fi
+        number=0
+        for component in api web hardware updater; do
+            number=$((number + 1))
+            image=ghcr.io/human-agent65535/modemdeck
+            [ "$component" = api ] || image="${image}-${component}"
+            printf '%s %s sha256:%064d\n' "$component" "$image" "$number"
+        done
         exit 0
         ;;
     pull)
@@ -954,7 +981,7 @@ cp "${fixture}/.env" "${test_root}/before-required-updater.env"
 : >"${test_root}/commands.log"
 if common_env \
     MODEMDECK_TEST_DOCKER_HEALTH=healthy \
-    MODEMDECK_TEST_PULL_FAILURE=ghcr.io/human-agent65535/modemdeck-updater:v1.9.3 \
+    MODEMDECK_TEST_PULL_FAILURE="ghcr.io/human-agent65535/modemdeck-updater@sha256:$(printf '%064d' 4)" \
     "${fixture}/install.sh" \
         --mode simple \
         --version v1.9.3 \
@@ -972,23 +999,34 @@ common_env \
         --mode simple \
         --version v1.9.3 \
         >"${test_root}/release-output.log" 2>&1
+node_image=$(sed -n 's/^ARG NODE_IMAGE=//p' "${fixture}/Dockerfile")
+grep -F "docker|run --rm -i " "${test_root}/commands.log" |
+    grep -F " --entrypoint node ${node_image} --input-type=module - v1.9.3 " |
+    grep -q . ||
+    fail "release deployment did not verify the v1.9.3 manifest with the pinned Node image"
+grep -Fq 'https://github.com/human-agent65535/ModemDeck/releases/download/%s/release-manifest.json' \
+    "${test_root}/commands.log" ||
+    fail "release deployment did not verify the published release manifest"
 for release_image in \
-    ghcr.io/human-agent65535/modemdeck:v1.9.3 \
-    ghcr.io/human-agent65535/modemdeck-web:v1.9.3 \
-    ghcr.io/human-agent65535/modemdeck-hardware:v1.9.3 \
-    ghcr.io/human-agent65535/modemdeck-updater:v1.9.3
+    "ghcr.io/human-agent65535/modemdeck@sha256:$(printf '%064d' 1)" \
+    "ghcr.io/human-agent65535/modemdeck-web@sha256:$(printf '%064d' 2)" \
+    "ghcr.io/human-agent65535/modemdeck-hardware@sha256:$(printf '%064d' 3)" \
+    "ghcr.io/human-agent65535/modemdeck-updater@sha256:$(printf '%064d' 4)"
 do
-    grep -Fq "docker|pull ${release_image}" "${test_root}/commands.log" ||
-        fail "default release deployment did not pull ${release_image}"
+    grep -qx "docker|pull ${release_image}" "${test_root}/commands.log" ||
+        fail "default release deployment did not pull the signed ${release_image}"
 done
+if grep -Eq '^docker\|pull [^@]+:v1\.9\.3$' "${test_root}/commands.log"; then
+    fail "release deployment pulled a mutable release tag"
+fi
 if grep -Eq '^docker\|compose .* build( |$)' "${test_root}/commands.log"; then
     fail "default release deployment built a local image"
 fi
 grep -Fq 'Deployment:    release' "${test_root}/release-output.log" ||
     fail "default installer mode did not report release deployment"
-grep -Eq '^MODEMDECK_API_IMAGE_REF=ghcr.io/human-agent65535/modemdeck@sha256:[0-9]{64}$' \
+grep -qx "MODEMDECK_API_IMAGE_REF=ghcr.io/human-agent65535/modemdeck@sha256:$(printf '%064d' 1)" \
     "${fixture}/.env" ||
-    fail "default release deployment did not pin the API digest"
+    fail "default release deployment did not pin the signed API digest"
 for retained_version in \
     MODEMDECK_API_VERSION=v1.9.3 \
     MODEMDECK_WEB_VERSION=v1.9.3 \
@@ -1002,6 +1040,41 @@ grep -qx 'MODEMDECK_UPDATER_URL=http://updater:8081' "${fixture}/.env" ||
     fail "default release deployment did not enable the updater control plane"
 grep -qx 'v1.9.3' "${test_root}/updater-state/installed-version" ||
     fail "release deployment did not record its version for the updater"
+
+# A manifest that fails verification stops the installation before any pull.
+cp "${fixture}/.env" "${test_root}/before-unverified.env"
+: >"${test_root}/commands.log"
+if common_env MODEMDECK_TEST_DOCKER_HEALTH=healthy \
+    MODEMDECK_TEST_MANIFEST_FAILURE=true \
+    "${fixture}/install.sh" --mode simple --version v1.9.3 \
+    >"${test_root}/unverified-output.log" 2>&1
+then
+    fail "release deployment accepted an unverified manifest"
+fi
+grep -Fq 'the v1.9.3 release manifest failed verification; no image was pulled' \
+    "${test_root}/unverified-output.log" ||
+    fail "unverified manifest was not reported"
+if grep -Eq '^docker\|(pull|compose .* up)' "${test_root}/commands.log"; then
+    fail "unverified manifest pulled images or replaced containers"
+fi
+cmp -s "${fixture}/.env" "${test_root}/before-unverified.env" ||
+    fail "unverified manifest changed the installed Compose environment"
+
+# A configured image that the signed manifest does not publish is refused.
+: >"${test_root}/commands.log"
+if common_env MODEMDECK_TEST_DOCKER_HEALTH=healthy \
+    MODEMDECK_IMAGE=ghcr.io/example/modemdeck \
+    "${fixture}/install.sh" --mode simple --version v1.9.3 \
+    >"${test_root}/foreign-image-output.log" 2>&1
+then
+    fail "release deployment pulled an image the signed manifest does not publish"
+fi
+grep -Fq 'the signed v1.9.3 manifest does not publish api as ghcr.io/example/modemdeck' \
+    "${test_root}/foreign-image-output.log" ||
+    fail "foreign image refusal was not reported"
+if grep -Fq 'docker|pull ghcr.io/example/modemdeck' "${test_root}/commands.log"; then
+    fail "foreign image was pulled"
+fi
 
 # A new release can reuse hardware content. Cover both modern digest-only
 # references and an installed tag@digest pin from an older installer.
