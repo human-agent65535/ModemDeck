@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -95,6 +96,9 @@ type oggSegmentWriter struct {
 	lastSequence   uint64
 	lastPageOffset int64
 	frames         int64
+	// completeEnd is set after a failed page write: the file is cut back to
+	// the end of the last complete page before it is finalized.
+	completeEnd int64
 
 	mu       sync.Mutex
 	finished bool
@@ -127,6 +131,7 @@ func (w *oggSegmentWriter) Write(frame callmedia.DuplexFrame) error {
 		return fmt.Errorf("locate Ogg recording page: %w", ErrStorage)
 	}
 	if err := w.ogg.WriteOpus(payload); err != nil {
+		w.completeEnd = offset
 		return fmt.Errorf("write Ogg Opus frame: %w", ErrStorage)
 	}
 	w.lastPageOffset = offset
@@ -149,6 +154,12 @@ func (w *oggSegmentWriter) Finalize() (time.Duration, int64, error) {
 	if w.frames == 0 {
 		_ = w.segment.abort()
 		return 0, 0, ErrNoAudio
+	}
+	if w.completeEnd > 0 {
+		if err := w.segment.file.Truncate(w.completeEnd); err != nil {
+			_ = w.segment.abort()
+			return 0, 0, fmt.Errorf("discard incomplete Ogg page: %w", ErrStorage)
+		}
 	}
 	if err := markOggPageEndOfStream(w.segment.file, w.lastPageOffset); err != nil {
 		_ = w.segment.abort()
@@ -227,6 +238,55 @@ func markOggPageEndOfStream(file *os.File, offset int64) error {
 		return fmt.Errorf("write final Ogg page: %w", ErrStorage)
 	}
 	return nil
+}
+
+// oggOpusDuration reads a published recording and returns the duration of its
+// audio from the granule position of the end-of-stream page. Every page must
+// be intact and the stream must end with that page.
+func oggOpusDuration(stream io.Reader) (time.Duration, error) {
+	invalid := fmt.Errorf("validate published Ogg recording: %w", ErrStorage)
+	reader := bufio.NewReader(stream)
+	ended := false
+	var granule uint64
+	for {
+		header := make([]byte, oggPageHeaderSize)
+		if _, err := io.ReadFull(reader, header); err != nil {
+			if errors.Is(err, io.EOF) && ended {
+				break
+			}
+			return 0, invalid
+		}
+		if ended || !bytes.Equal(header[:4], []byte("OggS")) || header[4] != 0 {
+			return 0, invalid
+		}
+		segments := int(header[26])
+		page := append(header, make([]byte, segments)...)
+		if _, err := io.ReadFull(reader, page[oggPageHeaderSize:]); err != nil {
+			return 0, invalid
+		}
+		payloadSize := 0
+		for _, size := range page[oggPageHeaderSize:] {
+			payloadSize += int(size)
+		}
+		lacingEnd := len(page)
+		page = append(page, make([]byte, payloadSize)...)
+		if _, err := io.ReadFull(reader, page[lacingEnd:]); err != nil {
+			return 0, invalid
+		}
+		stored := binary.LittleEndian.Uint32(page[22:26])
+		clear(page[22:26])
+		if oggChecksum(page) != stored {
+			return 0, invalid
+		}
+		if page[5]&pageHeaderTypeEndOfStream != 0 {
+			ended = true
+			granule = binary.LittleEndian.Uint64(page[6:14])
+		}
+	}
+	if granule == 0 || granule == noGranulePosition {
+		return 0, invalid
+	}
+	return time.Duration(granule*1000/opusGranuleSampleRate) * time.Millisecond, nil
 }
 
 func oggChecksum(page []byte) uint32 {

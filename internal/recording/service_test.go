@@ -76,10 +76,16 @@ func TestServiceCreatesToggleSegmentsForEnabledIncomingCall(t *testing.T) {
 	if !state.Enabled || !recordingStarting(state.Status) {
 		t.Fatalf("re-enabled state = %+v", state)
 	}
-	receiveWriter(t, fixture.writers.created)
+	secondWriter := receiveWriter(t, fixture.writers.created)
 	receiveRecordingChange(t, fixture.changes)
 	receiveRecordingChange(t, fixture.changes)
 	waitForRecordingStatus(t, fixture, "call-default", store.RecordingStateRecording)
+	fixture.endpoint.capture <- frame
+	select {
+	case <-secondWriter.writes:
+	case <-time.After(recordingTestTimeout):
+		t.Fatal("second recording frame was not written")
+	}
 	if got := fixture.endpoint.startCalls.Load(); got != 1 {
 		t.Fatalf("endpoint starts after second segment = %d, want 1", got)
 	}
@@ -674,8 +680,14 @@ func TestServiceRemoteCallRemovalFinalizesRecording(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	receiveWriter(t, fixture.writers.created)
+	writer := receiveWriter(t, fixture.writers.created)
 	waitForRecordingStatus(t, fixture, "call-remote-end", store.RecordingStateRecording)
+	fixture.endpoint.capture <- make([]byte, fixture.endpoint.format.FrameBytes())
+	select {
+	case <-writer.writes:
+	case <-time.After(recordingTestTimeout):
+		t.Fatal("recording frame was not written")
+	}
 	if err := fixture.publish(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +880,7 @@ func TestServiceRequestCleanupUsesBoundedBatches(t *testing.T) {
 	}
 }
 
-func TestRecoverRemovesPublishedFileForInterruptedSegment(t *testing.T) {
+func TestRecoverRemovesUnreadablePublishedFileForInterruptedSegment(t *testing.T) {
 	fixture := newServiceFixture(t, nil)
 	ctx := context.Background()
 	applyServiceTestCall(t, fixture.repository, "call-recover-file", "", "incoming", true)
@@ -934,6 +946,189 @@ func TestRecoverRemovesReadyFileWithoutMetadata(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("orphaned ready file still exists: %v", err)
 	}
+}
+
+func TestServiceKeepsPartialRecordingAfterMidCallFailure(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	useOggWriter(fixture, 3)
+	ctx := context.Background()
+	applyServiceTestCall(t, fixture.repository, "call-partial", "", "incoming", true)
+	if err := fixture.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SetEnabled(ctx, "call-partial", true); err != nil {
+		t.Fatal(err)
+	}
+	waitForRecordingStatus(t, fixture, "call-partial", store.RecordingStateRecording)
+	for range 3 {
+		fixture.endpoint.capture <- make([]byte, fixture.endpoint.format.FrameBytes())
+	}
+
+	var segment store.RecordingSegment
+	eventuallyRecording(t, func() bool {
+		segments, err := fixture.repository.RecordingSegments(ctx, "call-partial")
+		if err != nil || len(segments) != 1 {
+			return false
+		}
+		segment = segments[0]
+		return segment.Status != store.RecordingSegmentRecording
+	})
+	if segment.Status != store.RecordingSegmentReady ||
+		segment.FailureCode != "codec_failure" ||
+		segment.DurationMS != 40 ||
+		segment.SizeBytes <= 0 {
+		t.Fatalf("partial segment = %+v", segment)
+	}
+	state, err := fixture.repository.CallRecordingState(ctx, "call-partial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != store.RecordingStateFailed || state.LastErrorCode != "codec_failure" {
+		t.Fatalf("partial state = %+v", state)
+	}
+	select {
+	case workerErr := <-fixture.reports:
+		if !errors.Is(workerErr, ErrCodec) {
+			t.Fatalf("worker report = %v, want ErrCodec", workerErr)
+		}
+	case <-time.After(recordingTestTimeout):
+		t.Fatal("mid-call recording error was not reported")
+	}
+
+	download, err := fixture.service.Download(ctx, "call-partial", segment.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.File.Close()
+	if download.Segment.FailureCode != "codec_failure" {
+		t.Fatalf("download segment = %+v", download.Segment)
+	}
+	duration, err := oggOpusDuration(download.File)
+	if err != nil || duration != 40*time.Millisecond {
+		t.Fatalf("downloaded recording duration = %v, %v", duration, err)
+	}
+}
+
+func TestRecoverCompletesPublishedSegmentAfterCompletionWriteFailed(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	codecs := useOggWriter(fixture, 0)
+	failing := &failingCompleteRepository{
+		Repository:  fixture.repository,
+		completeErr: errors.New("database is locked"),
+	}
+	fixture.service.repository = failing
+	ctx := context.Background()
+	applyServiceTestCall(t, fixture.repository, "call-unrecorded", "", "incoming", true)
+	if err := fixture.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SetEnabled(ctx, "call-unrecorded", true); err != nil {
+		t.Fatal(err)
+	}
+	waitForRecordingStatus(t, fixture, "call-unrecorded", store.RecordingStateRecording)
+	for range 2 {
+		fixture.endpoint.capture <- make([]byte, fixture.endpoint.format.FrameBytes())
+	}
+	eventuallyRecording(t, func() bool { return codecs.encodes.Load() == 2 })
+	if _, err := fixture.service.SetEnabled(ctx, "call-unrecorded", false); err == nil {
+		t.Fatal("disabling did not report the failed completion")
+	}
+	segments, err := fixture.repository.RecordingSegments(ctx, "call-unrecorded")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(segments) != 1 ||
+		segments[0].Status != store.RecordingSegmentFailed ||
+		segments[0].FailureCode != "database_write" {
+		t.Fatalf("segments after failed completion = %+v", segments)
+	}
+	published := filepath.Join(fixture.service.files.root, segments[0].RelativePath)
+	info, err := os.Stat(published)
+	if err != nil {
+		t.Fatalf("published recording was not kept: %v", err)
+	}
+
+	restarted, err := New(fixture.repository, fixture.core, Options{
+		RootDirectory: fixture.service.files.root,
+		CodecFactory:  unusedCodecFactory{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close(context.Background()) })
+	if err := restarted.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	segment, err := fixture.repository.RecordingSegment(ctx, "call-unrecorded", segments[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if segment.Status != store.RecordingSegmentReady ||
+		segment.FailureCode != "database_write" ||
+		segment.DurationMS != 40 ||
+		segment.SizeBytes != info.Size() {
+		t.Fatalf("recovered segment = %+v", segment)
+	}
+	download, err := restarted.Download(ctx, "call-unrecorded", segment.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = download.File.Close()
+}
+
+// useOggWriter makes the fixture record real Ogg Opus files. The codec fails
+// on frame failAt (0 never fails), as a mid-call codec error would.
+func useOggWriter(fixture *serviceFixture, failAt int) *packetCodecFactory {
+	codecs := &packetCodecFactory{failAt: failAt}
+	fixture.service.writers = productionWriterFactory{}
+	fixture.service.codecs = codecs
+	return codecs
+}
+
+type packetCodecFactory struct {
+	failAt  int
+	encodes atomic.Int32
+}
+
+func (f *packetCodecFactory) New(format callmedia.PCMFormat) (callmedia.OpusCodec, error) {
+	return &packetCodec{factory: f, format: format}, nil
+}
+
+// packetCodec encodes every frame as one 20 ms Opus packet (TOC config 1,
+// SILK narrowband 20 ms, one frame).
+type packetCodec struct {
+	callmedia.OpusCodec
+	factory *packetCodecFactory
+	format  callmedia.PCMFormat
+}
+
+func (c *packetCodec) Format() callmedia.PCMFormat { return c.format }
+
+func (c *packetCodec) Encode([]byte) ([]byte, error) {
+	count := int(c.factory.encodes.Add(1))
+	if c.factory.failAt != 0 && count >= c.factory.failAt {
+		return nil, errors.New("encoder failed")
+	}
+	return []byte{0x08, 0x00}, nil
+}
+
+func (c *packetCodec) Close() error { return nil }
+
+type failingCompleteRepository struct {
+	Repository
+	completeErr error
+}
+
+func (r *failingCompleteRepository) CompleteRecordingSegment(
+	context.Context,
+	string,
+	string,
+	time.Time,
+	int64,
+	int64,
+	string,
+) error {
+	return r.completeErr
 }
 
 type serviceFixture struct {
@@ -1077,6 +1272,7 @@ func createReadyRecordingFile(
 		endedAt,
 		1000,
 		8,
+		"",
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1269,6 +1465,9 @@ func (w *memoryWriter) Finalize() (time.Duration, int64, error) {
 		return 0, 0, ErrClosed
 	}
 	w.finished = true
+	if w.frames == 0 {
+		return 0, 0, ErrNoAudio
+	}
 	return time.Duration(w.frames) * 20 * time.Millisecond, 128, nil
 }
 

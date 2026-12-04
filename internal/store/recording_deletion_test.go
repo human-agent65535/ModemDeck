@@ -32,6 +32,7 @@ func TestDeleteRecordingSegmentClearsFavoriteOnlyAfterFinalSegment(t *testing.T)
 			time.Date(2026, time.July, 29, 14, index, 0, 0, time.UTC),
 			1000,
 			8,
+			"",
 		); err != nil {
 			t.Fatalf("complete segment %d: %v", index+1, err)
 		}

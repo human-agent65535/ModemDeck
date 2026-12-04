@@ -19,7 +19,7 @@ type Repository interface {
 	SetCallRecordingEnabled(context.Context, string, bool) (store.CallRecordingState, error)
 	CreateRecordingSegment(context.Context, store.RecordingSegment) (store.RecordingSegment, error)
 	MarkRecordingSegmentStarted(context.Context, string, string, time.Time) error
-	CompleteRecordingSegment(context.Context, string, string, time.Time, int64, int64) error
+	CompleteRecordingSegment(context.Context, string, string, time.Time, int64, int64, string) error
 	FailRecordingSegment(context.Context, string, string, string, time.Time) error
 	RecordingSegments(context.Context, string) ([]store.RecordingSegment, error)
 	RecordingSegment(context.Context, string, string) (store.RecordingSegment, error)

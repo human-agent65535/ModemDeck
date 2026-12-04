@@ -379,6 +379,15 @@ func (s *Service) Recover(ctx context.Context) error {
 			segment.Status == store.RecordingSegmentReady &&
 			segment.RelativePath == relativePath:
 			continue
+		case segmentErr == nil && segment.RelativePath == relativePath:
+			adopted, adoptErr := s.completePublishedSegment(normalizeContext(ctx), segment)
+			if adoptErr != nil {
+				return adoptErr
+			}
+			if adopted {
+				s.notifyChanged()
+				continue
+			}
 		case segmentErr != nil && !errors.Is(segmentErr, store.ErrRecordingNotFound):
 			return translateStoreError(segmentErr)
 		}
@@ -402,6 +411,52 @@ func (s *Service) Recover(ctx context.Context) error {
 		s.notifyChanged()
 	}
 	return s.cleanupExpiredRequests(normalizeContext(ctx), true)
+}
+
+// completePublishedSegment completes a segment whose file was published but
+// whose completion was never recorded: the process stopped, or the database
+// write failed, after Finalize. Duration and size come from the file. A failed
+// segment keeps its failure code; an interrupted one is marked interrupted. A
+// file that is not a complete Ogg Opus stream is not adopted.
+func (s *Service) completePublishedSegment(
+	ctx context.Context,
+	segment store.RecordingSegment,
+) (bool, error) {
+	file, err := s.files.open(segment.RelativePath)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return false, fmt.Errorf("inspect published recording: %w", ErrStorage)
+	}
+	duration, err := oggOpusDuration(file)
+	if err != nil {
+		s.reportWorkerError(fmt.Errorf(
+			"discard unreadable recording %s segment %s: %w",
+			segment.CallID,
+			segment.ID,
+			err,
+		))
+		return false, nil
+	}
+	failureCode := "interrupted"
+	if segment.Status == store.RecordingSegmentFailed && segment.FailureCode != "" {
+		failureCode = segment.FailureCode
+	}
+	if err := s.repository.CompleteRecordingSegment(
+		ctx,
+		segment.CallID,
+		segment.ID,
+		info.ModTime().UTC(),
+		duration.Milliseconds(),
+		info.Size(),
+		failureCode,
+	); err != nil {
+		return false, translateStoreError(err)
+	}
+	return true, nil
 }
 
 func (s *Service) ReconcileAuthoritativeCalls(
@@ -644,29 +699,41 @@ func (s *Service) recordSegment(ctx context.Context, worker *recordingWorker) er
 			break
 		}
 	}
+	// A mid-call media or storage error keeps the audio written so far: the
+	// segment is completed with the error as its failure code. Without any
+	// usable audio it fails as before.
+	failureCode := ""
 	if runErr != nil {
-		_ = writer.Abort()
-		return s.failSegment(worker, recordingFailureCode(runErr), runErr)
+		failureCode = recordingFailureCode(runErr)
+	}
+	duration, size, err := writer.Finalize()
+	if err != nil {
+		_ = s.files.remove(worker.relativePath)
+		if runErr != nil {
+			return s.failSegment(worker, failureCode, errors.Join(runErr, err))
+		}
+		return s.failSegment(worker, recordingFailureCode(err), err)
 	}
 	finishContext, cancel := context.WithTimeout(context.Background(), workerFinishTimeout)
 	defer cancel()
-	duration, size, err := writer.Finalize()
-	if err == nil {
-		err = s.repository.CompleteRecordingSegment(
-			finishContext,
-			worker.callID,
-			worker.segmentID,
-			s.now().UTC(),
-			duration.Milliseconds(),
-			size,
-		)
-	}
-	if err != nil {
-		_ = s.files.remove(worker.relativePath)
-		return s.failSegment(worker, recordingFailureCode(err), err)
+	if err := s.repository.CompleteRecordingSegment(
+		finishContext,
+		worker.callID,
+		worker.segmentID,
+		s.now().UTC(),
+		duration.Milliseconds(),
+		size,
+		failureCode,
+	); err != nil {
+		// The file stays published; Recover completes the segment from it.
+		code := failureCode
+		if code == "" {
+			code = "database_write"
+		}
+		return s.failSegment(worker, code, errors.Join(runErr, translateStoreError(err)))
 	}
 	s.notifyChanged()
-	return nil
+	return runErr
 }
 
 // startSegment opens and starts the call's media endpoint for one segment. A

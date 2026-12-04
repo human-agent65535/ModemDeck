@@ -633,14 +633,24 @@ func (s *Store) MarkRecordingSegmentStarted(
 	return nil
 }
 
+// CompleteRecordingSegment marks a segment ready with its published file.
+// An empty failureCode is a clean completion. A non-empty failureCode keeps
+// the usable audio recorded before a mid-call failure and records why the
+// segment ended early on the segment; the call's recording state reports the
+// failure as before, with that code. A failed segment whose file was
+// published can only be completed with a failure code, so its failure is
+// never cleared.
 func (s *Store) CompleteRecordingSegment(
 	ctx context.Context,
 	callID, segmentID string,
 	endedAt time.Time,
 	durationMS, sizeBytes int64,
+	failureCode string,
 ) error {
+	failureCode = strings.TrimSpace(failureCode)
 	if !validRecordingIdentifier(callID) || !validRecordingIdentifier(segmentID) ||
-		endedAt.IsZero() || durationMS < 0 || sizeBytes < 0 {
+		endedAt.IsZero() || durationMS < 0 || sizeBytes < 0 ||
+		(failureCode != "" && !validRecordingFailureCode(failureCode)) {
 		return ErrRecordingValidation
 	}
 	transaction, err := s.database.BeginTx(ctx, nil)
@@ -652,16 +662,20 @@ func (s *Store) CompleteRecordingSegment(
 		ctx,
 		`UPDATE modemdeck_call_recordings
 		 SET status = ?, ended_at = ?, duration_ms = ?, size_bytes = ?,
-			failure_code = '', updated_at = CURRENT_TIMESTAMP
-		 WHERE call_id = ? AND id = ? AND status IN (?, ?)`,
+			failure_code = ?, updated_at = CURRENT_TIMESTAMP
+		 WHERE call_id = ? AND id = ?
+		 AND (status IN (?, ?) OR (status = ? AND ? <> ''))`,
 		RecordingSegmentReady,
 		databaseTime(endedAt),
 		durationMS,
 		sizeBytes,
+		failureCode,
 		callID,
 		segmentID,
 		RecordingSegmentPending,
 		RecordingSegmentRecording,
+		RecordingSegmentFailed,
+		failureCode,
 	)
 	if err != nil {
 		return fmt.Errorf("complete recording segment: %w", err)
@@ -672,12 +686,15 @@ func (s *Store) CompleteRecordingSegment(
 	if _, err := transaction.ExecContext(
 		ctx,
 		`UPDATE modemdeck_call_recording_state
-		 SET status = CASE WHEN enabled = 0 THEN ? ELSE ? END,
-			active_segment_id = '', last_error_code = '',
+		 SET status = CASE WHEN enabled = 0 THEN ? WHEN ? <> '' THEN ? ELSE ? END,
+			active_segment_id = '', last_error_code = ?,
 			updated_at = CURRENT_TIMESTAMP
 		 WHERE call_id = ? AND active_segment_id = ?`,
 		RecordingStateOff,
+		failureCode,
+		RecordingStateFailed,
 		RecordingStateReady,
+		failureCode,
 		callID,
 		segmentID,
 	); err != nil {

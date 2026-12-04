@@ -319,6 +319,7 @@ func TestRecordingToggleSegmentsAndCrashCleanup(t *testing.T) {
 		now.Add(time.Second),
 		1000,
 		2048,
+		"",
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -386,6 +387,112 @@ func TestRecordingToggleSegmentsAndCrashCleanup(t *testing.T) {
 	}
 }
 
+func TestRecordingSegmentCompletedWithFailureKeepsAudioAndReason(t *testing.T) {
+	t.Parallel()
+
+	repository := newHardwareTestStore(t)
+	ctx := context.Background()
+	applyRecordingTestCall(t, repository, "call-partial", "", "incoming")
+	if _, err := repository.SetCallRecordingEnabled(ctx, "call-partial", true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.July, 23, 15, 0, 0, 0, time.UTC)
+	partial, err := repository.CreateRecordingSegment(ctx, RecordingSegment{
+		ID:           "segment-partial",
+		CallID:       "call-partial",
+		RelativePath: "call-partial/segment-partial.ogg",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.MarkRecordingSegmentStarted(ctx, partial.CallID, partial.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.CompleteRecordingSegment(
+		ctx,
+		partial.CallID,
+		partial.ID,
+		now.Add(3*time.Second),
+		3000,
+		4096,
+		"media_unavailable",
+	); err != nil {
+		t.Fatal(err)
+	}
+	segment, err := repository.RecordingSegment(ctx, partial.CallID, partial.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if segment.Status != RecordingSegmentReady ||
+		segment.DurationMS != 3000 ||
+		segment.SizeBytes != 4096 ||
+		segment.FailureCode != "media_unavailable" {
+		t.Fatalf("partial segment = %+v", segment)
+	}
+	state, err := repository.CallRecordingState(ctx, "call-partial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != RecordingStateFailed ||
+		state.ActiveSegmentID != "" ||
+		state.LastErrorCode != "media_unavailable" {
+		t.Fatalf("partial state = %+v", state)
+	}
+
+	if _, err := repository.SetCallRecordingEnabled(ctx, "call-partial", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.SetCallRecordingEnabled(ctx, "call-partial", true); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := repository.CreateRecordingSegment(ctx, RecordingSegment{
+		ID:           "segment-failed",
+		CallID:       "call-partial",
+		RelativePath: "call-partial/segment-failed.ogg",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.FailRecordingSegment(
+		ctx,
+		failed.CallID,
+		failed.ID,
+		"database_write",
+		now.Add(5*time.Second),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.CompleteRecordingSegment(
+		ctx,
+		failed.CallID,
+		failed.ID,
+		now.Add(5*time.Second),
+		1000,
+		2048,
+		"",
+	); !errors.Is(err, ErrRecordingNotFound) {
+		t.Fatalf("clean completion of a failed segment error = %v", err)
+	}
+	if err := repository.CompleteRecordingSegment(
+		ctx,
+		failed.CallID,
+		failed.ID,
+		now.Add(5*time.Second),
+		1000,
+		2048,
+		"database_write",
+	); err != nil {
+		t.Fatal(err)
+	}
+	segment, err = repository.RecordingSegment(ctx, failed.CallID, failed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if segment.Status != RecordingSegmentReady || segment.FailureCode != "database_write" {
+		t.Fatalf("reconciled segment = %+v", segment)
+	}
+}
+
 func TestRecordingEntriesAreBoundedSearchableAndStable(t *testing.T) {
 	t.Parallel()
 
@@ -433,6 +540,7 @@ func TestRecordingEntriesAreBoundedSearchableAndStable(t *testing.T) {
 			recordedAt.Add(time.Minute),
 			60_000,
 			4096,
+			"",
 		); err != nil {
 			t.Fatal(err)
 		}
