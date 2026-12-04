@@ -216,6 +216,70 @@ func TestEnsureDoesNotRecoveryRebootMatchingSavedComposition(t *testing.T) {
 	}
 }
 
+// Firmware that answers OK to the USBCFG write but keeps the old value must
+// not drive a reboot on every re-enumeration of the same device.
+func TestEnsureRebootsOnceForATargetTheModuleDoesNotKeep(t *testing.T) {
+	t.Parallel()
+	query := `AT+QCFG="USBCFG"`
+	original := "+QCFG: \"usbcfg\",0x2C7C,0x0125,1,1,1,1,1,0,1\r\nOK\r\n"
+	write := `AT+QCFG="USBCFG",0x2C7C,0x0125,1,1,1,1,1,1,1`
+	password, err := legacyQADBUnlockPassword("12345678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := &fakeATClient{responses: map[string][]fakeATResponse{
+		query: {
+			{response: original},
+			{response: original},
+			{response: original},
+		},
+		"AT+QADBKEY?":                   {{response: "+QADBKEY: 12345678\r\nOK\r\n"}},
+		`AT+QADBKEY="` + password + `"`: {{response: "OK\r\n"}},
+		write:                           {{response: "OK\r\n"}},
+		"AT+CFUN=1,1":                   {{err: errors.New("serial AT port disconnected")}},
+	}}
+	withoutADB := USBInterfaces{
+		VendorID:     0x2c7c,
+		ProductID:    0x0125,
+		UACControl:   true,
+		UACStreaming: true,
+	}
+	devices := &fakeDeviceAccess{
+		initial: withoutADB,
+		post:    withoutADB,
+		port:    ATPort{Device: "/dev/ttyUSB6", Interface: "1-10:1.2"},
+	}
+	inhibitor := &fakeInhibitor{}
+	manager, err := New(Options{
+		Inhibitor:           inhibitor,
+		ATClient:            at,
+		DeviceAccess:        devices,
+		ADBSettleDelay:      time.Nanosecond,
+		PostAuthSettleDelay: time.Nanosecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := manager.Ensure(context.Background(), testLine())
+	if err == nil || !changed {
+		t.Fatalf("first Ensure() changed = %t, error = %v", changed, err)
+	}
+	changed, err = manager.Ensure(context.Background(), testLine())
+	if err == nil || changed || !strings.Contains(err.Error(), "will not reboot it again") {
+		t.Fatalf("second Ensure() changed = %t, error = %v", changed, err)
+	}
+	if got := countCommand(at.commands, "AT+CFUN=1,1"); got != 1 {
+		t.Fatalf("reboot count = %d, want 1: %v", got, at.commands)
+	}
+	if got := countCommand(at.commands, write); got != 1 {
+		t.Fatalf("USBCFG write count = %d, want 1: %v", got, at.commands)
+	}
+	if inhibitor.released != 2 {
+		t.Fatalf("inhibition releases = %d, want 2", inhibitor.released)
+	}
+}
+
 func TestLegacyQADBKeyDerivationMatchesPublishedVectors(t *testing.T) {
 	t.Parallel()
 	vectors := map[string]string{

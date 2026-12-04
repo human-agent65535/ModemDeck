@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
@@ -89,6 +90,12 @@ type Manager struct {
 	reenumerationWait   time.Duration
 	adbSettleDelay      time.Duration
 	postAuthSettleDelay time.Duration
+
+	// rebootedTargets records, per physical device, the USBCFG target whose
+	// controlled reboot has not yet produced that composition. It lets each
+	// target reboot a device at most once per Agent process.
+	rebootMu        sync.Mutex
+	rebootedTargets map[string]string
 }
 
 func New(options Options) (*Manager, error) {
@@ -124,13 +131,16 @@ func New(options Options) (*Manager, error) {
 		reenumerationWait:   reenumerationWait,
 		adbSettleDelay:      adbSettleDelay,
 		postAuthSettleDelay: postAuthSettleDelay,
+		rebootedTargets:     make(map[string]string),
 	}, nil
 }
 
 // Ensure enables ADB and UAC together while preserving VID/PID and the first
 // five function bits. A configuration write is followed by an exact readback,
 // one controlled module reboot, a second exact readback, and fresh QADBKEY
-// authorization. An already-correct live composition is never rebooted.
+// authorization. An already-correct live composition is never rebooted, and a
+// target whose reboot did not complete provisioning is never rebooted again
+// for the same device until the target changes or the Agent restarts.
 func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, err error) {
 	if ctx == nil {
 		return false, fmt.Errorf("QDC507 USB provisioning context is required")
@@ -187,6 +197,12 @@ func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, e
 			"QDC507 saved USBCFG already enables ADB and UAC, but the live descriptors are incomplete; automatic provisioning will not reboot an unchanged configuration",
 		)
 	}
+	if m.rebootAttempted(physicalDevice, target) {
+		return false, fmt.Errorf(
+			"QDC507 was already rebooted once for USBCFG %s without reaching it; automatic provisioning will not reboot it again",
+			target.command(),
+		)
+	}
 
 	authorized := false
 	if !original.hasADB() {
@@ -207,6 +223,7 @@ func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, e
 		return false, err
 	}
 
+	m.recordRebootAttempt(physicalDevice, target)
 	rebootStarted := time.Now()
 	rebootResponse, rebootErr := m.at.Command(ctx, port.Device, "AT+CFUN=1,1", 8*time.Second)
 	if atResponseIsError(rebootResponse) {
@@ -269,7 +286,27 @@ func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, e
 			return true, err
 		}
 	}
+	m.clearRebootAttempt(physicalDevice)
 	return true, nil
+}
+
+func (m *Manager) rebootAttempted(physicalDevice string, target usbComposition) bool {
+	m.rebootMu.Lock()
+	defer m.rebootMu.Unlock()
+	attempted, found := m.rebootedTargets[physicalDevice]
+	return found && attempted == target.command()
+}
+
+func (m *Manager) recordRebootAttempt(physicalDevice string, target usbComposition) {
+	m.rebootMu.Lock()
+	defer m.rebootMu.Unlock()
+	m.rebootedTargets[physicalDevice] = target.command()
+}
+
+func (m *Manager) clearRebootAttempt(physicalDevice string) {
+	m.rebootMu.Lock()
+	defer m.rebootMu.Unlock()
+	delete(m.rebootedTargets, physicalDevice)
 }
 
 func (m *Manager) readComposition(ctx context.Context, port string) (usbComposition, error) {
