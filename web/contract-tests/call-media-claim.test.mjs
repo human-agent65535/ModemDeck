@@ -8,7 +8,8 @@ import {
   createCallMediaClaims
 } from '../src/state/callMediaClaim.ts'
 
-const MEDIA_LOCK = 'modemdeck-call-media'
+const MEDIA_LOCK_PREFIX = 'modemdeck-call-media:'
+const lineLock = lineID => `${MEDIA_LOCK_PREFIX}line:${lineID}`
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
 // Web Locks shared by the tabs of one browser. `close` drops whatever a tab
@@ -87,8 +88,9 @@ function tab(tabID, locks, hub, onClaimedElsewhere = () => undefined) {
   return createCallMediaClaims({ tabID, locks, channel: hub.join(), onClaimedElsewhere })
 }
 
-// Runs the real ownAndConnect of one tab against the shared locks and its claims.
-function mediaTab(claims, locks, callID) {
+// Runs the real ownAndConnect of one tab against the shared locks and its
+// claims, for a call on the given line.
+function mediaTab(claims, locks, callID, lineID = '1') {
   const source = readFileSync(new URL('../src/state/callMedia.ts', import.meta.url), 'utf8')
   const ast = ts.createSourceFile('callMedia.ts', source, ts.ScriptTarget.Latest, true)
   const code = ast.statements
@@ -104,7 +106,7 @@ function mediaTab(claims, locks, callID) {
     mediaLockAbort: undefined,
     callMediaState: { status: 'requesting' },
     navigator: { locks },
-    MEDIA_LOCK,
+    MEDIA_LOCK_PREFIX,
     callMediaClaims: () => claims,
     holdMedia: id => {
       held.push(id)
@@ -124,7 +126,7 @@ function mediaTab(claims, locks, callID) {
   return {
     held,
     get status() { return context.callMediaState.status },
-    start: () => context.ownAndConnect(callID, 1, controller),
+    start: () => context.ownAndConnect(callID, `line:${lineID}`, 1, controller),
     release: () => release?.()
   }
 }
@@ -137,14 +139,14 @@ test('the answering tab gets the audio even when another tab sees the owned call
   await tick()
 
   // Answer claims the audio before the answer request goes out.
-  answering.claim('call-1')
+  answering.claim('line:1')
   await tick()
   const backgroundMedia = mediaTab(background, locks, 'call-1')
   void backgroundMedia.start()
   await tick()
   assert.equal(backgroundMedia.status, 'elsewhere')
   assert.deepEqual(backgroundMedia.held, [])
-  assert.equal(locks.isHeld(MEDIA_LOCK), false)
+  assert.equal(locks.isHeld(lineLock('1')), false)
 
   const answeringMedia = mediaTab(answering, locks, 'call-1')
   void answeringMedia.start()
@@ -154,7 +156,7 @@ test('the answering tab gets the audio even when another tab sees the owned call
 
   // The claiming tab closes: the other tab takes the call's audio over.
   locks.close(`${CALL_MEDIA_TAB_LOCK_PREFIX}tab-a`)
-  locks.close(MEDIA_LOCK)
+  locks.close(lineLock('1'))
   await tick()
   await tick()
   assert.deepEqual(backgroundMedia.held, ['call-1'])
@@ -189,20 +191,20 @@ test('moving the audio tells the playing tab to step aside and reaches tabs open
   const playing = tab('tab-a', locks, hub, callID => stepAside.push(callID))
   const moving = tab('tab-b', locks, hub)
   await tick()
-  playing.claim('call-3')
+  playing.claim('line:3')
   await tick()
-  assert.equal(moving.claimedElsewhere('call-3'), true)
+  assert.equal(moving.claimedElsewhere('line:3'), true)
 
-  moving.claim('call-3')
+  moving.claim('line:3')
   await tick()
-  assert.deepEqual(stepAside, ['call-3'])
-  assert.equal(playing.claimedElsewhere('call-3'), true)
-  assert.equal(moving.claimedHere('call-3'), true)
+  assert.deepEqual(stepAside, ['line:3'])
+  assert.equal(playing.claimedElsewhere('line:3'), true)
+  assert.equal(moving.claimedHere('line:3'), true)
 
   const later = tab('tab-c', locks, hub)
   await tick()
   await tick()
-  assert.equal(later.claimedElsewhere('call-3'), true)
+  assert.equal(later.claimedElsewhere('line:3'), true)
 })
 
 test('a tab that stops coordinating, as on sign-out, hands its claimed call to the others', async () => {
@@ -211,11 +213,11 @@ test('a tab that stops coordinating, as on sign-out, hands its claimed call to t
   const leaving = tab('tab-a', locks, hub)
   const staying = tab('tab-b', locks, hub)
   await tick()
-  leaving.claim('call-4')
+  leaving.claim('line:4')
   await tick()
 
   let exited = false
-  void staying.waitForClaimantExit('call-4', new AbortController().signal).then(() => { exited = true })
+  void staying.waitForClaimantExit('line:4', new AbortController().signal).then(() => { exited = true })
   await tick()
   assert.equal(exited, false)
 
@@ -223,5 +225,59 @@ test('a tab that stops coordinating, as on sign-out, hands its claimed call to t
   await tick()
   await tick()
   assert.equal(exited, true)
-  assert.equal(staying.claimedElsewhere('call-4'), false)
+  assert.equal(staying.claimedElsewhere('line:4'), false)
+})
+
+test('calls on different lines play in different tabs at the same time', async () => {
+  const locks = browserLocks()
+  const hub = broadcastHub()
+  const first = tab('tab-a', locks, hub)
+  const second = tab('tab-b', locks, hub)
+  await tick()
+
+  first.claim('line:1')
+  await tick()
+  const firstMedia = mediaTab(first, locks, 'call-1', '1')
+  void firstMedia.start()
+  await tick()
+  assert.deepEqual(firstMedia.held, ['call-1'])
+
+  // The other tab dials on line 2 while line 1 plays in the first tab.
+  second.claim('line:2')
+  await tick()
+  const secondMedia = mediaTab(second, locks, 'call-2', '2')
+  void secondMedia.start()
+  await tick()
+  assert.deepEqual(secondMedia.held, ['call-2'])
+  assert.equal(secondMedia.status, 'active')
+  assert.equal(firstMedia.status, 'active')
+
+  // An unclaimed call on a third line, as after a reload, is not held back either.
+  const reloadedMedia = mediaTab(tab('tab-c', locks, hub), locks, 'call-3', '3')
+  await tick()
+  void reloadedMedia.start()
+  await tick()
+  assert.deepEqual(reloadedMedia.held, ['call-3'])
+})
+
+test('a dialed call keeps its audio in the dialing tab when it commits under a new ID', async () => {
+  const locks = browserLocks()
+  const hub = broadcastHub()
+  const dialing = tab('tab-a', locks, hub)
+  const other = tab('tab-b', locks, hub)
+  await tick()
+
+  // The preparation claims and locks line 1 under its preparation ID.
+  dialing.claim('line:1')
+  const preparing = mediaTab(dialing, locks, 'preparation-1', '1')
+  void preparing.start()
+  await tick()
+  assert.deepEqual(preparing.held, ['preparation-1'])
+
+  // Another tab sees the committed call, with its own ID, on the same line.
+  const committed = mediaTab(other, locks, 'call-1', '1')
+  void committed.start()
+  await tick()
+  assert.deepEqual(committed.held, [])
+  assert.equal(committed.status, 'elsewhere')
 })

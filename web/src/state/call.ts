@@ -627,7 +627,7 @@ export async function dial(
         if (outgoingPreparation === preparation) void cancelOutgoingPreparation().catch(() => undefined)
       })
     }, CALL_LEASE_HEARTBEAT_MS)
-    await prepareOutgoingCallMedia(prepared)
+    await prepareOutgoingCallMedia(prepared, lineKey)
     if (preparation.cancelled || preparation.generation !== outgoingGeneration) return false
     if (!preparedCallMediaIsReady()) throw new LocalizedError(translate('runtime.callAudioFailed'))
     const session = await gateway.commitCallPreparation(preparation.id)
@@ -663,8 +663,9 @@ async function act(action: CallAction): Promise<void> {
     await cancelOutgoingPreparation()
     return
   }
-  const id = callState.session?.id
-  if (!id || callState.busy) return
+  const session = callState.session
+  const id = session?.id
+  if (!session || !id || callState.busy) return
   if (action === 'hangup' && !callState.owned) {
     callState.error = translate('runtime.callOwnedElsewhere')
     callState.errorStatus = 409
@@ -681,7 +682,7 @@ async function act(action: CallAction): Promise<void> {
   syncCallSounds(null)
   if (endingIntent?.callID === id) syncCallMedia(null)
   // Other tabs of this session see the answered call too; the audio belongs here.
-  if (action === 'answer') claimCallMedia(id)
+  if (action === 'answer') claimCallMedia(session.line_id)
   try {
     await gateway.callAction(
       id,
