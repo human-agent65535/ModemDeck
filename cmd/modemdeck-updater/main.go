@@ -26,7 +26,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	controller, token, err := buildController()
+	controller, token, err := buildController(logger)
 	if err != nil {
 		logger.Error("configure updater", "error", err)
 		os.Exit(1)
@@ -44,7 +44,7 @@ func main() {
 	}
 }
 
-func buildController() (*ota.Controller, string, error) {
+func buildController(logger *slog.Logger) (*ota.Controller, string, error) {
 	deploymentDir := environmentOrDefault("MODEMDECK_DEPLOYMENT_DIR", "/deployment")
 	stateDir := environmentOrDefault("MODEMDECK_UPDATER_STATE_DIR", "/var/lib/modemdeck-updater")
 	environment := readEnvironment(filepath.Join(deploymentDir, ".env"))
@@ -84,6 +84,7 @@ func buildController() (*ota.Controller, string, error) {
 		Manifests:  manifests,
 		Runtime:    runtime,
 		Operations: ota.NewFileOperationStore(stateDir),
+		Logger:     logger,
 	})
 	if err != nil {
 		return nil, "", err
@@ -147,17 +148,9 @@ func serve(
 	token string,
 	logger *slog.Logger,
 ) error {
-	handler, err := ota.NewHandler(controller, token)
+	server, err := newServer(ctx, controller, token, logger)
 	if err != nil {
 		return err
-	}
-	server := &http.Server{
-		Addr:              environmentOrDefault("MODEMDECK_UPDATER_LISTEN_ADDRESS", "0.0.0.0:8081"),
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
 	}
 	errorsChannel := make(chan error, 1)
 	go func() {
@@ -175,6 +168,32 @@ func serve(
 		}
 		return err
 	}
+}
+
+// newServer fails an operation whose worker no longer exists before the
+// updater serves requests, so Status and Check stop reporting it as running.
+// A failed worker inspection is logged and leaves the operation unchanged.
+func newServer(
+	ctx context.Context,
+	controller *ota.Controller,
+	token string,
+	logger *slog.Logger,
+) (*http.Server, error) {
+	handler, err := ota.NewHandler(controller, token)
+	if err != nil {
+		return nil, err
+	}
+	if err := controller.RecoverInterruptedOperation(ctx); err != nil {
+		logger.Error("recover interrupted software update", "error", err)
+	}
+	return &http.Server{
+		Addr:              environmentOrDefault("MODEMDECK_UPDATER_LISTEN_ADDRESS", "0.0.0.0:8081"),
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}, nil
 }
 
 func runWorker(ctx context.Context, controller *ota.Controller, arguments []string) error {
