@@ -29,6 +29,15 @@ export function sendOutcomeUnknown(error: unknown): boolean {
   return error.status === 408 || error.status === 409
 }
 
+/**
+ * The server refused a send whose request ID it already holds: the earlier send
+ * is still in progress, its outcome is unknown, or it already failed. Retrying
+ * the unchanged draft repeats the refusal; changing the text makes a new message.
+ */
+export function sendRequestAlreadyUsed(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409
+}
+
 export type MessageComposerPresentation = Readonly<{
   draftID: number
   revision: number

@@ -899,6 +899,7 @@ export default {
     sendingFrom: 'From',
     smsLength: '{used}/{limit} · {count} SMS',
     sendFailed: 'Message failed to send',
+    sendAlreadySubmitted: 'This message was already submitted and may have been sent or still be sending. Check the conversation before trying again. To send it as a new message, change the text.',
     sent: 'Sent',
     submitted: 'Submitted',
     delivered: 'Delivered',

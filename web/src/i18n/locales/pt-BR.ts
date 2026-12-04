@@ -864,6 +864,7 @@ export default {
     "sendingFrom": "De",
     "smsLength": "{used}/{limit} · {count} SMS",
     "sendFailed": "Falha ao enviar mensagem",
+    "sendAlreadySubmitted": "Esta mensagem já foi enviada antes e pode já ter saído ou ainda estar sendo enviada. Confira a conversa antes de tentar de novo. Para enviá-la como nova mensagem, altere o texto.",
     "sent": "Enviado",
     "submitted": "Enviado à operadora",
     "delivered": "Entregue",

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { ApiError } from '../src/api/types.ts'
-import { sendOutcomeUnknown, useMessageComposer } from '../src/composables/useMessageComposer.ts'
+import {
+  sendOutcomeUnknown,
+  sendRequestAlreadyUsed,
+  useMessageComposer
+} from '../src/composables/useMessageComposer.ts'
 
 const target = { thread_key: 'A', line_id: 'line-a', to: '+12025550101' }
 function sendingComposer() {
@@ -187,4 +192,28 @@ test('a server or transport failure keeps the request ID because the SMS may hav
     const retry = c.beginSend(target)
     assert.equal(retry.input.request_id, send.input.request_id)
   }
+})
+
+test('a reused request ID refusal tells the person to check the conversation or change the text', async () => {
+  assert.equal(sendRequestAlreadyUsed(new ApiError('already used', 409, 'conflict')), true)
+  for (const error of [
+    new ApiError('unavailable', 503, 'unavailable'),
+    new ApiError('invalid', 400, 'invalid_argument'),
+    new TypeError('network')
+  ]) assert.equal(sendRequestAlreadyUsed(error), false)
+
+  // The unchanged draft keeps its ID after a 409, and changing the text gets a new one.
+  const { composer: c, send } = sendingComposer()
+  c.fail(send, 'already used', sendOutcomeUnknown(new ApiError('already used', 409, 'conflict')))
+  const retry = c.beginSend(target)
+  assert.equal(retry.input.request_id, send.input.request_id)
+  c.fail(retry, 'already used', true)
+  c.text.value = 'first, again'
+  assert.notEqual(c.beginSend(target).input.request_id, send.input.request_id)
+
+  const view = await readFile(new URL('../src/views/MessagesView.vue', import.meta.url), 'utf8')
+  assert.match(
+    view,
+    /sendRequestAlreadyUsed\(error\)\s*\?\s*t\('messages\.sendAlreadySubmitted'\)/
+  )
 })

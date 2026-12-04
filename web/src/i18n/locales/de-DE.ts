@@ -864,6 +864,7 @@ export default {
     "sendingFrom": "Von",
     "smsLength": "{used}/{limit} · {count} SMS",
     "sendFailed": "Die Nachricht konnte nicht gesendet werden",
+    "sendAlreadySubmitted": "Diese Nachricht wurde bereits übermittelt und ist möglicherweise schon gesendet oder wird noch gesendet. Prüfen Sie die Unterhaltung, bevor Sie es erneut versuchen. Ändern Sie den Text, um sie als neue Nachricht zu senden.",
     "sent": "Gesendet",
     "submitted": "Übermittelt",
     "delivered": "Zugestellt",

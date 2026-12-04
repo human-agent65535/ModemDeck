@@ -878,6 +878,7 @@ export default {
     sendingFrom: '发送线路',
     smsLength: '{used}/{limit} · {count} 条短信',
     sendFailed: '短信发送失败',
+    sendAlreadySubmitted: '这条短信已提交过，可能已经发出或仍在发送。请先查看会话再重试；如需作为新短信发送，请修改内容。',
     sent: '已发送',
     submitted: '已投送',
     delivered: '已送达',

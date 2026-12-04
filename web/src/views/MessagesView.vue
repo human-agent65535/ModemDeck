@@ -45,6 +45,7 @@ import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import {
   sendOutcomeUnknown,
+  sendRequestAlreadyUsed,
   useMessageComposer,
   type MessageComposerPresentation
 } from '../composables/useMessageComposer'
@@ -838,7 +839,9 @@ async function submit(): Promise<void> {
   } catch (error) {
     composer.fail(
       send,
-      userErrorMessage(error, t('messages.sendFailed')),
+      sendRequestAlreadyUsed(error)
+        ? t('messages.sendAlreadySubmitted')
+        : userErrorMessage(error, t('messages.sendFailed')),
       sendOutcomeUnknown(error)
     )
     return

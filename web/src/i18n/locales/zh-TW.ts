@@ -878,6 +878,7 @@ export default {
     sendingFrom: '傳送線路',
     smsLength: '{used}/{limit} · {count} 則簡訊',
     sendFailed: '簡訊傳送失敗',
+    sendAlreadySubmitted: '這則簡訊已提交過，可能已經送出或仍在傳送。請先查看對話再重試；如需作為新簡訊傳送，請修改內容。',
     sent: '已傳送',
     submitted: '已投送',
     delivered: '已送達',
