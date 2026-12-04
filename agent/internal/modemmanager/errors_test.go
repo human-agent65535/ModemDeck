@@ -106,7 +106,7 @@ func TestMapCallErrorUsesDocumentedDBusNames(t *testing.T) {
 			t.Parallel()
 
 			cause := dbus.NewError(test.dbusName, []any{"message text is not classified"})
-			err := mapCallError("test_operation", "operation failed", fmt.Errorf("wrapped: %w", cause))
+			err := mapCallError("test_operation", "operation failed", fmt.Errorf("wrapped: %w", *cause))
 			assertMappedError(t, err, test.want)
 		})
 	}
