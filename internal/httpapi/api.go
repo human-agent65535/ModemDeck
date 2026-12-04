@@ -338,6 +338,8 @@ type API struct {
 	loginSlots                 chan struct{}
 	loginFailures              *loginFailureLimiter
 	eventStreams               *eventStreamLimiter
+	streamsClosed              context.Context
+	closeStreams               context.CancelFunc
 	streamAuthInterval         time.Duration
 	logger                     *slog.Logger
 	diagnosticLogs             diagnostics.LogSource
@@ -364,6 +366,7 @@ func New(repository Repository, options Options) (*API, error) {
 	if healthProbe == nil && options.Communications != nil {
 		healthProbe, _ = options.Communications.(HealthProbe)
 	}
+	streamsClosed, closeStreams := context.WithCancel(context.Background())
 	return &API{
 		repository:                 repository,
 		healthProbe:                healthProbe,
@@ -389,6 +392,8 @@ func New(repository Repository, options Options) (*API, error) {
 		loginSlots:                 make(chan struct{}, 2),
 		loginFailures:              newLoginFailureLimiter(defaultLoginFailurePolicy),
 		eventStreams:               newEventStreamLimiter(defaultEventStreamLimitPolicy),
+		streamsClosed:              streamsClosed,
+		closeStreams:               closeStreams,
 		streamAuthInterval:         eventStreamAuthenticationInterval,
 		logger:                     logger,
 		diagnosticLogs:             options.DiagnosticLogs,
@@ -498,9 +503,9 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	case "/api/v1/messages/threads/state":
 		api.messageThreadState(response, request)
 	case "/api/v1/messages/events":
-		api.getOnly(response, request, api.messageEventStream)
+		api.getOnly(response, request, api.untilStreamsClose(api.messageEventStream))
 	case "/api/v1/runtime/events":
-		api.getOnly(response, request, api.runtimeEventStream)
+		api.getOnly(response, request, api.untilStreamsClose(api.runtimeEventStream))
 	case "/api/v1/calls":
 		api.callsCollection(response, request)
 	case "/api/v1/calls/missed/read":
@@ -524,7 +529,7 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	case "/api/v1/diagnostics/logs":
 		api.getOnly(response, request, api.diagnosticLogHistory)
 	case "/api/v1/diagnostics/logs/stream":
-		api.getOnly(response, request, api.diagnosticLogStream)
+		api.getOnly(response, request, api.untilStreamsClose(api.diagnosticLogStream))
 	case "/api/v1/diagnostics/logs/download":
 		api.getOnly(response, request, api.downloadDiagnosticLogs)
 	case "/api/v1/settings/telegram":

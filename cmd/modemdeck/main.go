@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -540,10 +539,15 @@ func maintainTLSCertificates(
 	}
 }
 
-// newHTTPServer cancels every request context when Shutdown starts, so
-// long-lived streaming handlers return instead of holding Shutdown open.
-func newHTTPServer(address string, handler http.Handler) *http.Server {
-	requests, cancelRequests := context.WithCancel(context.Background())
+// streamingHandler serves the API and can end its long-lived event streams.
+type streamingHandler interface {
+	http.Handler
+	CloseStreams()
+}
+
+// newHTTPServer ends event streams when Shutdown starts, so connected clients
+// do not hold Shutdown open while ordinary requests finish gracefully.
+func newHTTPServer(address string, handler streamingHandler) *http.Server {
 	server := &http.Server{
 		Addr:              address,
 		Handler:           handler,
@@ -551,10 +555,7 @@ func newHTTPServer(address string, handler http.Handler) *http.Server {
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       90 * time.Second,
-		BaseContext: func(net.Listener) context.Context {
-			return requests
-		},
 	}
-	server.RegisterOnShutdown(cancelRequests)
+	server.RegisterOnShutdown(handler.CloseStreams)
 	return server
 }
