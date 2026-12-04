@@ -102,9 +102,14 @@ type Runtime struct {
 	wake            chan struct{}
 	// callTargets holds, per ringing call, the devices whose incoming-call
 	// VoIP push APNs accepted, so the terminal push reaches exactly them.
+	// endedCalls holds the terminal event of recently ended calls, so an
+	// incoming-call delivery that is still in the outbox is cancelled, or, if
+	// APNs accepts it after the call ended, followed by the terminal push.
 	callTargetsMu   sync.Mutex
 	callTargets     map[string][]store.IOSPushTarget
 	callTargetOrder []string
+	endedCalls      map[string]callevents.Event
+	endedCallOrder  []string
 }
 
 func NewRuntime(
@@ -149,6 +154,7 @@ func NewRuntime(
 		sweepInterval:   sweepInterval,
 		wake:            make(chan struct{}, 1),
 		callTargets:     make(map[string][]store.IOSPushTarget),
+		endedCalls:      make(map[string]callevents.Event),
 	}, nil
 }
 
@@ -379,13 +385,16 @@ func (runtime *Runtime) deliverOutboxEntry(
 	status, errorClass, nextAttempt, deliveryErr := runtime.sendOutboxDelivery(ctx, delivery)
 	if status == store.NotificationAccepted &&
 		delivery.EventType == store.NotificationIncomingCall {
-		runtime.rememberCallTarget(delivery.ResourceID, store.IOSPushTarget{
+		target := store.IOSPushTarget{
 			CredentialID: delivery.CredentialID,
 			UserID:       delivery.UserID,
 			Token:        delivery.DeviceToken,
 			Environment:  delivery.Environment,
 			BundleID:     delivery.BundleID,
-		})
+		}
+		if terminal, ended := runtime.rememberCallTarget(delivery.ResourceID, target); ended {
+			runtime.sendTerminalCall(ctx, terminal, []store.IOSPushTarget{target})
+		}
 	}
 	finishContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	finishErr := runtime.repository.FinishApplePushDelivery(
@@ -436,6 +445,9 @@ func (runtime *Runtime) sendOutboxDelivery(
 	}
 	if !delivery.ResourceLive {
 		return store.NotificationExpired, "call_no_longer_ringing", time.Time{}, nil
+	}
+	if delivery.EventType == store.NotificationIncomingCall && runtime.callEnded(delivery.ResourceID) {
+		return store.NotificationCancelled, "call_ended", time.Time{}, nil
 	}
 	if delivery.AttemptCount >= maximumDeliveryAttempts {
 		return store.NotificationFailed, "attempt_limit", time.Time{}, nil
@@ -663,16 +675,24 @@ func applePushErrorClass(err error) string {
 // VoIP push for the call: the caller hung up, or another device answered or
 // declined. It needs no runtime stream on the phone.
 func (runtime *Runtime) deliverTerminalCall(ctx context.Context, event callevents.Event) {
-	callID := strings.TrimSpace(event.CallID)
-	targets := runtime.takeCallTargets(callID)
+	targets := runtime.endCall(event)
 	if len(targets) == 0 {
 		runtime.logger.Debug(
 			"skipped terminal call push without accepted incoming targets",
 			"component", "apple_push",
-			"call_id", callID,
+			"call_id", strings.TrimSpace(event.CallID),
 		)
 		return
 	}
+	runtime.sendTerminalCall(ctx, event, targets)
+}
+
+func (runtime *Runtime) sendTerminalCall(
+	ctx context.Context,
+	event callevents.Event,
+	targets []store.IOSPushTarget,
+) {
+	callID := strings.TrimSpace(event.CallID)
 	now := runtime.now().UTC()
 	observedAt := event.ObservedAt.UTC()
 	if observedAt.IsZero() {
@@ -765,13 +785,22 @@ func (runtime *Runtime) deliverTerminalCall(ctx context.Context, event callevent
 	}
 }
 
-func (runtime *Runtime) rememberCallTarget(callID string, target store.IOSPushTarget) {
+// rememberCallTarget records a device that accepted the incoming-call push.
+// If the call already ended, it returns the terminal event instead so the
+// caller ends CallKit on that device.
+func (runtime *Runtime) rememberCallTarget(
+	callID string,
+	target store.IOSPushTarget,
+) (callevents.Event, bool) {
 	callID = strings.TrimSpace(callID)
 	if callID == "" {
-		return
+		return callevents.Event{}, false
 	}
 	runtime.callTargetsMu.Lock()
 	defer runtime.callTargetsMu.Unlock()
+	if terminal, ended := runtime.endedCalls[callID]; ended {
+		return terminal, true
+	}
 	targets, exists := runtime.callTargets[callID]
 	if !exists {
 		for len(runtime.callTargetOrder) >= maximumTrackedCalls {
@@ -784,19 +813,31 @@ func (runtime *Runtime) rememberCallTarget(callID string, target store.IOSPushTa
 	for index, existing := range targets {
 		if existing.CredentialID == target.CredentialID {
 			targets[index] = target
-			return
+			return callevents.Event{}, false
 		}
 	}
 	runtime.callTargets[callID] = append(targets, target)
+	return callevents.Event{}, false
 }
 
-func (runtime *Runtime) takeCallTargets(callID string) []store.IOSPushTarget {
-	callID = strings.TrimSpace(callID)
+// endCall records the call's terminal event and returns, once, the devices
+// that accepted its incoming-call push.
+func (runtime *Runtime) endCall(event callevents.Event) []store.IOSPushTarget {
+	callID := strings.TrimSpace(event.CallID)
 	if callID == "" {
 		return nil
 	}
 	runtime.callTargetsMu.Lock()
 	defer runtime.callTargetsMu.Unlock()
+	if _, exists := runtime.endedCalls[callID]; !exists {
+		for len(runtime.endedCallOrder) >= maximumTrackedCalls {
+			oldest := runtime.endedCallOrder[0]
+			runtime.endedCallOrder = runtime.endedCallOrder[1:]
+			delete(runtime.endedCalls, oldest)
+		}
+		runtime.endedCallOrder = append(runtime.endedCallOrder, callID)
+	}
+	runtime.endedCalls[callID] = event
 	targets := runtime.callTargets[callID]
 	delete(runtime.callTargets, callID)
 	for index, trackedCallID := range runtime.callTargetOrder {
@@ -809,6 +850,13 @@ func (runtime *Runtime) takeCallTargets(callID string) []store.IOSPushTarget {
 		}
 	}
 	return targets
+}
+
+func (runtime *Runtime) callEnded(callID string) bool {
+	runtime.callTargetsMu.Lock()
+	defer runtime.callTargetsMu.Unlock()
+	_, ended := runtime.endedCalls[strings.TrimSpace(callID)]
+	return ended
 }
 
 func callEndedReason(event callevents.Event) string {

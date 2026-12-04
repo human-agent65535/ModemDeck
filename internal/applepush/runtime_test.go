@@ -219,6 +219,9 @@ type fakePushSender struct {
 	notifications []Notification
 	errors        []error
 	wake          chan struct{}
+	// beforeAccept, if set, runs once inside the next Send, while APNs is
+	// still processing the request.
+	beforeAccept func()
 }
 
 func (sender *fakePushSender) BundleID() string { return sender.bundleID }
@@ -231,7 +234,12 @@ func (sender *fakePushSender) Send(_ context.Context, notification Notification)
 		err = sender.errors[0]
 		sender.errors = sender.errors[1:]
 	}
+	beforeAccept := sender.beforeAccept
+	sender.beforeAccept = nil
 	sender.mu.Unlock()
+	if beforeAccept != nil {
+		beforeAccept()
+	}
 	if sender.wake != nil {
 		select {
 		case sender.wake <- struct{}{}:
@@ -579,6 +587,65 @@ func TestRuntimeEndsCallKitOnDevicesThatRang(t *testing.T) {
 		if !jsonContains(t, payload, expected) {
 			t.Fatalf("terminal payload %s does not contain %q", payload, expected)
 		}
+	}
+}
+
+func TestRuntimeEndsCallThatEndedBeforeIncomingPushWasAccepted(t *testing.T) {
+	now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
+	repository := newFakePushRepository()
+	sender := &fakePushSender{bundleID: "com.example.modemdeck"}
+	runtime := testRuntime(t, repository, sender, now)
+	terminal := func(callID string) callevents.Event {
+		return callevents.Event{
+			Kind:       callevents.KindTerminal,
+			CallID:     callID,
+			LineID:     "line-example",
+			Phase:      "ended",
+			ObservedAt: now,
+		}
+	}
+
+	inFlight := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
+	inFlight.EventKey = "incoming-call:call-in-flight"
+	inFlight.ResourceID = "call-in-flight"
+	repository.add(inFlight, store.NotificationPending, now)
+	sender.mu.Lock()
+	sender.beforeAccept = func() {
+		runtime.deliverTerminalCall(context.Background(), terminal("call-in-flight"))
+	}
+	sender.mu.Unlock()
+	if !runtime.deliverOutboxEntry(context.Background(), inFlight) {
+		t.Fatal("incoming call delivery was not claimed")
+	}
+	notifications := sender.sent()
+	if len(notifications) != 2 {
+		t.Fatalf("notifications = %+v", notifications)
+	}
+	end := notifications[1]
+	payload, _ := json.Marshal(end.Payload)
+	if end.PushType != PushTypeVoIP ||
+		end.DeviceToken != inFlight.DeviceToken ||
+		!jsonContains(t, payload, `"call_id":"call-in-flight"`) ||
+		!jsonContains(t, payload, `"event":"ended"`) {
+		t.Fatalf("end notification = %+v payload %s", end, payload)
+	}
+
+	queued := inFlight
+	queued.EventKey = "incoming-call:call-queued"
+	queued.ResourceID = "call-queued"
+	repository.add(queued, store.NotificationPending, now)
+	runtime.deliverTerminalCall(context.Background(), terminal("call-queued"))
+	if !runtime.deliverOutboxEntry(context.Background(), queued) {
+		t.Fatal("queued incoming call delivery was not claimed")
+	}
+	if sent := sender.sent(); len(sent) != 2 {
+		t.Fatalf("incoming push sent for an ended call: %+v", sent[2:])
+	}
+	repository.mu.Lock()
+	finished := repository.finished[len(repository.finished)-1]
+	repository.mu.Unlock()
+	if finished.status != store.NotificationCancelled || finished.errorClass != "call_ended" {
+		t.Fatalf("queued delivery finished = %+v", finished)
 	}
 }
 
