@@ -209,6 +209,7 @@ type callRecordResponse struct {
 	DurationSeconds int64   `json:"duration_seconds"`
 	Missed          bool    `json:"missed"`
 	DoNotDisturb    bool    `json:"do_not_disturb,omitempty"`
+	HasRecordings   bool    `json:"has_recordings"`
 	Read            bool    `json:"read"`
 	Favorite        bool    `json:"favorite"`
 }
@@ -241,6 +242,7 @@ func callRecordResponses(calls []store.Call) []callRecordResponse {
 			DurationSeconds: call.DurationSeconds,
 			Missed:          call.Missed,
 			DoNotDisturb:    call.DoNotDisturb,
+			HasRecordings:   call.HasRecordings,
 			Read:            call.Read,
 			Favorite:        call.Favorite,
 		})

@@ -71,13 +71,14 @@ func (s *Store) Calls(ctx context.Context, query CallQuery) ([]Call, error) {
 			%s, %s, ch.end_reason, ch.failure_code, ch.bearer, ch.state_reason,
 			ch.state_reason_code, ch.multiparty, ch.audio_port,
 			ch.audio_encoding, ch.audio_resolution, ch.audio_rate,
-			ch.media_available, COALESCE(CAST(ch.ended_at AS TEXT), ''), %s
+			ch.media_available, COALESCE(CAST(ch.ended_at AS TEXT), ''), %s, %s
 		FROM call_history ch%s`,
 		fmt.Sprintf(contactIDForNumberSQL, "ch.remote_number", contactOwner),
 		fmt.Sprintf(contactNameForNumberSQL, "ch.remote_number", contactOwner),
 		readExpression,
 		favoriteExpression,
 		fmt.Sprintf(callDoNotDisturbSQL, "ch"),
+		fmt.Sprintf(callHasRecordingsSQL, "ch"),
 		stateJoin,
 	)
 	conditions := make([]string, 0, 3)
@@ -156,7 +157,7 @@ func (s *Store) Calls(ctx context.Context, query CallQuery) ([]Call, error) {
 			stateReason, audioPort, audioEncoding, audioResolution             sql.NullString
 			sortEndedAt                                                        sql.NullString
 			stateReasonCode, multiparty, audioRate, mediaAvailable             sql.NullInt64
-			doNotDisturb                                                       sql.NullInt64
+			doNotDisturb, hasRecordings                                        sql.NullInt64
 		)
 		if err := rows.Scan(
 			&call.ID, &requestID, &lineID, &endpointLineID, &localPhone, &lineIMSI, &lineICCID,
@@ -166,6 +167,7 @@ func (s *Store) Calls(ctx context.Context, query CallQuery) ([]Call, error) {
 			&endReason, &failureCode, &bearer, &stateReason, &stateReasonCode,
 			&multiparty, &audioPort, &audioEncoding, &audioResolution,
 			&audioRate, &mediaAvailable, &sortEndedAt, &doNotDisturb,
+			&hasRecordings,
 		); err != nil {
 			return nil, fmt.Errorf("scan call: %w", err)
 		}
@@ -203,6 +205,7 @@ func (s *Store) Calls(ctx context.Context, query CallQuery) ([]Call, error) {
 		}
 		call.MediaAvailable = boolValue(mediaAvailable)
 		call.DoNotDisturb = boolValue(doNotDisturb)
+		call.HasRecordings = boolValue(hasRecordings)
 		if call.ActiveAt != nil {
 			call.DurationSeconds = durationSeconds(*call.ActiveAt, call.EndedAt)
 		}

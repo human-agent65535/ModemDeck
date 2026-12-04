@@ -25,6 +25,13 @@ const callDoNotDisturbSQL = `EXISTS (
 		AND screening.effective_policy = 'do_not_disturb'
 )`
 
+// callHasRecordingsSQL selects whether a call still has a recording segment.
+// Deleting a recording removes its row, so every row is a kept recording.
+const callHasRecordingsSQL = `EXISTS (
+	SELECT 1 FROM modemdeck_call_recordings AS recording
+	WHERE recording.call_id = %s.id
+)`
+
 // ScreenedWhileRinging reports whether the call is an unanswered incoming call
 // that do-not-disturb is holding back. Such a call must not be offered to any
 // client: the line may be unable to reject it, and it then rings out unseen.

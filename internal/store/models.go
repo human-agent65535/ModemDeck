@@ -241,10 +241,12 @@ type Call struct {
 	Missed               bool    `json:"missed"`
 	// DoNotDisturb is true when the do-not-disturb policy screened this incoming
 	// call on arrival: nobody was rung, and the line rejected it if it could.
-	DoNotDisturb bool   `json:"do_not_disturb"`
-	Read         bool   `json:"read"`
-	Favorite     bool   `json:"favorite"`
-	SortEndedAt  string `json:"-"`
+	DoNotDisturb bool `json:"do_not_disturb"`
+	// HasRecordings is true while at least one recording of the call is kept.
+	HasRecordings bool   `json:"has_recordings"`
+	Read          bool   `json:"read"`
+	Favorite      bool   `json:"favorite"`
+	SortEndedAt   string `json:"-"`
 }
 
 type Device struct {
