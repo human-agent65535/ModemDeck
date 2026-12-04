@@ -279,39 +279,62 @@ func (factory *manualTimerFactory) next(t *testing.T) manualTimerRequest {
 	}
 }
 
+// acquisitionContext ends only when the fake acquirer is running, so the
+// context cannot already be done when Configure checks it on entry.
+type acquisitionContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+	mu   sync.Mutex
+	err  error
+}
+
+func newAcquisitionContext() *acquisitionContext {
+	return &acquisitionContext{
+		Context: context.Background(),
+		done:    make(chan struct{}),
+	}
+}
+
+func (ctx *acquisitionContext) Done() <-chan struct{} {
+	return ctx.done
+}
+
+func (ctx *acquisitionContext) Err() error {
+	ctx.mu.Lock()
+	defer ctx.mu.Unlock()
+	return ctx.err
+}
+
+func (ctx *acquisitionContext) end(err error) {
+	ctx.once.Do(func() {
+		ctx.mu.Lock()
+		ctx.err = err
+		ctx.mu.Unlock()
+		close(ctx.done)
+	})
+}
+
 func TestLinuxDataPlaneDynamicAcquireHonorsContext(t *testing.T) {
 	t.Parallel()
 	for _, testCase := range []struct {
-		name    string
-		context func() (context.Context, context.CancelFunc)
-		want    error
+		name string
+		want error
 	}{
-		{
-			name: "timeout",
-			context: func() (context.Context, context.CancelFunc) {
-				return context.WithTimeout(context.Background(), 10*time.Millisecond)
-			},
-			want: context.DeadlineExceeded,
-		},
-		{
-			name: "cancel",
-			context: func() (context.Context, context.CancelFunc) {
-				ctx, cancel := context.WithCancel(context.Background())
-				go cancel()
-				return ctx, func() {}
-			},
-			want: context.Canceled,
-		},
+		{name: "timeout", want: context.DeadlineExceeded},
+		{name: "cancel", want: context.Canceled},
 	} {
 		testCase := testCase
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			fake := newFakeNetlink("wwan-context", 31)
+			configureContext := newAcquisitionContext()
 			acquirer := &fakeDynamicAcquirer{
 				acquireIPv4: func(
 					ctx context.Context,
 					_ dynamicRequest,
 				) (dynamicLeaseSession, error) {
+					configureContext.end(testCase.want)
 					<-ctx.Done()
 					return nil, ctx.Err()
 				},
@@ -326,10 +349,8 @@ func TestLinuxDataPlaneDynamicAcquireHonorsContext(t *testing.T) {
 			if err != nil {
 				t.Fatalf("newLinuxDataPlaneWithDependencies() error = %v", err)
 			}
-			ctx, cancel := testCase.context()
-			defer cancel()
 			err = dataPlane.Configure(
-				ctx,
+				configureContext,
 				"line-context",
 				dhcp4Connection("wwan-context"),
 			)
