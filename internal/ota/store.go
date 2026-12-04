@@ -47,7 +47,8 @@ func (store *FileOperationStore) Save(operation updatecheck.Operation) error {
 	}
 	temporaryPath := temporary.Name()
 	defer os.Remove(temporaryPath)
-	if err := temporary.Chmod(0o600); err == nil {
+	err = temporary.Chmod(0o600)
+	if err == nil {
 		_, err = temporary.Write(contents)
 	}
 	if err == nil {

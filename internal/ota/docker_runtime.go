@@ -283,7 +283,8 @@ func (runtime *DockerRuntime) recordInstalledVersion(version string) error {
 	}
 	temporaryPath := temporary.Name()
 	defer os.Remove(temporaryPath)
-	if err := temporary.Chmod(0o600); err == nil {
+	err = temporary.Chmod(0o600)
+	if err == nil {
 		_, err = temporary.WriteString(strings.TrimSpace(version) + "\n")
 	}
 	if err == nil {
@@ -439,7 +440,8 @@ func replaceFile(path string, contents []byte) error {
 	}
 	temporaryPath := temporary.Name()
 	defer os.Remove(temporaryPath)
-	if err := temporary.Chmod(info.Mode().Perm()); err == nil {
+	err = temporary.Chmod(info.Mode().Perm())
+	if err == nil {
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
 			err = temporary.Chown(int(stat.Uid), int(stat.Gid))
 		}
