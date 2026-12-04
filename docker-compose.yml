@@ -200,7 +200,9 @@ secrets:
   modemdeck_settings_key:
     file: ${MODEMDECK_SETTINGS_KEY_FILE:?MODEMDECK_SETTINGS_KEY_FILE must point to a host secret file}
   modemdeck_setup_code:
-    file: ${MODEMDECK_SETUP_CODE_FILE:?MODEMDECK_SETUP_CODE_FILE must point to the host Quick Start setup code file}
+    # Optional: only first administrator setup reads it. Without a code file
+    # the API refuses Quick Start with setup_code_not_configured.
+    file: ${MODEMDECK_SETUP_CODE_FILE:-/dev/null}
 
 volumes:
   agent-runtime:

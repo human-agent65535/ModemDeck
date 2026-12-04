@@ -178,7 +178,11 @@ func (api *API) setup(response http.ResponseWriter, request *http.Request) {
 		writeError(response, http.StatusConflict, "setup_complete", "Administrator setup is already complete", "")
 		return
 	}
-	if !api.setupCode.Configured() {
+	// The code is read only here, while no administrator exists, so an
+	// installation that is already set up never depends on the file.
+	setupCode, err := api.loadSetupCode()
+	if err != nil {
+		api.logger.Error("refuse first administrator setup: setup code is not configured", "error", err)
 		writeError(response, http.StatusServiceUnavailable, "setup_code_not_configured", "Administrator setup code is not configured", "")
 		return
 	}
@@ -195,7 +199,7 @@ func (api *API) setup(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 
-	if !api.setupCode.Matches(strings.TrimSpace(input.SetupCode)) {
+	if !setupCode.Matches(strings.TrimSpace(input.SetupCode)) {
 		api.loginFailures.recordFailure(setupCodeFailureKey)
 		writeError(response, http.StatusForbidden, "setup_code_invalid", "Administrator setup code is incorrect", "setup_code")
 		return
@@ -298,6 +302,19 @@ func (api *API) login(response http.ResponseWriter, request *http.Request) {
 		applyPrincipalToSessionResponse(&session, *result.Principal)
 	}
 	writeJSON(response, http.StatusOK, session)
+}
+
+// errSetupCodeFileUnset reports that MODEMDECK_SETUP_CODE_FILE was not given.
+var errSetupCodeFileUnset = errors.New("MODEMDECK_SETUP_CODE_FILE is not set")
+
+// loadSetupCode reads the one-time setup code from the configured file. It is
+// called for each first setup attempt so a code file created or replaced after
+// startup takes effect without a restart.
+func (api *API) loadSetupCode() (auth.SetupCode, error) {
+	if strings.TrimSpace(api.setupCodeFile) == "" {
+		return auth.SetupCode{}, errSetupCodeFileUnset
+	}
+	return auth.LoadSetupCodeFile(api.setupCodeFile)
 }
 
 func writeLoginRateLimit(response http.ResponseWriter, retryAfter time.Duration) {

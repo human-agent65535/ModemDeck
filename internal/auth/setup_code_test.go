@@ -17,9 +17,6 @@ func TestLoadSetupCodeFileTrimsAndMatchesExactCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSetupCodeFile() error = %v", err)
 	}
-	if !code.Configured() {
-		t.Fatal("Configured() = false, want true")
-	}
 	if !code.Matches("abcdefghijklmnop0123") {
 		t.Fatal("Matches(exact code) = false")
 	}
@@ -56,9 +53,6 @@ func TestUnconfiguredSetupCodeMatchesNothing(t *testing.T) {
 	t.Parallel()
 
 	var code SetupCode
-	if code.Configured() {
-		t.Fatal("zero SetupCode is configured")
-	}
 	if code.Matches("") {
 		t.Fatal("zero SetupCode matched an empty candidate")
 	}

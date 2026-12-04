@@ -23,7 +23,12 @@ first visitor creates the administrator username and password through Quick
 Start, which requires the one-time setup code that `install.sh` generates in
 `secrets/setup-code` (`MODEMDECK_SETUP_CODE_FILE`; read it with
 `sudo cat secrets/setup-code`). The installer prints the file's path, never the
-code. Later visits use the normal login screen. Changing the administrator
+code. Enter the code in the Quick Start **Setup code** field together with the
+new username and password. The API reads the file only while no administrator
+exists; if `MODEMDECK_SETUP_CODE_FILE` is unset or the file is missing or
+shorter than 16 characters, Quick Start is refused (`setup_code_not_configured`)
+until the installer is re-run. A deployment that already has an administrator
+does not need the file. Later visits use the normal login screen. Changing the administrator
 password under **Settings > System** revokes all existing login sessions.
 
 `install.sh` creates `.env`, secrets, application data, and root-only installer

@@ -31,7 +31,6 @@ git -C "$repo_dir" check-ignore -q deploy/device-assignments.json ||
     fail "common real assignment path is not ignored"
 
 MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
-MODEMDECK_SETUP_CODE_FILE=/dev/null \
 MODEMDECK_DATA_DIR="${test_root}/data" \
 MODEMDECK_API_VERSION=api-test \
 MODEMDECK_WEB_VERSION=web-test \
@@ -42,7 +41,6 @@ docker compose \
     config >"${test_root}/compose.yml"
 
 MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
-MODEMDECK_SETUP_CODE_FILE=/dev/null \
 MODEMDECK_DATA_DIR="${test_root}/data" \
 MODEMDECK_ASSIGNMENT_FILE="${repo_dir}/deploy/advanced-assignment.example.json" \
 MODEMDECK_HOST_PROC_ROOT=/proc \
@@ -57,7 +55,6 @@ printf '%s\n' \
     'eyJhbGciOiJIUzI1NiJ9X19tb2RlbWRlY2tfZGVwbG95bWVudF90ZXN0X3Rva2VuX19sb25nX2Vub3VnaF9mb3JfdmFsaWRhdGlvbg' \
     >"${test_root}/cloudflare-token"
 MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
-MODEMDECK_SETUP_CODE_FILE=/dev/null \
 MODEMDECK_DATA_DIR="${test_root}/data" \
 MODEMDECK_CLOUDFLARE_TOKEN_FILE="${test_root}/cloudflare-token" \
 docker compose \
@@ -68,7 +65,6 @@ docker compose \
 
 
 MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
-MODEMDECK_SETUP_CODE_FILE=/dev/null \
 MODEMDECK_DATA_DIR="${test_root}/data" \
 MODEMDECK_UPDATER_TOKEN_FILE=/dev/null \
 MODEMDECK_DEPLOYMENT_DIR="${repo_dir}" \
@@ -122,7 +118,6 @@ grep -Fq 'image: modemdeck-web:web-test' "${test_root}/web.yml" ||
 
 hardware_hash() {
     MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
-    MODEMDECK_SETUP_CODE_FILE=/dev/null \
     MODEMDECK_DATA_DIR="${test_root}/data" \
     MODEMDECK_API_VERSION=$1 \
     MODEMDECK_WEB_VERSION=$2 \
@@ -196,6 +191,23 @@ for setup_variant in app advanced-app cloudflare-app ota-app; do
     grep -Fq 'source: modemdeck_setup_code' "${test_root}/${setup_variant}.yml" ||
         fail "${setup_variant} does not mount the setup code secret"
 done
+
+# The setup code is optional for Compose: an older .env without the key (a
+# rollback, an OTA update before install.sh reruns, or a manual run) must
+# still resolve, and the API then refuses only first administrator setup.
+grep -A2 '^  modemdeck_setup_code:$' "${test_root}/compose.yml" |
+    grep -Fqx '    file: /dev/null' ||
+    fail "an unset setup code file does not resolve to an empty secret"
+MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
+MODEMDECK_SETUP_CODE_FILE="${test_root}/setup-code" \
+MODEMDECK_DATA_DIR="${test_root}/data" \
+docker compose \
+    --project-directory "$repo_dir" \
+    -f "${repo_dir}/docker-compose.yml" \
+    config >"${test_root}/setup-code-compose.yml"
+grep -A2 '^  modemdeck_setup_code:$' "${test_root}/setup-code-compose.yml" |
+    grep -Fqx "    file: ${test_root}/setup-code" ||
+    fail "the configured setup code file is not mounted"
 
 grep -Fq 'MODEMDECK_UPDATER_URL:' "${test_root}/ota-app.yml" ||
     fail "application API does not expose the private updater client configuration"

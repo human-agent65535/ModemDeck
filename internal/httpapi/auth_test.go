@@ -7,10 +7,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -772,7 +774,7 @@ func TestQuickStartCreatesAdministratorAndSession(t *testing.T) {
 	}
 	api, err := New(&fakeRepository{}, Options{
 		Authenticator: authenticator,
-		SetupCode:     testSetupCode(t),
+		SetupCodeFile: testSetupCodeFile(t),
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -1128,21 +1130,27 @@ func TestSetupAfterConfigurationDoesNotTakeLoginSlots(t *testing.T) {
 
 const testSetupCodeValue = "quick-start-setup-code-0123456789"
 
-func testSetupCode(t *testing.T) auth.SetupCode {
+func testSetupCodeFile(t *testing.T) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "setup-code")
 	if err := os.WriteFile(path, []byte(testSetupCodeValue+"\n"), 0o600); err != nil {
 		t.Fatalf("write setup code: %v", err)
 	}
-	code, err := auth.LoadSetupCodeFile(path)
-	if err != nil {
-		t.Fatalf("LoadSetupCodeFile() error = %v", err)
-	}
-	return code
+	return path
 }
 
-func newUnconfiguredSetupAPI(t *testing.T, setupCode auth.SetupCode) (*API, *apiTestAuthenticator) {
+func newUnconfiguredSetupAPI(t *testing.T, setupCodeFile string) (*API, *apiTestAuthenticator) {
+	t.Helper()
+
+	return newUnconfiguredSetupAPIWithLogger(t, setupCodeFile, nil)
+}
+
+func newUnconfiguredSetupAPIWithLogger(
+	t *testing.T,
+	setupCodeFile string,
+	logger *slog.Logger,
+) (*API, *apiTestAuthenticator) {
 	t.Helper()
 
 	service, err := auth.NewService(&apiAuthRepository{})
@@ -1158,7 +1166,8 @@ func newUnconfiguredSetupAPI(t *testing.T, setupCode auth.SetupCode) (*API, *api
 	}
 	api, err := New(&fakeRepository{}, Options{
 		Authenticator: authenticator,
-		SetupCode:     setupCode,
+		SetupCodeFile: setupCodeFile,
+		Logger:        logger,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -1185,7 +1194,7 @@ func setupAttempt(api *API, setupCode string, includeCode bool) *httptest.Respon
 func TestSetupRequiresMatchingSetupCode(t *testing.T) {
 	t.Parallel()
 
-	api, authenticator := newUnconfiguredSetupAPI(t, testSetupCode(t))
+	api, authenticator := newUnconfiguredSetupAPI(t, testSetupCodeFile(t))
 	for _, attempt := range []struct {
 		code        string
 		includeCode bool
@@ -1211,33 +1220,98 @@ func TestSetupRequiresMatchingSetupCode(t *testing.T) {
 	}
 }
 
-func TestSetupWithoutConfiguredSetupCodeIsRefused(t *testing.T) {
+func TestSetupWithoutUsableSetupCodeIsRefused(t *testing.T) {
 	t.Parallel()
 
-	api, authenticator := newUnconfiguredSetupAPI(t, auth.SetupCode{})
-	statusRecorder := httptest.NewRecorder()
-	api.ServeHTTP(statusRecorder, httptest.NewRequest(http.MethodGet, "/api/v1/session", nil))
-	var status sessionResponse
-	if err := json.Unmarshal(statusRecorder.Body.Bytes(), &status); err != nil {
-		t.Fatalf("decode setup status: %v", err)
+	directory := t.TempDir()
+	emptyFile := filepath.Join(directory, "empty")
+	if err := os.WriteFile(emptyFile, []byte(" \n"), 0o600); err != nil {
+		t.Fatalf("write empty setup code: %v", err)
 	}
-	if !status.SetupRequired || !status.SetupCodeRequired {
-		t.Fatalf("setup status = %+v", status)
+	shortFile := filepath.Join(directory, "short")
+	if err := os.WriteFile(shortFile, []byte("0123456789abcde\n"), 0o600); err != nil {
+		t.Fatalf("write short setup code: %v", err)
 	}
+	for _, test := range []struct {
+		name      string
+		path      string
+		logReason string
+	}{
+		{"unset", "", "MODEMDECK_SETUP_CODE_FILE is not set"},
+		{"missing", filepath.Join(directory, "missing"), "read setup code file"},
+		{"empty", emptyFile, "must contain at least 16 characters"},
+		{"short", shortFile, "must contain at least 16 characters"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 
-	for _, code := range []string{"", testSetupCodeValue} {
-		response := setupAttempt(api, code, true)
-		assertAPIError(t, response, http.StatusServiceUnavailable, "setup_code_not_configured")
+			var logs bytes.Buffer
+			api, authenticator := newUnconfiguredSetupAPIWithLogger(
+				t,
+				test.path,
+				slog.New(slog.NewTextHandler(&logs, nil)),
+			)
+			statusRecorder := httptest.NewRecorder()
+			api.ServeHTTP(statusRecorder, httptest.NewRequest(http.MethodGet, "/api/v1/session", nil))
+			var status sessionResponse
+			if err := json.Unmarshal(statusRecorder.Body.Bytes(), &status); err != nil {
+				t.Fatalf("decode setup status: %v", err)
+			}
+			if !status.SetupRequired || !status.SetupCodeRequired {
+				t.Fatalf("setup status = %+v", status)
+			}
+
+			for _, code := range []string{"", testSetupCodeValue} {
+				response := setupAttempt(api, code, true)
+				assertAPIError(t, response, http.StatusServiceUnavailable, "setup_code_not_configured")
+			}
+			if authenticator.setupCalls != 0 {
+				t.Fatalf("setup calls = %d, want 0", authenticator.setupCalls)
+			}
+			if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), test.logReason) {
+				t.Fatalf("setup refusal log = %q, want an error containing %q", logs.String(), test.logReason)
+			}
+		})
 	}
-	if authenticator.setupCalls != 0 {
-		t.Fatalf("setup calls = %d, want 0", authenticator.setupCalls)
+}
+
+func TestSetupReadsSetupCodeFileWhenSetupIsAttempted(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "setup-code")
+	api, authenticator := newUnconfiguredSetupAPI(t, path)
+	assertAPIError(t, setupAttempt(api, testSetupCodeValue, true), http.StatusServiceUnavailable, "setup_code_not_configured")
+
+	if err := os.WriteFile(path, []byte(testSetupCodeValue+"\n"), 0o600); err != nil {
+		t.Fatalf("write setup code: %v", err)
 	}
+	created := setupAttempt(api, testSetupCodeValue, true)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d; body = %s", created.Code, created.Body.String())
+	}
+	if authenticator.setupCalls != 1 {
+		t.Fatalf("setup calls = %d, want 1", authenticator.setupCalls)
+	}
+}
+
+func TestConfiguredInstallDoesNotNeedSetupCodeFile(t *testing.T) {
+	t.Parallel()
+
+	authenticator, _, _ := newAPIAuthenticator(t)
+	api, err := New(&fakeRepository{}, Options{
+		Authenticator: authenticator,
+		SetupCodeFile: filepath.Join(t.TempDir(), "missing"),
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	assertAPIError(t, setupAttempt(api, "", false), http.StatusConflict, "setup_complete")
 }
 
 func TestSetupCodeFailuresAreRateLimited(t *testing.T) {
 	t.Parallel()
 
-	api, authenticator := newUnconfiguredSetupAPI(t, testSetupCode(t))
+	api, authenticator := newUnconfiguredSetupAPI(t, testSetupCodeFile(t))
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	api.loginFailures.now = func() time.Time { return now }
 
@@ -1263,7 +1337,7 @@ func TestSetupCodeFailuresAreRateLimited(t *testing.T) {
 func TestSetupCodeCheckUsesLoginSlots(t *testing.T) {
 	t.Parallel()
 
-	api, _ := newUnconfiguredSetupAPI(t, testSetupCode(t))
+	api, _ := newUnconfiguredSetupAPI(t, testSetupCodeFile(t))
 	for range cap(api.loginSlots) {
 		api.loginSlots <- struct{}{}
 	}

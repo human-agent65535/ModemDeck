@@ -14,7 +14,7 @@ import (
 const MinimumSetupCodeRunes = 16
 
 // SetupCode is the one-time code that first administrator setup must present.
-// The zero value is an unconfigured code that matches nothing.
+// The zero value matches nothing.
 type SetupCode struct {
 	digest     [sha256.Size]byte
 	configured bool
@@ -36,11 +36,6 @@ func LoadSetupCodeFile(path string) (SetupCode, error) {
 		)
 	}
 	return SetupCode{digest: sha256.Sum256([]byte(code)), configured: true}, nil
-}
-
-// Configured reports whether a setup code was loaded.
-func (c SetupCode) Configured() bool {
-	return c.configured
 }
 
 // Matches compares candidate with the setup code in constant time. Both values

@@ -275,6 +275,7 @@ esac
 action=
 hash_service=
 env_file=
+compose_files=
 previous_argument=
 for argument in "$@"; do
     if [ "$previous_argument" = --hash ]; then
@@ -283,12 +284,31 @@ for argument in "$@"; do
     if [ "$previous_argument" = --env-file ]; then
         env_file=$argument
     fi
+    if [ "$previous_argument" = -f ]; then
+        compose_files="${compose_files} ${argument}"
+    fi
     case "$argument" in
         version|config|ps|build|run|up|down|start|stop|logs)
             action=$argument
             ;;
     esac
     previous_argument=$argument
+done
+# Like Compose, refuse the whole project when a ${NAME:?...} variable is set
+# neither in the shell environment nor in the --env-file.
+# shellcheck disable=SC2086
+for required_name in $(grep -ho '[$][{][A-Z0-9_]*:[?]' $compose_files /dev/null |
+    sed 's/^[$][{]//; s/:[?]$//' | sort -u)
+do
+    required_value=$(printenv "$required_name" || true)
+    if [ -z "$required_value" ] && [ -n "$env_file" ]; then
+        required_value=$(sed -n "s/^${required_name}=//p" "$env_file" | tail -n 1)
+    fi
+    if [ -z "$required_value" ]; then
+        printf 'error while interpolating: required variable %s is missing a value\n' \
+            "$required_name" >&2
+        exit 1
+    fi
 done
 case "$action" in
     version|build|run|start|stop|logs)
@@ -886,6 +906,39 @@ if grep -Fq 'retaining the existing deployment' "${test_root}/failed-update-outp
 fi
 cmp -s "${fixture}/.env" "${test_root}/before-failed-update.env" ||
     fail "failed update changed the installed Compose environment"
+
+# The first upgrade to a release with a Quick Start setup code starts from a
+# .env that has no MODEMDECK_SETUP_CODE_FILE. Rolling back on that unchanged
+# .env must still load the Compose project.
+grep -v '^MODEMDECK_SETUP_CODE_FILE=' "${test_root}/before-failed-update.env" \
+    >"${fixture}/.env"
+cp "${fixture}/.env" "${test_root}/before-setup-code.env"
+printf '\n' >>"${test_root}/media-bindings.json"
+: >"${test_root}/commands.log"
+if common_env env -u MODEMDECK_SETUP_CODE_FILE \
+    MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
+    MODEMDECK_TEST_PREVIOUS_ENV="${fixture}/.env" \
+    "${fixture}/install.sh" \
+        --git \
+        --mode simple \
+        --version selective-v2 \
+        --media-bindings-file "${test_root}/media-bindings.json" \
+        >"${test_root}/old-env-failed-update-output.log" 2>&1
+then
+    fail "failed Hardware update from an old .env was reported as successful"
+fi
+grep -F -- "--env-file ${fixture}/.env " "${test_root}/commands.log" |
+    grep -Eq ' up --detach --no-build --no-deps --force-recreate hardware$' ||
+    fail "failed update from an old .env did not recreate Hardware on it"
+grep -Fq 'replaced services were restored' \
+    "${test_root}/old-env-failed-update-output.log" ||
+    fail "rollback on a .env without the setup code file did not succeed"
+if grep -Fq 'ROLLBACK FAILED' "${test_root}/old-env-failed-update-output.log"; then
+    fail "rollback on a .env without the setup code file failed"
+fi
+cmp -s "${fixture}/.env" "${test_root}/before-setup-code.env" ||
+    fail "failed update changed the old Compose environment"
+cp "${test_root}/before-failed-update.env" "${fixture}/.env"
 
 # A rollback that cannot restore a healthy service is an explicit error.
 : >"${test_root}/commands.log"

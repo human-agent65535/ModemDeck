@@ -234,7 +234,9 @@ sudo ./install.sh
 The default install uses published images; use `sudo ./install.sh --git` to
 build the current checkout.
 When installation finishes, open `https://localhost:7577` on the host and
-create the administrator account. For production, use a stable version from
+create the administrator account. Quick Start asks for the one-time setup code
+that the installer wrote to `secrets/setup-code` (read it with
+`sudo cat secrets/setup-code`). For production, use a stable version from
 [Releases](https://github.com/human-agent65535/ModemDeck/releases). Advanced
 mode, remote access, Cloudflare Tunnel, certificates, and upgrades are
 covered in the [deployment guide](deploy/README.md).

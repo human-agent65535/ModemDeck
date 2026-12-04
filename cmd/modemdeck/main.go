@@ -84,11 +84,6 @@ func main() {
 		logger.Error("load settings encryption key", "error", err)
 		os.Exit(1)
 	}
-	setupCode, err := loadSetupCode(*setupCodeFile)
-	if err != nil {
-		logger.Error("load administrator setup code", "error", err)
-		os.Exit(1)
-	}
 	if err := run(
 		logger,
 		*listenAddress,
@@ -99,7 +94,7 @@ func main() {
 		parseCommaSeparatedList(*tlsHosts),
 		*secureCookies,
 		settingsSecrets,
-		setupCode,
+		*setupCodeFile,
 		logBuffer,
 	); err != nil {
 		logger.Error("ModemDeck stopped", "error", err)
@@ -114,7 +109,7 @@ func run(
 	tlsHosts []string,
 	secureCookies bool,
 	settingsSecrets *secretbox.Box,
-	setupCode auth.SetupCode,
+	setupCodeFile string,
 	logBuffer *diagnostics.LogBuffer,
 ) error {
 	ctx := context.Background()
@@ -353,7 +348,7 @@ func run(
 		CallTests:          callTests,
 		MessageBadgeSync:   applePushRuntime,
 		Authenticator:      authenticator,
-		SetupCode:          setupCode,
+		SetupCodeFile:      setupCodeFile,
 		SecureCookies:      secureCookies,
 		Logger:             logger.With("component", "http"),
 		DiagnosticLogs:     logBuffer,

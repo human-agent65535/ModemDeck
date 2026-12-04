@@ -300,7 +300,7 @@ type Options struct {
 	CallTests             *calltest.Service
 	MessageBadgeSync      MessageBadgeSyncService
 	Authenticator         Authenticator
-	SetupCode             auth.SetupCode
+	SetupCodeFile         string
 	SecureCookies         bool
 	Logger                *slog.Logger
 	DiagnosticLogs        diagnostics.LogSource
@@ -335,7 +335,7 @@ type API struct {
 	callTests                  *calltest.Service
 	messageBadgeSync           MessageBadgeSyncService
 	authenticator              Authenticator
-	setupCode                  auth.SetupCode
+	setupCodeFile              string
 	secureCookies              bool
 	loginSlots                 chan struct{}
 	loginFailures              *loginFailureLimiter
@@ -390,7 +390,7 @@ func New(repository Repository, options Options) (*API, error) {
 		callTests:                  options.CallTests,
 		messageBadgeSync:           options.MessageBadgeSync,
 		authenticator:              options.Authenticator,
-		setupCode:                  options.SetupCode,
+		setupCodeFile:              options.SetupCodeFile,
 		secureCookies:              options.SecureCookies,
 		loginSlots:                 make(chan struct{}, 2),
 		loginFailures:              newLoginFailureLimiter(defaultLoginFailurePolicy),
