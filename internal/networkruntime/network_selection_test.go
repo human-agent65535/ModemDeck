@@ -536,3 +536,100 @@ func TestNetworkSelectionAgentErrorsKeepTheirClass(t *testing.T) {
 		t.Fatalf("transport failure translated to %+v, want unavailable", transport)
 	}
 }
+
+func TestFailedNetworkSelectionReplayStaysBoundedUntilRevisionOrBootChanges(t *testing.T) {
+	t.Parallel()
+
+	service, repository, agent := newNetworkTestService(t, nil)
+	service.interval = 5 * time.Millisecond
+	service.maxApplyAttempts = 2
+	policy, err := repository.EnsureNetworkSelectionPolicy(context.Background(), "line-1")
+	if err != nil {
+		t.Fatalf("EnsureNetworkSelectionPolicy() error = %v", err)
+	}
+	policy, err = repository.UpdateNetworkSelectionPolicy(
+		context.Background(),
+		"line-1",
+		"manual",
+		"44010",
+		policy.Revision,
+	)
+	if err != nil {
+		t.Fatalf("UpdateNetworkSelectionPolicy() error = %v", err)
+	}
+	agent.fullSnapshot = agentclient.Snapshot{Lines: []agentclient.Line{{
+		ID:                   "line-1",
+		SIMPresent:           true,
+		SavedPolicySupported: true,
+	}}}
+	agent.selectionErrors = map[string]error{
+		"line-1": &agentclient.OperationError{
+			Status:  503,
+			Code:    "unavailable",
+			Message: "Operator is not available",
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- service.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run() error = %v", err)
+		}
+	}()
+
+	selectionCalls := func() int {
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		return len(agent.selectionCalls)
+	}
+	settlesAt := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		for selectionCalls() < want {
+			if time.Now().After(deadline) {
+				t.Fatalf("selection calls = %d, want %d", selectionCalls(), want)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		// Many ticks must pass without another manual selection attempt.
+		time.Sleep(20 * service.interval)
+		if got := selectionCalls(); got != want {
+			t.Fatalf("selection calls after exhaustion = %d, want %d", got, want)
+		}
+		status, err := service.Status(context.Background())
+		if err != nil {
+			t.Fatalf("Status() error = %v", err)
+		}
+		if !status.ApplyExhausted {
+			t.Fatalf("status = %+v, want exhausted apply", status)
+		}
+	}
+
+	settlesAt(2)
+
+	if _, err := repository.UpdateNetworkSelectionPolicy(
+		context.Background(),
+		"line-1",
+		"manual",
+		"44020",
+		policy.Revision,
+	); err != nil {
+		t.Fatalf("UpdateNetworkSelectionPolicy() new revision error = %v", err)
+	}
+	settlesAt(4)
+
+	agent.mu.Lock()
+	agent.snapshots = []agentclient.NetworkSnapshot{{
+		BootEpoch:  "boot-2",
+		ObservedAt: time.Date(2026, 7, 24, 1, 0, 0, 0, time.UTC),
+		Lines:      []agentclient.NetworkLine{},
+		Proxies:    []agentclient.NetworkProxy{},
+	}}
+	agent.mu.Unlock()
+	settlesAt(6)
+}

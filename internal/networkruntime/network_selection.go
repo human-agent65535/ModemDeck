@@ -319,6 +319,7 @@ func (s *Service) reconcileNetworkSelections(
 		cancel()
 		if err != nil {
 			pending = true
+			s.noteNetworkSelectionFailure(policy, snapshot.BootEpoch)
 			if markErr := s.repository.MarkNetworkSelectionApplyFailed(
 				ctx,
 				policy.LineID,
@@ -364,12 +365,54 @@ func (s *Service) networkSelectionReplayPending(
 		if !policy.Configured {
 			continue
 		}
-		if policy.AppliedRevision != policy.Revision ||
-			policy.AppliedBootEpoch != bootEpoch {
-			return true, nil
+		if policy.AppliedRevision == policy.Revision &&
+			policy.AppliedBootEpoch == bootEpoch {
+			continue
 		}
+		if s.networkSelectionExhausted(policy, bootEpoch) {
+			continue
+		}
+		return true, nil
 	}
 	return false, nil
+}
+
+// noteNetworkSelectionFailure counts failed applies of one revision within
+// one Agent boot epoch. A new revision or boot epoch starts a new count.
+func (s *Service) noteNetworkSelectionFailure(
+	policy store.NetworkSelectionPolicyRecord,
+	bootEpoch string,
+) {
+	bootEpoch = strings.TrimSpace(bootEpoch)
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	failure := s.selectionFailures[policy.LineID]
+	if failure.revision != policy.Revision || failure.bootEpoch != bootEpoch {
+		failure = networkSelectionFailure{
+			revision:  policy.Revision,
+			bootEpoch: bootEpoch,
+		}
+	}
+	failure.attempts++
+	if s.selectionFailures == nil {
+		s.selectionFailures = make(map[string]networkSelectionFailure)
+	}
+	s.selectionFailures[policy.LineID] = failure
+}
+
+// networkSelectionExhausted reports whether this revision already used its
+// apply attempts in this boot epoch, so replay must not restart it.
+func (s *Service) networkSelectionExhausted(
+	policy store.NetworkSelectionPolicyRecord,
+	bootEpoch string,
+) bool {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	failure, found := s.selectionFailures[policy.LineID]
+	return found &&
+		failure.revision == policy.Revision &&
+		failure.bootEpoch == bootEpoch &&
+		failure.attempts >= s.maxApplyAttempts
 }
 
 func (s *Service) networkSelectionPolicies(

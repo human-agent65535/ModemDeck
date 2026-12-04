@@ -243,6 +243,14 @@ type Service struct {
 	reconcileMu sync.Mutex
 	stateMu     sync.RWMutex
 	state       Status
+	// selectionFailures is guarded by stateMu.
+	selectionFailures map[string]networkSelectionFailure
+}
+
+type networkSelectionFailure struct {
+	revision  int64
+	bootEpoch string
+	attempts  int
 }
 
 func New(
