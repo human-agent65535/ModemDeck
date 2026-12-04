@@ -95,7 +95,7 @@ func (repository *networkTestRepository) ResolveLineEndpoint(
 			return line.EndpointID, nil
 		}
 	}
-	return "", fmt.Errorf("line %q is not attached", lineID)
+	return "", fmt.Errorf("line %q is not attached: %w", lineID, store.ErrLineNotFound)
 }
 
 func (repository *networkTestRepository) setLines(lines ...store.LineSummary) {
@@ -732,7 +732,7 @@ func TestCorruptStoredPasswordDoesNotBlockGetStatus(t *testing.T) {
 
 	at := time.Date(2026, 7, 24, 6, 0, 0, 0, time.UTC)
 	agent := &fakeAgent{snapshots: []agentclient.NetworkSnapshot{
-		networkFixture(at, 100, 200, 10, 20),
+		lineSnapshot(at, networkLine("line-1", true, "wwan0", 100)),
 	}}
 	service, repository, _ := newNetworkTestService(t, agent)
 	if _, err := repository.CreateProxyInstance(
@@ -758,18 +758,164 @@ func TestCorruptStoredPasswordDoesNotBlockGetStatus(t *testing.T) {
 		t.Fatalf("Reconcile() = %+v", result)
 	}
 	agent.mu.Lock()
-	putCalls := len(agent.received)
-	getCalls := agent.networkCalls
+	received := append([][]agentclient.ProxyConfiguration(nil), agent.received...)
 	agent.mu.Unlock()
-	if putCalls != 0 || getCalls != 1 {
-		t.Fatalf("PUT calls=%d GET calls=%d, want 0/1", putCalls, getCalls)
+	if len(received) != 1 || len(received[0]) != 0 {
+		t.Fatalf("PUT desired state = %+v, want one apply without the corrupt proxy", received)
 	}
 	status, err := service.Status(context.Background())
 	if err != nil {
 		t.Fatalf("Status() error = %v", err)
 	}
-	if !status.Available || len(status.Lines) != 1 {
+	if !status.Available || len(status.Lines) != 1 ||
+		status.ApplyStatus != ApplyStatusRuntimeUnavailable || !status.ApplyPending {
 		t.Fatalf("status = %+v", status)
+	}
+	proxies, err := service.Proxies(context.Background())
+	if err != nil {
+		t.Fatalf("Proxies() error = %v", err)
+	}
+	if len(proxies) != 1 || proxies[0].ApplyState != ProxyApplyStatePendingCreate {
+		t.Fatalf("proxies = %+v, want the corrupt proxy left unapplied", proxies)
+	}
+}
+
+func TestUnresolvableProxyLineDoesNotBlockOtherProxies(t *testing.T) {
+	t.Parallel()
+
+	service, repository, agent := newNetworkTestService(t, nil)
+	var reportsMu sync.Mutex
+	var reports []error
+	service.report = func(err error) {
+		reportsMu.Lock()
+		defer reportsMu.Unlock()
+		reports = append(reports, err)
+	}
+	if _, err := repository.CreateProxyInstance(
+		context.Background(),
+		store.ProxyInstanceRecord{
+			ID:            "proxy-orphan",
+			Name:          "Orphan",
+			LineID:        "line-missing",
+			Enabled:       true,
+			Mode:          string(agentclient.ProxyModeSOCKS5),
+			ListenAddress: "127.0.0.1",
+			ListenPort:    1090,
+		},
+	); err != nil {
+		t.Fatalf("CreateProxyInstance() error = %v", err)
+	}
+
+	mutation, err := service.Create(context.Background(), CreateInput{
+		ID:            "proxy-good",
+		Name:          "Good",
+		LineID:        "line-1",
+		Enabled:       true,
+		Mode:          agentclient.ProxyModeSOCKS5,
+		ListenAddress: "127.0.0.1",
+		ListenPort:    1080,
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if mutation.Applied ||
+		mutation.Status != ApplyStatusRuntimeUnavailable ||
+		mutation.Proxy.ApplyState != ProxyApplyStateApplied {
+		t.Fatalf("mutation = %+v, want the new proxy applied in a partial apply", mutation)
+	}
+	agent.mu.Lock()
+	received := append([][]agentclient.ProxyConfiguration(nil), agent.received...)
+	agent.mu.Unlock()
+	if len(received) != 1 || len(received[0]) != 1 || received[0][0].ID != "proxy-good" {
+		t.Fatalf("PUT desired state = %+v, want only proxy-good", received)
+	}
+	proxies, err := service.Proxies(context.Background())
+	if err != nil {
+		t.Fatalf("Proxies() error = %v", err)
+	}
+	states := make(map[string]ProxyApplyState, len(proxies))
+	for _, proxy := range proxies {
+		states[proxy.ID] = proxy.ApplyState
+	}
+	if states["proxy-good"] != ProxyApplyStateApplied ||
+		states["proxy-orphan"] != ProxyApplyStatePendingCreate {
+		t.Fatalf("proxy apply states = %+v", states)
+	}
+	status, err := service.Status(context.Background())
+	if err != nil {
+		t.Fatalf("Status() error = %v", err)
+	}
+	if status.ApplyStatus != ApplyStatusRuntimeUnavailable || !status.ApplyPending {
+		t.Fatalf("status = %+v, want a reported partial failure", status)
+	}
+	reportsMu.Lock()
+	defer reportsMu.Unlock()
+	reported := false
+	for _, report := range reports {
+		if strings.Contains(report.Error(), "proxy-orphan") {
+			reported = true
+		}
+	}
+	if !reported {
+		t.Fatalf("reports = %v, want the failing proxy logged", reports)
+	}
+}
+
+func TestProxyLineMustResolveWhenSet(t *testing.T) {
+	t.Parallel()
+
+	service, repository, agent := newNetworkTestService(t, nil)
+	_, err := service.Create(context.Background(), CreateInput{
+		ID:            "proxy-missing-line",
+		Name:          "Missing line",
+		LineID:        "line-missing",
+		Mode:          agentclient.ProxyModeSOCKS5,
+		ListenAddress: "127.0.0.1",
+		ListenPort:    1080,
+	})
+	assertNetworkErrorCode(t, err, CodeInvalidArgument, "line_id")
+	if _, err := repository.ProxyInstance(
+		context.Background(),
+		"proxy-missing-line",
+	); !errors.Is(err, store.ErrProxyInstanceNotFound) {
+		t.Fatalf("ProxyInstance() error = %v, want not found", err)
+	}
+
+	created, err := service.Create(context.Background(), CreateInput{
+		ID:            "proxy-1",
+		Name:          "Primary",
+		LineID:        "line-1",
+		Mode:          agentclient.ProxyModeSOCKS5,
+		ListenAddress: "127.0.0.1",
+		ListenPort:    1080,
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	missingLine := "line-missing"
+	_, err = service.Update(context.Background(), created.Proxy.ID, UpdateInput{
+		Revision: created.Proxy.Revision,
+		LineID:   &missingLine,
+	})
+	assertNetworkErrorCode(t, err, CodeInvalidArgument, "line_id")
+
+	// A proxy whose line is temporarily detached can still be edited.
+	repository.setLines()
+	newName := "Renamed"
+	if _, err := service.Update(context.Background(), created.Proxy.ID, UpdateInput{
+		Revision: created.Proxy.Revision,
+		Name:     &newName,
+	}); err != nil {
+		t.Fatalf("Update(name) with detached line error = %v", err)
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	for _, desired := range agent.received {
+		for _, proxy := range desired {
+			if proxy.ID == "proxy-missing-line" {
+				t.Fatalf("rejected proxy reached the host agent: %+v", agent.received)
+			}
+		}
 	}
 }
 

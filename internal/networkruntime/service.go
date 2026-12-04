@@ -377,24 +377,26 @@ func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 	}
 	desired := make([]agentclient.ProxyConfiguration, 0, len(records))
 	tokens := make([]store.ProxyApplyToken, 0, len(records))
+	// A proxy whose desired configuration cannot be built is left out of this
+	// apply and keeps its unapplied revision; the others still converge.
+	failedProxies := 0
 	for _, record := range records {
-		tokens = append(tokens, store.ProxyApplyToken{
+		token := store.ProxyApplyToken{
 			ID:             record.ID,
 			Revision:       record.Revision,
 			DesiredDeleted: record.DesiredDeleted,
-		})
+		}
 		if record.DesiredDeleted {
+			tokens = append(tokens, token)
 			continue
 		}
 		proxy, err := s.desiredProxy(ctx, record)
 		if err != nil {
-			return s.applyFailedWithRefresh(
-				ctx,
-				ApplyStatusRuntimeUnavailable,
-				"load stored proxy credentials",
-				err,
-			)
+			failedProxies++
+			s.report(fmt.Errorf("load stored proxy settings: %w", err))
+			continue
 		}
+		tokens = append(tokens, token)
 		desired = append(desired, proxy)
 	}
 	snapshot, err := s.agent.PutProxies(ctx, desired)
@@ -486,6 +488,10 @@ func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 		s.report(err)
 	}
 	s.setSnapshot(publicSnapshot)
+	if failedProxies > 0 {
+		s.markApplyFailure(ApplyStatusRuntimeUnavailable)
+		return ApplyResult{Status: ApplyStatusRuntimeUnavailable}
+	}
 	if pending || selectionPending {
 		s.markApplyPending()
 		return ApplyResult{Status: ApplyStatusPending}
@@ -646,6 +652,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (ProxyMutation,
 	if err := validateProxyCollection(record, records, true); err != nil {
 		return ProxyMutation{}, err
 	}
+	if err := s.validateProxyLine(ctx, record.LineID); err != nil {
+		return ProxyMutation{}, err
+	}
 	created, err := s.repository.CreateProxyInstance(ctx, record)
 	if err != nil {
 		return ProxyMutation{}, classifyStoreError(err)
@@ -749,6 +758,11 @@ func (s *Service) Update(
 	}
 	if err := validateProxyCollection(updatedRecord, records, false); err != nil {
 		return ProxyMutation{}, err
+	}
+	if updatedRecord.LineID != current.LineID {
+		if err := s.validateProxyLine(ctx, updatedRecord.LineID); err != nil {
+			return ProxyMutation{}, err
+		}
 	}
 	updated, err := s.repository.UpdateProxyInstance(ctx, updatedRecord, input.Revision)
 	if err != nil {
@@ -942,6 +956,18 @@ func (s *Service) buildRecord(
 		)
 	}
 	return record, nil
+}
+
+// validateProxyLine rejects a line that cannot be resolved to a modem
+// endpoint, because such a proxy can never be applied.
+func (s *Service) validateProxyLine(ctx context.Context, lineID string) error {
+	if _, err := s.repository.ResolveLineEndpoint(ctx, lineID); err != nil {
+		if errors.Is(err, store.ErrLineNotFound) {
+			return invalid("line_id", "Line was not found or has no modem attached")
+		}
+		return operationError(CodeInternal, "line_id", "Proxy line could not be resolved", err)
+	}
+	return nil
 }
 
 func (s *Service) desiredProxy(
