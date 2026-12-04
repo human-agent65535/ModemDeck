@@ -212,6 +212,24 @@ func (s *Store) FinalizeProxyApply(
 			return true, errors.New("finalize proxy apply: duplicate proxy ID")
 		}
 		seen[id] = struct{}{}
+		if token.DesiredDeleted && token.Withheld {
+			return true, errors.New("finalize proxy apply: deleted proxy cannot be withheld")
+		}
+		if token.Withheld {
+			if _, err := transaction.ExecContext(
+				ctx,
+				`UPDATE modemdeck_proxy_instances
+				 SET applied_revision = 0,
+				     updated_at = CURRENT_TIMESTAMP
+				 WHERE id = ? AND revision = ? AND desired_deleted = 0
+				   AND applied_revision <> 0`,
+				id,
+				token.Revision,
+			); err != nil {
+				return true, fmt.Errorf("finalize withheld proxy: %w", err)
+			}
+			continue
+		}
 		if token.DesiredDeleted {
 			if _, err := transaction.ExecContext(
 				ctx,

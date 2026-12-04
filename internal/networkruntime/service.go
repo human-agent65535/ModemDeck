@@ -378,7 +378,7 @@ func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 	desired := make([]agentclient.ProxyConfiguration, 0, len(records))
 	tokens := make([]store.ProxyApplyToken, 0, len(records))
 	// A proxy whose desired configuration cannot be built is left out of this
-	// apply and keeps its unapplied revision; the others still converge.
+	// apply and is recorded as not applied; the others still converge.
 	failedProxies := 0
 	for _, record := range records {
 		token := store.ProxyApplyToken{
@@ -394,6 +394,8 @@ func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 		if err != nil {
 			failedProxies++
 			s.report(fmt.Errorf("load stored proxy settings: %w", err))
+			token.Withheld = true
+			tokens = append(tokens, token)
 			continue
 		}
 		tokens = append(tokens, token)

@@ -861,6 +861,84 @@ func TestUnresolvableProxyLineDoesNotBlockOtherProxies(t *testing.T) {
 	}
 }
 
+func TestAppliedProxyOnLostLineIsNotReportedApplied(t *testing.T) {
+	t.Parallel()
+
+	service, repository, agent := newNetworkTestService(t, nil)
+	repository.setLines(
+		store.LineSummary{ID: "line-1", EndpointID: "line-1"},
+		store.LineSummary{ID: "line-2", EndpointID: "line-2"},
+	)
+	create := func(id, lineID string, port uint16) Proxy {
+		t.Helper()
+		mutation, err := service.Create(context.Background(), CreateInput{
+			ID:            id,
+			Name:          id,
+			LineID:        lineID,
+			Enabled:       true,
+			Mode:          agentclient.ProxyModeSOCKS5,
+			ListenAddress: "127.0.0.1",
+			ListenPort:    port,
+		})
+		if err != nil {
+			t.Fatalf("Create(%s) error = %v", id, err)
+		}
+		return mutation.Proxy
+	}
+	create("proxy-lost", "line-2", 1090)
+	kept := create("proxy-kept", "line-1", 1080)
+	removed := create("proxy-removed", "line-1", 1081)
+	if result := service.Reconcile(context.Background()); !result.Applied {
+		t.Fatalf("Reconcile() = %+v, want every proxy applied", result)
+	}
+
+	repository.setLines(store.LineSummary{ID: "line-1", EndpointID: "line-1"})
+	movedPort := uint16(1085)
+	updated, err := service.Update(context.Background(), kept.ID, UpdateInput{
+		Revision:   kept.Revision,
+		ListenPort: &movedPort,
+	})
+	if err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	if updated.Applied || updated.Status != ApplyStatusRuntimeUnavailable {
+		t.Fatalf("Update() = %+v, want a reported partial failure", updated)
+	}
+	if _, err := service.Delete(
+		context.Background(),
+		removed.ID,
+		removed.Revision,
+	); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	create("proxy-new", "line-1", 1082)
+
+	agent.mu.Lock()
+	last := append([]agentclient.ProxyConfiguration(nil), agent.received[len(agent.received)-1]...)
+	agent.mu.Unlock()
+	sent := make(map[string]agentclient.ProxyConfiguration, len(last))
+	for _, proxy := range last {
+		sent[proxy.ID] = proxy
+	}
+	if len(sent) != 2 || sent["proxy-kept"].ListenPort != movedPort || sent["proxy-new"].ID == "" {
+		t.Fatalf("last PUT = %+v, want the moved and the new proxy only", last)
+	}
+	proxies, err := service.Proxies(context.Background())
+	if err != nil {
+		t.Fatalf("Proxies() error = %v", err)
+	}
+	states := make(map[string]ProxyApplyState, len(proxies))
+	for _, proxy := range proxies {
+		states[proxy.ID] = proxy.ApplyState
+	}
+	if len(states) != 3 ||
+		states["proxy-kept"] != ProxyApplyStateApplied ||
+		states["proxy-new"] != ProxyApplyStateApplied ||
+		states["proxy-lost"] != ProxyApplyStatePendingCreate {
+		t.Fatalf("proxy apply states = %+v, want proxy-lost no longer applied", states)
+	}
+}
+
 func TestProxyLineMustResolveWhenSet(t *testing.T) {
 	t.Parallel()
 

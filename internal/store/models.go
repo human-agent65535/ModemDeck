@@ -395,6 +395,9 @@ type ProxyApplyToken struct {
 	ID             string
 	Revision       int64
 	DesiredDeleted bool
+	// Withheld marks a proxy left out of the applied desired state, so the
+	// Agent no longer runs it and it must not stay recorded as applied.
+	Withheld bool
 }
 
 type NetworkSelectionPolicyRecord struct {
