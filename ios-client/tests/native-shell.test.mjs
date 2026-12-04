@@ -1139,3 +1139,19 @@ test('system callbacks that arrive off-main stay nonisolated under Swift 6', asy
     }
   }
 })
+
+test('foreground work runs from the scene, the lifecycle UIKit actually drives', async () => {
+  const [delegate, scene, info] = await Promise.all([
+    source('ios/App/App/AppDelegate.swift'),
+    source('ios/App/App/SceneDelegate.swift'),
+    source('ios/App/App/Info.plist')
+  ])
+  // With a scene manifest UIKit never calls the app delegate's didBecomeActive, so paused
+  // hang-ups, APNs registration, token sync and the call stream resume from the scene.
+  assert.match(info, /<key>UIApplicationSceneManifest<\/key>/)
+  assert.match(
+    scene,
+    /func sceneDidBecomeActive\(_ scene: UIScene\) \{[^}]*ModemDeckPushCoordinator\.shared\.applicationDidBecomeActive\(\)/
+  )
+  assert.doesNotMatch(delegate, /applicationDidBecomeActive/)
+})

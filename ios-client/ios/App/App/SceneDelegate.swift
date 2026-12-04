@@ -70,5 +70,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         privacyShield?.removeFromSuperview()
         privacyShield = nil
+        // Under the scene lifecycle UIKit calls this, not the app delegate's didBecomeActive.
+        ModemDeckPushCoordinator.shared.applicationDidBecomeActive()
     }
 }
