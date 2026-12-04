@@ -10,28 +10,38 @@ import (
 	"time"
 )
 
+// Heartbeat records when the Agent last proved it was alive, as a
+// CLOCK_BOOTTIME reading. That clock is shared by every process on the host
+// and is not moved by wall-clock steps, so the writer and the monitor compare
+// readings of the same monotonic clock.
 type Heartbeat struct {
-	PID       int   `json:"pid"`
-	UnixNanos int64 `json:"unix_nanos"`
+	PID           int   `json:"pid"`
+	BootTimeNanos int64 `json:"boottime_nanos"`
 }
+
+// Clock reads the cross-process monotonic clock the heartbeat is kept on.
+type Clock func() (time.Duration, error)
 
 type MonitorOptions struct {
 	Timeout      time.Duration
 	PollInterval time.Duration
-	Now          func() time.Time
+	Clock        Clock
 	ProcessAlive func(int) bool
 }
 
-func WriteHeartbeat(path string, pid int, now time.Time) error {
+func WriteHeartbeat(path string, pid int, bootTime time.Duration) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("heartbeat path must be absolute")
 	}
 	if pid <= 0 {
 		return errors.New("heartbeat pid must be positive")
 	}
+	if bootTime <= 0 {
+		return errors.New("heartbeat boot time must be positive")
+	}
 	payload, err := json.Marshal(Heartbeat{
-		PID:       pid,
-		UnixNanos: now.UTC().UnixNano(),
+		PID:           pid,
+		BootTimeNanos: bootTime.Nanoseconds(),
 	})
 	if err != nil {
 		return fmt.Errorf("encode heartbeat: %w", err)
@@ -68,15 +78,15 @@ func RunEmitter(
 	path string,
 	pid int,
 	interval time.Duration,
-	now func() time.Time,
+	clock Clock,
 ) error {
 	if interval <= 0 {
 		return errors.New("heartbeat interval must be positive")
 	}
-	if now == nil {
-		now = time.Now
+	if clock == nil {
+		return errors.New("heartbeat clock is required")
 	}
-	if err := WriteHeartbeat(path, pid, now()); err != nil {
+	if err := emitHeartbeat(path, pid, clock); err != nil {
 		return err
 	}
 
@@ -87,11 +97,19 @@ func RunEmitter(
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := WriteHeartbeat(path, pid, now()); err != nil {
+			if err := emitHeartbeat(path, pid, clock); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+func emitHeartbeat(path string, pid int, clock Clock) error {
+	bootTime, err := clock()
+	if err != nil {
+		return err
+	}
+	return WriteHeartbeat(path, pid, bootTime)
 }
 
 func WaitForFailure(
@@ -112,8 +130,8 @@ func WaitForFailure(
 	if options.PollInterval <= 0 {
 		return "", errors.New("heartbeat poll interval must be positive")
 	}
-	if options.Now == nil {
-		options.Now = time.Now
+	if options.Clock == nil {
+		return "", errors.New("heartbeat clock is required")
 	}
 	if options.ProcessAlive == nil {
 		return "", errors.New("process liveness check is required")
@@ -159,8 +177,12 @@ func inspectHeartbeat(
 	if heartbeat.PID != pid {
 		return "agent_heartbeat_pid_changed", true, nil
 	}
-	updatedAt := time.Unix(0, heartbeat.UnixNanos)
-	if updatedAt.IsZero() || options.Now().UTC().Sub(updatedAt) > options.Timeout {
+	now, err := options.Clock()
+	if err != nil {
+		return "", false, err
+	}
+	updatedAt := time.Duration(heartbeat.BootTimeNanos)
+	if updatedAt <= 0 || now-updatedAt > options.Timeout {
 		return "agent_heartbeat_expired", true, nil
 	}
 	return "", false, nil

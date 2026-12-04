@@ -241,10 +241,14 @@ func run(diagnosticLogs diagnostics.LogSource) error {
 	defer stop()
 	var heartbeatFailures <-chan error
 	if *watchdogHeartbeatFile != "" {
+		bootTime, err := safetywatchdog.BootTime()
+		if err != nil {
+			return fmt.Errorf("initialize call watchdog heartbeat: %w", err)
+		}
 		if err := safetywatchdog.WriteHeartbeat(
 			*watchdogHeartbeatFile,
 			os.Getpid(),
-			time.Now(),
+			bootTime,
 		); err != nil {
 			return fmt.Errorf("initialize call watchdog heartbeat: %w", err)
 		}
@@ -257,7 +261,7 @@ func run(diagnosticLogs diagnostics.LogSource) error {
 				*watchdogHeartbeatFile,
 				os.Getpid(),
 				time.Second,
-				time.Now,
+				safetywatchdog.BootTime,
 			); err != nil {
 				failures <- err
 			}

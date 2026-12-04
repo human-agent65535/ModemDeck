@@ -67,6 +67,7 @@ func run() error {
 			safetywatchdog.MonitorOptions{
 				Timeout:      *timeout,
 				PollInterval: *pollInterval,
+				Clock:        safetywatchdog.BootTime,
 				ProcessAlive: processAlive,
 			},
 		)
