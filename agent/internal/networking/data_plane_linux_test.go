@@ -34,6 +34,7 @@ type fakeNetlinkController struct {
 	existingRoutes     map[int][]netlink.Route
 	existingRules      map[int][]netlink.Rule
 	routeAddErrors     []error
+	routeDelErrors     []error
 	addrAlreadyExists  bool
 	routeAlreadyExists bool
 	ruleAlreadyExists  bool
@@ -177,6 +178,13 @@ func (fake *fakeNetlinkController) RouteAdd(route *netlink.Route) error {
 
 func (fake *fakeNetlinkController) RouteDel(route *netlink.Route) error {
 	fake.deletedRoutes = append(fake.deletedRoutes, *route)
+	if len(fake.routeDelErrors) > 0 {
+		err := fake.routeDelErrors[0]
+		fake.routeDelErrors = fake.routeDelErrors[1:]
+		if err != nil {
+			return err
+		}
+	}
 	current := fake.existingRoutes[route.Table]
 	for index := range current {
 		if netlinkRoutesEqual(current[index], *route) {

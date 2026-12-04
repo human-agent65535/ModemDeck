@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -1186,33 +1187,43 @@ func (dataPlane *linuxDataPlane) expireDynamicRuntime(
 	if dataPlane.runtimes[lineID] != runtime {
 		return
 	}
+	// The expired runtime stops here whatever happens to its network state,
+	// so a later Configure reacquires instead of matching a dead runtime.
+	delete(dataPlane.runtimes, lineID)
+	runtime.cancel()
+	for _, session := range runtime.sessions {
+		_ = session.Close()
+	}
 	applied, found := dataPlane.byLine[lineID]
 	if !found {
-		delete(dataPlane.runtimes, lineID)
 		return
 	}
 	if err := dataPlane.remove(
 		linkForApplied(applied, dataPlane.netlink),
 		applied,
 	); err != nil {
+		slog.Error(
+			"remove expired dynamic lease network state",
+			"line_id", lineID,
+			"error", err,
+		)
 		return
 	}
 	next := cloneAppliedNetworks(dataPlane.byLine)
 	delete(next, lineID)
 	if err := dataPlane.persist(next, dataPlane.pending); err != nil {
-		_ = dataPlane.apply(
-			linkForApplied(applied, dataPlane.netlink),
-			applied,
-			&applied,
+		slog.Error(
+			"persist expired dynamic lease removal",
+			"line_id", lineID,
+			"error", errors.Join(err, dataPlane.apply(
+				linkForApplied(applied, dataPlane.netlink),
+				applied,
+				&applied,
+			)),
 		)
 		return
 	}
-	delete(dataPlane.runtimes, lineID)
 	dataPlane.byLine = next
-	runtime.cancel()
-	for _, session := range runtime.sessions {
-		_ = session.Close()
-	}
 }
 
 func (dataPlane *linuxDataPlane) desiredNetwork(

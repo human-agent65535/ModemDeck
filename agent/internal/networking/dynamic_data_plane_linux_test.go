@@ -973,6 +973,74 @@ func TestLinuxDataPlaneExpiresDynamicLease(t *testing.T) {
 	}
 }
 
+func TestLinuxDataPlaneReacquiresAfterFailedExpiryCleanup(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 7, 26, 12, 30, 0, 0, time.UTC)
+	clock := &fakeClock{now: start}
+	fake := newFakeNetlink("wwan-expfail", 46)
+	expired := &fakeLeaseSession{lease: dhcp4Lease(
+		start,
+		"10.46.0.2",
+		"10.46.0.1",
+		2*time.Minute,
+		time.Minute,
+	)}
+	reacquired := &fakeLeaseSession{lease: dhcp4Lease(
+		start.Add(time.Minute),
+		"10.46.0.3",
+		"10.46.0.1",
+		30*time.Minute,
+		time.Hour,
+	)}
+	acquirer := &fakeDynamicAcquirer{ipv4: []acquireResult{
+		{session: expired},
+		{session: reacquired},
+	}}
+	dataPlane := mustTestDataPlane(t, fake, acquirer, clock.Now)
+	timers := newManualTimerFactory()
+	dataPlane.newTimer = timers.New
+	connection := dhcp4Connection("wwan-expfail")
+	if err := dataPlane.Configure(
+		context.Background(),
+		"line-expire-fail",
+		connection,
+	); err != nil {
+		t.Fatalf("Configure() error = %v", err)
+	}
+	expiry := timers.next(t)
+	fake.routeDelErrors = []error{errors.New("injected expiry cleanup failure")}
+	expiry.Timer.channel <- clock.Advance(time.Minute)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, _, closes := expired.counts(); closes != 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, _, closes := expired.counts(); closes != 1 {
+		t.Fatalf("expired session close calls = %d, want 1", closes)
+	}
+	if err := dataPlane.Configure(
+		context.Background(),
+		"line-expire-fail",
+		connection,
+	); err != nil {
+		t.Fatalf("Configure() after failed expiry cleanup error = %v", err)
+	}
+	acquirer.mu.Lock()
+	calls := acquirer.ipv4Calls
+	acquirer.mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("DHCPv4 acquisitions = %d, want 2", calls)
+	}
+	if !fakeHasAddress(fake, netlink.FAMILY_V4, "10.46.0.3/24") {
+		t.Fatal("Configure() did not apply the reacquired lease")
+	}
+	if err := dataPlane.Release(context.Background(), "line-expire-fail"); err != nil {
+		t.Fatalf("Release() error = %v", err)
+	}
+}
+
 func TestLinuxDataPlaneRebuildsDynamicLeaseAfterRestart(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 7, 26, 13, 0, 0, 0, time.UTC)
