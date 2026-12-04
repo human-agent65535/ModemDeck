@@ -1,7 +1,7 @@
 import Foundation
 // INSERT_PRODUCT_METHODS
 private enum Failure: Error { case offline }
-private final class Harness {
+@MainActor private final class Harness {
     var sends: [(String, String)] = []
     var sendDone: ((Result<Void, Error>) -> Void)?
     var readDone: ((Result<ModemDeckCallEndOperation.Observation, Error>) -> Void)?
@@ -18,7 +18,7 @@ private final class Harness {
     }
     func tick() { precondition(!scheduled.isEmpty); scheduled.removeFirst()() }
 }
-@main struct Tests {
+@main @MainActor struct Tests {
     static func main() {
         do {
             let h = Harness(); h.op = h.make(waiting: true)

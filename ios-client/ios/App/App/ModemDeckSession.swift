@@ -124,7 +124,9 @@ final class ModemDeckSessionController: ObservableObject {
     private var messageRefreshTask: Task<Void, Never>?
     private var messageStreamResync = ModemDeckMessageStreamResync()
     private var runtimeEventGeneration = 0
-    private var runtimeReconnectWorkItem: DispatchWorkItem?
+    // Main-actor state; `nonisolated(unsafe)` only so the nonisolated `deinit` can cancel it,
+    // which runs after the last reference is gone and so cannot race another access.
+    nonisolated(unsafe) private var runtimeReconnectWorkItem: DispatchWorkItem?
     private var runtimeReconnectAttempts = 0
     private var runtimeWatermark = ModemDeckRuntimeDataWatermark()
     private var runtimeCollectionsTask: Task<Void, Never>?
@@ -920,7 +922,7 @@ final class ModemDeckCallController: NSObject, ObservableObject, ModemDeckCallSt
         ModemDeckPushCoordinator.shared.observeCallState(self)
     }
 
-    nonisolated func callStateDidChange(_ state: [String: Any]) {
+    func callStateDidChange(_ state: [String: Any]) {
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard (state["state"] as? String) != "idle",
@@ -992,7 +994,7 @@ final class ModemDeckCallController: NSObject, ObservableObject, ModemDeckCallSt
         }
     }
 
-    nonisolated func callTerminationDidChange(_ callID: String, status: String) {
+    func callTerminationDidChange(_ callID: String, status: String) {
         Task { @MainActor [weak self] in self?.applyCallTermination(callID, status: status) }
     }
 
@@ -1254,7 +1256,7 @@ final class ModemDeckCallController: NSObject, ObservableObject, ModemDeckCallSt
     }
 
     private func perform(
-        _ operation: (@escaping (Result<Void, Error>) -> Void) -> Void
+        _ operation: (@escaping @MainActor (Result<Void, Error>) -> Void) -> Void
     ) async {
         guard !busy, !ending else { return }
         let callID = call?.callID

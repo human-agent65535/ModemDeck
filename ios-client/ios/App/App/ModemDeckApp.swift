@@ -407,9 +407,12 @@ extension ModemDeckSessionController {
     }
 }
 
-/// Reads the server's ISO 8601 timestamps, with or without fractional seconds. Each value
+/// Reads and writes ISO 8601 timestamps, with or without fractional seconds. Each value
 /// owns its formatters, so a background task can build its own instead of sharing the app's.
-struct ModemDeckISO8601Parser {
+///
+/// `@unchecked Sendable`: the formatters are configured once in their initializers and never
+/// mutated afterwards, and Foundation documents `ISO8601DateFormatter` as thread safe.
+struct ModemDeckISO8601Parser: @unchecked Sendable {
     private let fractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -420,18 +423,15 @@ struct ModemDeckISO8601Parser {
     func date(_ value: String) -> Date? {
         fractional.date(from: value) ?? plain.date(from: value)
     }
+
+    /// An ISO 8601 timestamp in UTC, with milliseconds when `fractionalSeconds` is true.
+    func timestamp(_ date: Date, fractionalSeconds: Bool) -> String {
+        (fractionalSeconds ? fractional : plain).string(from: date)
+    }
 }
 
 enum ModemDeckDateText {
     private static let parser = ModemDeckISO8601Parser()
-
-    private static let fractionalTimestampFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
-    private static let timestampFormatter = ISO8601DateFormatter()
 
     static func date(_ value: String) -> Date? {
         parser.date(value)
@@ -439,7 +439,7 @@ enum ModemDeckDateText {
 
     /// An ISO 8601 timestamp in UTC, with milliseconds when `fractionalSeconds` is true.
     static func timestamp(_ date: Date, fractionalSeconds: Bool) -> String {
-        (fractionalSeconds ? fractionalTimestampFormatter : timestampFormatter).string(from: date)
+        parser.timestamp(date, fractionalSeconds: fractionalSeconds)
     }
 
     /// A new formatter for a localized template. Formatters are not cached, so each one
@@ -620,11 +620,11 @@ private struct ModemDeckTrailingBarColumnKey: EnvironmentKey {
 }
 
 private struct ModemDeckOpenSettingsKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
+    static var defaultValue: (() -> Void)? { nil }
 }
 
 private struct ModemDeckCloseSettingsKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
+    static var defaultValue: (() -> Void)? { nil }
 }
 
 extension EnvironmentValues {
@@ -948,7 +948,7 @@ final class ModemDeckSectionNavigation: ObservableObject {
     /// Side by side, a page that has its own list and detail (Recordings) replaces the section's
     /// page rather than nesting in its detail column; `pageNavigation` holds that page's detail path.
     @Published var page: ModemDeckRoute?
-    private(set) lazy var pageNavigation = ModemDeckSectionNavigation()
+    private(set) lazy var pageNavigation: ModemDeckSectionNavigation = ModemDeckSectionNavigation()
 }
 
 /// One navigation path per section for the life of the shell, so a tab returns where it was.
@@ -1251,6 +1251,7 @@ private struct ModemDeckWorkspaceShell: View {
 }
 
 /// Unread messages and unread missed calls shown on the section navigation.
+@MainActor
 private struct ModemDeckSectionBadgeSource: DynamicProperty {
     @ObservedObject var messages: ModemDeckMessagesStore
     @ObservedObject var calls: ModemDeckCallsStore

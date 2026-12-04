@@ -11,7 +11,7 @@ final class Observer {
  func callTerminationDidChange(_ callID: String, status: String) { terminations.append((callID, status)) }
 }
 // INSERT_PRODUCT_METHODS
-@main struct Tests {
+@main @MainActor struct Tests {
  static func main() {
   let c = Coordinator(), uuid = UUID()
   let audio = Audio()

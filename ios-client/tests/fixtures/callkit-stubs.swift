@@ -35,7 +35,7 @@ final class Coordinator {
         providerCallActions.removeValue(forKey: action.uuid)
         events.append("fulfilled")
     }
-    func finishRequestedCallAction(_ action: CXAction, result: Result<Void, Error>) {}
+    func finishRequestedCallAction(_ actionUUID: UUID, result: Result<Void, Error>) {}
     func sendEndCallAction(verb: String, callUUID: UUID) {
         precondition(callIDsByUUID[callUUID] != nil, "must snapshot identity before cleanup")
         commands.append(verb)

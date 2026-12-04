@@ -1,18 +1,19 @@
 import CryptoKit
 import Foundation
+import os
 
 /// The UI language for error text, set by the session controller (errors are described off the main actor).
 enum ModemDeckErrorLanguage {
-    private static let lock = NSLock()
-    private static var chinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") ?? false
+    private static let chinese = OSAllocatedUnfairLock(
+        initialState: Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") ?? false
+    )
 
     static var usesChinese: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return chinese
+        chinese.withLock { $0 }
     }
 
     static func setChinese(_ value: Bool) {
-        lock.lock(); chinese = value; lock.unlock()
+        chinese.withLock { $0 = value }
     }
 
     static func text(_ chinese: String, _ english: String) -> String {
@@ -131,7 +132,9 @@ func modemDeckPathSegment(_ identifier: String) -> String {
     return identifier.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
 }
 
-private final class ModemDeckOfflineCache {
+/// `@unchecked Sendable`: every file read and write runs on the serial `queue`, and the
+/// remaining stored properties are immutable after initialization.
+private final class ModemDeckOfflineCache: @unchecked Sendable {
     private let credentialStore: ModemDeckCredentialStore
     private let fileManager: FileManager
     private let queue = DispatchQueue(label: "modemdeck.offline-cache", qos: .utility)
@@ -1140,7 +1143,7 @@ struct ModemDeckServerError: Decodable {
     }
 }
 
-final class ModemDeckAPIClient {
+final class ModemDeckAPIClient: Sendable {
     let credentialStore: ModemDeckCredentialStore
 
     private let session: URLSession

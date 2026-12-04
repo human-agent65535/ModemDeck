@@ -60,7 +60,7 @@ enum ModemDeckRoute: Hashable {
 }
 
 private struct ModemDeckNavigateKey: EnvironmentKey {
-    static let defaultValue: (ModemDeckRoute) -> Void = { _ in }
+    static var defaultValue: (ModemDeckRoute) -> Void { { _ in } }
 }
 
 extension EnvironmentValues {

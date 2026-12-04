@@ -26,7 +26,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         connectionOptions.userActivities.forEach(handleSystemRequest)
 
         if let response = connectionOptions.notificationResponse {
-            ModemDeckPushCoordinator.shared.handleNotificationResponse(
+            ModemDeckPushCoordinator.handleNotificationResponse(
                 response.notification.request.content.userInfo
             )
         }

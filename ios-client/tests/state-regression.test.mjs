@@ -150,7 +150,7 @@ test('CallKit end closes locally without an HTTP response and auxiliary timeouts
 
 test('call termination survives answer races, ambiguous responses and background suspension', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckNative.swift', import.meta.url), 'utf8')
-  await verify('call-end-operation-stubs.swift', [declaration(source, 'private final class ModemDeckCallEndOperation')])
+  await verify('call-end-operation-stubs.swift', [declaration(source, '@MainActor\nprivate final class ModemDeckCallEndOperation')])
 })
 
 test('in-app hangup interrupts answering and ignores errors for an ended call', { skip: process.platform !== 'darwin' }, async () => {
@@ -315,7 +315,7 @@ test('call end presentation separates local media stop from confirmation, freeze
   const source = await readFile(new URL('../ios/App/App/ModemDeckSession.swift', import.meta.url), 'utf8')
   await verify('call-end-presentation-stubs.swift', [
     declaration(source, 'struct ModemDeckPresentedCall:'), declaration(source, 'struct ModemDeckEndedCall:'),
-    `@MainActor final class Controller {\n${endingControllerFields}\n${['nonisolated func callStateDidChange(', 'nonisolated func callTerminationDidChange(',
+    `@MainActor final class Controller {\n${endingControllerFields}\n${['func callStateDidChange(', 'func callTerminationDidChange(',
       'private func applyCallTermination(', 'private func presentEndedCall(', 'private func scheduleEndedCallDismissal()',
       'func closeEndedCall()', 'func dismissEndedCall()', 'func end()', 'private func resetCallState()', 'private func prepareForNewCall(']
       .map(marker => declaration(source, marker).replace('private func', 'func')).join('\n')}\n}`
@@ -339,8 +339,8 @@ const endingControllerFields = `
 test('native termination owner publishes pending after local teardown and confirms only its original pairing', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckNative.swift', import.meta.url), 'utf8')
   await verify('call-end-owner-stubs.swift', [declaration(source, 'private struct ModemDeckCallEndIntent:'),
-    declaration(source, 'private final class ModemDeckCallEndOperation'),
-    `private final class Coordinator {\n${endingOwnerFields}\n${['private func installPendingCallEnd(', 'private func publishCallTermination(', 'private func cleanupCall(']
+    declaration(source, '@MainActor\nprivate final class ModemDeckCallEndOperation'),
+    `@MainActor private final class Coordinator {\n${endingOwnerFields}\n${['private func installPendingCallEnd(', 'private func publishCallTermination(', 'private func cleanupCall(']
       .map(marker => declaration(source, marker).replace('private func', 'func')).join('\n')}\n}`
   ])
 })

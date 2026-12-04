@@ -1,7 +1,7 @@
 import UIKit
 import UserNotifications
 
-@UIApplicationMain
+@main
 class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 
     var window: UIWindow?
@@ -42,27 +42,27 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        ModemDeckPushCoordinator.shared.handleRemoteNotification(userInfo)
+        ModemDeckPushCoordinator.handleRemoteNotification(userInfo)
         completionHandler(.noData)
     }
 
-    func userNotificationCenter(
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        ModemDeckPushCoordinator.shared.handleRemoteNotification(
+        ModemDeckPushCoordinator.handleRemoteNotification(
             notification.request.content.userInfo
         )
         completionHandler([.banner, .list, .sound, .badge])
     }
 
-    func userNotificationCenter(
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        ModemDeckPushCoordinator.shared.handleNotificationResponse(
+        ModemDeckPushCoordinator.handleNotificationResponse(
             response.notification.request.content.userInfo
         )
         completionHandler()

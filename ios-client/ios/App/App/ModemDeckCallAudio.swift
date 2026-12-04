@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import ModemDeckAudioCore
+import os
 
 enum ModemDeckCallAudioError: LocalizedError {
     case callEnded
@@ -177,23 +178,30 @@ struct ModemDeckOutgoingPreparationGate {
 }
 
 /// One media owner for real and server test calls. CallKit alone activates audio.
-final class ModemDeckCallAudioSession: NSObject {
-    typealias ConnectionCompletion = (Result<Void, Error>) -> Void
+/// `@unchecked Sendable`: mutable media state is confined to the serial `queue` (the capture
+/// tap shares only the counters guarded by `captureLock`). The `on*` callbacks are assigned by
+/// the main-actor coordinator before the session connects and are only invoked on the main
+/// queue, which their `@MainActor` types enforce.
+final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
+    typealias ConnectionCompletion = @MainActor (Result<Void, Error>) -> Void
     static let activationChanged = Notification.Name("ModemDeckCallAudioActivation")
-    private static var audioActivated = false
+    /// Written on the main queue by CallKit activation; read from any thread (a recording
+    /// player can release its session from `deinit`).
+    private static let audioActivation = OSAllocatedUnfairLock(initialState: false)
+    private static var audioActivated: Bool { audioActivation.withLock { $0 } }
     /// True while CallKit has activated the voice session. Other playback must
-    /// not change the shared session category then. Read on the main queue.
+    /// not change the shared session category then.
     static var callAudioActive: Bool { audioActivated }
     private(set) var callID: String
-    var onRemoteEnded: (() -> Void)?
-    var onFailed: ((Error) -> Void)?
-    var onBecameActive: (() -> Void)?
-    var onTestPhaseChanged: ((String) -> Void)?
-    var onTestAudioChanged: ((ModemDeckTestAudioStatus) -> Void)?
-    var onMicrophoneLevelChanged: ((Int?) -> Void)?
-    var onMediaStateChanged: ((String) -> Void)?
-    var onLocalAudioCountsChanged: ((Int, Int) -> Void)?
-    var onPreparedCallCommitted: ((ModemDeckCallSession) -> Void)?
+    var onRemoteEnded: (@MainActor () -> Void)?
+    var onFailed: (@MainActor (Error) -> Void)?
+    var onBecameActive: (@MainActor () -> Void)?
+    var onTestPhaseChanged: (@MainActor (String) -> Void)?
+    var onTestAudioChanged: (@MainActor (ModemDeckTestAudioStatus) -> Void)?
+    var onMicrophoneLevelChanged: (@MainActor (Int?) -> Void)?
+    var onMediaStateChanged: (@MainActor (String) -> Void)?
+    var onLocalAudioCountsChanged: (@MainActor (Int, Int) -> Void)?
+    var onPreparedCallCommitted: (@MainActor (ModemDeckCallSession) -> Void)?
     private var preparation: ModemDeckCallPreparation?
     private var diagnosticSessionID: String?
     private var uplinkReady = false
@@ -314,16 +322,16 @@ final class ModemDeckCallAudioSession: NSObject {
             try session.setPreferredIOBufferDuration(0.02)
         } catch { ModemDeckDiagnostics.shared.record(.audio, "session_prepare_failed", error: error) }
     }
-    static func didActivate(_ audioSession: AVAudioSession) {
+    @MainActor static func didActivate(_ audioSession: AVAudioSession) {
         dispatchPrecondition(condition: .onQueue(.main))
-        audioActivated = true
+        audioActivation.withLock { $0 = true }
         ModemDeckAudioRoute.shared.setActive(true)
         NotificationCenter.default.post(name: activationChanged, object: nil, userInfo: ["active": true])
         ModemDeckDiagnostics.shared.record(.audio, "session_activated")
     }
-    static func didDeactivate(_ audioSession: AVAudioSession) {
+    @MainActor static func didDeactivate(_ audioSession: AVAudioSession) {
         dispatchPrecondition(condition: .onQueue(.main))
-        audioActivated = false
+        audioActivation.withLock { $0 = false }
         ModemDeckAudioRoute.shared.setActive(false)
         NotificationCenter.default.post(name: activationChanged, object: nil, userInfo: ["active": false])
         ModemDeckDiagnostics.shared.record(.audio, "session_deactivated")

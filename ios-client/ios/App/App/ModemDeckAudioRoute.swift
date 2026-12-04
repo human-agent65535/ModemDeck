@@ -4,6 +4,7 @@ import UIKit
 
 /// Controls the audio session already activated by CallKit. It never activates
 /// another session or creates a player/capture unit.
+@MainActor
 final class ModemDeckAudioRoute: NSObject, ObservableObject {
     static let shared = ModemDeckAudioRoute()
     @Published private(set) var active = false
@@ -19,7 +20,10 @@ final class ModemDeckAudioRoute: NSObject, ObservableObject {
     override private init() {
         super.init()
         routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
-            object: nil, queue: .main) { [weak self] _ in self?.refresh() }
+            object: nil, queue: .main) { [weak self] _ in
+                // Delivered on the main queue, which the observer registration requests.
+                MainActor.assumeIsolated { self?.refresh() }
+            }
     }
 
     /// The call screen's symbol for the current output.
@@ -83,7 +87,8 @@ final class ModemDeckAudioRoute: NSObject, ObservableObject {
         ModemDeckDiagnostics.shared.record(.audio, "route_changed", fields: Self.fields(session))
     }
 
-    static func fields(_ session: AVAudioSession = .sharedInstance()) -> [String: String] {
+    /// Reads the shared session's route; the audio queue also calls this.
+    nonisolated static func fields(_ session: AVAudioSession = .sharedInstance()) -> [String: String] {
         ["input_route": port(session.currentRoute.inputs.first?.portType),
          "output_route": port(session.currentRoute.outputs.first?.portType),
          "input_available": String(session.isInputAvailable),
@@ -93,7 +98,7 @@ final class ModemDeckAudioRoute: NSObject, ObservableObject {
          "sample_rate": String(Int(session.sampleRate)), "channels": String(session.inputNumberOfChannels)]
     }
 
-    private static func port(_ value: AVAudioSession.Port?) -> String {
+    nonisolated private static func port(_ value: AVAudioSession.Port?) -> String {
         switch value {
         case .builtInMic: return "microphone"
         case .builtInReceiver: return "receiver"

@@ -428,6 +428,7 @@ enum ModemDeckCommunicationChannel {
     }
 }
 
+@MainActor
 private enum ModemDeckAvatarImageCache {
     static let images: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()

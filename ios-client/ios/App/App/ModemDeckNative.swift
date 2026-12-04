@@ -1,4 +1,5 @@
 import Foundation
+import os
 import CryptoKit
 import AVFoundation
 import CallKit
@@ -39,17 +40,18 @@ private struct ModemDeckCallEndIntent: Codable {
 
 // Owns only the remote termination transaction, which outlives CallKit's UI.
 // All entry points and transport completions run on the main queue.
+@MainActor
 private final class ModemDeckCallEndOperation {
     enum Observation { case ended, owned, ringing, occupied, unknown }
     enum Outcome { case ended, handledElsewhere }
-    typealias Send = (String, String, @escaping (Result<Void, Error>) -> Void) -> Void
-    typealias Read = (@escaping (Result<Observation, Error>) -> Void) -> Void
+    typealias Send = @MainActor (String, String, @escaping @MainActor (Result<Void, Error>) -> Void) -> Void
+    typealias Read = @MainActor (@escaping @MainActor (Result<Observation, Error>) -> Void) -> Void
 
     private let send: Send
     private let read: Read
-    private let schedule: (TimeInterval, @escaping () -> Void) -> Void
-    private let onComplete: (Outcome) -> Void
-    private let onDeferred: (Error?) -> Void
+    private let schedule: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void
+    private let onComplete: @MainActor (Outcome) -> Void
+    private let onDeferred: @MainActor (Error?) -> Void
     private let initialVerb: String
     private var waitingForAnswer: Bool
     private var inFlight = false
@@ -66,11 +68,11 @@ private final class ModemDeckCallEndOperation {
         waitingForAnswer: Bool,
         send: @escaping Send,
         read: @escaping Read,
-        schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = {
-            DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
+        schedule: @escaping @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { work() }
         },
-        onComplete: @escaping (Outcome) -> Void,
-        onDeferred: @escaping (Error?) -> Void
+        onComplete: @escaping @MainActor (Outcome) -> Void,
+        onDeferred: @escaping @MainActor (Error?) -> Void
     ) {
         initialVerb = verb
         self.waitingForAnswer = waitingForAnswer
@@ -218,11 +220,12 @@ private enum ModemDeckNativeError: LocalizedError {
     }
 }
 
-final class ModemDeckCredentialStore {
+/// Keychain access is thread safe; the API client reads the pairing from background tasks.
+final class ModemDeckCredentialStore: Sendable {
     private let service: String
     private let account = "active-ios-pairing"
     #if DEBUG
-    private var uatCredential: ModemDeckCredential?
+    private let uatCredential = OSAllocatedUnfairLock<ModemDeckCredential?>(initialState: nil)
     #endif
 
     init(bundleIdentifier: String = Bundle.main.bundleIdentifier ?? "modemdeck") {
@@ -231,7 +234,7 @@ final class ModemDeckCredentialStore {
 
     func load() throws -> ModemDeckCredential? {
         #if DEBUG
-        if let uatCredential {
+        if let uatCredential = uatCredential.withLock({ $0 }) {
             return uatCredential
         }
         #endif
@@ -276,8 +279,11 @@ final class ModemDeckCredentialStore {
 
     func clear() throws {
         #if DEBUG
-        if uatCredential != nil {
-            uatCredential = nil
+        let clearedUATCredential = uatCredential.withLock { credential in
+            defer { credential = nil }
+            return credential != nil
+        }
+        if clearedUATCredential {
             return
         }
         #endif
@@ -305,7 +311,7 @@ final class ModemDeckCredentialStore {
 
     #if DEBUG
     func installUATCredential(_ credential: ModemDeckCredential) {
-        uatCredential = credential
+        uatCredential.withLock { $0 = credential }
     }
     #endif
 }
@@ -535,6 +541,8 @@ final class ModemDeckRuntimeCallStream: NSObject, URLSessionDataDelegate {
     }
 }
 
+/// Notified by the main-actor call coordinator.
+@MainActor
 protocol ModemDeckCallStateObserver: AnyObject {
     func callStateDidChange(_ state: [String: Any])
     func callTerminationDidChange(_ callID: String, status: String)
@@ -544,12 +552,17 @@ extension ModemDeckCallStateObserver {
     func callTerminationDidChange(_ callID: String, status: String) {}
 }
 
-final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
+/// Main-actor owner of PushKit, CallKit and call state. `@preconcurrency` on the delegate
+/// conformances is sound because `PKPushRegistry(queue: .main)` and
+/// `CXProvider.setDelegate(_:queue: .main)` deliver every callback on the main queue; the
+/// runtime check it adds would trap if that ever changed.
+@MainActor
+final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDelegate, @preconcurrency CXProviderDelegate {
     static let shared = ModemDeckPushCoordinator()
 
     private struct RequestedCallAction {
         let callUUID: UUID
-        let completion: (Result<Void, Error>) -> Void
+        let completion: @MainActor (Result<Void, Error>) -> Void
     }
 
     private struct PendingOutgoingCall {
@@ -558,7 +571,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         let lineID: String
         let remoteNumber: String
         let displayName: String
-        let completion: (Result<UUID, Error>) -> Void
+        let completion: @MainActor (Result<UUID, Error>) -> Void
     }
 
     private struct PresentedCall {
@@ -985,7 +998,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     }
 
     func currentCallState(
-        completion: @escaping ([String: Any]) -> Void
+        completion: @escaping @MainActor ([String: Any]) -> Void
     ) {
         DispatchQueue.main.async { [weak self] in
             completion(self?.currentCallStatePayload() ?? ["state": "idle"])
@@ -995,7 +1008,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     func setCurrentCallMuted(
         _ muted: Bool,
         callID: String? = nil,
-        completion: @escaping (Result<Void, Error>) -> Void
+        completion: @escaping @MainActor (Result<Void, Error>) -> Void
     ) {
         DispatchQueue.main.async { [weak self] in
             guard let self,
@@ -1006,14 +1019,15 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
                 return
             }
             let action = CXSetMutedCallAction(call: uuid, muted: muted)
-            self.requestedCallActions[action.uuid] = RequestedCallAction(
+            let actionUUID = action.uuid
+            self.requestedCallActions[actionUUID] = RequestedCallAction(
                 callUUID: uuid,
                 completion: completion
             )
             self.callController.request(CXTransaction(action: action)) { error in
                 DispatchQueue.main.async {
                     if let error {
-                        self.finishRequestedCallAction(action, result: .failure(error))
+                        self.finishRequestedCallAction(actionUUID, result: .failure(error))
                     }
                 }
             }
@@ -1045,7 +1059,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         remoteNumber: String,
         displayName: String,
         preparation: ModemDeckCallPreparation,
-        completion: @escaping (Result<UUID, Error>) -> Void
+        completion: @escaping @MainActor (Result<UUID, Error>) -> Void
     ) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -1107,7 +1121,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
 
     func answerCall(
         callID: String,
-        completion: @escaping (Result<Void, Error>) -> Void
+        completion: @escaping @MainActor (Result<Void, Error>) -> Void
     ) {
         requestCallKitAction(callID: callID, completion: completion) { uuid in
             CXAnswerCallAction(call: uuid)
@@ -1115,7 +1129,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     }
 
     func requestMicrophoneAccess(
-        completion: @escaping (Bool) -> Void
+        completion: @escaping @MainActor (Bool) -> Void
     ) {
         DispatchQueue.main.async {
             if #available(iOS 17.0, *) {
@@ -1151,7 +1165,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
 
     func endCall(
         callID: String,
-        completion: @escaping (Result<Void, Error>) -> Void
+        completion: @escaping @MainActor (Result<Void, Error>) -> Void
     ) {
         requestCallKitAction(callID: callID, completion: completion) { uuid in
             CXEndCallAction(call: uuid)
@@ -1161,7 +1175,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     func playDTMF(
         callID: String,
         digits: String,
-        completion: @escaping (Result<Void, Error>) -> Void
+        completion: @escaping @MainActor (Result<Void, Error>) -> Void
     ) {
         requestCallKitAction(callID: callID, completion: completion) { uuid in
             CXPlayDTMFCallAction(call: uuid, digits: digits, type: .singleTone)
@@ -1187,7 +1201,11 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         }
     }
 
-    func handleRemoteNotification(_ userInfo: [AnyHashable: Any]) {
+    /// Callable from any thread: notification delegates hop to the main queue here.
+    nonisolated static func handleRemoteNotification(_ userInfo: [AnyHashable: Any]) {
+        // A push payload is an immutable property list decoded by the system; nothing
+        // mutates it, so handing it to the main queue cannot race.
+        nonisolated(unsafe) let userInfo = userInfo
         ModemDeckDiagnostics.shared.record(.push, "notification_received")
         DispatchQueue.main.async {
             NotificationCenter.default.post(
@@ -1198,12 +1216,16 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         }
     }
 
-    func handleNotificationResponse(_ userInfo: [AnyHashable: Any]) {
+    /// Callable from any thread: notification delegates hop to the main queue here.
+    nonisolated static func handleNotificationResponse(_ userInfo: [AnyHashable: Any]) {
+        // A push payload is an immutable property list decoded by the system; nothing
+        // mutates it, so handing it to the main queue cannot race.
+        nonisolated(unsafe) let userInfo = userInfo
         ModemDeckDiagnostics.shared.record(.push, "notification_opened")
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            if let route = self.notificationRoute(from: userInfo) {
-                self.pendingNotificationRoute = route
+        DispatchQueue.main.async {
+            let coordinator = ModemDeckPushCoordinator.shared
+            if let route = coordinator.notificationRoute(from: userInfo) {
+                coordinator.pendingNotificationRoute = route
                 NotificationCenter.default.post(
                     name: .modemDeckNotificationResponse,
                     object: nil,
@@ -1255,10 +1277,13 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             completion()
             return
         }
+        // PushKit calls this on the registry's main queue and this class only invokes the
+        // completion there, so the system's non-Sendable handler never leaves the main actor.
+        nonisolated(unsafe) let completion = completion
         handleVoIPPush(
             payload.dictionaryPayload,
             mustReport: true,
-            completion: completion
+            completion: { completion() }
         )
     }
 
@@ -1269,10 +1294,12 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         metadata: PKVoIPPushMetadata,
         withCompletionHandler completion: @escaping () -> Void
     ) {
+        // See the iOS 16 variant: the handler is only invoked on the main actor.
+        nonisolated(unsafe) let completion = completion
         handleVoIPPush(
             payload.dictionaryPayload,
             mustReport: metadata.mustReport,
-            completion: completion
+            completion: { completion() }
         )
     }
 
@@ -1424,7 +1451,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     private func handleVoIPPush(
         _ payload: [AnyHashable: Any],
         mustReport: Bool,
-        completion: @escaping () -> Void
+        completion: @escaping @MainActor () -> Void
     ) {
         if let callEnd = payload["modemdeck_call_end"] as? [AnyHashable: Any] {
             reportTerminalCall(
@@ -1451,7 +1478,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     private func reportIncomingCall(
         from call: [AnyHashable: Any],
         mustReport: Bool,
-        completion: @escaping () -> Void
+        completion: @escaping @MainActor () -> Void
     ) {
         ModemDeckDiagnostics.shared.record(.push, "voip_incoming_received", callID: stringValue(call["call_id"]))
         let callID = stringValue(call["call_id"]) ?? stringValue(call["id"])
@@ -1511,6 +1538,8 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             }
         }
         configureCallHistory(enabled: !booleanValue(call["test_call"]))
+        let remoteNumber = update.remoteHandle?.value
+        let callerName = update.localizedCallerName
         callProvider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
             DispatchQueue.main.async {
                 guard let self else {
@@ -1530,8 +1559,8 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
                     self.scheduleTestCallTimeout(uuid, after: self.answeredCallUUIDs.contains(uuid) ? 60 : 30)
                     self.publishCallState()
                 } else if self.callAudioSessions[uuid] != nil {
-                    if let number = update.remoteHandle?.value {
-                        self.donateCall(number: number, displayName: update.localizedCallerName ?? number, outgoing: false)
+                    if let number = remoteNumber {
+                        self.donateCall(number: number, displayName: callerName ?? number, outgoing: false)
                     }
                     self.startRuntimeCallStream(forceRestart: true)
                     self.publishCallState()
@@ -1551,7 +1580,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     private func reportTerminalCall(
         from call: [AnyHashable: Any],
         mustReport: Bool,
-        completion: @escaping () -> Void
+        completion: @escaping @MainActor () -> Void
     ) {
         guard let uuidText = stringValue(call["uuid"]),
               let uuid = UUID(uuidString: uuidText) else {
@@ -1614,7 +1643,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         uuid: UUID?,
         call: [AnyHashable: Any],
         mustReport: Bool,
-        completion: @escaping () -> Void
+        completion: @escaping @MainActor () -> Void
     ) {
         guard mustReport else {
             completion()
@@ -1651,7 +1680,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         uuid: UUID,
         call: [AnyHashable: Any],
         mustReport: Bool,
-        completion: @escaping () -> Void
+        completion: @escaping @MainActor () -> Void
     ) {
         guard mustReport else {
             completion()
@@ -1770,7 +1799,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         recordingEnabled: Bool? = nil,
         operationID: String? = nil,
         target: CallControlTarget? = nil,
-        completion: @escaping (Result<Void, Error>) -> Void
+        completion: @escaping @MainActor (Result<Void, Error>) -> Void
     ) {
         guard let callID = target?.callID ?? callIDsByUUID[callUUID] else {
             completion(.failure(ModemDeckNativeError.noActiveCall))
@@ -2071,7 +2100,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
 
     private func readCallEndState(
         target: CallControlTarget,
-        completion: @escaping (Result<ModemDeckCallEndOperation.Observation, Error>) -> Void
+        completion: @escaping @MainActor (Result<ModemDeckCallEndOperation.Observation, Error>) -> Void
     ) {
         guard let request = try? authorizedRequest(credential: target.credential,
             path: "/api/v1/calls/active", method: "GET", headers: ["Accept": "application/json"],
@@ -2316,7 +2345,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             userInfo: [NSLocalizedDescriptionKey: ModemDeckErrorLanguage.text("CallKit 操作超时。", "CallKit action timed out.")]
         )
         providerCallActions.removeValue(forKey: action.uuid)
-        finishRequestedCallAction(action, result: .failure(timeoutError))
+        finishRequestedCallAction(action.uuid, result: .failure(timeoutError))
         if let pending = pendingOutgoingCalls.removeValue(forKey: uuid) {
             pending.completion(.failure(timeoutError))
         }
@@ -2408,7 +2437,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
 
     private func requestCallKitAction(
         callID: String,
-        completion: @escaping (Result<Void, Error>) -> Void,
+        completion: @escaping @MainActor (Result<Void, Error>) -> Void,
         action: @escaping (UUID) -> CXAction
     ) {
         DispatchQueue.main.async { [weak self] in
@@ -2420,7 +2449,8 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
                 return
             }
             let requestedAction = action(uuid)
-            self.requestedCallActions[requestedAction.uuid] = RequestedCallAction(
+            let requestedActionUUID = requestedAction.uuid
+            self.requestedCallActions[requestedActionUUID] = RequestedCallAction(
                 callUUID: uuid,
                 completion: completion
             )
@@ -2430,7 +2460,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
                 DispatchQueue.main.async {
                     if let error {
                         self.finishRequestedCallAction(
-                            requestedAction,
+                            requestedActionUUID,
                             result: .failure(error)
                         )
                     }
@@ -2440,10 +2470,10 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     }
 
     private func finishRequestedCallAction(
-        _ action: CXAction,
+        _ actionUUID: UUID,
         result: Result<Void, Error>
     ) {
-        requestedCallActions.removeValue(forKey: action.uuid)?.completion(result)
+        requestedCallActions.removeValue(forKey: actionUUID)?.completion(result)
     }
 
     private func trackProviderCallAction(_ action: CXCallAction) {
@@ -2474,7 +2504,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             case .failure:
                 completed.fail()
             }
-            finishRequestedCallAction(completed, result: result)
+            finishRequestedCallAction(completed.uuid, result: result)
         }
         return true
     }
@@ -2866,8 +2896,10 @@ enum ModemDeckQRScanResult {
     case failed(Error)
 }
 
+/// `@preconcurrency`: the metadata output's delegate queue is `.main` (see `configureAndStartCapture`),
+/// so callbacks already run on the main actor; the runtime check traps if that changes.
 final class ModemDeckQRScannerViewController: UIViewController,
-    AVCaptureMetadataOutputObjectsDelegate {
+    @preconcurrency AVCaptureMetadataOutputObjectsDelegate {
     var completion: ((ModemDeckQRScanResult) -> Void)?
 
     private let captureSession = AVCaptureSession()

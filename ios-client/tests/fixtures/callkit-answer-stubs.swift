@@ -32,7 +32,7 @@ final class Coordinator {
     func performAnswer(_ action: CXAnswerCallAction, uuid: UUID) { answers += 1 }
     func markCallActive(_ uuid: UUID) {}
     func trackProviderCallAction(_ action: CXCallAction) { providerCallActions[action.uuid] = action }
-    func finishRequestedCallAction(_ action: CXCallAction, result: Result<Void, Error>) { completions += 1 }
+    func finishRequestedCallAction(_ actionUUID: UUID, result: Result<Void, Error>) { completions += 1 }
     func settle(_ action: CXCallAction, granted: Bool) {
         finishProviderCallAction(action, result: granted ? .success(()) : .failure(ModemDeckNativeError.microphoneDenied))
     }
