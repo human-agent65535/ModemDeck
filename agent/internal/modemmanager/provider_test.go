@@ -57,6 +57,7 @@ type fakeCaller struct {
 	// atHangupRaceErr makes the AT hangup fail after the call has already
 	// disappeared from AT+CLCC.
 	atHangupRaceErr    error
+	onSend             func()
 	hangupObserved     bool
 	terminateAfterPoll int
 	hangupPolls        int
@@ -81,6 +82,9 @@ func (f *fakeCaller) Call(
 		Flags:       flags,
 		Args:        append([]any(nil), args...),
 	})
+	if method == smsInterface+".Send" && f.onSend != nil {
+		f.onSend()
+	}
 	if sequence := f.errorSequences[method]; len(sequence) > 0 {
 		err := sequence[0]
 		f.errorSequences[method] = sequence[1:]
@@ -1772,10 +1776,11 @@ func TestSendMessageDoesNotRetryAmbiguousDeliveryReportFailure(t *testing.T) {
 		objectManagerInterface+".GetManagedObjects",
 		messagingInterface+".Create",
 		smsInterface+".Send",
+		messagingInterface+".Delete",
 	)
 }
 
-func TestSendMessageFailureDoesNotInvokeFallbackOrDelete(t *testing.T) {
+func TestSendMessageFailureDeletesUnsentSMSWithoutFallback(t *testing.T) {
 	caller := newFakeCaller(emptyLineObjects(false, true))
 	caller.errors[smsInterface+".Send"] = dbus.NewError(
 		"org.freedesktop.ModemManager1.Error.Core.WrongState",
@@ -1791,11 +1796,50 @@ func TestSendMessageFailureDoesNotInvokeFallbackOrDelete(t *testing.T) {
 		Text:                  "hello",
 	})
 	assertOperationError(t, err, domain.ErrorFailedPrecondition, "send_message")
-	assertMethods(t, caller.invocations(),
+	calls := caller.invocations()
+	assertMethods(t, calls,
 		objectManagerInterface+".GetManagedObjects",
 		messagingInterface+".Create",
 		smsInterface+".Send",
+		messagingInterface+".Delete",
 	)
+	if calls[3].Path != testModemPath ||
+		len(calls[3].Args) != 1 ||
+		calls[3].Args[0] != caller.createdMessagePath {
+		t.Fatalf("Delete invocation = %+v, want the created SMS on the line", calls[3])
+	}
+}
+
+func TestSendMessageReportsSendAndCleanupFailuresTogether(t *testing.T) {
+	caller := newFakeCaller(emptyLineObjects(false, true))
+	caller.errors[smsInterface+".Send"] = dbus.NewError(
+		"org.freedesktop.ModemManager1.Error.Core.WrongState",
+		[]any{"wrong state"},
+	)
+	caller.errors[messagingInterface+".Delete"] = errors.New("delete failed")
+	provider := newTestProvider(caller)
+	commandContext, cancelCommand := context.WithCancel(context.Background())
+	defer cancelCommand()
+	caller.onSend = cancelCommand
+
+	_, err := provider.SendMessage(commandContext, domain.SendMessageRequest{
+		ExpectedSIMIdentifier: testSIMIdentifier,
+		RequestID:             "request-sms-fail-cleanup",
+		LineID:                parsedLineID(caller.objects, provider.ids),
+		Number:                "+818012345678",
+		Text:                  "hello",
+	})
+	assertOperationError(t, err, domain.ErrorFailedPrecondition, "send_message")
+	if !strings.Contains(err.Error(), "remove the unsent SMS") {
+		t.Fatalf("error = %v, want the cleanup failure reported", err)
+	}
+	calls := caller.invocations()
+	if calls[len(calls)-1].Method != messagingInterface+".Delete" {
+		t.Fatalf("last method = %q, want Delete", calls[len(calls)-1].Method)
+	}
+	if err := calls[len(calls)-1].ContextErr; err != nil {
+		t.Fatalf("SMS cleanup inherited a canceled request context: %v", err)
+	}
 }
 
 func TestProviderMapsContextAndDBusErrorsToTypedErrors(t *testing.T) {

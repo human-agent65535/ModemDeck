@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -31,6 +32,7 @@ const (
 	propertiesInterface     = "org.freedesktop.DBus.Properties"
 	introspectableInterface = "org.freedesktop.DBus.Introspectable"
 	terminalCallRetention   = 30 * time.Second
+	smsCleanupTimeout       = 5 * time.Second
 	signalRefreshInterval   = uint32(10)
 	signalSetupRetryDelay   = 30 * time.Second
 	// A refused Setup is tried again, but rarely: it only succeeds after the
@@ -803,19 +805,22 @@ func (p *Provider) SendMessage(ctx context.Context, request domain.SendMessageRe
 	}
 
 	if err := p.sendSMS(ctx, messagePath); err != nil {
+		if deleteErr := p.deleteUnsentSMS(ctx, linePath, messagePath); deleteErr != nil {
+			return domain.CommandReceipt{}, errors.Join(err, deleteErr)
+		}
 		if !request.DeliveryReportRequested ||
 			deliveryReportUnsupported ||
 			!deliveryReportSendRejected(err) {
 			return domain.CommandReceipt{}, err
-		}
-		if deleteErr := p.deleteSMSPath(ctx, linePath, messagePath); deleteErr != nil {
-			return domain.CommandReceipt{}, deleteErr
 		}
 		messagePath, err = p.createSMS(ctx, linePath, request.Number, request.Text, false)
 		if err != nil {
 			return domain.CommandReceipt{}, err
 		}
 		if err := p.sendSMS(ctx, messagePath); err != nil {
+			if deleteErr := p.deleteUnsentSMS(ctx, linePath, messagePath); deleteErr != nil {
+				return domain.CommandReceipt{}, errors.Join(err, deleteErr)
+			}
 			return domain.CommandReceipt{}, err
 		}
 		deliveryReportUnsupported = true
@@ -882,17 +887,22 @@ func (p *Provider) sendSMS(ctx context.Context, messagePath dbus.ObjectPath) err
 	return err
 }
 
-func (p *Provider) deleteSMSPath(
+// deleteUnsentSMS removes an SMS object whose Send failed, so it is not left
+// on the modem and later reported as an outgoing message. It outlives a
+// canceled request so the cleanup still runs.
+func (p *Provider) deleteUnsentSMS(
 	ctx context.Context,
 	linePath dbus.ObjectPath,
 	messagePath dbus.ObjectPath,
 ) error {
+	cleanupContext, cancel := detachedTimeoutContext(ctx, smsCleanupTimeout)
+	defer cancel()
 	_, err := p.call(
-		ctx,
+		cleanupContext,
 		linePath,
 		messagingInterface+".Delete",
 		"send_message",
-		"ModemManager failed to remove the rejected delivery-report SMS",
+		"ModemManager failed to remove the unsent SMS",
 		messagePath,
 	)
 	if operationError, ok := domain.AsOperationError(err); ok &&
