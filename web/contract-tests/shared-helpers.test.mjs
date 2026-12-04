@@ -13,7 +13,6 @@ import { ApiError } from '../src/api/types.ts'
 import { useDebouncedCallback } from '../src/composables/useDebouncedCallback.ts'
 import { useListSelection } from '../src/composables/useListSelection.ts'
 import { loadNextPage, paginationState } from '../src/state/pagination.ts'
-import { playableRecordingCallIDs, recordingCatalogState } from '../src/state/recording.ts'
 import {
   attachedLineForKey,
   bootstrapResource,
@@ -405,17 +404,6 @@ test('recording status keeps the catalog and per-call list rules', () => {
   assert.equal(recordingStatusLabel('failed', true), 'Playable')
   assert.equal(recordingStatusLabel('ready', true), 'Playable')
   assert.equal(recordingStatusLabel('ready', false), 'Unavailable')
-})
-
-test('the playable-recording index lists calls with at least one playable recording', t => {
-  const original = recordingCatalogState.data
-  t.after(() => { recordingCatalogState.data = original })
-  recordingCatalogState.data = [
-    { id: 'r1', call_id: 'call-a', playable: false },
-    { id: 'r2', call_id: 'call-a', playable: true },
-    { id: 'r3', call_id: 'call-b', playable: false }
-  ]
-  assert.deepEqual([...playableRecordingCallIDs.value], ['call-a'])
 })
 
 function nextPageFixture(overrides = {}) {

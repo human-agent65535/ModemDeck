@@ -16,11 +16,10 @@ async function source() {
   return readFile(callsView, 'utf8')
 }
 
-test('call history marks only calls with playable recordings', async () => {
-  const [calls, row, recording] = await Promise.all([
+test('call history marks the calls the server reports as recorded', async () => {
+  const [calls, row] = await Promise.all([
     source(),
-    readFile(callHistoryListItem, 'utf8'),
-    readFile(new URL('../src/state/recording.ts', import.meta.url), 'utf8')
+    readFile(callHistoryListItem, 'utf8')
   ])
 
   assert.match(calls, /import CallHistoryListItem from/)
@@ -31,14 +30,10 @@ test('call history marks only calls with playable recordings', async () => {
   assert.match(row, /class="call-list-item__avatar"/)
   assert.match(row, /AudioLines/)
   assert.doesNotMatch(row, /CassetteTape/)
-  // The index of calls with a playable recording is shared by state/recording.ts.
-  assert.match(
-    recording,
-    /export const playableRecordingCallIDs = computed\([\s\S]*?recordingCatalogState\.data[\s\S]*?\.filter\(recording => recording\.playable\)[\s\S]*?\.map\(recording => recording\.call_id\)/
-  )
+  // The server marks each call record; the paginated recording catalog does not.
   assert.match(
     calls,
-    /<CallHistoryListItem[\s\S]*?:has-recording="playableRecordingCallIDs\.has\(call\.id\)"/
+    /<CallHistoryListItem[\s\S]*?:has-recording="call\.has_recordings"/
   )
   assert.match(
     row,

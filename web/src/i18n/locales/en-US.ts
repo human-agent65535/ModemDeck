@@ -856,11 +856,11 @@ export default {
     deleteConfirmTitle: 'Delete call history?',
     deleteConfirmMessage: 'This call with “{name}” will be permanently deleted.',
     deleteConfirmWithRecordings:
-      'This call with “{name}” and its {count} recording(s) will be permanently deleted.',
+      'This call with “{name}” and its recordings will be permanently deleted.',
     deleteSelectedTitle: 'Delete selected calls?',
     deleteSelectedMessage: 'The {count} selected call record(s) will be permanently deleted.',
     deleteSelectedWithRecordings:
-      'The {count} selected call record(s) and their {recordings} recording(s) will be permanently deleted.',
+      'The {count} selected call record(s) and their recordings will be permanently deleted.',
     deleteFailed: 'Unable to delete call history',
     back: 'Back to calls',
     select: 'Select a call',
@@ -967,7 +967,7 @@ export default {
     deleteSelectedCalls:
       '{count} call record will be permanently deleted. | {count} call records will be permanently deleted.',
     deleteSelectedRecordings:
-      '{count} recording of the selected calls will also be deleted. | {count} recordings of the selected calls will also be deleted.',
+      'Recordings of {count} selected call will also be deleted. | Recordings of {count} selected calls will also be deleted.',
     deleteThreadsFailed:
       'Could not delete {count} conversation: {error} | Could not delete {count} conversations: {error}',
     deleteCallsFailed:

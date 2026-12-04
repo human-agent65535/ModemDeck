@@ -13,6 +13,7 @@ import type {
   MessageThread,
   Page,
   PageMeta,
+  RecordingCall,
   ServingRadio,
   SystemLanguage
 } from './types'
@@ -285,6 +286,18 @@ function directionValue(source: JsonRecord, path: string): CallDirection {
 
 export function parseCallRecord(value: unknown): CallRecord {
   const source = objectValue(value, 'call')
+  return {
+    ...parseCallFields(source),
+    has_recordings: requiredBoolean(source, 'call', 'has_recordings')
+  }
+}
+
+// A recording entry embeds its call without the call list's recording flag.
+export function parseRecordingCall(value: unknown): RecordingCall {
+  return parseCallFields(objectValue(value, 'call'))
+}
+
+function parseCallFields(source: JsonRecord): RecordingCall {
   return {
     id: requiredString(source, 'call', 'id'),
     line_id: requiredString(source, 'call', 'line_id'),

@@ -573,7 +573,7 @@ test('a Recordings search does not filter the catalog other pages refresh', asyn
   }
 
   await loadRecordingEntries('Alice')
-  // Calls and Dashboard refresh the catalog for recording markers and delete warnings.
+  // Calls and Dashboard refresh the catalog unfiltered.
   await refreshRecordingWorkspace(false)
 
   assert.deepEqual(queries, ['Alice', ''])

@@ -58,8 +58,6 @@ import { selectDeviceConfiguration } from '../state/deviceConfiguration'
 import { loadNetwork, networkState } from '../state/network'
 import {
   forgetCallRecordings,
-  playableRecordingCallIDs,
-  recordingCatalogState,
   refreshRecordingWorkspace
 } from '../state/recording'
 import { openDialer } from '../state/ui'
@@ -325,10 +323,6 @@ function activityIsUnread(activity: CommunicationActivity): boolean {
     : activity.call.missed && !activity.call.read
 }
 
-function recordingCount(call: CallRecord): number {
-  return recordingCatalogState.data.filter(recording => recording.call_id === call.id).length
-}
-
 async function markActivityRead(activity: CommunicationActivity): Promise<void> {
   activityMutationError.value = ''
   if (activity.kind === 'message') {
@@ -373,8 +367,6 @@ function toggleActivityRead(activity: CommunicationActivity): Promise<void> {
 }
 
 async function removeActivity(activity: CommunicationActivity): Promise<void> {
-  const callRecordings =
-    activity.kind === 'call' ? recordingCount(activity.call) : 0
   const confirmed = await requestConfirmation({
     title:
       activity.kind === 'message'
@@ -385,10 +377,9 @@ async function removeActivity(activity: CommunicationActivity): Promise<void> {
         ? t('messages.deleteConfirmMessage', {
             name: threadName(activity.thread)
           })
-        : callRecordings
+        : activity.call.has_recordings
           ? t('calls.deleteConfirmWithRecordings', {
-              name: callName(activity.call),
-              count: callRecordings
+              name: callName(activity.call)
             })
           : t('calls.deleteConfirmMessage', {
               name: callName(activity.call)
@@ -482,7 +473,7 @@ async function batchDelete(): Promise<void> {
         activity.kind === 'message'
     )
     .map(activity => activity.thread)
-  const recordings = calls.reduce((total, call) => total + recordingCount(call), 0)
+  const recordedCalls = calls.filter(call => call.has_recordings).length
   // Message activities are whole SMS threads, so state each kind and its scope.
   const summary = [
     threads.length
@@ -491,8 +482,8 @@ async function batchDelete(): Promise<void> {
     calls.length
       ? t('dashboard.deleteSelectedCalls', { count: calls.length }, calls.length)
       : '',
-    recordings
-      ? t('dashboard.deleteSelectedRecordings', { count: recordings }, recordings)
+    recordedCalls
+      ? t('dashboard.deleteSelectedRecordings', { count: recordedCalls }, recordedCalls)
       : ''
   ].filter(Boolean)
   const confirmed = await requestConfirmation({
@@ -830,7 +821,7 @@ onMounted(() => {
               :line="lineTagLine(lineForKey(activity.call.line_id), activity.call.line_id)"
               :line-fallback="lineFallbackFor(activity.call.line_id)"
               :selected="selectionKey === activity.key"
-              :has-recording="playableRecordingCallIDs.has(activity.call.id)"
+              :has-recording="activity.call.has_recordings"
               @select="selectActivity(activity)"
             />
           </SwipeActionRow>

@@ -48,8 +48,6 @@ import { callState } from '../state/call'
 import {
   loadRecordingEntries,
   forgetCallRecordings,
-  playableRecordingCallIDs,
-  recordingCatalogState,
   refreshRecordingWorkspace
 } from '../state/recording'
 import { openDialerAndCall } from '../state/ui'
@@ -264,10 +262,6 @@ function callDisplayNumber(call: CallRecord): string {
   return displayPhoneNumber(call.remote_number, call.line_id)
 }
 
-function recordingCount(call: CallRecord): number {
-  return recordingCatalogState.data.filter(recording => recording.call_id === call.id).length
-}
-
 function actionLineKey(call: CallRecord): string {
   const line = lines.value.find(candidate => lineKey(candidate) === call.line_id)
   return line ? call.line_id : ''
@@ -333,14 +327,10 @@ async function toggleCallFavorite(call: CallRecord): Promise<void> {
 }
 
 async function removeCall(call: CallRecord): Promise<void> {
-  const recordings = recordingCount(call)
   const confirmed = await requestConfirmation({
     title: t('calls.deleteConfirmTitle'),
-    message: recordings
-      ? t('calls.deleteConfirmWithRecordings', {
-          name: displayName(call),
-          count: recordings
-        })
+    message: call.has_recordings
+      ? t('calls.deleteConfirmWithRecordings', { name: displayName(call) })
       : t('calls.deleteConfirmMessage', { name: displayName(call) }),
     confirmLabel: t('common.delete'),
     tone: 'danger'
@@ -418,14 +408,10 @@ async function batchSetFavorite(favorite: boolean): Promise<void> {
 async function batchDelete(): Promise<void> {
   const calls = batchCalls.value
   if (batchBusy.value || calls.length === 0) return
-  const recordings = calls.reduce((total, call) => total + recordingCount(call), 0)
   const confirmed = await requestConfirmation({
     title: t('calls.deleteSelectedTitle'),
-    message: recordings
-      ? t('calls.deleteSelectedWithRecordings', {
-          count: calls.length,
-          recordings
-        })
+    message: calls.some(call => call.has_recordings)
+      ? t('calls.deleteSelectedWithRecordings', { count: calls.length })
       : t('calls.deleteSelectedMessage', { count: calls.length }),
     confirmLabel: t('common.delete'),
     tone: 'danger'
@@ -758,7 +744,7 @@ onBeforeUnmount(() => {
                 :line="lineTagLine(lineForKey(call.line_id), call.line_id)"
                 :line-fallback="lineFallbackFor(call.line_id)"
                 :selected="call.id === selectedId"
-                :has-recording="playableRecordingCallIDs.has(call.id)"
+                :has-recording="call.has_recordings"
                 @select="selectCall"
               />
             </SwipeActionRow>

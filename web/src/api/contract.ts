@@ -1,4 +1,4 @@
-import { parseCallRecord, parseMessage, parsePageMeta } from './normalize.ts'
+import { parseMessage, parsePageMeta, parseRecordingCall } from './normalize.ts'
 import type {
   ActiveCallSnapshot,
   CallAction,
@@ -2154,7 +2154,7 @@ export function parseRecordingEntriesResponse(value: unknown): Page<RecordingEnt
     const entry = objectValue(value, path)
     const segmentPath = `${path}.segment`
     const segment = objectValue(entry.segment, segmentPath)
-    const call = parseCallRecord(entry.call)
+    const call = parseRecordingCall(entry.call)
     const id = requiredString(segment, segmentPath, 'id')
     const callID = requiredString(segment, segmentPath, 'call_id')
     if (call.id !== callID) throw new Error(`${path}.call.id 与 segment.call_id 不一致`)

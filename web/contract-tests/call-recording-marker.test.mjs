@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { gateway } from '../src/api/client.ts'
+import { parseCalls } from '../src/api/normalize.ts'
+import { deleteRecordings, recordingCatalogState, resetRecordingState } from '../src/state/recording.ts'
+import { callsResource, loadCalls, resetWorkspaceState } from '../src/state/workspace.ts'
+
+const recordedCall = {
+  id: 'call-old',
+  line_id: 'line-main',
+  direction: 'incoming',
+  remote_number: '+12025550199',
+  started_at: '2026-07-01T12:00:00Z',
+  duration_seconds: 30,
+  missed: false,
+  read: true,
+  favorite: false,
+  has_recordings: true
+}
+
+function page(items) {
+  return { items, meta: { limit: 50, next_cursor: '', has_more: false } }
+}
+
+test('every call record states whether it has recordings', () => {
+  const { items: [call] } = parseCalls({
+    calls: [recordedCall],
+    meta: { limit: 50, next_cursor: '', has_more: false }
+  })
+  assert.equal(call.has_recordings, true)
+
+  const { has_recordings: _omitted, ...withoutFlag } = recordedCall
+  assert.throws(
+    () => parseCalls({ calls: [withoutFlag], meta: { limit: 50, next_cursor: '', has_more: false } }),
+    /has_recordings/
+  )
+})
+
+test('a call outside the loaded recording catalog still carries its recording marker and warning', async () => {
+  const [calls, dashboard] = await Promise.all([
+    readFile(new URL('../src/views/CallsView.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../src/views/DashboardView.vue', import.meta.url), 'utf8')
+  ])
+  for (const view of [calls, dashboard]) {
+    assert.doesNotMatch(view, /recordingCatalogState/)
+    assert.match(view, /:has-recording="(?:activity\.)?call\.has_recordings"/)
+    assert.match(view, /has_recordings\s*\?\s*t\('calls\.deleteConfirmWithRecordings'/)
+  }
+})
+
+test('deleting a listed call recording refreshes that call record from the server', async t => {
+  const originalListCalls = gateway.listCalls
+  const originalUpdateRecordings = gateway.updateRecordings
+  t.after(() => {
+    gateway.listCalls = originalListCalls
+    gateway.updateRecordings = originalUpdateRecordings
+    resetRecordingState()
+    resetWorkspaceState()
+  })
+  let stored = { ...recordedCall }
+  let callListRequests = 0
+  gateway.listCalls = async () => {
+    callListRequests += 1
+    return page([{ ...stored }])
+  }
+  gateway.updateRecordings = async (action, recordings) => {
+    assert.equal(action, 'delete')
+    assert.deepEqual(recordings.map(recording => recording.call_id), ['call-old'])
+    stored = { ...stored, has_recordings: false }
+  }
+
+  await loadCalls(true)
+  assert.equal(callsResource.data[0].has_recordings, true)
+  // The Recordings catalog never loaded this call's page.
+  assert.deepEqual(recordingCatalogState.data, [])
+
+  await deleteRecordings([{ call_id: 'call-old', id: 'segment-1' }])
+  await new Promise(resolve => setTimeout(resolve, 0))
+
+  assert.equal(callListRequests, 2)
+  assert.equal(callsResource.data[0].has_recordings, false)
+})

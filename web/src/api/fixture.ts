@@ -279,7 +279,8 @@ const calls: CallRecord[] = [
     missed: false,
     do_not_disturb: false,
     read: false,
-    favorite: true
+    favorite: true,
+    has_recordings: true
   },
   {
     id: 'call-2',
@@ -292,7 +293,8 @@ const calls: CallRecord[] = [
     missed: true,
     do_not_disturb: false,
     read: false,
-    favorite: false
+    favorite: false,
+    has_recordings: false
   },
   {
     id: 'call-3',
@@ -307,7 +309,8 @@ const calls: CallRecord[] = [
     missed: false,
     do_not_disturb: false,
     read: false,
-    favorite: false
+    favorite: false,
+    has_recordings: true
   },
   {
     id: 'call-4',
@@ -320,10 +323,10 @@ const calls: CallRecord[] = [
     missed: false,
     do_not_disturb: true,
     read: false,
-    favorite: false
+    favorite: false,
+    has_recordings: false
   }
 ]
-const deletedRecordingIDs = new Set<string>()
 const favoriteRecordingCallIDs = new Set<string>(['call-1'])
 
 const diagnosticLogFixtures: DiagnosticLogEntry[] = [
@@ -2491,8 +2494,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       const q = normalizedQuery(query)
       return fixturePage(
         calls
-          .filter(call => call.id === 'call-1' || call.id === 'call-3')
-          .filter(call => !deletedRecordingIDs.has(`recording-${call.id}`))
+          .filter(call => call.has_recordings)
           .filter(
             call =>
               !q ||
@@ -2622,11 +2624,9 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
 
     async listCallRecordings(id: string): Promise<CallRecordingSegment[]> {
       if (activeCall?.id === id) return clone(activeCallRecordingSegments)
-      if (!calls.some(call => call.id === id)) throw new ApiError('通话记录不存在', 404)
-      if (
-        (id !== 'call-1' && id !== 'call-3') ||
-        deletedRecordingIDs.has(`recording-${id}`)
-      ) return []
+      const call = calls.find(item => item.id === id)
+      if (!call) throw new ApiError('通话记录不存在', 404)
+      if (!call.has_recordings) return []
       return [
         {
           id: `recording-${id}`,
@@ -2647,20 +2647,23 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
     },
 
     async deleteRecording(callID: string, recordingID: string): Promise<void> {
-      if (!calls.some(call => call.id === callID)) throw new ApiError('通话记录不存在', 404)
-      if (recordingID !== `recording-${callID}` || deletedRecordingIDs.has(recordingID)) {
+      const call = calls.find(item => item.id === callID)
+      if (!call) throw new ApiError('通话记录不存在', 404)
+      if (recordingID !== `recording-${callID}` || !call.has_recordings) {
         throw new ApiError('录音不存在', 404)
       }
-      deletedRecordingIDs.add(recordingID)
+      // Each fixture call has at most one recording segment.
+      call.has_recordings = false
     },
 
     async updateRecordings(action, recordings): Promise<void> {
       for (const recording of recordings) {
-        if (!calls.some(call => call.id === recording.call_id)) {
+        const call = calls.find(item => item.id === recording.call_id)
+        if (!call) {
           throw new ApiError('通话记录不存在', 404)
         }
         if (action === 'delete') {
-          deletedRecordingIDs.add(recording.id)
+          call.has_recordings = false
         } else if (action === 'favorite') {
           favoriteRecordingCallIDs.add(recording.call_id)
         } else {

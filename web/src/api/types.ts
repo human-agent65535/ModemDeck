@@ -384,7 +384,7 @@ export type RecordingEntry = {
   favorite: boolean
   content_type?: string
   download_url?: string
-  call: CallRecord
+  call: RecordingCall
 }
 
 export type CallRecordingSegment = Omit<RecordingEntry, 'call' | 'favorite'>
@@ -766,8 +766,12 @@ export type CallRecord = {
   do_not_disturb: boolean
   read: boolean
   favorite: boolean
+  /** True while the call has at least one stored recording. */
+  has_recordings: boolean
   failure_reason?: string
 }
+
+export type RecordingCall = Omit<CallRecord, 'has_recordings'>
 
 export type DeviceSIM = {
   iccid: string

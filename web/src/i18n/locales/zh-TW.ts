@@ -835,11 +835,11 @@ export default {
     deleteConfirmTitle: '刪除通話記錄？',
     deleteConfirmMessage: '與“{name}”的這條通話記錄將被永久刪除。',
     deleteConfirmWithRecordings:
-      '與“{name}”的這條通話記錄及其 {count} 個錄音將被永久刪除。',
+      '與“{name}”的這條通話記錄及其錄音將被永久刪除。',
     deleteSelectedTitle: '刪除所選通話記錄？',
     deleteSelectedMessage: '所選 {count} 筆通話記錄將被永久刪除。',
     deleteSelectedWithRecordings:
-      '所選 {count} 筆通話記錄及其 {recordings} 段錄音將被永久刪除。',
+      '所選 {count} 筆通話記錄及其錄音將被永久刪除。',
     deleteFailed: '通話記錄刪除失敗',
     back: '返回通話',
     select: '選擇一條通話記錄',
@@ -943,7 +943,7 @@ export default {
     deleteSelectedTitle: '刪除所選活動？',
     deleteSelectedThreads: '{count} 段簡訊對話及其全部本地簡訊歷史將被永久刪除。',
     deleteSelectedCalls: '{count} 筆通話記錄將被永久刪除。',
-    deleteSelectedRecordings: '所選通話的 {count} 個錄音也會被刪除。',
+    deleteSelectedRecordings: '所選通話中有 {count} 筆的錄音也會被刪除。',
     deleteThreadsFailed: '{count} 段簡訊對話刪除失敗：{error}',
     deleteCallsFailed: '{count} 筆通話記錄刪除失敗：{error}',
     deleteOthersSucceeded: '其餘所選項目已刪除',

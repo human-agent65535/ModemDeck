@@ -96,7 +96,8 @@ test('a call from a withheld number parses without breaking its call list', () =
     remote_number: '',
     started_at: '2026-07-24T12:00:00Z',
     duration_seconds: 0,
-    missed: true
+    missed: true,
+    has_recordings: false
   }
   const page = parseCalls({
     calls: [withheld, { ...withheld, id: 'call-known', remote_number: '+12025550199' }],
@@ -122,10 +123,12 @@ test('call parsing preserves stable historical line identities', () => {
     missed: false,
     do_not_disturb: true,
     read: true,
-    favorite: true
+    favorite: true,
+    has_recordings: true
   })
 
   assert.equal(call.line_id, 'line-history')
+  assert.equal(call.has_recordings, true)
   assert.equal(call.do_not_disturb, true)
   assert.equal(call.read, true)
   assert.equal(call.favorite, true)

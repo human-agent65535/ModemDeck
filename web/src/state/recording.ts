@@ -1,4 +1,4 @@
-import { computed, reactive } from 'vue'
+import { reactive } from 'vue'
 import { gateway } from '../api/client'
 import type {
   CallRecordingSegment,
@@ -23,6 +23,7 @@ import {
   replaceFirstPage,
   resetPagination
 } from './pagination'
+import { callsResource, refreshCalls } from './workspace'
 
 type DialerRecordingStatus = 'idle' | 'loading' | 'ready' | 'error'
 type ActiveRecordingStatus = 'idle' | 'initializing' | 'ready' | 'error'
@@ -99,15 +100,6 @@ export const recordingCatalogState = reactive<{
   error: ''
 })
 export const recordingCatalogPagination = reactive(paginationState())
-// Calls with at least one playable recording in the loaded catalog.
-export const playableRecordingCallIDs = computed(
-  () =>
-    new Set(
-      recordingCatalogState.data
-        .filter(recording => recording.playable)
-        .map(recording => recording.call_id)
-    )
-)
 
 let settingsRequest: Promise<RecordingSettings | null> | undefined
 let settingsGeneration = 0
@@ -637,8 +629,7 @@ export async function refreshRecordingEntries(
 }
 
 export async function refreshRecordingWorkspace(includeActive = true): Promise<void> {
-  // Calls and Dashboard read recording markers and delete warnings from the
-  // catalog, so they refresh it unfiltered rather than with a Recordings search.
+  // Other pages refresh the catalog unfiltered rather than with a Recordings search.
   const requests: Promise<unknown>[] = [
     refreshRecordingEntries('')
   ]
@@ -687,6 +678,9 @@ export async function deleteRecordings(
       recording => !deleted.has(recording.id)
     )
   }
+  // Only the server knows whether a call still has other recordings.
+  const callIDs = new Set(unique.map(recording => recording.call_id))
+  if (callsResource.data.some(call => callIDs.has(call.id))) void refreshCalls()
 }
 
 export async function setRecordingsFavorite(
