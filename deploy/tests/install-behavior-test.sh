@@ -454,6 +454,7 @@ common_env() {
         MODEMDECK_INSTALL_STATE_DIR="${test_root}/state/install" \
         MODEMDECK_DATA_DIR="${test_root}/data" \
         MODEMDECK_SETTINGS_KEY_FILE="${test_root}/secrets/settings" \
+        MODEMDECK_SETUP_CODE_FILE="${test_root}/secrets/setup-code" \
         "$@"
 }
 
@@ -623,6 +624,25 @@ do
         fail "advanced installation replaced persistent file: $preserved_path"
 done
 
+# The installer generates the one-time Quick Start setup code like the other
+# secrets, passes its path to the API, and prints only the path.
+setup_code_file="${test_root}/secrets/setup-code"
+[ -f "$setup_code_file" ] || fail "installer did not generate the setup code"
+[ "$(file_mode "$setup_code_file")" = 440 ] ||
+    fail "setup code permissions differ from the settings key"
+setup_code=$(tr -d '\r\n' <"$setup_code_file")
+[ "${#setup_code}" -ge 16 ] || fail "setup code is shorter than 16 characters"
+grep -qx "MODEMDECK_SETUP_CODE_FILE=${setup_code_file}" "${fixture}/.env" ||
+    fail "setup code path was not persisted for Compose"
+grep -Fq "complete Web Quick Start with the setup code in ${setup_code_file}" \
+    "${test_root}/advanced-output.log" ||
+    fail "installer did not print where the setup code is"
+if grep -Fq "$setup_code" "${test_root}/advanced-output.log" \
+    "${test_root}/commands.log"
+then
+    fail "installer printed or logged the setup code itself"
+fi
+
 # A repeated install must keep the same database, TLS, and secret contents.
 common_env \
     MODEMDECK_TEST_DOCKER_HEALTH=healthy \
@@ -639,6 +659,8 @@ grep -qx 'database-before' "${test_root}/data/modemdeck.db" ||
     fail "repeat installation replaced the database"
 grep -qx 'settings-key-before' "${test_root}/secrets/settings" ||
     fail "repeat installation replaced the settings key"
+grep -qx "$setup_code" "$setup_code_file" ||
+    fail "repeat installation replaced the setup code"
 
 # Cloudflare is an installer-owned optional service. The connector works
 # using WSS, while the API hostname is discovered from active ingress.

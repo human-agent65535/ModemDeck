@@ -93,7 +93,8 @@ private Compose network. iOS pairing is available only while the configured
 public API route is connected. The installer preserves application data,
 settings secrets, and the Tunnel token. On a first installation, open the local
 HTTPS Web UI and complete Quick Start to create the administrator username and
-password.
+password; Quick Start asks for the one-time setup code that the installer
+writes to secrets/setup-code.
 EOF
 }
 
@@ -546,6 +547,7 @@ else
     updater_image=${MODEMDECK_UPDATER_IMAGE:-ghcr.io/human-agent65535/modemdeck-updater}
 fi
 settings_key_path=${MODEMDECK_SETTINGS_KEY_FILE:-$(env_or_default MODEMDECK_SETTINGS_KEY_FILE ./secrets/settings-key)}
+setup_code_path=${MODEMDECK_SETUP_CODE_FILE:-$(env_or_default MODEMDECK_SETUP_CODE_FILE ./secrets/setup-code)}
 updater_token_path=${MODEMDECK_UPDATER_TOKEN_FILE:-$(env_or_default MODEMDECK_UPDATER_TOKEN_FILE ./secrets/updater-token)}
 updater_state_volume=${MODEMDECK_UPDATER_STATE_VOLUME:-$(env_or_default MODEMDECK_UPDATER_STATE_VOLUME modemdeck-updater-state)}
 data_path=${MODEMDECK_DATA_DIR:-$(env_or_default MODEMDECK_DATA_DIR ./data)}
@@ -589,6 +591,7 @@ printf '%s\n' "$updater_state_volume" |
     fail "MODEMDECK_UPDATER_STATE_VOLUME is not a valid Docker volume name"
 
 settings_key_file=$(absolute_path "$settings_key_path")
+setup_code_file=$(absolute_path "$setup_code_path")
 updater_token_file=$(absolute_path "$updater_token_path")
 data_dir=$(absolute_path "$data_path")
 media_bindings_file=$(absolute_path "$media_bindings_path")
@@ -1070,6 +1073,7 @@ upsert_env MODEMDECK_UID "$app_uid"
 upsert_env MODEMDECK_GID "$app_gid"
 upsert_env MODEMDECK_AGENT_GID "$agent_gid"
 upsert_env MODEMDECK_SETTINGS_KEY_FILE "$settings_key_file"
+upsert_env MODEMDECK_SETUP_CODE_FILE "$setup_code_file"
 upsert_env MODEMDECK_UPDATER_TOKEN_FILE "$updater_token_file"
 upsert_env MODEMDECK_UPDATER_STATE_VOLUME "$updater_state_volume"
 if [ "$git_deployment" = true ]; then
@@ -1366,13 +1370,15 @@ prepare_secret() {
     raw_secret="${work_dir}/secret.raw"
     encoded_secret="${work_dir}/secret.encoded"
     dd if=/dev/urandom of="$raw_secret" bs="$random_bytes" count=1 2>/dev/null
-    base64 "$raw_secret" | tr -d '\r\n' >"$encoded_secret"
+    base64 <"$raw_secret" | tr -d '\r\n' >"$encoded_secret"
     printf '\n' >>"$encoded_secret"
     install -o root -g "$app_gid" -m 0440 "$encoded_secret" "$secret_file"
     rm -f -- "$raw_secret" "$encoded_secret"
 }
 
 prepare_secret "$settings_key_file" 32 "settings encryption key"
+# Quick Start requires this one-time code until an administrator exists.
+prepare_secret "$setup_code_file" 24 "Quick Start setup code"
 prepare_secret "$updater_token_file" 32 "updater authentication token"
 
 prepare_cloudflare_token() {
@@ -1728,6 +1734,9 @@ if [ "$cloudflare_enabled" = true ]; then
     printf '%s\n' 'iOS API:        auto-discovered from Tunnel ingress'
 fi
 printf 'Hardware mode:  %s\n' "$mode"
-printf '%s\n' 'First install: complete Web Quick Start to create the administrator account.'
+printf 'First install:  complete Web Quick Start with the setup code in %s\n' \
+    "$setup_code_file"
+printf '%s\n' \
+    '                to create the administrator account (sudo cat that file).'
 printf '%s\n' \
     'Application data, Agent ownership state, ModemManager state, and secrets are persistent.'

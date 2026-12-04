@@ -86,6 +86,7 @@ command_log="${test_root}/commands.log"
 state_dir="${test_root}/state/install"
 data_dir="${test_root}/data"
 settings_file="${test_root}/secrets/settings"
+setup_code_file="${test_root}/secrets/setup-code"
 
 env \
     PATH="${test_root}/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
@@ -99,6 +100,7 @@ env \
     MODEMDECK_INSTALL_STATE_DIR="$state_dir" \
     MODEMDECK_DATA_DIR="$data_dir" \
     MODEMDECK_SETTINGS_KEY_FILE="$settings_file" \
+    MODEMDECK_SETUP_CODE_FILE="$setup_code_file" \
     "${repo_dir}/install.sh" \
         --check \
         --git \
@@ -124,6 +126,8 @@ fi
     fail "--check created application data"
 [ ! -e "$settings_file" ] ||
     fail "--check created the settings secret"
+[ ! -e "$setup_code_file" ] ||
+    fail "--check created the setup code"
 
 if find "${test_root}/tmp" -mindepth 1 -print -quit | grep -q .; then
     fail "--check left temporary files behind"

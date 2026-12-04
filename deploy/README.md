@@ -20,7 +20,10 @@ sudo ./install.sh
 
 When installation finishes, open `https://localhost:7577` on the host. The
 first visitor creates the administrator username and password through Quick
-Start. Later visits use the normal login screen. Changing the administrator
+Start, which requires the one-time setup code that `install.sh` generates in
+`secrets/setup-code` (`MODEMDECK_SETUP_CODE_FILE`; read it with
+`sudo cat secrets/setup-code`). The installer prints the file's path, never the
+code. Later visits use the normal login screen. Changing the administrator
 password under **Settings > System** revokes all existing login sessions.
 
 `install.sh` creates `.env`, secrets, application data, and root-only installer

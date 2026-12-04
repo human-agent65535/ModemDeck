@@ -105,11 +105,13 @@ services:
       MODEMDECK_TLS_DIRECTORY: /var/lib/modemdeck/tls
       MODEMDECK_TLS_HOSTS: ${MODEMDECK_TLS_HOSTS:-localhost,127.0.0.1,::1}
       MODEMDECK_SETTINGS_KEY_FILE: /run/secrets/modemdeck_settings_key
+      MODEMDECK_SETUP_CODE_FILE: /run/secrets/modemdeck_setup_code
       MODEMDECK_SECURE_COOKIES: "true"
       MODEMDECK_HEALTHCHECK_URL: http://127.0.0.1:8080/api/v1/health/ready
       MODEMDECK_LIVENESS_URL: http://127.0.0.1:8080/api/v1/health/live
     secrets:
       - modemdeck_settings_key
+      - modemdeck_setup_code
     volumes:
       - type: bind
         source: ${MODEMDECK_DATA_DIR:-./data}
@@ -197,6 +199,8 @@ services:
 secrets:
   modemdeck_settings_key:
     file: ${MODEMDECK_SETTINGS_KEY_FILE:?MODEMDECK_SETTINGS_KEY_FILE must point to a host secret file}
+  modemdeck_setup_code:
+    file: ${MODEMDECK_SETUP_CODE_FILE:?MODEMDECK_SETUP_CODE_FILE must point to the host Quick Start setup code file}
 
 volumes:
   agent-runtime:

@@ -31,6 +31,7 @@ git -C "$repo_dir" check-ignore -q deploy/device-assignments.json ||
     fail "common real assignment path is not ignored"
 
 MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
+MODEMDECK_SETUP_CODE_FILE=/dev/null \
 MODEMDECK_DATA_DIR="${test_root}/data" \
 MODEMDECK_API_VERSION=api-test \
 MODEMDECK_WEB_VERSION=web-test \
@@ -41,6 +42,7 @@ docker compose \
     config >"${test_root}/compose.yml"
 
 MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
+MODEMDECK_SETUP_CODE_FILE=/dev/null \
 MODEMDECK_DATA_DIR="${test_root}/data" \
 MODEMDECK_ASSIGNMENT_FILE="${repo_dir}/deploy/advanced-assignment.example.json" \
 MODEMDECK_HOST_PROC_ROOT=/proc \
@@ -55,6 +57,7 @@ printf '%s\n' \
     'eyJhbGciOiJIUzI1NiJ9X19tb2RlbWRlY2tfZGVwbG95bWVudF90ZXN0X3Rva2VuX19sb25nX2Vub3VnaF9mb3JfdmFsaWRhdGlvbg' \
     >"${test_root}/cloudflare-token"
 MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
+MODEMDECK_SETUP_CODE_FILE=/dev/null \
 MODEMDECK_DATA_DIR="${test_root}/data" \
 MODEMDECK_CLOUDFLARE_TOKEN_FILE="${test_root}/cloudflare-token" \
 docker compose \
@@ -65,6 +68,7 @@ docker compose \
 
 
 MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
+MODEMDECK_SETUP_CODE_FILE=/dev/null \
 MODEMDECK_DATA_DIR="${test_root}/data" \
 MODEMDECK_UPDATER_TOKEN_FILE=/dev/null \
 MODEMDECK_DEPLOYMENT_DIR="${repo_dir}" \
@@ -97,6 +101,8 @@ extract_service api "${test_root}/compose.yml" \
     >"${test_root}/app.yml"
 extract_service modemdeck "${test_root}/compose.yml" \
     >"${test_root}/web.yml"
+extract_service api "${test_root}/advanced-compose.yml" \
+    >"${test_root}/advanced-app.yml"
 extract_service api "${test_root}/cloudflare-compose.yml" \
     >"${test_root}/cloudflare-app.yml"
 extract_service cloudflared "${test_root}/cloudflare-compose.yml" \
@@ -116,6 +122,7 @@ grep -Fq 'image: modemdeck-web:web-test' "${test_root}/web.yml" ||
 
 hardware_hash() {
     MODEMDECK_SETTINGS_KEY_FILE=/dev/null \
+    MODEMDECK_SETUP_CODE_FILE=/dev/null \
     MODEMDECK_DATA_DIR="${test_root}/data" \
     MODEMDECK_API_VERSION=$1 \
     MODEMDECK_WEB_VERSION=$2 \
@@ -180,6 +187,15 @@ grep -Fq -- '- "8080"' "${test_root}/app.yml" ||
 if grep -Fq 'ports:' "${test_root}/app.yml"; then
     fail "application API is published to the host"
 fi
+
+# Quick Start requires the installer's one-time setup code in every variant.
+for setup_variant in app advanced-app cloudflare-app ota-app; do
+    grep -Fq 'MODEMDECK_SETUP_CODE_FILE: /run/secrets/modemdeck_setup_code' \
+        "${test_root}/${setup_variant}.yml" ||
+        fail "${setup_variant} does not point the API at the setup code secret"
+    grep -Fq 'source: modemdeck_setup_code' "${test_root}/${setup_variant}.yml" ||
+        fail "${setup_variant} does not mount the setup code secret"
+done
 
 grep -Fq 'MODEMDECK_UPDATER_URL:' "${test_root}/ota-app.yml" ||
     fail "application API does not expose the private updater client configuration"
