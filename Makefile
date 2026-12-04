@@ -1,11 +1,11 @@
 SHELL := /bin/sh
 
-GO_IMAGE ?= golang:1.26.10-bookworm@sha256:632dff7351799a5a9954a48dc06670ade72ee44e8c351cdc0e5a57af2fea21af
-ROOT_TOOLCHAIN_IMAGE ?= modemdeck-root-toolchain:go1.26.10-neteq-df21b0a
+GO_IMAGE ?= golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52
+ROOT_TOOLCHAIN_IMAGE ?= modemdeck-root-toolchain:go1.26.11-neteq-df21b0a
 ROOT_TOOLCHAIN_TARGET ?= go-toolchain
-NODE_IMAGE ?= node:24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
+NODE_IMAGE ?= node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
 AGENT_NAME ?= modemdeck-agent
 IMAGE ?= modemdeck
 WEB_IMAGE ?= modemdeck-web

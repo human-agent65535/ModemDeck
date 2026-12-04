@@ -4,11 +4,10 @@ import ts from 'typescript'
 import { compileScript, parse } from 'vue/compiler-sfc'
 import { createRenderer, h, toRaw } from 'vue'
 
-// A renderer whose nodes are plain objects: props and listeners are recorded,
-// `contains` follows the parent chain, so components run their real setup,
-// template and lifecycle without a browser.
-export function createTestRenderer() {
-  const node = fields => ({
+// Nodes are plain objects: props and listeners are recorded, and `contains`
+// and `getRootNode` follow the parent chain like their DOM counterparts.
+function createTestNode(fields) {
+  return {
     children: [],
     props: {},
     parent: null,
@@ -20,12 +19,22 @@ export function createTestRenderer() {
       }
       return false
     },
+    getRootNode() {
+      let current = toRaw(this)
+      while (current.parent) current = toRaw(current.parent)
+      return current
+    },
     ...fields
-  })
+  }
+}
+
+// A renderer over test nodes, so components run their real setup, template
+// and lifecycle without a browser.
+export function createTestRenderer() {
   return createRenderer({
-    createElement: tag => node({ tag }),
-    createText: text => node({ text }),
-    createComment: text => node({ text }),
+    createElement: tag => createTestNode({ tag }),
+    createText: text => createTestNode({ text }),
+    createComment: text => createTestNode({ text }),
     insert(child, parent, anchor) {
       child.parent = parent
       const index = anchor ? parent.children.indexOf(anchor) : -1
@@ -68,7 +77,7 @@ export function withSetup(composable, { plugins = [] } = {}) {
     }
   })
   for (const plugin of plugins) app.use(plugin)
-  app.mount({ children: [], props: {} })
+  app.mount(createTestNode())
   return { result, app, unmount: () => app.unmount() }
 }
 
@@ -116,7 +125,7 @@ export async function loadComponent(url, { globals = {} } = {}) {
 }
 
 export function mountComponent(component, { slots = {}, props = {}, plugins = [] } = {}) {
-  const container = { children: [], props: {}, parent: null }
+  const container = createTestNode()
   const app = createTestRenderer().createApp({ render: () => h(component, props, slots) })
   for (const plugin of plugins) app.use(plugin)
   app.mount(container)

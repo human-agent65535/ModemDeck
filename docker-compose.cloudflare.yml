@@ -5,7 +5,7 @@ services:
       MODEMDECK_CLOUDFLARE_ORIGIN_PROBE_URLS: https://modemdeck:7575/api/v1/health/live,https://modemdeck:7576/api/v1/health/live
 
   cloudflared:
-    image: cloudflare/cloudflared:${MODEMDECK_CLOUDFLARED_VERSION:-2026.10.3}@${MODEMDECK_CLOUDFLARED_DIGEST:-sha256:faa8e0a1475f137c910be6025f43c8e4092fdd35461b31e19fd1390657a1ff39}
+    image: cloudflare/cloudflared:${MODEMDECK_CLOUDFLARED_VERSION:-2026.12.0}@${MODEMDECK_CLOUDFLARED_DIGEST:-sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254}
     restart: unless-stopped
     user: "65532:65532"
     depends_on:
