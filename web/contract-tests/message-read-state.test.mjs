@@ -136,3 +136,53 @@ test('Messages view renders and positions a conversation before acknowledging it
   )
   assert.match(source, /for \(const key of insertedManualKeys\)/)
 })
+
+test('marking read covers only the messages this page has shown', async t => {
+  const { gateway } = await import('../src/api/client.ts')
+  const workspace = await import('../src/state/workspace.ts')
+  const original = { ...gateway }
+  t.after(() => {
+    Object.assign(gateway, original)
+    workspace.resetWorkspaceState()
+  })
+  const reads = []
+  const batches = []
+  gateway.markThreadRead = async input => { reads.push(input) }
+  gateway.updateMessageThreads = async (action, threads) => { batches.push([action, threads]) }
+  const thread = (key, peer, lastMessageID) => ({
+    key, line_id: 'line-main', peer, last_message_id: lastMessageID, last_timestamp: '',
+    unread_count: 1, marked_unread: false, favorite: false
+  })
+  const open = thread('open', '+12025550101', '9')
+  const listed = thread('listed', '+12025550102', '12')
+  workspace.threadsResource.data = [open, listed]
+  // A loaded conversation can hold a message newer (by ID) than its list row.
+  workspace.messagesFor('open').data = ['7', '10', '9'].map(id => ({
+    id, line_id: 'line-main', peer: open.peer, direction: 'incoming', content: '',
+    timestamp: '', type: 1, status: 0, delivery_status: 'none'
+  }))
+
+  assert.equal(await workspace.markThreadRead(open), true)
+  await workspace.markThreadsRead([listed])
+
+  assert.deepEqual(reads, [{ line_id: 'line-main', peer: open.peer, through_message_id: '10' }])
+  assert.deepEqual(batches, [[
+    'read',
+    [{ line_id: 'line-main', peer: listed.peer, through_message_id: '12' }]
+  ]])
+})
+
+test('read payloads carry the shown watermark as a number and require it', async () => {
+  const { createMessageReadThroughPayload } = await import('../src/api/contract.ts')
+  const identity = { line_id: ' line-main ', peer: '+12025550101' }
+
+  assert.deepEqual(createMessageReadThroughPayload({ ...identity, through_message_id: '42' }), {
+    line_id: 'line-main', peer: '+12025550101', through_message_id: 42
+  })
+  for (const through of [undefined, '', '0', 'abc']) {
+    assert.throws(
+      () => createMessageReadThroughPayload({ ...identity, through_message_id: through }),
+      /through_message_id/
+    )
+  }
+})

@@ -31,6 +31,7 @@ import {
   createSystemSettingsPayload,
   createLineLabelPayload,
   createMessageReadPayload,
+  createMessageReadThroughPayload,
   createMessagePayload,
   createNetworkSelectionPayload,
   createProxyPayload,
@@ -1593,7 +1594,7 @@ const realGateway: ConfiguredModemDeckGateway = {
     await writeJSON(
       contract.path,
       contract.method,
-      createMessageReadPayload(query),
+      createMessageReadThroughPayload(query),
       contract.successStatus
     )
   },
@@ -1605,7 +1606,9 @@ const realGateway: ConfiguredModemDeckGateway = {
       contract.method,
       {
         action,
-        threads: threads.map(createMessageReadPayload)
+        threads: threads.map(
+          action === 'read' ? createMessageReadThroughPayload : createMessageReadPayload
+        )
       },
       contract.successStatus
     )

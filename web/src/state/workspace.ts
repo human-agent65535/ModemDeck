@@ -14,6 +14,7 @@ import type {
   LineSummary,
   Message,
   MessageReadInput,
+  MessageReadThroughInput,
   MessageThread,
   Page,
   Resource,
@@ -182,11 +183,11 @@ function loadNextPage<T>(
 }
 
 export function createMessageReadCoordinator(
-  request: (input: MessageReadInput) => Promise<void>
-): (input: MessageReadInput) => Promise<void> {
+  request: (input: MessageReadThroughInput) => Promise<void>
+): (input: MessageReadThroughInput) => Promise<void> {
   type PendingRead = {
     dirty: boolean
-    input: MessageReadInput
+    input: MessageReadThroughInput
     operation: Promise<void>
   }
   const requests = new Map<string, PendingRead>()
@@ -829,6 +830,19 @@ export function messageQueryForThread(thread: MessageThread): MessageReadInput {
   }
 }
 
+/**
+ * Marking read covers only messages this client has shown: the thread row's
+ * latest message and any loaded conversation message. A message that arrives
+ * after they rendered stays unread. IDs follow ingestion order, as on the server.
+ */
+function messageReadThroughInput(thread: MessageThread): MessageReadThroughInput {
+  let through = thread.last_message_id
+  for (const message of messageResources[thread.key]?.data || []) {
+    if (BigInt(message.id) > BigInt(through)) through = message.id
+  }
+  return { ...messageQueryForThread(thread), through_message_id: through }
+}
+
 export async function loadMessages(
   thread: MessageThread,
   force = false
@@ -1072,7 +1086,7 @@ export async function markThreadRead(thread: MessageThread): Promise<boolean> {
   const key = thread.key
   threadReadErrors[key] = ''
   try {
-    await requestThreadRead(messageQueryForThread(thread))
+    await requestThreadRead(messageReadThroughInput(thread))
   } catch (error) {
     threadReadErrors[key] = messageReadError(error)
     return false
@@ -1122,7 +1136,10 @@ async function updateMessageThreadsState(
     new Map(threads.map(thread => [thread.key, thread])).values()
   )
   if (unique.length === 0) return
-  await gateway.updateMessageThreads(action, unique.map(messageQueryForThread))
+  await gateway.updateMessageThreads(
+    action,
+    unique.map(action === 'read' ? messageReadThroughInput : messageQueryForThread)
+  )
   const keys = new Set(unique.map(thread => thread.key))
   for (const thread of threadsResource.data) {
     if (!keys.has(thread.key)) continue

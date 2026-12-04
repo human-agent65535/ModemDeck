@@ -39,6 +39,7 @@ import type {
   Message,
   MessageDeliveryReportSupport,
   MessageReadInput,
+  MessageThreadStateInput,
   IOSPairingAvailability,
   IOSDeviceInfo,
   IOSPairingDevice,
@@ -1230,6 +1231,16 @@ export function createMessageReadPayload(input: MessageReadInput): MessageReadIn
     line_id: lineID,
     peer
   }
+}
+
+export function createMessageReadThroughPayload(
+  input: MessageThreadStateInput
+): MessageReadInput & { through_message_id: number } {
+  const through = Number(input.through_message_id?.trim())
+  if (!Number.isSafeInteger(through) || through <= 0) {
+    throw new Error('through_message_id 必须是正整数')
+  }
+  return { ...createMessageReadPayload(input), through_message_id: through }
 }
 
 export function createCallPayload(

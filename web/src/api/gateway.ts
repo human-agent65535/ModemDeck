@@ -40,7 +40,9 @@ import type {
   Message,
   MessageEventStreamHandlers,
   MessageReadInput,
+  MessageReadThroughInput,
   MessageThreadAction,
+  MessageThreadStateInput,
   MessageThread,
   MobileNetworkScan,
   NetworkSelectionPolicy,
@@ -141,10 +143,10 @@ export interface ModemDeckGateway {
     handlers: RuntimeEventStreamHandlers,
     updateOperationID?: string
   ): () => void
-  markThreadRead(input: MessageReadInput): Promise<void>
+  markThreadRead(input: MessageReadThroughInput): Promise<void>
   updateMessageThreads(
     action: MessageThreadAction,
-    threads: MessageReadInput[]
+    threads: MessageThreadStateInput[]
   ): Promise<void>
   deleteThread(input: MessageReadInput): Promise<void>
   listCalls(filter?: CallFilter, query?: ListQuery): Promise<Page<CallRecord>>

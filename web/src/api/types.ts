@@ -707,6 +707,16 @@ export type MessageReadInput = {
   peer: string
 }
 
+/** Marks read only messages up to the newest one this client has shown. */
+export type MessageReadThroughInput = MessageReadInput & {
+  through_message_id: string
+}
+
+/** `through_message_id` is required when the action is 'read'. */
+export type MessageThreadStateInput = MessageReadInput & {
+  through_message_id?: string
+}
+
 export type MessageThreadAction =
   | 'read'
   | 'unread'
