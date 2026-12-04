@@ -19,11 +19,9 @@ const session = computed(() => presentedCallSession.value)
 const peer = computed(() => {
   const call = session.value
   if (!call) return ''
-  return (
-    communicationPeerName(
-      { number: call.remote_number, lineID: call.line_id, recordName: call.display_name },
-      CONTACT_NAME_FIRST
-    ) || t('calls.unknownNumber')
+  return communicationPeerName(
+    { number: call.remote_number, lineID: call.line_id, recordName: call.display_name },
+    CONTACT_NAME_FIRST
   )
 })
 const clock = computed(() => {

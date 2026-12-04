@@ -485,7 +485,7 @@ export function communicationPeerName(
       source === 'record' ? peer.recordName : contactForNumber(peer.number)?.display_name
     if (name) return name
   }
-  return displayPhoneNumber(peer.number, peer.lineID)
+  return displayPhoneNumber(peer.number, peer.lineID) || translate('calls.unknownNumber')
 }
 
 export function communicationPeerAvatar(number: string): string {

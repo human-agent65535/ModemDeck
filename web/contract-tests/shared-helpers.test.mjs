@@ -548,6 +548,14 @@ test('peer names keep each page\'s order between the record name and the contact
   for (const order of [CONTACT_NAME_FIRST, RECORD_NAME_ONLY]) {
     assert.equal(communicationPeerName(stranger, order), displayPhoneNumber(stranger.number, 'line-1'))
   }
+  // A withheld caller ID has no number to show, so every page names it as unknown.
+  for (const order of [CONTACT_NAME_FIRST, RECORD_NAME_ONLY]) {
+    assert.equal(
+      communicationPeerName({ number: '', lineID: 'line-1' }, order),
+      translate('calls.unknownNumber')
+    )
+  }
+  assert.equal(communicationPeerAvatar(''), '')
 
   assert.equal(communicationPeerAvatar('+819011112222'), 'data:image/png;base64,AA==')
   assert.equal(communicationPeerAvatar('+819099998888'), '')

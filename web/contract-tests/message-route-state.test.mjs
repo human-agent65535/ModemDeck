@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { createFixtureGateway } from '../src/api/fixture.ts'
-import { parseCallRecord, parseThread } from '../src/api/normalize.ts'
+import { parseCallRecord, parseCalls, parseThread } from '../src/api/normalize.ts'
 import {
   messageThreadReference,
   visibleMessageThreadKey
@@ -68,6 +68,25 @@ test('thread parsing preserves stable identity and the latest message cursor', (
   assert.equal('local_phone' in thread, false)
   assert.equal('imsi' in thread, false)
   assert.equal('iccid' in thread, false)
+})
+
+test('a call from a withheld number parses without breaking its call list', () => {
+  const withheld = {
+    id: 'call-withheld',
+    line_id: 'line-main',
+    direction: 'incoming',
+    remote_number: '',
+    started_at: '2026-07-24T12:00:00Z',
+    duration_seconds: 0,
+    missed: true
+  }
+  const page = parseCalls({
+    calls: [withheld, { ...withheld, id: 'call-known', remote_number: '+12025550199' }],
+    meta: { limit: 50, next_cursor: '', has_more: false }
+  })
+
+  assert.deepEqual(page.items.map(call => call.remote_number), ['', '+12025550199'])
+  assert.throws(() => parseCallRecord({ ...withheld, remote_number: undefined }), /remote_number/)
 })
 
 test('call parsing preserves stable historical line identities', () => {

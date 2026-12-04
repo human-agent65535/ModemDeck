@@ -44,7 +44,9 @@ const { t } = useI18n()
 
 const directionLabel = computed(() => callOutcomeLabel(props.call))
 const showNumber = computed(
-  () => props.number.trim().toLocaleLowerCase() !== props.name.trim().toLocaleLowerCase()
+  () =>
+    Boolean(props.number.trim()) &&
+    props.number.trim().toLocaleLowerCase() !== props.name.trim().toLocaleLowerCase()
 )
 </script>
 

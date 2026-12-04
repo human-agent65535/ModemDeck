@@ -289,7 +289,11 @@ export function parseCallRecord(value: unknown): CallRecord {
     id: requiredString(source, 'call', 'id'),
     line_id: requiredString(source, 'call', 'line_id'),
     direction: directionValue(source, 'call'),
-    remote_number: requiredString(source, 'call', 'remote_number'),
+    // A withheld caller ID is stored and returned as ''.
+    remote_number: parseRequiredString(source, 'call', 'remote_number', {
+      acceptNumber: true,
+      allowEmpty: true
+    }),
     display_name: stringValue(source, 'contact_name') || undefined,
     contact_id: stringValue(source, 'contact_id') || undefined,
     started_at: timestamp(source, 'call', 'started_at'),
