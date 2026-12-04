@@ -2,6 +2,7 @@ package recording
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -101,4 +102,83 @@ func TestFileStoreCrashCleanupRemovesOnlyPartialRecordings(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = file.Close()
+}
+
+func TestFileStoreRemoveDeletesCallDirectoryOnlyWhenEmpty(t *testing.T) {
+	files, err := newFileStore(filepath.Join(t.TempDir(), "recordings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = files.close() })
+	callDirectory := filepath.Join(files.root, "call-remove")
+	if err := os.Mkdir(callDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"segment-first.ogg", "segment-second.ogg"} {
+		if err := os.WriteFile(filepath.Join(callDirectory, name), []byte("ready"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := files.remove("call-remove/segment-first.ogg"); err != nil {
+		t.Fatalf("remove(first) error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(callDirectory, "segment-second.ogg")); err != nil {
+		t.Fatalf("remaining recording missing after first removal: %v", err)
+	}
+	if err := files.remove("call-remove/segment-second.ogg"); err != nil {
+		t.Fatalf("remove(second) error = %v", err)
+	}
+	if _, err := os.Stat(callDirectory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty call directory stat error = %v, want not exist", err)
+	}
+}
+
+func TestFileStoreCrashCleanupRemovesEmptyCallDirectoriesBeyondEntryLimit(t *testing.T) {
+	files, err := newFileStore(filepath.Join(t.TempDir(), "recordings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = files.close() })
+	for index := 0; index <= maxCrashCleanupEntries; index++ {
+		if err := os.Mkdir(filepath.Join(files.root, fmt.Sprintf("call-empty-%05d", index)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	partialOnly := filepath.Join(files.root, "call-partial-only")
+	if err := os.Mkdir(partialOnly, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(partialOnly, ".segment-partial.ogg.part"), []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(files.root, "call-kept")
+	if err := os.Mkdir(kept, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "segment-kept.ogg"), []byte("ready"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ready, err := files.recoverableReadyFiles()
+	if err != nil {
+		t.Fatalf("recoverableReadyFiles() error = %v", err)
+	}
+	if len(ready) != 1 || ready[0] != "call-kept/segment-kept.ogg" {
+		t.Fatalf("ready files = %v", ready)
+	}
+	entries, err := os.ReadDir(files.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "call-kept" {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		if len(names) > 5 {
+			names = names[:5]
+		}
+		t.Fatalf("recording root keeps %d entries (first %v), want only call-kept", len(entries), names)
+	}
 }

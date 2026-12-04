@@ -331,6 +331,9 @@ func TestDeleteRecordingRemovesFileButKeepsCall(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("recording file still exists: %v", err)
 	}
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty call recording directory still exists: %v", err)
+	}
 	if _, err := fixture.repository.CallByID(
 		context.Background(),
 		"call-delete-segment",
@@ -408,6 +411,9 @@ func TestDeleteCallRemovesRecordingFilesAndCascadesMetadata(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("recording file still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty call recording directory still exists: %v", err)
 	}
 	if _, err := fixture.repository.CallByID(
 		context.Background(),

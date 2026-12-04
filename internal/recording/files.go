@@ -205,6 +205,25 @@ func (s *fileStore) remove(relative string) error {
 	if err := directory.Sync(); err != nil {
 		return fmt.Errorf("sync recording directory after removal: %w", ErrStorage)
 	}
+	return s.removeEmptyCallDirectory(callID)
+}
+
+// removeEmptyCallDirectory removes a call directory once its last recording is
+// gone. A directory that still holds entries is kept.
+func (s *fileStore) removeEmptyCallDirectory(callID string) error {
+	if s == nil || s.rootDir == nil || !validOpaqueID(callID) {
+		return ErrInvalidArgument
+	}
+	err := unix.Unlinkat(int(s.rootDir.Fd()), callID, unix.AT_REMOVEDIR)
+	if errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("remove empty call recording directory: %w", ErrStorage)
+	}
+	if err := s.rootDir.Sync(); err != nil {
+		return fmt.Errorf("sync recording root after directory removal: %w", ErrStorage)
+	}
 	return nil
 }
 
@@ -229,10 +248,6 @@ func (s *fileStore) recoverableReadyFiles() ([]string, error) {
 	entries := 0
 	ready := make([]string, 0)
 	for _, callEntry := range callEntries {
-		entries++
-		if entries > maxCrashCleanupEntries {
-			return nil, fmt.Errorf("recording cleanup entry limit exceeded: %w", ErrStorage)
-		}
 		var callStat unix.Stat_t
 		err := unix.Fstatat(
 			int(root.Fd()),
@@ -256,6 +271,7 @@ func (s *fileStore) recoverableReadyFiles() ([]string, error) {
 			return nil, fmt.Errorf("read recording call directory: %w", ErrStorage)
 		}
 		removed := false
+		readyInDirectory := 0
 		for _, fileEntry := range fileEntries {
 			entries++
 			if entries > maxCrashCleanupEntries {
@@ -299,6 +315,7 @@ func (s *fileStore) recoverableReadyFiles() ([]string, error) {
 				ready,
 				filepath.ToSlash(filepath.Join(callEntry.Name(), name)),
 			)
+			readyInDirectory++
 		}
 		if removed {
 			if err := directory.Sync(); err != nil {
@@ -308,6 +325,16 @@ func (s *fileStore) recoverableReadyFiles() ([]string, error) {
 		}
 		if err := directory.Close(); err != nil {
 			return nil, fmt.Errorf("close recording call directory: %w", ErrStorage)
+		}
+		if readyInDirectory == 0 {
+			if err := s.removeEmptyCallDirectory(callEntry.Name()); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		entries++
+		if entries > maxCrashCleanupEntries {
+			return nil, fmt.Errorf("recording cleanup entry limit exceeded: %w", ErrStorage)
 		}
 	}
 	return ready, nil
