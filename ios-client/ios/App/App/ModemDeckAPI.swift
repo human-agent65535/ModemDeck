@@ -32,7 +32,7 @@ enum ModemDeckAPIError: LocalizedError {
             return text("此设备尚未与 ModemDeck 配对。", "This device is not paired with ModemDeck.")
         case .invalidResponse:
             return text("ModemDeck 返回了无法识别的响应，请稍后重试。", "ModemDeck returned an invalid response. Try again shortly.")
-        case .server(let status, let code, let message):
+        case .server(let status, let code, _):
             // Server text is written for developers and never shown: known codes and status
             // classes get a translated, actionable message, anything else a plain one.
             if let known = Self.knownMessage(code: code) { return known }

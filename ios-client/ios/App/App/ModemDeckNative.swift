@@ -698,8 +698,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     /// app's entries in Phone Recents, this app chosen on a contact card, or Siri.
     /// Recents still sends the older audio-call intent, so both are read.
     static func dialNumber(from activity: NSUserActivity) -> String? {
-        let intent = activity.interaction?.intent
-        let contacts = (intent as? INStartCallIntent)?.contacts ?? (intent as? INStartAudioCallIntent)?.contacts
+        let contacts = (activity.interaction?.intent as? CallIntentContacts)?.contacts
         let number = contacts?.first?.personHandle?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return number.isEmpty ? nil : number
     }
@@ -3103,3 +3102,15 @@ final class ModemDeckQRScannerViewController: UIViewController,
         }
     }
 }
+
+/// The contacts of a system call request, from either call intent. Phone Recents
+/// still sends the deprecated audio-call intent; its conformance lives in a
+/// deprecated extension so reading it is not a deprecation warning.
+private protocol CallIntentContacts {
+    var contacts: [INPerson]? { get }
+}
+
+extension INStartCallIntent: CallIntentContacts {}
+
+@available(iOS, deprecated: 13.0, message: "Phone Recents still sends this intent.")
+extension INStartAudioCallIntent: CallIntentContacts {}
