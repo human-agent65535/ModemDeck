@@ -36,6 +36,7 @@ type configurationCaller struct {
 	objectSnapshotIndex  int
 	connectionProfiles   []map[string]dbus.Variant
 	connectionProfileErr error
+	atResponses          map[string]string
 }
 
 type recordingDataPlane struct {
@@ -134,6 +135,16 @@ func (caller *configurationCaller) Call(
 		return []any{}, nil
 	case modemInterface + ".Reset":
 		return []any{}, nil
+	case modemInterface + ".Command":
+		command, ok := args[0].(string)
+		if !ok {
+			return nil, fmt.Errorf("Command argument is %T", args[0])
+		}
+		response, found := caller.atResponses[command]
+		if !found {
+			return nil, fmt.Errorf("unexpected AT command %s", command)
+		}
+		return []any{response}, nil
 	case modemInterface + ".CreateBearer":
 		settings, ok := args[0].(map[string]dbus.Variant)
 		if !ok {
@@ -924,6 +935,67 @@ func TestApplyDeviceConfigurationRejectsRadioDisableForHydratedCall(t *testing.T
 		objectManagerInterface+".GetManagedObjects",
 		propertiesInterface+".GetAll",
 	)
+}
+
+func TestApplyDeviceConfigurationRejectsRadioDisableForATCall(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		callList string
+		wantErr  bool
+	}{
+		{name: "active AT call", callList: `+CLCC: 1,0,0,0,0,"+818012345678",145`, wantErr: true},
+		{name: "idle AT line", callList: ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			objects := configurationObjects()
+			delete(objects[testModemPath], voiceInterface)
+			objects[testModemPath][modemInterface]["Revision"] =
+				dbus.MakeVariant("QDC507GLEFM21")
+			caller := &configurationCaller{
+				objects: objects,
+				atResponses: map[string]string{
+					quectelCallListQuery: test.callList,
+				},
+			}
+			provider := newTestProvider(caller)
+			lineID := parsedLineID(objects, provider.ids)
+			current, err := provider.ReadDeviceConfiguration(context.Background(), lineID)
+			if err != nil {
+				t.Fatalf("ReadDeviceConfiguration() error = %v", err)
+			}
+			if !current.Capabilities.Radio.Writable {
+				t.Fatalf("radio capability = %+v", current.Capabilities.Radio)
+			}
+			disabled := false
+
+			_, err = provider.ApplyGenericDeviceConfiguration(
+				context.Background(),
+				domain.ApplyDeviceConfigurationRequest{
+					RequestID:        "disable-radio-during-at-call",
+					LineID:           lineID,
+					ExpectedRevision: current.Revision,
+					Operation:        domain.DeviceConfigurationSetRadioEnabled,
+					RadioEnabled:     &disabled,
+				},
+			)
+			enableCalls := caller.methodCount(modemInterface + ".Enable")
+			if test.wantErr {
+				assertOperationError(t, err, domain.ErrorConflict, "apply_device_configuration")
+				if enableCalls != 0 {
+					t.Fatalf("Enable calls = %d during an AT call", enableCalls)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("disable radio error = %v", err)
+			}
+			if enableCalls != 1 {
+				t.Fatalf("Enable calls = %d, want 1", enableCalls)
+			}
+		})
+	}
 }
 
 func TestApplyDeviceConfigurationRestartsModemExactlyOnce(t *testing.T) {

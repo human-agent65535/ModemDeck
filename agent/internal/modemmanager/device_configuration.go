@@ -130,6 +130,19 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 				return domain.DeviceConfiguration{}, err
 			}
 			parsed := ParseManagedObjects(objects, p.ids)
+			for lineIndex := range parsed.Lines {
+				if parsed.Lines[lineIndex].ID != request.LineID {
+					continue
+				}
+				if err := p.refreshAuthoritativeATLineCalls(
+					bounded,
+					operation,
+					&parsed,
+					&parsed.Lines[lineIndex],
+				); err != nil {
+					return domain.DeviceConfiguration{}, err
+				}
+			}
 			if lineHasCall(parsed.Calls, request.LineID, "") {
 				return domain.DeviceConfiguration{}, domain.Conflict(
 					operation,

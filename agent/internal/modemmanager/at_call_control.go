@@ -238,32 +238,14 @@ func (p *Provider) refreshAuthoritativeATCalls(
 	parsed *ParsedObjects,
 ) error {
 	for lineIndex := range parsed.Lines {
-		line := &parsed.Lines[lineIndex]
-		if line.Capabilities.VoiceInterface || !requiresQuectelPCMProbe(*line) {
-			continue
-		}
-		path, found := parsed.LinePaths[line.ID]
-		if !found || !path.IsValid() {
-			return domain.Unavailable(
-				operation,
-				"AT call state cannot be enumerated for the line",
-				nil,
-			)
-		}
-		response, err := p.commandATPath(ctx, path, operation, quectelCallListQuery)
-		if err != nil {
+		if err := p.refreshAuthoritativeATLineCalls(
+			ctx,
+			operation,
+			parsed,
+			&parsed.Lines[lineIndex],
+		); err != nil {
 			return err
 		}
-		records, err := parseQuectelCLCC(response)
-		if err != nil {
-			return domain.Internal(
-				operation,
-				"AT call list response was malformed",
-				err,
-			)
-		}
-		removeProjectedATCalls(parsed, line)
-		p.projectKnownATCalls(parsed, line, records, true)
 	}
 	// Fresh CLCC records replace the cached calls that already had their audio
 	// route projected. Reapply verified media to these authoritative call states.
@@ -271,6 +253,42 @@ func (p *Provider) refreshAuthoritativeATCalls(
 	sort.Slice(parsed.Calls, func(i, j int) bool {
 		return parsed.Calls[i].ID < parsed.Calls[j].ID
 	})
+	return nil
+}
+
+// refreshAuthoritativeATLineCalls replaces one line's projected AT calls with
+// a fresh AT+CLCC read when the line has no ModemManager Voice call list.
+func (p *Provider) refreshAuthoritativeATLineCalls(
+	ctx context.Context,
+	operation string,
+	parsed *ParsedObjects,
+	line *domain.Line,
+) error {
+	if line.Capabilities.VoiceInterface || !requiresQuectelPCMProbe(*line) {
+		return nil
+	}
+	path, found := parsed.LinePaths[line.ID]
+	if !found || !path.IsValid() {
+		return domain.Unavailable(
+			operation,
+			"AT call state cannot be enumerated for the line",
+			nil,
+		)
+	}
+	response, err := p.commandATPath(ctx, path, operation, quectelCallListQuery)
+	if err != nil {
+		return err
+	}
+	records, err := parseQuectelCLCC(response)
+	if err != nil {
+		return domain.Internal(
+			operation,
+			"AT call list response was malformed",
+			err,
+		)
+	}
+	removeProjectedATCalls(parsed, line)
+	p.projectKnownATCalls(parsed, line, records, true)
 	return nil
 }
 
