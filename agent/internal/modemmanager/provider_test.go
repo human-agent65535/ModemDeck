@@ -106,12 +106,6 @@ func (f *fakeCaller) Call(
 	case busInterface + ".GetId":
 		return []any{f.busID}, nil
 	case objectManagerInterface + ".GetManagedObjects":
-		if f.hangupObserved && f.terminateAfterPoll > 0 {
-			f.hangupPolls++
-			if f.hangupPolls >= f.terminateAfterPoll {
-				terminateTestCalls(f.objects)
-			}
-		}
 		return []any{cloneTestManagedObjects(f.objects)}, nil
 	case propertiesInterface + ".Get":
 		return []any{dbus.MakeVariant(f.runtimeVersion)}, nil
@@ -123,6 +117,17 @@ func (f *fakeCaller) Call(
 		case simInterface:
 			return []any{f.externalSIMs[path]}, nil
 		case callInterface:
+			if f.hangupObserved && f.terminateAfterPoll > 0 {
+				f.hangupPolls++
+				if f.hangupPolls >= f.terminateAfterPoll {
+					terminateTestCalls(f.objects)
+				}
+			}
+			// ModemManager serves GetAll for every exported call object,
+			// whether or not GetManagedObjects listed it.
+			if exported, found := f.objects[path][callInterface]; found {
+				return []any{cloneMessageProperties(exported)}, nil
+			}
 			properties, found := f.externalCalls[path]
 			if !found {
 				return nil, dbus.NewError(dbusErrorPrefix+"UnknownObject", nil)
@@ -1179,7 +1184,7 @@ func TestCallControlsEnforceStateAndUseCurrentOpaqueMapping(t *testing.T) {
 			},
 			wantMethods: []string{
 				callInterface + ".Hangup",
-				objectManagerInterface + ".GetManagedObjects",
+				propertiesInterface + ".GetAll",
 			},
 			terminate: true,
 		},
@@ -1194,7 +1199,7 @@ func TestCallControlsEnforceStateAndUseCurrentOpaqueMapping(t *testing.T) {
 			},
 			wantMethods: []string{
 				callInterface + ".Hangup",
-				objectManagerInterface + ".GetManagedObjects",
+				propertiesInterface + ".GetAll",
 			},
 			terminate: true,
 		},
@@ -1323,7 +1328,7 @@ func TestHangupFailureForcesModemResetAndRemainsRecordedAsFailure(t *testing.T) 
 		invocations,
 		objectManagerInterface+".GetManagedObjects",
 		callInterface+".Hangup",
-		objectManagerInterface+".GetManagedObjects",
+		propertiesInterface+".GetAll",
 		modemInterface+".Reset",
 	)
 	if err := invocations[2].ContextErr; err != nil {
@@ -1364,7 +1369,7 @@ func TestRejectFailureUsesTheSameForcedTerminationPath(t *testing.T) {
 		caller.invocations(),
 		objectManagerInterface+".GetManagedObjects",
 		callInterface+".Hangup",
-		objectManagerInterface+".GetManagedObjects",
+		propertiesInterface+".GetAll",
 		modemInterface+".Reset",
 	)
 }
@@ -1393,10 +1398,10 @@ func TestHangupOKWithoutTerminationForcesModemReset(t *testing.T) {
 	if countMethod(invocations, modemInterface+".Reset") != 1 {
 		t.Fatalf("Reset calls = %d, want 1", countMethod(invocations, modemInterface+".Reset"))
 	}
-	if countMethod(invocations, objectManagerInterface+".GetManagedObjects") < 2 {
+	if countMethod(invocations, propertiesInterface+".GetAll") < 2 {
 		t.Fatalf("state observations = %d, want at least 2", countMethod(
 			invocations,
-			objectManagerInterface+".GetManagedObjects",
+			propertiesInterface+".GetAll",
 		))
 	}
 	if invocations[len(invocations)-1].Method != modemInterface+".Reset" {
@@ -1427,10 +1432,10 @@ func TestHangupAllowsBoundedStatePropagationBeforeReset(t *testing.T) {
 	if countMethod(invocations, callInterface+".Hangup") != 1 {
 		t.Fatalf("Hangup calls = %d, want 1", countMethod(invocations, callInterface+".Hangup"))
 	}
-	if countMethod(invocations, objectManagerInterface+".GetManagedObjects") != 3 {
-		t.Fatalf("snapshots = %d, want 3", countMethod(
+	if countMethod(invocations, propertiesInterface+".GetAll") != 2 {
+		t.Fatalf("call observations = %d, want 2", countMethod(
 			invocations,
-			objectManagerInterface+".GetManagedObjects",
+			propertiesInterface+".GetAll",
 		))
 	}
 	if countMethod(invocations, modemInterface+".Reset") != 0 {
@@ -1462,7 +1467,7 @@ func TestHangupReportsWhenForcedModemResetAlsoFails(t *testing.T) {
 		caller.invocations(),
 		objectManagerInterface+".GetManagedObjects",
 		callInterface+".Hangup",
-		objectManagerInterface+".GetManagedObjects",
+		propertiesInterface+".GetAll",
 		modemInterface+".Reset",
 	)
 }

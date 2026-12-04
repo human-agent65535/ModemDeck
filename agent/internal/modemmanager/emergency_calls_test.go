@@ -25,7 +25,7 @@ func TestEmergencyHangupAllEndsModemManagerCalls(t *testing.T) {
 		caller.invocations(),
 		objectManagerInterface+".GetManagedObjects",
 		callInterface+".Hangup",
-		objectManagerInterface+".GetManagedObjects",
+		propertiesInterface+".GetAll",
 	)
 }
 

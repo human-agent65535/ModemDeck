@@ -99,15 +99,24 @@ func (p *Provider) observeCallTermination(
 		return !found || current.StateCode == callStateTerminated, nil
 	}
 
-	current, err := p.snapshotContent(ctx, operation)
+	// Only the target call object is read: an unrelated modem whose state
+	// cannot be read must not make this call look unterminated.
+	callPath := parsed.CallPaths[call.ID]
+	if !callPath.IsValid() {
+		return false, errors.New("the ModemManager call path is unavailable")
+	}
+	properties, found, err := p.readCallProperties(ctx, operation, callPath)
 	if err != nil {
 		return false, fmt.Errorf("verify ModemManager call termination: %w", err)
 	}
-	if currentCall, found := findCall(current.Calls, call.ID); found &&
-		currentCall.StateCode != callStateTerminated {
-		return false, nil
+	if !found {
+		return true, nil
 	}
-	return true, nil
+	state, known := int32Property(properties, "State")
+	if !known {
+		return false, errors.New("verify ModemManager call termination: the call state is unavailable")
+	}
+	return state == callStateTerminated, nil
 }
 
 func (p *Provider) terminateCall(
