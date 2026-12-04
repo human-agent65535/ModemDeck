@@ -269,6 +269,7 @@ let authenticationRequestGeneration = 0
 let authenticationRequestController = new AbortController()
 let authenticationRequiredHandler: () => void = () => undefined
 const conditionalJSONCache = new Map<string, { etag: string; body: unknown }>()
+const parsedContactIndexes = new WeakMap<object, ReturnType<typeof parseContactIndex>>()
 
 export function setClientCSRFToken(token?: string): void {
   currentCSRFToken = token?.trim() || ''
@@ -1527,7 +1528,13 @@ const realGateway: ConfiguredModemDeckGateway = {
   },
 
   async listContactIndex() {
-    return parseContactIndex(await conditionalGet(`${API_ROOT}/contacts/index`))
+    const body = await conditionalGet(`${API_ROOT}/contacts/index`)
+    if (!body || typeof body !== 'object') return parseContactIndex(body)
+    const cached = parsedContactIndexes.get(body)
+    if (cached) return cached
+    const contacts = parseContactIndex(body)
+    parsedContactIndexes.set(body, contacts)
+    return contacts
   },
 
   async getContact(id: string) {

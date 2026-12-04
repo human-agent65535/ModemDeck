@@ -50,7 +50,7 @@ import {
 import {
   bootstrapResource,
   communicationPeerName,
-  contactForNumber,
+  contactIDForRecord,
   defaultLineID,
   displayPhoneNumber,
   lineFallbackFor,
@@ -108,9 +108,11 @@ const selected = computed(() =>
   recordingCatalogState.data.find(recording => recording.id === selectedID.value)
 )
 const lines = computed(() => bootstrapResource.data?.lines || [])
-const selectedContact = computed(() =>
-  selected.value ? contactForNumber(selected.value.call.remote_number) : undefined
-)
+const selectedContactID = computed(() => selected.value && recordingContactID(selected.value))
+
+function recordingContactID({ call }: RecordingEntry): string | undefined {
+  return contactIDForRecord(call.remote_number, call.line_id, call.contact_id)
+}
 const filteredRecordings = computed(() => {
   return recordingCatalogState.data.filter(recording => {
     if (favoriteOnly.value && !recording.favorite) return false
@@ -469,11 +471,8 @@ onBeforeUnmount(() => {
                     channel="recording"
                     :name="displayName(recording)"
                     :address="recordingDisplayNumber(recording)"
-                    :contact-id="contactForNumber(recording.call.remote_number)?.id || recording.call.contact_id"
-                    :contact-bound="Boolean(
-                      recording.call.contact_id ||
-                        contactForNumber(recording.call.remote_number)
-                    )"
+                    :contact-id="recordingContactID(recording)"
+                    :contact-bound="Boolean(recordingContactID(recording))"
                     :muted="!recording.playable"
                   />
                 </ListItemAvatarStatus>
@@ -583,8 +582,8 @@ onBeforeUnmount(() => {
               channel="recording"
               :name="displayName(selected)"
               :number="recordingDisplayNumber(selected)"
-              :contact-id="selectedContact?.id || selected.call.contact_id"
-              :contact-bound="Boolean(selected.call.contact_id || selectedContact)"
+              :contact-id="selectedContactID"
+              :contact-bound="Boolean(selectedContactID)"
               :muted="!selected.playable"
               :line="lineTagLine(lineForKey(selected.call.line_id), selected.call.line_id)"
               :line-fallback="lineFallbackFor(selected.call.line_id)"
@@ -595,6 +594,7 @@ onBeforeUnmount(() => {
               <template #secondary>
                 <ContactNumberActions
                   :number="selected.call.remote_number"
+                  :line-id="selected.call.line_id"
                   :contact-id="selected.call.contact_id"
                   compact
                 />

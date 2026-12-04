@@ -35,8 +35,8 @@ import {
 import {
   bootstrapResource,
   capabilityReason,
-  contactForNumber,
-  contactIndexResource,
+  contactIndexCurrent,
+  contactIndexEntry,
   defaultLineID,
   lineCanPlaceVoiceCall,
   lineForKey,
@@ -50,7 +50,6 @@ import { normalizeDialTarget } from '../utils/dialTarget'
 import { formatDialInput, isDialEntry, phoneDestination, stripDialFormatting } from '../utils/format'
 import { phoneKeypad } from '../utils/phoneKeypad'
 import { dialSuggestions } from '../utils/dialSearch'
-import { useContactDetails } from '../composables/useContactDetails'
 import BaseAvatar from './BaseAvatar.vue'
 import ContactSuggestInput from './ContactSuggestInput.vue'
 import CallSurface from './CallSurface.vue'
@@ -77,10 +76,8 @@ const formattedNumber = computed(() =>
   formatDialInput(number.value, lineForKey(selectedLineId.value)?.home_country_iso)
 )
 const selectedContactID = ref('')
-const dialContactID = computed(() => selectedContactID.value || contactForNumber(number.value)?.id)
-const dialContactDetails = useContactDetails(() => dialContactID.value)
 const selectedContactPreferredLineID = computed(() =>
-  selectedContactID.value ? dialContactDetails.value?.data?.preferred_line_id : undefined
+  contactIndexEntry(selectedContactID.value)?.preferred_line_id
 )
 const inputAutofocus = ref(false)
 const draftContextLineKey = ref('')
@@ -187,8 +184,6 @@ const callUnavailableReason = computed(
   () =>
     dialUnavailable.value ||
     activeCallUnavailable.value ||
-    (selectedContactID.value && !lineSelectionOverridden.value && dialContactDetails.value?.status === 'loading'
-      ? t('contacts.loading') : '') ||
     (dialLines.value.length === 0 ? t('dialer.noLines') : '') ||
     (!selectedLineId.value ? t('dialer.selectLine') : '') ||
     (selectedLineBusy.value ? t('calls.lineInUse') : '') ||
@@ -215,6 +210,12 @@ function focusNumber(): void {
   })
 }
 
+const resolvedDialLine = computed(() => resolveLine('dial', {
+  contextKey: draftContextLineKey.value,
+  preferredLineID: selectedContactPreferredLineID.value,
+  number: number.value
+}))
+
 function syncResolvedLine(force = false): void {
   const selectedStillExists = dialLines.value.some(
     line => lineKey(line) === selectedLineId.value
@@ -228,11 +229,7 @@ function syncResolvedLine(force = false): void {
     return
   }
 
-  const resolved = resolveLine('dial', {
-    contextKey: draftContextLineKey.value,
-    preferredLineID: selectedContactPreferredLineID.value,
-    number: number.value
-  })
+  const resolved = resolvedDialLine.value
   const supportedResolved =
     resolved &&
     lineCanPlaceVoiceCall(resolved) &&
@@ -327,8 +324,8 @@ watch(
   () => syncResolvedLine(),
   { immediate: true }
 )
-watch(() => dialContactDetails.value?.data, contact => {
-  if (contact && !lineSelectionOverridden.value) syncResolvedLine(true)
+watch(resolvedDialLine, () => {
+  if (!lineSelectionOverridden.value) syncResolvedLine(true)
 })
 
 watch(number, (value, previous) => {
@@ -481,7 +478,7 @@ function chooseContact(suggestion?: {
   contact: { id: string; display_name: string }
   phone: { number: string; normalized_number?: string }
 }): void {
-  if (!suggestion || contactIndexResource.status !== 'ready') return
+  if (!suggestion || !contactIndexCurrent.value) return
   number.value = phoneDestination(suggestion.phone)
   contactLabel.value = suggestion.contact.display_name
   selectedContactID.value = suggestion.contact.id
@@ -757,6 +754,7 @@ onBeforeUnmount(() => {
                   <button
                     class="dialer-contact-match dialer-keypad-match__best"
                     type="button"
+                    :aria-disabled="!contactIndexCurrent"
                     @mousedown.prevent
                     @click="chooseContact(keypadSuggestions[0])"
                   >

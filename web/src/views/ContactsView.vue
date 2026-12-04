@@ -52,6 +52,8 @@ import {
   contactsResource,
   contactsPagination,
   contactEditingAvailable,
+  contactIndexCurrent,
+  contactMatchesIndex,
   defaultLineID,
   deleteContact,
   deleteContacts,
@@ -59,6 +61,7 @@ import {
   lineLabel,
   loadBootstrap,
   loadContactDetails,
+  loadContactIndex,
   loadContacts,
   loadMoreContacts,
   refreshContacts,
@@ -113,7 +116,9 @@ const filteredContacts = computed(() => {
 })
 
 const selectedId = computed(() => String(route.params.contactId || ''))
-const listedContact = computed(() => contactsResource.data.find(contact => contact.id === selectedId.value))
+const listedContact = computed(() =>
+  contactsResource.data.find(contact => contact.id === selectedId.value && contactMatchesIndex(contact))
+)
 const selectedDetails = useContactDetails(() =>
   selectedId.value && !listedContact.value
     ? selectedId.value
@@ -155,6 +160,7 @@ function openEdit(contact: Contact): void {
 }
 
 async function save(input: ContactInput): Promise<void> {
+  if (!contactIndexCurrent.value || (editing.value && !contactMatchesIndex(editing.value))) return
   saving.value = true
   editorError.value = ''
   try {
@@ -267,6 +273,7 @@ function preferredLine(contact: Contact) {
 }
 
 onMounted(() => {
+  void loadContactIndex()
   void waitForInitialLoad([() => loadBootstrap(), () => refreshContacts()])
 })
 </script>
@@ -609,6 +616,7 @@ onMounted(() => {
     :lines="contactLines"
     :default-line-id="defaultLineID"
     :saving="saving"
+    :save-disabled="!contactIndexCurrent || Boolean(editing && !contactMatchesIndex(editing))"
     :error="editorError"
     @close="editorOpen = false"
     @save="save"

@@ -69,7 +69,8 @@ import {
   capabilityReason,
   communicationPeerName,
   contactEditingAvailable,
-  contactForNumber,
+  contactIDForRecord,
+  contactIndexCurrent,
   contactsResource,
   defaultLineID,
   deleteCall,
@@ -629,6 +630,7 @@ function createContact(): void {
 }
 
 async function saveNewContact(input: ContactInput): Promise<void> {
+  if (!contactIndexCurrent.value) return
   contactSaving.value = true
   contactEditorError.value = ''
   try {
@@ -797,9 +799,9 @@ onMounted(() => {
               :thread="activity.thread"
               :name="threadName(activity.thread)"
               :peer="displayPhoneNumber(activity.thread.peer, activity.thread.line_id)"
-              :contact-id="contactForNumber(activity.thread.peer)?.id || activity.thread.contact_id"
+              :contact-id="contactIDForRecord(activity.thread.peer, activity.thread.line_id, activity.thread.contact_id)"
               :contact-bound="Boolean(
-                activity.thread.contact_id || contactForNumber(activity.thread.peer)
+                contactIDForRecord(activity.thread.peer, activity.thread.line_id, activity.thread.contact_id)
               )"
               :line="lineTagLine(lineForKey(activity.thread.line_id), activity.thread.line_id)"
               :line-fallback="lineFallbackFor(activity.thread.line_id)"
@@ -812,10 +814,9 @@ onMounted(() => {
               :call="activity.call"
               :name="callName(activity.call)"
               :number="displayPhoneNumber(activity.call.remote_number, activity.call.line_id)"
-              :contact-id="contactForNumber(activity.call.remote_number)?.id || activity.call.contact_id"
+              :contact-id="contactIDForRecord(activity.call.remote_number, activity.call.line_id, activity.call.contact_id)"
               :contact-bound="Boolean(
-                activity.call.contact_id ||
-                  contactForNumber(activity.call.remote_number)
+                contactIDForRecord(activity.call.remote_number, activity.call.line_id, activity.call.contact_id)
               )"
               :line="lineTagLine(lineForKey(activity.call.line_id), activity.call.line_id)"
               :line-fallback="lineFallbackFor(activity.call.line_id)"
@@ -1227,6 +1228,7 @@ onMounted(() => {
     :lines="contactLines"
     :default-line-id="defaultLineID"
     :saving="contactSaving"
+    :save-disabled="!contactIndexCurrent"
     :error="contactEditorError"
     @close="contactEditorOpen = false"
     @save="saveNewContact"

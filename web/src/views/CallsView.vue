@@ -57,7 +57,7 @@ import {
   callsPagination,
   capabilityReason,
   communicationPeerName,
-  contactForNumber,
+  contactIDForRecord,
   defaultLineID,
   deleteCall,
   deleteCalls,
@@ -182,11 +182,11 @@ const selected = computed(() => callsResource.data.find(call => call.id === sele
 const selectedIsContactable = computed(() =>
   Boolean(selected.value && isContactPhoneCandidate(selected.value.remote_number))
 )
-const selectedContact = computed(() =>
-  selected.value && selectedIsContactable.value
-    ? contactForNumber(selected.value.remote_number)
-    : undefined
-)
+const selectedContactID = computed(() => selected.value && callContactID(selected.value))
+
+function callContactID(call: CallRecord): string | undefined {
+  return contactIDForRecord(call.remote_number, call.line_id, call.contact_id)
+}
 const dialUnavailable = computed(() => capabilityReason('dial'))
 const messageUnavailable = computed(() => capabilityReason('message'))
 const batchCalls = computed(() => selection.selected(filteredCalls.value))
@@ -734,10 +734,8 @@ onBeforeUnmount(() => {
                 :call="call"
                 :name="displayName(call)"
                 :number="callDisplayNumber(call)"
-                :contact-id="contactForNumber(call.remote_number)?.id || call.contact_id"
-                :contact-bound="Boolean(
-                  call.contact_id || contactForNumber(call.remote_number)
-                )"
+                :contact-id="callContactID(call)"
+                :contact-bound="Boolean(callContactID(call))"
                 :line="lineTagLine(lineForKey(call.line_id), call.line_id)"
                 :line-fallback="lineFallbackFor(call.line_id)"
                 :selected="call.id === selectedId"
@@ -829,8 +827,8 @@ onBeforeUnmount(() => {
             <ContactHeaderIdentity
               :name="displayName(selected)"
               :number="callDisplayNumber(selected)"
-              :contact-id="selectedContact?.id || selected.contact_id"
-              :contact-bound="Boolean(selected.contact_id || selectedContact)"
+              :contact-id="selectedContactID"
+              :contact-bound="Boolean(selectedContactID)"
               :line="lineTagLine(lineForKey(selected.line_id), selected.line_id)"
               :line-fallback="lineFallbackFor(selected.line_id)"
             />
@@ -866,6 +864,7 @@ onBeforeUnmount(() => {
               <template #secondary>
                 <ContactNumberActions
                   :number="selected.remote_number"
+                  :line-id="selected.line_id"
                   :contact-id="selected.contact_id"
                   compact
                 />

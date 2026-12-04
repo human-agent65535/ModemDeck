@@ -18,7 +18,6 @@ import BatchActionBar from '../components/BatchActionBar.vue'
 import type { Contact, ContactIndexEntry, MessageThread } from '../api/types'
 import ContactHeaderIdentity from '../components/ContactHeaderIdentity.vue'
 import ContactNumberActions from '../components/ContactNumberActions.vue'
-import { useContactDetails } from '../composables/useContactDetails'
 import InfiniteScrollTrigger from '../components/InfiniteScrollTrigger.vue'
 import FavoriteFilterButton from '../components/FavoriteFilterButton.vue'
 import ContactSuggestInput from '../components/ContactSuggestInput.vue'
@@ -70,7 +69,9 @@ import {
   capabilityReason,
   communicationPeerName,
   CONTACT_NAME_FIRST,
-  contactForNumber,
+  contactIDForRecord,
+  contactIndexCurrent,
+  contactIndexEntry,
   defaultLineID,
   deleteMessageThread,
   deleteMessageThreads,
@@ -160,13 +161,8 @@ const newRecipient = composer.recipient
 const newRecipientName = ref(props.initialRecipientName)
 const selectedLineKey = composer.lineID
 const selectedRecipientContactID = ref('')
-const recipientContact = useContactDetails(() =>
-  composingNew.value
-    ? selectedRecipientContactID.value || contactForNumber(newRecipient.value)?.id
-    : undefined
-)
 const selectedRecipientPreferredLineID = computed(() =>
-  selectedRecipientContactID.value ? recipientContact.value?.data?.preferred_line_id : undefined
+  contactIndexEntry(selectedRecipientContactID.value)?.preferred_line_id
 )
 const composeContextLineKey = ref(props.contextLineKey)
 const lineFilterKey = ref('all')
@@ -303,17 +299,12 @@ const activeRecipientIsContactable = computed(() =>
 const selectedThreadIsOneWay = computed(() =>
   Boolean(selectedThread.value && isOneWayMessageSender(selectedThread.value.peer))
 )
-const activeContact = computed(() =>
-  activeRecipientIsContactable.value ? contactForNumber(activeRecipient.value) : undefined
-)
+const activeContactID = computed(() => selectedThread.value ? threadContactID(selectedThread.value) : undefined)
 const activeLineID = computed(() => (activeLine.value ? lineKey(activeLine.value) : ''))
 const sendDisabledReason = computed(() => {
   if (messageWriteUnavailable.value) return messageWriteUnavailable.value
   if (selectedThreadIsOneWay.value) return t('messages.senderDoesNotAcceptReplies')
   if (!activeRecipient.value) return t('messages.selectRecipient')
-  if (composingNew.value && recipientContact.value?.status === 'loading' && !lineSelectionOverridden.value) {
-    return t('contacts.loading')
-  }
   if (!activeLineID.value) return t('messages.selectLine')
   if (lineSupports(activeLine.value, 'message') === false) {
     return t('messages.lineUnsupported')
@@ -381,21 +372,27 @@ function threadDisplayNumber(thread: MessageThread): string {
   return displayPhoneNumber(thread.peer, thread.line_id)
 }
 
+function threadContactID(thread: MessageThread): string | undefined {
+  return contactIDForRecord(thread.peer, thread.line_id, thread.contact_id)
+}
+
 async function contactSaved(contact: Contact): Promise<void> {
   if (composingNew.value) newRecipientName.value = contact.display_name
   await loadThreads(true)
 }
+
+const resolvedComposeLine = computed(() => resolveLine('message', {
+  contextKey: composeContextLineKey.value,
+  preferredLineID: selectedRecipientPreferredLineID.value,
+  number: newRecipient.value
+}))
 
 function syncComposeLine(force = false): void {
   if (!composingNew.value) return
   const selectedStillExists = lines.value.some(line => lineKey(line) === selectedLineKey.value)
   if (!selectedStillExists) lineSelectionOverridden.value = false
   if (!force && lineSelectionOverridden.value) return
-  const resolved = resolveLine('message', {
-    contextKey: composeContextLineKey.value,
-    preferredLineID: selectedRecipientPreferredLineID.value,
-    number: newRecipient.value
-  })
+  const resolved = resolvedComposeLine.value
   selectedLineKey.value = resolved ? lineKey(resolved) : ''
 }
 
@@ -409,7 +406,7 @@ watch(
 )
 
 watch(
-  [lines, defaultLineID, () => recipientContact.value?.data, newRecipient, composingNew],
+  [lines, resolvedComposeLine, composingNew],
   () => syncComposeLine()
 )
 
@@ -797,6 +794,7 @@ function chooseRecipient(suggestion: {
   contact: ContactIndexEntry
   phone: { number: string; normalized_number?: string }
 }): void {
+  if (!contactIndexCurrent.value) return
   newRecipient.value = phoneDestination(suggestion.phone)
   newRecipientName.value = suggestion.contact.display_name
   selectedRecipientContactID.value = suggestion.contact.id
@@ -1124,8 +1122,8 @@ onBeforeUnmount(() => {
                 :thread="thread"
                 :name="displayNameForThread(thread)"
                 :peer="threadDisplayNumber(thread)"
-                :contact-id="contactForNumber(thread.peer)?.id || thread.contact_id"
-                :contact-bound="Boolean(thread.contact_id || contactForNumber(thread.peer))"
+                :contact-id="threadContactID(thread)"
+                :contact-bound="Boolean(threadContactID(thread))"
                 :line="lineTagLine(lineForKey(thread.line_id), thread.line_id)"
                 :line-fallback="lineFallbackFor(thread.line_id)"
                 :selected="thread.key === selectedKey && !composingNew"
@@ -1262,10 +1260,8 @@ onBeforeUnmount(() => {
               channel="message"
               :name="displayNameForThread(selectedThread)"
               :number="threadDisplayNumber(selectedThread)"
-              :contact-id="activeContact?.id || selectedThread.contact_id"
-              :contact-bound="Boolean(
-                selectedThread.contact_id || contactForNumber(selectedThread.peer)
-              )"
+              :contact-id="activeContactID"
+              :contact-bound="Boolean(activeContactID)"
               :line="lineTagLine(lineForKey(selectedThread.line_id), selectedThread.line_id)"
               :line-fallback="lineFallbackFor(selectedThread.line_id)"
             />
@@ -1288,6 +1284,7 @@ onBeforeUnmount(() => {
                 <ContactNumberActions
                   v-if="activeRecipientIsContactable"
                   :number="selectedThread.peer"
+                  :line-id="selectedThread.line_id"
                   :contact-id="selectedThread.contact_id"
                   compact
                   @saved="contactSaved"

@@ -8,6 +8,7 @@ import CountryRegionSelector from './CountryRegionSelector.vue'
 import LineSelector from './LineSelector.vue'
 import OverlayDialog from './OverlayDialog.vue'
 import { contactPhoneInputs } from '../utils/contactInput'
+import { defaultContactPhoneRegion } from '../utils/communicationAddress'
 
 type PhoneDraft = {
   id?: string
@@ -24,6 +25,8 @@ const props = defineProps<{
   lines?: LineSummary[]
   defaultLineId?: string
   initialPhone?: string
+  initialPhoneRegion?: string
+  saveDisabled?: boolean
   saving?: boolean
   error?: string
 }>()
@@ -64,15 +67,7 @@ const preferredPhoneRegions = computed(() => {
   }
   return Array.from(regions)
 })
-const defaultPhoneRegion = computed(() => {
-  const preferredDefault = props.lines?.find(line => line.id === props.defaultLineId)
-  const candidates = [preferredDefault, ...(props.lines || [])]
-  for (const line of candidates) {
-    const region = line?.home_country_iso.trim().toUpperCase() || ''
-    if (/^[A-Z]{2}$/.test(region)) return region
-  }
-  return ''
-})
+const defaultPhoneRegion = computed(() => defaultContactPhoneRegion(props.lines, props.defaultLineId))
 const valid = computed(
   () =>
     !avatarBusy.value &&
@@ -97,7 +92,7 @@ watch(
       : [{
           label: t('contacts.mobile'),
           number: initialNumber,
-          region: initialNumber.startsWith('+') ? '' : defaultPhoneRegion.value,
+          region: initialNumber.startsWith('+') ? '' : props.initialPhoneRegion ?? defaultPhoneRegion.value,
           primary: true
         }]
     initialDraft.value = JSON.stringify(draft)
@@ -127,7 +122,7 @@ function setPrimary(index: number): void {
 }
 
 function submit(): void {
-  if (!valid.value || props.saving) return
+  if (!valid.value || props.saving || props.saveDisabled) return
   emit('save', {
     display_name: draft.name.trim(),
     avatar: draft.avatar || undefined,
@@ -270,7 +265,7 @@ function submit(): void {
         <button class="secondary-button" type="button" @click="emit('close')">
           {{ t('common.cancel') }}
         </button>
-        <button class="primary-button" type="submit" :disabled="!valid || saving">
+        <button class="primary-button" type="submit" :disabled="!valid || saving || saveDisabled">
           {{ saving ? t('common.saving') : t('common.save') }}
         </button>
       </footer>

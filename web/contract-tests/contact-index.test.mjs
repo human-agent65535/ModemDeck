@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { effectScope, h, nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import TinyPinyin from 'tiny-pinyin'
 import { gateway } from '../src/api/client.ts'
 import { parseContactIndex } from '../src/api/contract.ts'
 import { createFixtureGateway } from '../src/api/fixture.ts'
@@ -14,6 +15,8 @@ import { resetFeedback } from '../src/state/feedback.ts'
 import { acceptRuntimeState, shutdownRuntimeEvents } from '../src/state/runtimeEvents.ts'
 import { openDialerAndCall, resetUIState } from '../src/state/ui.ts'
 import * as workspace from '../src/state/workspace.ts'
+import { contactNumberIdentity } from '../src/utils/communicationAddress.ts'
+import { dialSuggestions } from '../src/utils/dialSearch.ts'
 import { findNodes, hasClass, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
 const target = {
@@ -31,6 +34,19 @@ const component = (name, options) => loadComponent(
 )
 const loadActions = async () => component('ContactNumberActions', { components: {
   './SearchField.vue': await component('SearchField'),
+  './ContactEditor.vue': {
+    props: ['open', 'saveDisabled', 'initialPhone', 'initialPhoneRegion'],
+    emits: ['save', 'close'],
+    inheritAttrs: false,
+    setup: (props, { emit }) => () => props.open ? h('button', {
+      'data-create-submit': true,
+      disabled: props.saveDisabled,
+      onClick: () => emit('save', {
+        display_name: 'New contact',
+        phones: [{ number: props.initialPhone, region: props.initialPhoneRegion, label: 'mobile', primary: true }]
+      })
+    }) : null
+  },
   './OverlayDialog.vue': {
     props: ['open'],
     inheritAttrs: false,
@@ -55,6 +71,11 @@ const browser = {
   },
   HTMLInputElement: class {}
 }
+
+test.beforeEach(() => {
+  acceptRuntimeState({ epoch: 'contact-test', revision: 1, data_revision: 1 })
+})
+test.afterEach(shutdownRuntimeEvents)
 
 async function contactRouter(initialPath = '/contacts') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -206,6 +227,45 @@ test('shared canonical numbers and saved national forms do not offer duplicate a
   }
 })
 
+test('national contact actions use the record line or default country and discard an old record owner', async t => {
+  const canonical = target.phones[0].normalized_number
+  const national = '090-1234-5678'
+  const entry = { ...target, phones: [{ number: canonical, normalized_number: canonical }] }
+  let index = [entry]
+  substituteGateway(t, { listContactIndex: async () => index })
+  workspace.bootstrapResource.data = {
+    lines: [{ id: 'jp', home_country_iso: 'JP' }, { id: 'us', home_country_iso: 'US' }],
+    line_catalog: [{ id: 'jp-detached', home_country_iso: 'JP' }],
+    line_settings: { default_line_id: 'jp' }
+  }
+  await workspace.loadContactIndex()
+  const actions = await loadActions()
+  const plugins = [i18n, await contactRouter()]
+  const view = mountComponent(actions, { props: { number: national, contactId: entry.id }, plugins })
+  const us = mountComponent(actions, { props: { number: national, lineId: 'us' }, plugins })
+  t.after(() => { view.unmount(); us.unmount() })
+  assert.equal(action(view, 'contacts.view')[0]?.props.href, '/contacts/contact-51')
+  assert.equal(action(view, 'contacts.new').length, 0)
+  assert.equal(action(us, 'contacts.new').length, 1)
+  assert.equal(workspace.contactIDForRecord(national, 'jp-detached'), entry.id)
+  assert.equal(contactNumberIdentity('010 81 90 1234 5678', 'JP'), canonical)
+  assert.equal(contactNumberIdentity('00 81 90 1234 5678', 'JP'), '')
+  assert.equal(contactNumberIdentity('81 90 1234 5678', 'JP'), '')
+
+  index = [entry, { ...entry, id: 'shared' }]
+  await workspace.refreshContactIdentity()
+  await nextTick()
+  assert.equal(action(view, 'contacts.view').length, 0, 'shared number has no unique owner')
+  assert.equal(action(view, 'contacts.new').length, 0, 'shared number is already saved')
+
+  index = []
+  await workspace.refreshContactIdentity()
+  await nextTick()
+  assert.equal(action(view, 'contacts.view').length, 0, 'removed owner cannot survive in the call record')
+  assert.equal(action(view, 'contacts.new').length, 1)
+  assert.equal(action(view, 'contacts.addExisting').length, 1)
+})
+
 test('the add-to-existing picker finds a later contact and edits its full record by ID', async t => {
   workspace.resetWorkspaceState()
   const original = { ...gateway }
@@ -223,7 +283,7 @@ test('the add-to-existing picker finds a later contact and edits its full record
     ...Array.from({ length: 999 }, (_, index) => ({
       id: `listed-${index}`, display_name: `Contact ${index}`, revision: 1, preferred_line_id: '', phones: []
     })),
-    target
+    { ...target, revision: fullContact.revision }
   ]
   gateway.listContactIndex = async () => crowdedIndex
   const requestedIDs = []
@@ -231,7 +291,10 @@ test('the add-to-existing picker finds a later contact and edits its full record
   const updates = []
   gateway.updateContact = async (id, input) => {
     updates.push({ id, input })
-    return { ...fullContact, revision: 8 }
+    const saved = { ...fullContact, revision: 8 }
+    crowdedIndex[crowdedIndex.length - 1] = saved
+    gateway.getContact = async () => saved
+    return saved
   }
   await workspace.loadContactIndex()
   const view = mountComponent(await loadActions(), {
@@ -268,7 +331,7 @@ test('the add-to-existing picker finds a later contact and edits its full record
   assert.deepEqual(Array.from(updates[0].input.phones, phone => phone.number), ['090-1234-5678', number])
 })
 
-test('visible avatars and preferred lines use cached contact details fetched by ID', async t => {
+test('visible avatars fetch details by ID while preferred lines come from the index', async t => {
   workspace.resetWorkspaceState()
   const original = { ...gateway }
   t.after(() => { Object.assign(gateway, original); workspace.resetWorkspaceState() })
@@ -279,7 +342,7 @@ test('visible avatars and preferred lines use cached contact details fetched by 
     requests.push(id)
     return { ...target, avatar, preferred_line_id: 'line-preferred' }
   }
-  gateway.listContactIndex = async () => [target]
+  gateway.listContactIndex = async () => [{ ...target, preferred_line_id: 'line-preferred' }]
   await workspace.loadContactIndex()
   workspace.bootstrapResource.data = {
     lines: ['line-default', 'line-preferred'].map(id => ({ id, capabilities: { dial: true } })),
@@ -316,6 +379,7 @@ test('visible avatars and preferred lines use cached contact details fetched by 
 })
 
 test('the first runtime watermark revalidates an index read before SSE connects', async t => {
+  shutdownRuntimeEvents()
   let current = []
   let reads = 0
   substituteGateway(t, { listContactIndex: async () => { reads += 1; return current } })
@@ -324,11 +388,167 @@ test('the first runtime watermark revalidates an index read before SSE connects'
   scope.run(() => useDurablePageRefresh(workspace.refreshContactIdentity, { includeFirstWatermark: true }))
   await workspace.loadContactIndex()
   assert.equal(reads, 1)
+  assert.equal(workspace.contactIndexCurrent.value, false)
   current = [target]
   acceptRuntimeState({ epoch: 'first-frame', revision: 1, data_revision: 1 })
   await flush()
   assert.equal(reads, 2)
+  assert.equal(workspace.contactIndexCurrent.value, true)
   assert.equal(workspace.contactForNumber(target.phones[0].normalized_number)?.id, target.id)
+})
+
+test('a stale index response cannot reopen suggestions or submit an already opened contact form', async t => {
+  const unusedNumber = '+819011112222'
+  const replacement = {
+    ...target, revision: 2, phones: [{ number: unusedNumber, normalized_number: unusedNumber }]
+  }
+  const responses = []
+  const writes = []
+  substituteGateway(t, {
+    listContactIndex: async () => [target],
+    getContact: async () => target,
+    createContact: async input => { writes.push(input); return target },
+    updateContact: async (_id, input) => { writes.push(input); return target }
+  })
+  const scope = effectScope()
+  t.after(() => { scope.stop(); shutdownRuntimeEvents() })
+  acceptRuntimeState({ epoch: 'stale-index', revision: 1, data_revision: 1 })
+  await workspace.loadContactIndex()
+  scope.run(() => useDurablePageRefresh(workspace.refreshContactIdentity))
+
+  const selections = []
+  const suggest = mountComponent(await component('ContactSuggestInput'), {
+    props: { modelValue: 'zhangwei', onSelect: suggestion => selections.push(suggestion) },
+    plugins: [i18n]
+  })
+  const actions = await loadActions()
+  const optionsForActions = { props: { number: unusedNumber }, plugins: [i18n, await contactRouter()] }
+  const create = mountComponent(actions, optionsForActions)
+  const attach = mountComponent(actions, optionsForActions)
+  t.after(() => { suggest.unmount(); create.unmount(); attach.unmount() })
+  visibleNodes(suggest, node => node.tag === 'input')[0].props.onFocus({})
+  action(create, 'contacts.new')[0].props.onClick()
+  action(attach, 'contacts.addExisting')[0].props.onClick()
+  await nextTick()
+  options(attach)[0].props.onClick()
+  await flush()
+  assert.ok(visibleNodes(attach, node => node.props.type === 'submit').some(node => !node.props.disabled))
+
+  gateway.listContactIndex = () => new Promise(resolve => responses.push(resolve))
+  acceptRuntimeState({ epoch: 'stale-index', revision: 2, data_revision: 2 })
+  await flush()
+  assert.equal(responses.length, 1)
+  acceptRuntimeState({ epoch: 'stale-index', revision: 3, data_revision: 3 })
+  responses[0]([target])
+  await flush()
+  assert.equal(responses.length, 2)
+  const [staleOption] = options(suggest)
+  assert.equal(staleOption.props['aria-disabled'], true, 'the old result remains visible')
+  staleOption.props.onMousedown({ preventDefault() {} })
+  const [createSubmit] = visibleNodes(create, node => node.props['data-create-submit'])
+  assert.equal(createSubmit.props.disabled, true)
+  createSubmit.props.onClick()
+  assert.ok(visibleNodes(attach, node => node.props.type === 'submit').every(node => node.props.disabled))
+  visibleNodes(attach, node => node.tag === 'form')[0].props.onSubmit({ preventDefault() {} })
+  assert.deepEqual(writes, [])
+  assert.deepEqual(selections, [])
+
+  responses[1]([replacement])
+  await flush()
+  assert.equal(workspace.contactIndexCurrent.value, true)
+  assert.equal(action(create, 'contacts.new').length, 0)
+  assert.equal(action(attach, 'contacts.addExisting').length, 0)
+  options(suggest)[0].props.onMousedown({ preventDefault() {} })
+  assert.equal(selections[0]?.phone.normalized_number, unusedNumber)
+})
+
+test('the first index clears a cached old detail and a removed contact', async t => {
+  const newer = { ...target, revision: 2, avatar: 'new' }
+  const removed = firstPage[0]
+  const reads = []
+  substituteGateway(t, {
+    listContactIndex: async () => [newer],
+    getContact: async id => {
+      reads.push(id)
+      if (id === target.id) return reads.filter(read => read === id).length === 1 ? target : newer
+      if (reads.filter(read => read === id).length === 1) return removed
+      throw new Error('contact removed')
+    }
+  })
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  scope.run(() => {
+    useContactDetails(() => target.id)
+    useContactDetails(() => removed.id)
+  })
+  await flush()
+  assert.equal(workspace.contactDetailResource(target.id)?.data?.revision, 1)
+  assert.equal(workspace.contactDetailResource(removed.id)?.data?.id, removed.id)
+  await workspace.loadContactIndex()
+  await flush()
+  assert.equal(workspace.contactDetailResource(target.id)?.data?.avatar, 'new')
+  assert.equal(workspace.contactDetailResource(removed.id)?.data, null)
+  assert.equal(workspace.contactDetailResource(removed.id)?.status, 'error')
+  assert.deepEqual(reads, [target.id, removed.id, target.id, removed.id])
+})
+
+test('late GET and PUT details are re-read against the accepted revision and preferred line', async t => {
+  const rebound = { ...target, preferred_line_id: 'stable' }
+  const newest = { ...rebound, revision: 3, avatar: 'newest' }
+  const latePut = { ...rebound, revision: 2, avatar: 'late' }
+  let index = [rebound]
+  let publishedDetail = rebound
+  let finishGet
+  let finishPut
+  let reads = 0
+  substituteGateway(t, {
+    listContactIndex: async () => index,
+    getContact: () => ++reads === 1
+      ? new Promise(resolve => { finishGet = resolve })
+      : Promise.resolve(publishedDetail),
+    updateContact: () => new Promise(resolve => { finishPut = resolve })
+  })
+  const pending = workspace.loadContactDetails(target.id)
+  await workspace.loadContactIndex()
+  finishGet(target)
+  assert.equal((await pending)?.preferred_line_id, 'stable')
+  assert.equal(reads, 2)
+
+  const saving = workspace.saveContact({ display_name: target.display_name }, target.id)
+  index = [newest]
+  publishedDetail = newest
+  await workspace.refreshContactIdentity()
+  finishPut(latePut)
+  await saving
+  assert.notEqual(workspace.contactDetailResource(target.id)?.data?.avatar, 'late')
+  await flush()
+  assert.equal(workspace.contactDetailResource(target.id)?.data?.avatar, 'newest')
+  assert.equal(workspace.contactsResource.data.find(contact => contact.id === target.id)?.revision, 3)
+  assert.equal(reads, 3)
+})
+
+test('pinyin keys survive repeated searches of a large index and are rebuilt for changed entries', async t => {
+  const parse = t.mock.method(TinyPinyin, 'parse')
+  let index = Array.from({ length: 6000 }, (_, i) => ({
+    ...target, id: `large-${i}`, display_name: `张三${i}`
+  }))
+  substituteGateway(t, { listContactIndex: async () => structuredClone(index) })
+  await workspace.loadContactIndex()
+  const search = text => dialSuggestions(workspace.searchableContactIndex.value, text, {
+    spellsNames: true, minimumNumberDigits: 3, limit: 5
+  })
+  assert.deepEqual(search('nonesuch'), [])
+  assert.equal(parse.mock.callCount(), index.length)
+  assert.deepEqual(search('nonexistent'), [])
+  await workspace.refreshContactIdentity()
+  assert.deepEqual(search('nonesuch'), [])
+  assert.equal(parse.mock.callCount(), index.length)
+  index = index.map((contact, i) => i === index.length - 1
+    ? { ...contact, display_name: '李明', revision: 2 }
+    : contact)
+  await workspace.refreshContactIdentity()
+  assert.equal(search('liming')[0]?.contact.id, index.at(-1).id)
+  assert.equal(parse.mock.callCount(), index.length + 1)
 })
 
 test('unrelated durable writes preserve ready suggestions and in-flight or cached details', async t => {
@@ -392,13 +612,14 @@ test('unrelated durable writes preserve ready suggestions and in-flight or cache
   await flush()
 })
 
-test('detail-only edits and line rebinds refresh the affected cached contact', async t => {
+test('durable writes reconcile detail-only changes and line rebinds; telemetry alone does not re-read', async t => {
   const other = firstPage[0]
   let indexContact = { ...target, preferred_line_id: 'line-provisional' }
   let detailContact = { ...indexContact, avatar: 'data:image/png;base64,AA==' }
   const detailRequests = []
+  let indexReads = 0
   substituteGateway(t, {
-    listContactIndex: async () => [other, indexContact],
+    listContactIndex: async () => { indexReads += 1; return [other, indexContact] },
     getContact: async id => {
       detailRequests.push(id)
       return id === indexContact.id ? detailContact : other
@@ -408,7 +629,7 @@ test('detail-only edits and line rebinds refresh the affected cached contact', a
   t.after(() => { scope.stop(); shutdownRuntimeEvents() })
   acceptRuntimeState({ epoch: 'contact-detail', revision: 1, data_revision: 1 })
   scope.run(() => {
-    useDurablePageRefresh(workspace.refreshContactIdentity, { includeCommunicationChanges: true })
+    useDurablePageRefresh(workspace.refreshContactIdentity)
     useContactDetails(() => target.id)
     useContactDetails(() => other.id)
   })
@@ -426,11 +647,18 @@ test('detail-only edits and line rebinds refresh the affected cached contact', a
 
   indexContact = { ...indexContact, preferred_line_id: 'line-stable' }
   detailContact = { ...detailContact, preferred_line_id: indexContact.preferred_line_id }
-  acceptRuntimeState({
-    epoch: 'contact-detail', revision: 3, data_revision: 2,
-    communication: { capabilities: {}, lines: [], line_catalog: [] }
-  })
+  for (let revision = 3; revision <= 6; revision += 1) {
+    acceptRuntimeState({
+      epoch: 'contact-detail', revision, data_revision: 2,
+      communication: { capabilities: {}, lines: [], line_catalog: [] }
+    })
+    await flush()
+  }
+  assert.equal(indexReads, 2)
+  assert.equal(workspace.contactDetailResource(target.id)?.data?.preferred_line_id, 'line-provisional')
+  acceptRuntimeState({ epoch: 'contact-detail', revision: 7, data_revision: 3 })
   await flush()
+  assert.equal(indexReads, 3)
   assert.equal(workspace.contactDetailResource(target.id)?.data?.preferred_line_id, 'line-stable')
   assert.equal(workspace.contactDetailResource(target.id)?.data?.revision, 2)
   assert.equal(workspace.contactDetailResource(other.id), cached)
@@ -486,6 +714,7 @@ test('a late contact detail error offers Retry in the selected mobile detail pan
   let reads = 0
   substituteGateway(t, {
     getBootstrap: fixture.getBootstrap,
+    listContactIndex: async () => [target],
     listContacts: async () => ({ items: firstPage, meta: { limit: 50, has_more: true, next_cursor: 'next' } }),
     getContact: async id => {
       reads += 1
@@ -514,11 +743,15 @@ test('a late contact detail error offers Retry in the selected mobile detail pan
   assert.ok(visibleNodes(view, node => node.tag === 'h2' && node.text === target.display_name).length)
 })
 
-async function mountDialer(t, overrides = {}) {
+async function mountDialer(t, overrides = {}, extraLineID) {
   resetUIState()
   shutdownCallRuntime()
   const fixture = createFixtureGateway()
   const bootstrap = await fixture.getBootstrap()
+  if (extraLineID) {
+    const main = bootstrap.lines.find(line => line.id === bootstrap.line_settings.default_line_id)
+    bootstrap.lines.push({ ...main, id: extraLineID })
+  }
   substituteGateway(t, {
     ...fixture, listContactIndex: async () => [...firstPage, target],
     getContact: async () => target, ...overrides
@@ -537,22 +770,49 @@ async function mountDialer(t, overrides = {}) {
 
 test('immediate callbacks submit on the requested line without waiting for the contact', async t => {
   const prepared = []
+  const requested = 'callback-line'
   let finishContact
-  const { lines } = await mountDialer(t, {
+  await mountDialer(t, {
+    listContactIndex: async () => [{ ...target, preferred_line_id: 'line-fixture-main' }],
     getContact: () => new Promise(resolve => { finishContact = resolve }),
     prepareCall: async (line, number) => {
       prepared.push({ line, number })
       throw new Error('synthetic preparation failure before dialing')
     }
-  })
-  const line = lines.findLast(line => line.capabilities.dial && line.capabilities.media)
+  }, requested)
   const number = target.phones[0].normalized_number
-  openDialerAndCall(number, target.display_name, line.id)
+  const detail = workspace.loadContactDetails(target.id)
+  openDialerAndCall(number, target.display_name, requested)
   await flush()
-  assert.deepEqual(prepared, [{ line: line.id, number }])
-  finishContact(target)
+  assert.deepEqual(prepared, [{ line: requested, number }])
+  finishContact({ ...target, preferred_line_id: 'line-fixture-main' })
+  await detail
   await flush()
   assert.equal(prepared.length, 1)
+})
+
+test('a selected contact dials with the indexed preferred line after detail fails', async t => {
+  const preferred = 'other-dial-line'
+  const prepared = []
+  const { view } = await mountDialer(t, {
+    listContactIndex: async () => [{ ...target, preferred_line_id: preferred }],
+    getContact: async () => { throw new Error('detail offline') },
+    prepareCall: async (line, number) => {
+      prepared.push({ line, number })
+      throw new Error('synthetic preparation failure before dialing')
+    }
+  }, preferred)
+  await workspace.loadContactDetails(target.id)
+  assert.equal(workspace.contactDetailResource(target.id)?.status, 'error')
+  const [input] = visibleNodes(view, node => node.props.role === 'combobox')
+  input.props.onFocus({})
+  input.props.onInput({ target: { value: 'zhangwei' } })
+  await nextTick()
+  options(view)[0].props.onMousedown({ preventDefault() {} })
+  await flush()
+  input.props.onKeydown({ key: 'Enter', preventDefault() {} })
+  await flush()
+  assert.deepEqual(prepared, [{ line: preferred, number: target.phones[0].normalized_number }])
 })
 
 test('dialer keypad matches and selects a T9 result from beyond the first page', async t => {
@@ -582,11 +842,19 @@ test('dialer keypad matches and selects a T9 result from beyond the first page',
   assert.ok(visibleNodes(view, node => node.text === target.display_name).length)
 })
 
-test('selecting a pinyin recipient fills the actual message compose field', async t => {
+test('pinyin selection fills the message recipient and chooses the indexed line after detail fails', async t => {
   const fixture = createFixtureGateway()
+  const preferred = 'other-message-line'
   substituteGateway(t, {
-    ...fixture, listContactIndex: async () => [...firstPage, target],
-    getContact: async () => target
+    ...fixture,
+    getBootstrap: async () => {
+      const bootstrap = await fixture.getBootstrap()
+      const main = bootstrap.lines.find(line => line.id === bootstrap.line_settings.default_line_id)
+      bootstrap.lines.push({ ...main, id: preferred })
+      return bootstrap
+    },
+    listContactIndex: async () => [...firstPage, { ...target, preferred_line_id: preferred }],
+    getContact: async () => { throw new Error('detail offline') }
   })
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { name: 'messages', path: '/messages/:threadRef?', component: {} }
@@ -597,11 +865,17 @@ test('selecting a pinyin recipient fills the actual message compose field', asyn
     components: {
       '../components/workspace/WorkspaceMasterDetail.vue': renderSlot('detail'),
       '../components/workspace/WorkspaceDetailHeader.vue': renderSlot('identity'),
-      '../components/ContactSuggestInput.vue': await component('ContactSuggestInput')
+      '../components/ContactSuggestInput.vue': await component('ContactSuggestInput'),
+      '../components/LineSelector.vue': {
+        props: ['modelValue'],
+        setup: props => () => h('output', { 'data-line-selector': true }, props.modelValue)
+      }
     }
   }), { plugins: [i18n, router] })
   t.after(view.unmount)
   await flush()
+  await workspace.loadContactDetails(target.id)
+  assert.equal(workspace.contactDetailResource(target.id)?.status, 'error')
   const [input] = visibleNodes(view, node => node.props.role === 'combobox')
   input.props.onFocus({})
   input.props.onInput({ target: { value: 'zhangwei' } })
@@ -612,6 +886,7 @@ test('selecting a pinyin recipient fills the actual message compose field', asyn
   await flush()
   assert.equal(input.props.value, target.phones[0].normalized_number)
   assert.ok(visibleNodes(view, node => node.text === target.display_name).length)
+  assert.equal(visibleNodes(view, node => node.props['data-line-selector'])[0]?.text, preferred)
 })
 
 test('contact mutations refresh the index even if an older read is in flight', async t => {

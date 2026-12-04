@@ -10,7 +10,6 @@ type DurablePageRefreshOptions = {
   enabled?: () => boolean
   documentTarget?: VisibilityTarget
   includeFirstWatermark?: boolean
-  includeCommunicationChanges?: boolean
 }
 
 export function useDurablePageRefresh(
@@ -51,12 +50,7 @@ export function useDurablePageRefresh(
   }
 
   const stop = watch(
-    () => {
-      const { dataWatermark } = runtimeEventState
-      return dataWatermark && options.includeCommunicationChanges
-        ? `${dataWatermark}/${runtimeEventState.communicationWatermark}`
-        : dataWatermark
-    },
+    () => runtimeEventState.dataWatermark,
     (watermark, previous) => {
       if (!watermark || watermark === previous || (!previous && !options.includeFirstWatermark)) return
       void request()

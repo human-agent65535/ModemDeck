@@ -78,10 +78,7 @@ import OverlayDialog from './OverlayDialog.vue'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-useDurablePageRefresh(refreshContactIdentity, {
-  includeFirstWatermark: true,
-  includeCommunicationChanges: true
-})
+useDurablePageRefresh(refreshContactIdentity, { includeFirstWatermark: true })
 const permanentDialer = ref(false)
 const nonModalDialer = ref(false)
 const mobileMoreOpen = ref(false)

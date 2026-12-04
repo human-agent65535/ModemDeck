@@ -37,6 +37,7 @@ import {
   bootstrapResource,
   communicationPeerName,
   contactForNumber,
+  contactPhoneRegion,
   displayPhoneNumber,
   lineForKey,
   lineSupports,
@@ -72,7 +73,9 @@ const dismissCall = () => isTestCall.value ? dismissCallTest() : dismissRealCall
 const dtmfDigits = computed(() => callState.dtmfDigits)
 const line = computed(() => (session.value ? lineForKey(session.value.line_id) : undefined))
 const contact = computed(() =>
-  session.value ? contactForNumber(session.value.remote_number) : undefined
+  session.value
+    ? contactForNumber(session.value.remote_number, contactPhoneRegion(session.value.line_id))
+    : undefined
 )
 const presentedNumber = computed(() =>
   session.value

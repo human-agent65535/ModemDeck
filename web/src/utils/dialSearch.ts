@@ -60,17 +60,17 @@ export function nameSearchKeys(name: string): NameSearchKeys {
   }
 }
 
-const cache = new Map<string, NameSearchKeys>()
+const names = new WeakMap<object, { name: string; lowered: string; keys: NameSearchKeys }>()
 
 /** Converting names to pinyin is slow enough to cache across keystrokes. */
-export function cachedNameSearchKeys(name: string): NameSearchKeys {
-  let keys = cache.get(name)
-  if (!keys) {
-    if (cache.size > 5000) cache.clear()
-    keys = nameSearchKeys(name)
-    cache.set(name, keys)
+function contactSearchName(contact: { display_name: string }) {
+  const name = contact.display_name
+  let searchable = names.get(contact)
+  if (searchable?.name !== name) {
+    searchable = { name, lowered: name.toLocaleLowerCase(), keys: nameSearchKeys(name) }
+    names.set(contact, searchable)
   }
-  return keys
+  return searchable
 }
 
 /** Typed letters, without spaces or tone marks, as full pinyin from a syllable or initials. */
@@ -117,18 +117,20 @@ export function dialSuggestions<
   const nameMatches: DialSuggestion<Contact, Phone>[] = []
   const numberMatches: DialSuggestion<Contact, Phone>[] = []
   for (const contact of contacts) {
-    const keys = cachedNameSearchKeys(contact.display_name)
-    const nameMatched = searchesName
-      ? contact.display_name.toLocaleLowerCase().includes(lowered) || matchesNameLetters(keys, letters)
-      : keypadEntry && matchesNameKeypad(keys, digits)
+    const name = searchesName || keypadEntry ? contactSearchName(contact) : undefined
+    const nameMatched = name && (searchesName
+      ? name.lowered.includes(lowered) || matchesNameLetters(name.keys, letters)
+      : matchesNameKeypad(name.keys, digits))
     for (const phone of contact.phones) {
       if (nameMatched) {
         nameMatches.push({ contact, phone })
-      } else if (!searchesName && digits.length >= options.minimumNumberDigits && phone.number.replace(/\D/g, '').includes(digits)) {
+      } else if (!searchesName && numberMatches.length < options.limit &&
+        digits.length >= options.minimumNumberDigits && phone.number.replace(/\D/g, '').includes(digits)) {
         numberMatches.push({ contact, phone })
       }
     }
-    if (nameMatches.length >= options.limit) break
+    if (nameMatches.length >= options.limit ||
+      (!keypadEntry && numberMatches.length >= options.limit)) break
   }
   return [...nameMatches, ...numberMatches].slice(0, options.limit)
 }

@@ -2202,6 +2202,10 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       queueMicrotask(() => {
         if (!runtimeEventSubscribers.has(handlers)) return
         handlers.onOpen()
+        handlers.onState({
+          epoch: 'fixture', revision: 0, data_revision: 0,
+          observed_at: new Date().toISOString()
+        })
         if (
           fixtureUpdateOperation &&
           normalizedUpdateOperationID === fixtureUpdateOperation.id

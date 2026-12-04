@@ -10,13 +10,15 @@ import OverlayDialog from './OverlayDialog.vue'
 import SearchField from './SearchField.vue'
 import { useContactDetails } from '../composables/useContactDetails'
 import { isContactPhoneCandidate } from '../utils/communicationAddress'
-import { phoneIdentitiesMatch } from '../utils/lineIdentity'
 import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
 import {
   bootstrapResource,
   contactEditingAvailable,
-  contactForNumber,
+  contactIDForRecord,
+  contactIndexCurrent,
   contactIndexResource,
+  contactMatchesIndex,
+  contactPhoneRegion,
   defaultLineID,
   isSavedContactNumber,
   lineKey,
@@ -30,6 +32,7 @@ const props = withDefaults(
   defineProps<{
     number: string
     contactId?: string
+    lineId?: string
     compact?: boolean
   }>(),
   { compact: false }
@@ -50,14 +53,13 @@ const saving = ref(false)
 const error = ref('')
 const numberIsContactable = computed(() => isContactPhoneCandidate(props.number))
 const indexReady = computed(() => contactIndexResource.status === 'ready')
-const contactID = computed(() =>
-  (indexReady.value ? contactForNumber(props.number)?.id : undefined) || props.contactId
-)
+const region = computed(() => contactPhoneRegion(props.lineId))
+const contactID = computed(() => contactIDForRecord(props.number, props.lineId, props.contactId))
 const indexFailed = computed(() =>
   contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden'
 )
-const numberIsSaved = computed(() => Boolean(contactID.value || isSavedContactNumber(props.number)))
-const canEditNumber = computed(() => contactEditingAvailable && indexReady.value && !numberIsSaved.value)
+const numberIsSaved = computed(() => Boolean(contactID.value || isSavedContactNumber(props.number, region.value)))
+const canEditNumber = computed(() => contactEditingAvailable && contactIndexCurrent.value && !numberIsSaved.value)
 
 const pageSize = 50
 const sortedContacts = computed(() =>
@@ -82,7 +84,14 @@ const contactLines = computed(
 )
 
 const selectedContactDetails = useContactDetails(() => selectedContactID.value || undefined)
-const selectedContact = computed(() => selectedContactDetails.value?.data)
+const selectedContact = computed(() => {
+  const contact = selectedContactDetails.value?.data
+  return contact && contactMatchesIndex(contact) ? contact : null
+})
+
+function selectContact(id: string): void {
+  if (canEditNumber.value) selectedContactID.value = id
+}
 
 watch(search, () => { page.value = 0 })
 watch(numberIsSaved, saved => {
@@ -150,15 +159,6 @@ async function createContact(input: ContactInput): Promise<void> {
 async function addToContact(): Promise<void> {
   const contact = selectedContact.value
   if (!contact || !canEditNumber.value || !numberIsContactable.value || saving.value) return
-  if (
-    contact.phones.some(phone =>
-      phoneIdentitiesMatch(phone.normalized_number || phone.number, props.number)
-    )
-  ) {
-    error.value = t('contacts.duplicateNumber')
-    return
-  }
-
   saving.value = true
   error.value = ''
   try {
@@ -169,6 +169,7 @@ async function addToContact(): Promise<void> {
           {
             label: phoneLabel.value.trim() || t('contacts.other'),
             number: props.number.trim(),
+            ...(region.value ? { region: region.value } : {}),
             primary: !contact.phones.some(phone => phone.primary)
           }
         ]
@@ -233,9 +234,11 @@ async function addToContact(): Promise<void> {
     v-if="numberIsContactable"
     :open="createOpen"
     :initial-phone="number"
+    :initial-phone-region="region"
     :lines="contactLines"
     :default-line-id="defaultLineID"
     :saving="saving"
+    :save-disabled="!canEditNumber"
     :error="error"
     @close="closeCreate"
     @save="createContact"
@@ -298,7 +301,8 @@ async function addToContact(): Promise<void> {
             type="button"
             role="option"
             :aria-selected="candidate.id === selectedContactID"
-            @click="selectedContactID = candidate.id"
+            :disabled="!canEditNumber"
+            @click="selectContact(candidate.id)"
           >
             <BaseAvatar :name="candidate.display_name" :contact-id="candidate.id" />
             <span>

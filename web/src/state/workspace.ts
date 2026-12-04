@@ -1,4 +1,4 @@
-import { computed, reactive, type Ref } from 'vue'
+import { computed, reactive, ref, type Ref } from 'vue'
 import { gateway } from '../api/client'
 import type {
   BootstrapResponse,
@@ -32,6 +32,8 @@ import { translate } from '../i18n'
 import { errorResourceStatus, LocalizedError, userErrorMessage } from '../utils/errorMessage'
 import { formatPhoneNumber } from '../utils/format'
 import { playOutgoingMessageSound } from './browserSounds'
+import { runtimeEventState } from './runtimeEvents'
+import { contactNumberIdentity, defaultContactPhoneRegion, isContactPhoneCandidate } from '../utils/communicationAddress'
 import { compactPhoneSyntax, lineTagFallback, normalizedPhoneIdentity } from '../utils/lineIdentity'
 import {
   acceptFirstPage,
@@ -73,9 +75,18 @@ async function load<T>(target: Resource<T>, loader: () => Promise<T>): Promise<T
 export const bootstrapResource = resource<BootstrapResponse | null>(null)
 export const contactsResource = resource<Contact[]>([])
 export const contactIndexResource = resource<ContactIndexEntry[]>([])
+const contactIndexWatermark = ref<string>()
+const contactIndexAtWatermark = computed(() =>
+  contactIndexResource.status === 'ready' &&
+  contactIndexWatermark.value === runtimeEventState.dataWatermark
+)
+export const contactIndexCurrent = computed(() =>
+  Boolean(runtimeEventState.dataWatermark) && contactIndexAtWatermark.value
+)
 export const searchableContactIndex = computed(() =>
   contactIndexResource.status === 'ready' ? contactIndexResource.data : []
 )
+const contactsByID = computed(() => new Map(contactIndexResource.data.map(contact => [contact.id, contact])))
 export const threadsResource = resource<MessageThread[]>([])
 export const callsResource = resource<CallRecord[]>([])
 export const devicesResource = resource<Device[]>([])
@@ -338,14 +349,12 @@ export function resolveLine(
   const explicitlyPreferredLine = byID(options.preferredLineID)
   if (explicitlyPreferredLine) return explicitlyPreferredLine
 
-  const contact =
-    options.preferredLineID || !options.number
-      ? undefined
-      : contactForNumber(options.number)
   const contextLine = byID(options.contextKey)
   if (contextLine) return contextLine
 
-  const preferredLine = byID(contactDetailResource(contact?.id)?.data?.preferred_line_id)
+  const preferredLine = byID(options.number
+    ? contactForNumber(options.number, contactPhoneRegion(options.contextKey))?.preferred_line_id
+    : undefined)
   if (preferredLine) return preferredLine
 
   return byID(bootstrapResource.data?.line_settings.default_line_id)
@@ -467,23 +476,43 @@ const indexedPhones = computed(() => {
   return { owners, saved }
 })
 
-export function contactForNumber(number: string): ContactIndexEntry | undefined {
-  return indexedPhones.value.owners.get(normalizedPhoneIdentity(number))
+export function contactIndexEntry(id: string): ContactIndexEntry | undefined {
+  return contactsByID.value.get(id)
 }
 
-export function isSavedContactNumber(number: string): boolean {
-  return indexedPhones.value.saved.has(compactPhoneSyntax(number))
+export function contactPhoneRegion(lineID?: string): string {
+  const bootstrap = bootstrapResource.data
+  if (!bootstrap) return ''
+  const line = lineID ? lineForKey(lineID) : undefined
+  return defaultContactPhoneRegion(line ? [line] : [], lineID) ||
+    defaultContactPhoneRegion(bootstrap.lines, defaultLineID.value)
 }
 
-export function contactPhoneForNumber(number: string): ContactIndexPhone | undefined {
-  const identity = normalizedPhoneIdentity(number)
-  const contact = contactForNumber(number)
+export function contactForNumber(number: string, region = ''): ContactIndexEntry | undefined {
+  return indexedPhones.value.owners.get(contactNumberIdentity(number, region))
+}
+
+export function contactIDForRecord(number: string, lineID?: string, recordedID?: string): string | undefined {
+  if (!isContactPhoneCandidate(number)) return undefined
+  if (contactIndexWatermark.value === undefined) return recordedID
+  return contactForNumber(number, contactPhoneRegion(lineID))?.id
+}
+
+export function isSavedContactNumber(number: string, region = ''): boolean {
+  const canonical = contactNumberIdentity(number, region)
+  if (canonical) return indexedPhones.value.owners.has(canonical)
+  return !region && indexedPhones.value.saved.has(compactPhoneSyntax(number))
+}
+
+export function contactPhoneForNumber(number: string, region = ''): ContactIndexPhone | undefined {
+  const identity = contactNumberIdentity(number, region)
+  const contact = indexedPhones.value.owners.get(identity)
   if (!contact) return undefined
   return contact.phones.find(phone => contactPhoneIdentity(phone) === identity)
 }
 
 export function displayPhoneNumber(number: string, lineReference = ''): string {
-  const contactNumber = contactPhoneForNumber(number)?.number.trim()
+  const contactNumber = contactPhoneForNumber(number, contactPhoneRegion(lineReference))?.number.trim()
   if (contactNumber) return contactNumber
   return formatPhoneNumber(number, lineForKey(lineReference)?.home_country_iso)
 }
@@ -510,7 +539,7 @@ export function communicationPeerName(
 ): string {
   for (const source of sources) {
     const name =
-      source === 'record' ? peer.recordName : contactForNumber(peer.number)?.display_name
+      source === 'record' ? peer.recordName : contactForNumber(peer.number, contactPhoneRegion(peer.lineID))?.display_name
     if (name) return name
   }
   return displayPhoneNumber(peer.number, peer.lineID) || translate('calls.unknownNumber')
@@ -563,8 +592,8 @@ export function loadContacts(force = false): Promise<Contact[] | null> {
 
 export function loadContactIndex(): Promise<ContactIndexEntry[] | null> {
   if (contactIndexLoad) return contactIndexLoad
-  if (contactIndexResource.status === 'ready') return Promise.resolve(contactIndexResource.data)
-  return refreshContactIndex()
+  if (contactIndexAtWatermark.value) return Promise.resolve(contactIndexResource.data)
+  return readContactIndex(contactIndexResource.status !== 'ready')
 }
 
 export function refreshContactIndex(): Promise<ContactIndexEntry[] | null> {
@@ -578,21 +607,30 @@ export function refreshContactIdentity(): Promise<ContactIndexEntry[] | null> {
 
 function acceptContactIndex(data: ContactIndexEntry[]): void {
   const previous = contactIndexResource.data
-  if (data.length === previous.length && data.every((contact, index) =>
-    sameContactVersion(previous[index]!, contact)
-  )) return
-
-  const nextByID = new Map(data.map(contact => [contact.id, contact]))
-  for (const old of previous) {
-    const next = nextByID.get(old.id)
-    const details = contactDetails.get(old.id)?.data
-    if (next && (details ? sameContactVersion(details, next) : sameContactVersion(old, next))) {
-      continue
-    }
-    contactDetails.delete(old.id)
-    contactDetailLoads.delete(old.id)
+  const previousByID = contactsByID.value
+  const entries = data.map(entry => {
+    const old = previousByID.get(entry.id)
+    return old && sameContactVersion(old, entry) ? old : entry
+  })
+  if (entries.length !== previous.length || entries.some((entry, index) => entry !== previous[index])) {
+    contactIndexResource.data = entries
   }
-  contactIndexResource.data = data
+  for (const [id, target] of contactDetails) {
+    const entry = contactsByID.value.get(id)
+    if (target.data && (!entry || !sameContactVersion(target.data, entry))) {
+      target.data = null
+      if (!contactDetailLoads.has(id)) target.status = 'idle'
+    } else if (entry && (target.status === 'error' || target.status === 'forbidden')) {
+      const old = previousByID.get(id)
+      if (old && old !== entry) target.status = 'idle'
+    }
+  }
+}
+
+export function contactMatchesIndex(contact: Contact): boolean {
+  if (contactIndexWatermark.value === undefined) return true
+  const entry = contactsByID.value.get(contact.id)
+  return Boolean(entry && sameContactVersion(contact, entry))
 }
 
 function sameContactVersion(previous: ContactIndexEntry | Contact, next: ContactIndexEntry): boolean {
@@ -613,15 +651,19 @@ function readContactIndex(invalidate: boolean): Promise<ContactIndexEntry[] | nu
   const previous = contactIndexLoad
   const operation = Promise.resolve(previous).then(async () => {
     if (contactIndexLoad !== operation || contactIndexRefreshPending) return null
+    const watermark = runtimeEventState.dataWatermark
     try {
       const data = await gateway.listContactIndex()
-      if (contactIndexLoad !== operation || contactIndexRefreshPending) return null
+      if (contactIndexLoad !== operation || contactIndexRefreshPending ||
+        watermark !== runtimeEventState.dataWatermark) return null
       acceptContactIndex(data)
+      contactIndexWatermark.value = watermark
       contactIndexResource.status = 'ready'
       contactIndexResource.error = ''
       return contactIndexResource.data
     } catch (error) {
-      if (contactIndexLoad !== operation || contactIndexRefreshPending) return null
+      if (contactIndexLoad !== operation || contactIndexRefreshPending ||
+        watermark !== runtimeEventState.dataWatermark) return null
       contactIndexResource.status = errorResourceStatus(error)
       contactIndexResource.error = userErrorMessage(error, translate('contacts.loadFailed'))
       return null
@@ -653,13 +695,38 @@ export function contactDetailResource(id: string | undefined): Resource<Contact 
   return id ? contactDetails.get(id) : undefined
 }
 
-export function loadContactDetails(id: string): Promise<Contact | null> {
+export function loadContactDetails(id: string, force = false): Promise<Contact | null> {
   const pending = contactDetailLoads.get(id)
   if (pending) return pending
   const target = contactDetails.get(id) ?? resource<Contact | null>(null)
-  if (target.status === 'ready') return Promise.resolve(target.data)
+  if (!force && target.status === 'ready' && target.data && contactMatchesIndex(target.data)) {
+    return Promise.resolve(target.data)
+  }
   contactDetails.set(id, target)
-  const operation = load(target, () => gateway.getContact(id)).finally(() => {
+  target.status = 'loading'
+  target.error = ''
+  const current = () => contactDetails.get(id) === target
+  const operation = (async () => {
+    try {
+      let contact = await gateway.getContact(id)
+      if (!current()) return null
+      if (!contactMatchesIndex(contact)) {
+        await (contactIndexLoad ?? refreshContactIdentity())
+        if (!current()) return null
+        contact = await gateway.getContact(id)
+      }
+      if (!current()) return null
+      if (!contactMatchesIndex(contact)) throw new LocalizedError(translate('contacts.loadFailed'))
+      target.data = contact
+      target.status = 'ready'
+      return contact
+    } catch (error) {
+      if (!current()) return null
+      target.status = errorResourceStatus(error)
+      target.error = errorText(error)
+      return null
+    }
+  })().finally(() => {
     if (contactDetailLoads.get(id) === operation) contactDetailLoads.delete(id)
   })
   contactDetailLoads.set(id, operation)
@@ -1175,6 +1242,7 @@ export function resetWorkspaceState(): void {
   bootstrapLoad = undefined
   contactsLoad = undefined
   contactIndexLoad = undefined
+  contactIndexWatermark.value = undefined
   contactIndexRefreshHolds = 0
   contactIndexRefreshPending = false
   contactDetails.clear()
@@ -1333,14 +1401,30 @@ export async function saveContact(input: ContactInput, id?: string): Promise<Con
     saved = await gateway.createContact(input)
   }
   if (generation !== workspaceGeneration) return saved
+  const matches = contactMatchesIndex(saved)
+  if (matches) {
+    updateListedContact(saved)
+    contactDetailLoads.delete(saved.id)
+    contactDetails.set(saved.id, reactive({ status: 'ready', data: saved, error: '' }))
+  }
+  const refresh = refreshContactIndex()
+  if (!matches && !contactIndexRefreshHolds) {
+    void refresh.then(async () => {
+      if (generation !== workspaceGeneration) return
+      const contact = await loadContactDetails(saved.id, true)
+      if (generation === workspaceGeneration && contact && contactMatchesIndex(contact)) {
+        updateListedContact(contact)
+      }
+    })
+  }
+  return saved
+}
+
+function updateListedContact(saved: Contact): void {
   contactsResource.data = contactsResource.data
     .filter(contact => contact.id !== saved.id)
     .concat(saved)
     .sort((a, b) => a.display_name.localeCompare(b.display_name))
-  contactDetailLoads.delete(saved.id)
-  contactDetails.set(saved.id, reactive({ status: 'ready', data: saved, error: '' }))
-  void refreshContactIndex()
-  return saved
 }
 
 export async function deleteContact(contact: Contact): Promise<void> {

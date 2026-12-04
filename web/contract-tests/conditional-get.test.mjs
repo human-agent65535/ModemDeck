@@ -47,3 +47,25 @@ test('conditional collection GET reuses only the current authentication memory c
     rotateAuthenticationRequestScope()
   }
 })
+
+test('the contact index reuses parsed entries for a 304 and drops them at authentication rotation', async t => {
+  const contact = {
+    id: 'contact-1', display_name: 'Test contact', revision: 1, preferred_line_id: '', phones: []
+  }
+  const fetch = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.match(String(input), /\/contacts\/index$/)
+    if (new Headers(init?.headers).get('If-None-Match') === '"index"') {
+      return new Response(null, { status: 304 })
+    }
+    return Response.json({ contacts: [contact] }, { headers: { ETag: '"index"' } })
+  })
+  t.after(rotateAuthenticationRequestScope)
+  const first = await gateway.listContactIndex()
+  assert.deepEqual(first, [contact])
+  assert.equal(await gateway.listContactIndex(), first)
+  rotateAuthenticationRequestScope()
+  const next = await gateway.listContactIndex()
+  assert.deepEqual(next, [contact])
+  assert.notEqual(next, first)
+  assert.equal(fetch.mock.callCount(), 3)
+})

@@ -158,7 +158,7 @@ test('recordings reuse the compact contact identity and actions in the header', 
   assert.match(source, /<ContactHeaderIdentity/)
   assert.match(
     source,
-    /<CommunicationAvatar[\s\S]*channel="recording"[\s\S]*:address="recordingDisplayNumber\(recording\)"[\s\S]*:contact-id="contactForNumber\(recording\.call\.remote_number\)\?\.id \|\| recording\.call\.contact_id"/
+    /<CommunicationAvatar[\s\S]*channel="recording"[\s\S]*:address="recordingDisplayNumber\(recording\)"[\s\S]*:contact-id="recordingContactID\(recording\)"/
   )
   assert.match(source, /class="recording-list-item__avatar"/)
   assert.match(source, /:number="selected\.call\.remote_number"/)
@@ -181,7 +181,7 @@ test('contact details keep their avatar within the shared header geometry', asyn
 test('incoming and outgoing call surfaces reuse a matched contact avatar', async () => {
   const source = await readFile(callSurface, 'utf8')
 
-  assert.match(source, /contactForNumber\(session\.value\.remote_number\)/)
+  assert.match(source, /contactForNumber\(session\.value\.remote_number, contactPhoneRegion\(session\.value\.line_id\)\)/)
   assert.match(
     source,
     /<CommunicationAvatar[\s\S]*channel="call"[\s\S]*:address="presentedNumber"[\s\S]*:contact-id="contact\?\.id"/
@@ -334,7 +334,7 @@ test('explicit contact selection carries its preferred line until the number is 
     dialerSource,
     /selectedContactID\.value = suggestion\.contact\.id/
   )
-  assert.match(dialerSource, /useContactDetails\(\(\) => dialContactID\.value\)/)
+  assert.match(dialerSource, /contactIndexEntry\(selectedContactID\.value\)\?\.preferred_line_id/)
   assert.match(
     dialerSource,
     /function editNumber[\s\S]*selectedContactID\.value = ''/
@@ -347,7 +347,7 @@ test('explicit contact selection carries its preferred line until the number is 
     messagesSource,
     /selectedRecipientContactID\.value = suggestion\.contact\.id/
   )
-  assert.match(messagesSource, /useContactDetails\(\(\) =>[\s\S]*?selectedRecipientContactID\.value/)
+  assert.match(messagesSource, /contactIndexEntry\(selectedRecipientContactID\.value\)\?\.preferred_line_id/)
   assert.match(
     messagesSource,
     /function editRecipient[\s\S]*selectedRecipientContactID\.value = ''/
