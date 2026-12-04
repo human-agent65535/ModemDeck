@@ -171,7 +171,8 @@ container_health_wait() {
 }
 
 # Put every container this invocation replaced back on the previous Compose
-# environment, and remove services it newly created.
+# environment, and remove services it newly created. A service whose previous
+# image tag was overwritten by this run's build cannot be restored.
 rollback_selective_update() {
     rollback_ok=true
     if [ -n "$created_services" ]; then
@@ -180,16 +181,29 @@ rollback_selective_update() {
         compose rm --stop --force $created_services >/dev/null 2>&1 ||
             rollback_ok=false
     fi
-    if [ -n "$replaced_services" ]; then
+    rollback_services=
+    for rollback_service in $replaced_services; do
+        case " $overwritten_image_services " in
+            *" $rollback_service "*)
+                printf 'install.sh: rollback: %s cannot be restored: this update rebuilt its image under the previous tag, so the previous image no longer exists\n' \
+                    "$rollback_service" >&2
+                rollback_ok=false
+                ;;
+            *)
+                rollback_services="${rollback_services:+${rollback_services} }${rollback_service}"
+                ;;
+        esac
+    done
+    if [ -n "$rollback_services" ]; then
         # shellcheck disable=SC2086
         if previous_compose up \
             --detach \
             --no-build \
             --no-deps \
             --force-recreate \
-            $replaced_services >/dev/null
+            $rollback_services >/dev/null
         then
-            for rollback_service in $replaced_services; do
+            for rollback_service in $rollback_services; do
                 rollback_id=$(previous_compose ps -q "$rollback_service" 2>/dev/null || true)
                 if [ -z "$rollback_id" ] ||
                     ! container_health_wait "$rollback_id" 60
@@ -848,6 +862,12 @@ api_version=$(env_or_default MODEMDECK_API_VERSION "$installed_version")
 web_version=$(env_or_default MODEMDECK_WEB_VERSION "$installed_version")
 hardware_version=$(env_or_default MODEMDECK_HARDWARE_VERSION "$installed_version")
 updater_version=$(env_or_default MODEMDECK_UPDATER_VERSION "$installed_version")
+previous_api_version=$api_version
+previous_web_version=$web_version
+previous_hardware_version=$hardware_version
+# Services whose image this --git run rebuilds under the tag the previous .env
+# already uses. The build replaces that tag, so a rollback cannot restore them.
+overwritten_image_services=
 api_image_ref=
 web_image_ref=
 hardware_image_ref=
@@ -938,6 +958,19 @@ if ! docker image inspect \
 then
     hardware_version=$version
     build_hardware=true
+fi
+if [ -f "$env_file" ]; then
+    if [ "$build_hardware" = true ] &&
+        [ "$hardware_version" = "$previous_hardware_version" ]
+    then
+        overwritten_image_services="${overwritten_image_services} hardware"
+    fi
+    if [ "$build_api" = true ] && [ "$api_version" = "$previous_api_version" ]; then
+        overwritten_image_services="${overwritten_image_services} api"
+    fi
+    if [ "$build_web" = true ] && [ "$web_version" = "$previous_web_version" ]; then
+        overwritten_image_services="${overwritten_image_services} modemdeck"
+    fi
 fi
 else
     api_version=$version

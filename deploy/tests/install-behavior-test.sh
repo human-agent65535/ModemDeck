@@ -961,6 +961,48 @@ grep -Fq 'ROLLBACK FAILED: services hardware may still run the failed update' \
     fail "failed rollback was not reported as an error"
 cp "${test_root}/media-bindings.before" "${test_root}/media-bindings.json"
 
+# A --git rebuild under the tag the previous .env already uses replaces the
+# previous image. The rollback must not claim to restore that service.
+printf '%s\n' '# same-tag rebuild' >>"${fixture}/hardware/Dockerfile"
+git -C "$fixture" \
+    -c user.name=ModemDeck \
+    -c user.email=modemdeck@example.invalid \
+    commit --quiet -am 'change Hardware input'
+same_tag=$(sed -n 's/^MODEMDECK_HARDWARE_VERSION=//p' "${fixture}/.env")
+[ -n "$same_tag" ] || fail "fixture has no installed Hardware version"
+cp "${fixture}/.env" "${test_root}/before-same-tag.env"
+: >"${test_root}/commands.log"
+if common_env \
+    MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
+    MODEMDECK_TEST_PREVIOUS_ENV="${fixture}/.env" \
+    "${fixture}/install.sh" \
+        --git \
+        --mode simple \
+        --version "$same_tag" \
+        --media-bindings-file "${test_root}/media-bindings.json" \
+        >"${test_root}/same-tag-output.log" 2>&1
+then
+    fail "failed same-tag Hardware rebuild was reported as successful"
+fi
+grep -Eq '^docker\|compose .* build hardware( |$)' "${test_root}/commands.log" ||
+    fail "same-tag case did not rebuild Hardware"
+if grep -F -- "--env-file ${fixture}/.env " "${test_root}/commands.log" |
+    grep -Eq ' up .* hardware$'
+then
+    fail "rollback recreated Hardware from its overwritten image tag"
+fi
+grep -Fq "rollback: hardware cannot be restored: this update rebuilt its image under the previous tag" \
+    "${test_root}/same-tag-output.log" ||
+    fail "rollback did not report that the previous Hardware image is gone"
+grep -Fq 'ROLLBACK FAILED: services hardware' "${test_root}/same-tag-output.log" ||
+    fail "unrestorable same-tag rollback was not reported as an error"
+if grep -Fq 'replaced services were restored' "${test_root}/same-tag-output.log"; then
+    fail "rollback claimed to restore an overwritten Hardware image"
+fi
+cmp -s "${fixture}/.env" "${test_root}/before-same-tag.env" ||
+    fail "failed same-tag update changed the installed Compose environment"
+git -C "$fixture" reset --quiet --hard HEAD~1
+
 # If an independently retained image was pruned, rebuild that component from
 # current source under the requested version instead of silently reusing its
 # now-missing historical tag.
