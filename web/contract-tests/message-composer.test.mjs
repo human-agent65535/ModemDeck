@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { useMessageComposer } from '../src/composables/useMessageComposer.ts'
+import { ApiError } from '../src/api/types.ts'
+import { sendOutcomeUnknown, useMessageComposer } from '../src/composables/useMessageComposer.ts'
 
 const target = { thread_key: 'A', line_id: 'line-a', to: '+12025550101' }
 function sendingComposer() {
@@ -48,7 +49,7 @@ test('normal success can still present after clearing, and settles only once', (
   c.text.value = 'next'
   assert.equal(c.isCurrent(send), false)
   assert.equal(c.succeed(send), false)
-  c.fail(send, 'late error')
+  c.fail(send, 'late error', false)
   assert.equal(c.text.value, 'next')
   assert.equal(c.error.value, '')
 })
@@ -85,7 +86,7 @@ test('failure belongs to the original unedited draft, not the currently open con
   const { composer: c, send } = sendingComposer()
   c.openThread('B')
   assert.equal(c.beginSend(target), null, 'another view cannot duplicate the pending send')
-  c.fail(send, 'send failed')
+  c.fail(send, 'send failed', false)
   assert.equal(c.error.value, '')
   assert.equal(c.sending.value, false)
   c.openThread('A')
@@ -95,7 +96,7 @@ test('failure belongs to the original unedited draft, not the currently open con
   assert.equal(c.error.value, '')
   const retry = c.beginSend(target)
   c.text.value = 'newer'
-  c.fail(retry, 'old error')
+  c.fail(retry, 'old error', false)
   assert.equal(c.text.value, 'newer')
   assert.equal(c.error.value, '')
 })
@@ -110,7 +111,7 @@ test('cancelled compose, deleted threads and disposed pages cannot be revived by
   c.openThread('A'); c.text.value = 'deleted'
   const deleted = c.beginSend(target)
   c.forgetThread('A'); c.openThread('A')
-  c.fail(deleted, 'old error')
+  c.fail(deleted, 'old error', false)
   assert.equal(c.text.value, '')
   assert.equal(c.error.value, '')
   c.text.value = 'last'
@@ -118,4 +119,50 @@ test('cancelled compose, deleted threads and disposed pages cannot be revived by
   c.dispose()
   assert.equal(c.succeed(disposed), false)
   assert.equal(c.isCurrent(disposed), false)
+})
+
+test('retrying a message whose send outcome is unknown reuses its request ID', () => {
+  const { composer: c, send } = sendingComposer()
+  assert.match(send.input.request_id, /^[0-9a-f-]{36}$/)
+
+  // A timeout may hide an accepted send, so the retry must be replayable.
+  c.fail(send, 'timed out', sendOutcomeUnknown(new ApiError('timeout', 0, 'request_timeout')))
+  const retry = c.beginSend(target)
+  assert.equal(retry.input.request_id, send.input.request_id)
+
+  // Editing and restoring the text is still the same message.
+  c.fail(retry, 'gateway timeout', sendOutcomeUnknown(new ApiError('bad gateway', 504)))
+  c.text.value = 'firs'
+  c.text.value = 'first'
+  const restored = c.beginSend(target)
+  assert.equal(restored.input.request_id, send.input.request_id)
+  c.fail(restored, 'dropped', sendOutcomeUnknown(new TypeError('network')))
+
+  // A different text or recipient is a different message.
+  c.text.value = 'second'
+  const edited = c.beginSend(target)
+  assert.notEqual(edited.input.request_id, send.input.request_id)
+  c.fail(edited, 'dropped', true)
+  const redirected = c.beginSend({ ...target, to: '+12025550102' })
+  assert.notEqual(redirected.input.request_id, edited.input.request_id)
+
+  // After the send is confirmed the same text is a new message.
+  assert.equal(c.succeed(redirected), true)
+  c.text.value = 'second'
+  const again = c.beginSend({ ...target, to: '+12025550102' })
+  assert.notEqual(again.input.request_id, redirected.input.request_id)
+})
+
+test('a send the server finally rejected retries under a new request ID', () => {
+  for (const error of [
+    new ApiError('network rejected', 422, 'network_rejected'),
+    new ApiError('unavailable', 503, 'communications_unavailable')
+  ]) {
+    const { composer: c, send } = sendingComposer()
+    assert.equal(sendOutcomeUnknown(error), false)
+    c.fail(send, 'failed', sendOutcomeUnknown(error))
+    const retry = c.beginSend(target)
+    assert.notEqual(retry.input.request_id, send.input.request_id)
+  }
+  assert.equal(sendOutcomeUnknown(new ApiError('in progress', 409, 'conflict')), true)
 })

@@ -44,6 +44,7 @@ import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import {
+  sendOutcomeUnknown,
   useMessageComposer,
   type MessageComposerPresentation
 } from '../composables/useMessageComposer'
@@ -835,7 +836,11 @@ async function submit(): Promise<void> {
   try {
     result = await sendMessage(send.input)
   } catch (error) {
-    composer.fail(send, userErrorMessage(error, t('messages.sendFailed')))
+    composer.fail(
+      send,
+      userErrorMessage(error, t('messages.sendFailed')),
+      sendOutcomeUnknown(error)
+    )
     return
   }
   if (!composer.succeed(send)) return

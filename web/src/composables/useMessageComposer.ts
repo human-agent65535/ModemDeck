@@ -1,5 +1,6 @@
 import { computed, reactive, shallowRef } from 'vue'
-import type { SendMessageInput } from '../api/types'
+import { ApiError, type SendMessageInput } from '../api/types'
+import { randomRequestID } from '../utils/id'
 
 type Draft = {
   id: number
@@ -10,6 +11,20 @@ type Draft = {
   lineID: string
   revision: number
   error: string
+  // One idempotency key per outgoing message: a retry of the same message
+  // reuses it so the server replays an accepted send instead of sending twice.
+  requestID: string
+  requestPayload: string
+}
+
+/**
+ * Whether a failed send may still have been accepted: no response arrived, or
+ * the server or a gateway reported the command as unfinished or unknown. Any
+ * other error response is the server's final answer for that request ID.
+ */
+export function sendOutcomeUnknown(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status < 400) return true
+  return [408, 409, 502, 504].includes(error.status)
 }
 
 export type MessageComposerPresentation = Readonly<{
@@ -40,7 +55,7 @@ export function useMessageComposer() {
   function create(threadKey: string, composeKey: string | null, recipient = ''): Draft {
     const draft = reactive<Draft>({
       id: ++nextID, threadKey, composeKey, recipient,
-      text: '', lineID: '', revision: 0, error: ''
+      text: '', lineID: '', revision: 0, error: '', requestID: '', requestPayload: ''
     })
     drafts.set(draft.id, draft)
     return draft
@@ -111,9 +126,15 @@ export function useMessageComposer() {
     const snapshot = presentation()
     const content = draft?.text.trim()
     if (disposed || pending.value || !draft || !snapshot || !content) return null
+    // The server identifies a send by its line, recipient and text.
+    const payload = JSON.stringify([target.line_id.trim(), target.to.trim(), content])
+    if (!draft.requestID || draft.requestPayload !== payload) {
+      draft.requestID = randomRequestID()
+      draft.requestPayload = payload
+    }
     const send = Object.freeze({
       ...snapshot,
-      input: Object.freeze({ ...target, content })
+      input: Object.freeze({ ...target, content, request_id: draft.requestID })
     })
     draft.error = ''
     pending.value = send
@@ -126,6 +147,7 @@ export function useMessageComposer() {
     const present = isCurrent(send)
     const draft = drafts.get(send.draftID)
     pending.value = null
+    if (draft) releaseRequestID(draft, send)
     if (draft?.revision === send.revision) {
       draft.text = ''
       draft.error = ''
@@ -133,11 +155,19 @@ export function useMessageComposer() {
     return present
   }
 
-  function fail(send: MessageSend, message: string): void {
+  /** `outcomeUnknown` keeps the request ID so retrying the same message cannot send it twice. */
+  function fail(send: MessageSend, message: string, outcomeUnknown: boolean): void {
     if (pending.value !== send) return
     pending.value = null
     const draft = drafts.get(send.draftID)
+    if (draft && !outcomeUnknown) releaseRequestID(draft, send)
     if (draft?.revision === send.revision) draft.error = message
+  }
+
+  function releaseRequestID(draft: Draft, send: MessageSend): void {
+    if (draft.requestID !== send.input.request_id) return
+    draft.requestID = ''
+    draft.requestPayload = ''
   }
 
   function dispose(): void {
