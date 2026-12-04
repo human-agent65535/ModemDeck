@@ -15,9 +15,10 @@ import {
   X
 } from '@lucide/vue'
 import BatchActionBar from '../components/BatchActionBar.vue'
-import type { Contact, MessageThread } from '../api/types'
+import type { Contact, ContactIndexEntry, MessageThread } from '../api/types'
 import ContactHeaderIdentity from '../components/ContactHeaderIdentity.vue'
 import ContactNumberActions from '../components/ContactNumberActions.vue'
+import { useContactDetails } from '../composables/useContactDetails'
 import InfiniteScrollTrigger from '../components/InfiniteScrollTrigger.vue'
 import FavoriteFilterButton from '../components/FavoriteFilterButton.vue'
 import ContactSuggestInput from '../components/ContactSuggestInput.vue'
@@ -67,11 +68,9 @@ import {
   attachedLineForKey,
   bootstrapResource,
   capabilityReason,
-  communicationPeerAvatar,
   communicationPeerName,
   CONTACT_NAME_FIRST,
   contactForNumber,
-  contactsResource,
   defaultLineID,
   deleteMessageThread,
   deleteMessageThreads,
@@ -81,7 +80,7 @@ import {
   lineKey,
   lineSupports,
   loadBootstrap,
-  loadContacts,
+  loadContactIndex,
   loadMessages,
   loadMoreMessages,
   loadMoreThreads,
@@ -93,7 +92,6 @@ import {
   messagePaginationFor,
   recentIncomingMessageIDs,
   recentIncomingThreadKeys,
-  refreshContacts,
   refreshMessageWorkspace,
   resetMissingLineFilter,
   resolveLine,
@@ -161,7 +159,15 @@ const composingNew = composer.composingNew
 const newRecipient = composer.recipient
 const newRecipientName = ref(props.initialRecipientName)
 const selectedLineKey = composer.lineID
-const selectedRecipientPreferredLineID = ref('')
+const selectedRecipientContactID = ref('')
+const recipientContact = useContactDetails(() =>
+  composingNew.value
+    ? selectedRecipientContactID.value || contactForNumber(newRecipient.value)?.id
+    : undefined
+)
+const selectedRecipientPreferredLineID = computed(() =>
+  selectedRecipientContactID.value ? recipientContact.value?.data?.preferred_line_id : undefined
+)
 const composeContextLineKey = ref(props.contextLineKey)
 const lineFilterKey = ref('all')
 const draft = composer.text
@@ -187,10 +193,7 @@ const selecting = selection.active
 const selectionCount = selection.count
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
 useDurablePageRefresh(
-  () => Promise.all([
-    refreshContacts(),
-    refreshMessageWorkspace(selectedKey.value)
-  ]),
+  () => refreshMessageWorkspace(selectedKey.value),
   { enabled: () => route.name === 'messages' }
 )
 const threadArrivals = useListArrivals(
@@ -308,6 +311,9 @@ const sendDisabledReason = computed(() => {
   if (messageWriteUnavailable.value) return messageWriteUnavailable.value
   if (selectedThreadIsOneWay.value) return t('messages.senderDoesNotAcceptReplies')
   if (!activeRecipient.value) return t('messages.selectRecipient')
+  if (composingNew.value && recipientContact.value?.status === 'loading' && !lineSelectionOverridden.value) {
+    return t('contacts.loading')
+  }
   if (!activeLineID.value) return t('messages.selectLine')
   if (lineSupports(activeLine.value, 'message') === false) {
     return t('messages.lineUnsupported')
@@ -316,7 +322,7 @@ const sendDisabledReason = computed(() => {
   return ''
 })
 
-let lineSelectionOverridden = false
+const lineSelectionOverridden = ref(false)
 let composeReturnThreadKey = ''
 
 function messageFilterFromRoute(value: unknown): MessageReadFilter {
@@ -383,8 +389,8 @@ async function contactSaved(contact: Contact): Promise<void> {
 function syncComposeLine(force = false): void {
   if (!composingNew.value) return
   const selectedStillExists = lines.value.some(line => lineKey(line) === selectedLineKey.value)
-  if (!selectedStillExists) lineSelectionOverridden = false
-  if (!force && lineSelectionOverridden) return
+  if (!selectedStillExists) lineSelectionOverridden.value = false
+  if (!force && lineSelectionOverridden.value) return
   const resolved = resolveLine('message', {
     contextKey: composeContextLineKey.value,
     preferredLineID: selectedRecipientPreferredLineID.value,
@@ -403,16 +409,16 @@ watch(
 )
 
 watch(
-  [lines, defaultLineID, () => contactsResource.data, newRecipient, composingNew],
+  [lines, defaultLineID, () => recipientContact.value?.data, newRecipient, composingNew],
   () => syncComposeLine()
 )
 
 function openCompose(contextKey: string, context: MessageComposeContext, restart = false): void {
   if (!composer.openCompose(contextKey, context.recipient, restart)) return
   newRecipientName.value = context.name
-  selectedRecipientPreferredLineID.value = ''
+  selectedRecipientContactID.value = ''
   composeContextLineKey.value = context.lineKey
-  lineSelectionOverridden = false
+  lineSelectionOverridden.value = false
   syncComposeLine(true)
 }
 
@@ -788,19 +794,19 @@ function startMessage(): void {
 }
 
 function chooseRecipient(suggestion: {
-  contact: Contact
+  contact: ContactIndexEntry
   phone: { number: string; normalized_number?: string }
 }): void {
   newRecipient.value = phoneDestination(suggestion.phone)
   newRecipientName.value = suggestion.contact.display_name
-  selectedRecipientPreferredLineID.value = suggestion.contact.preferred_line_id || ''
+  selectedRecipientContactID.value = suggestion.contact.id
   syncComposeLine()
 }
 
 function editRecipient(value: string): void {
   newRecipient.value = value
   newRecipientName.value = ''
-  selectedRecipientPreferredLineID.value = ''
+  selectedRecipientContactID.value = ''
 }
 
 function backToList(): void {
@@ -821,7 +827,7 @@ function viewExistingRecipientThread(): void {
 }
 
 function changeSendingLine(): void {
-  if (composingNew.value) lineSelectionOverridden = true
+  if (composingNew.value) lineSelectionOverridden.value = true
 }
 
 async function submit(): Promise<void> {
@@ -916,10 +922,10 @@ onMounted(() => {
   )
   void waitForInitialLoad(
     embedded.value
-      ? [() => loadBootstrap(), () => loadContacts(), () => loadThreads()]
+      ? [() => loadBootstrap(), () => loadContactIndex(), () => loadThreads()]
       : [
           () => loadBootstrap(),
-          () => refreshContacts(),
+          () => loadContactIndex(),
           () => refreshMessageWorkspace(selectedKey.value)
         ]
   )
@@ -1118,7 +1124,7 @@ onBeforeUnmount(() => {
                 :thread="thread"
                 :name="displayNameForThread(thread)"
                 :peer="threadDisplayNumber(thread)"
-                :avatar="communicationPeerAvatar(thread.peer)"
+                :contact-id="contactForNumber(thread.peer)?.id || thread.contact_id"
                 :contact-bound="Boolean(thread.contact_id || contactForNumber(thread.peer))"
                 :line="lineTagLine(lineForKey(thread.line_id), thread.line_id)"
                 :line-fallback="lineFallbackFor(thread.line_id)"
@@ -1229,7 +1235,6 @@ onBeforeUnmount(() => {
               <div class="conversation-recipient">
                 <ContactSuggestInput
                   :model-value="newRecipient"
-                  :contacts="contactsResource.data"
                   autofocus
                   @update:model-value="editRecipient"
                   @select="chooseRecipient"
@@ -1257,7 +1262,7 @@ onBeforeUnmount(() => {
               channel="message"
               :name="displayNameForThread(selectedThread)"
               :number="threadDisplayNumber(selectedThread)"
-              :avatar="communicationPeerAvatar(selectedThread.peer)"
+              :contact-id="activeContact?.id || selectedThread.contact_id"
               :contact-bound="Boolean(
                 selectedThread.contact_id || contactForNumber(selectedThread.peer)
               )"
@@ -1283,7 +1288,7 @@ onBeforeUnmount(() => {
                 <ContactNumberActions
                   v-if="activeRecipientIsContactable"
                   :number="selectedThread.peer"
-                  :contact="activeContact"
+                  :contact-id="selectedThread.contact_id"
                   compact
                   @saved="contactSaved"
                 />

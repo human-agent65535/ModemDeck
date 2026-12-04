@@ -30,6 +30,7 @@ import {
 import {
   bootstrapResource,
   contactsResource,
+  deferContactIndexRefresh,
   fetchAllContacts,
   loadBootstrap,
   loadContacts,
@@ -135,39 +136,41 @@ async function importContacts(transfers: TransferContact[]): Promise<ImportResul
   let skipped = 0
   let failed = 0
 
-  const pending = transfers.slice(0, MAX_IMPORT_CONTACTS)
-  for (const [position, transfer] of pending.entries()) {
-    const plan = planContactImport(
-      transfer,
-      contacts,
-      defaultRegion.value
-    )
-    if (plan.conflict || !plan.input) {
-      skipped += 1
-      continue
-    }
-    try {
-      const saved = await saveContact(plan.input, plan.existing?.id)
-      const index = contacts.findIndex(contact => contact.id === saved.id)
-      if (index >= 0) contacts[index] = saved
-      else contacts.push(saved)
-      if (plan.existing) updated += 1
-      else created += 1
-    } catch (error) {
-      if (contactImportFailureStopsImport(error)) {
-        return {
-          created,
-          updated,
-          skipped,
-          failed,
-          unprocessed: pending.length - position,
-          stopReason: userErrorMessage(error, t('errors.server'))
-        }
+  return deferContactIndexRefresh(async () => {
+    const pending = transfers.slice(0, MAX_IMPORT_CONTACTS)
+    for (const [position, transfer] of pending.entries()) {
+      const plan = planContactImport(
+        transfer,
+        contacts,
+        defaultRegion.value
+      )
+      if (plan.conflict || !plan.input) {
+        skipped += 1
+        continue
       }
-      failed += 1
+      try {
+        const saved = await saveContact(plan.input, plan.existing?.id)
+        const index = contacts.findIndex(contact => contact.id === saved.id)
+        if (index >= 0) contacts[index] = saved
+        else contacts.push(saved)
+        if (plan.existing) updated += 1
+        else created += 1
+      } catch (error) {
+        if (contactImportFailureStopsImport(error)) {
+          return {
+            created,
+            updated,
+            skipped,
+            failed,
+            unprocessed: pending.length - position,
+            stopReason: userErrorMessage(error, t('errors.server'))
+          }
+        }
+        failed += 1
+      }
     }
-  }
-  return { created, updated, skipped, failed, unprocessed: 0, stopReason: '' }
+    return { created, updated, skipped, failed, unprocessed: 0, stopReason: '' }
+  })
 }
 
 function importSummary(result: ImportResult): string {

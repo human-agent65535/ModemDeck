@@ -2,22 +2,19 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search } from '@lucide/vue'
-import type { Contact, ContactPhone } from '../api/types'
-import { phoneDestination, primaryPhone } from '../utils/format'
-import { dialSuggestions } from '../utils/dialSearch'
+import type { ContactIndexEntry, ContactIndexPhone } from '../api/types'
+import { contactDetailResource, contactIndexResource, loadContactIndex } from '../state/workspace'
+import { phoneDestination } from '../utils/format'
+import { dialSuggestions, type DialSuggestion } from '../utils/dialSearch'
 import BaseAvatar from './BaseAvatar.vue'
 import PopoverTransition from './PopoverTransition.vue'
 
-type Suggestion = {
-  contact: Contact
-  phone: ContactPhone
-}
+type Suggestion = DialSuggestion<ContactIndexEntry, ContactIndexPhone>
 
 const { t } = useI18n()
 const props = withDefaults(
   defineProps<{
     modelValue: string
-    contacts: Contact[]
     placeholder?: string
     autofocus?: boolean
     invalid?: boolean
@@ -56,12 +53,19 @@ const listboxId = `${inputId}-listbox`
 const resolvedPlaceholder = computed(() => props.placeholder || t('dialer.numberOrContact'))
 
 const suggestions = computed<Suggestion[]>(() =>
-  dialSuggestions(props.contacts, props.modelValue, {
+  dialSuggestions(contactIndexResource.data, props.modelValue, {
     spellsNames: props.spellsNames,
     minimumNumberDigits: props.spellsNames ? 3 : 1,
     limit: 6
   })
 )
+
+function contactPhone(suggestion: Suggestion) {
+  return contactDetailResource(suggestion.contact.id)?.data?.phones.find(phone =>
+    phoneDestination(phone) === phoneDestination(suggestion.phone) &&
+    phone.number === suggestion.phone.number
+  )
+}
 
 const showSuggestions = computed(
   () => focused.value && !props.menuHidden && suggestions.value.length > 0
@@ -129,6 +133,7 @@ defineExpose({ refocus })
 
 function onFocus(event: FocusEvent): void {
   focused.value = true
+  if (contactIndexResource.status === 'idle') void loadContactIndex()
   emit('focus', event)
 }
 
@@ -170,12 +175,19 @@ function onBlur(event: FocusEvent): void {
         @keydown="onKeydown"
       />
     </div>
+    <small
+      v-if="focused && (contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden')"
+      class="field-error"
+      role="alert"
+    >
+      {{ contactIndexResource.error || t('contacts.loadFailed') }}
+    </small>
     <PopoverTransition>
       <div v-if="showSuggestions" :id="listboxId" class="suggest-menu" role="listbox">
         <button
           v-for="(suggestion, index) in suggestions"
           :id="`${listboxId}-option-${index}`"
-          :key="`${suggestion.contact.id}:${suggestion.phone.id}`"
+          :key="`${suggestion.contact.id}:${index}`"
           class="suggest-menu__item"
           :class="{ 'is-active': index === activeIndex }"
           type="button"
@@ -185,14 +197,14 @@ function onBlur(event: FocusEvent): void {
         >
           <BaseAvatar
             :name="suggestion.contact.display_name"
-            :src="suggestion.contact.avatar"
+            :contact-id="suggestion.contact.id"
             size="small"
           />
           <span>
             <strong>{{ suggestion.contact.display_name }}</strong>
-            <small>{{ suggestion.phone.label || t('contacts.phone') }} · {{ suggestion.phone.number }}</small>
+            <small>{{ contactPhone(suggestion)?.label || t('contacts.phone') }} · {{ suggestion.phone.number }}</small>
           </span>
-          <small v-if="suggestion.phone.number === primaryPhone(suggestion.contact.phones)">
+          <small v-if="contactPhone(suggestion)?.primary">
             {{ t('contacts.primary') }}
           </small>
         </button>

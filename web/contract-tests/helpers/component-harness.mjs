@@ -11,6 +11,7 @@ function createTestNode(fields) {
     children: [],
     props: {},
     parent: null,
+    addEventListener() {},
     contains(other) {
       // A template ref holds a reactive proxy of the node, so compare raw objects.
       const self = toRaw(this)
@@ -89,7 +90,7 @@ const passThrough = { setup: (_props, { slots }) => () => slots.default?.() }
  * Compiles a production SFC (script setup and template) into a component.
  * `globals` supplies browser objects the setup reads, such as `document`.
  */
-export async function loadComponent(url, { globals = {} } = {}) {
+export async function loadComponent(url, { globals = {}, components = {} } = {}) {
   const { descriptor } = parse(await readFile(url, 'utf8'))
   const script = compileScript(descriptor, {
     id: url.pathname,
@@ -103,7 +104,7 @@ export async function loadComponent(url, { globals = {} } = {}) {
     if (!clause || clause.isTypeOnly) continue
     const specifier = node.moduleSpecifier.text
     let module
-    if (specifier.endsWith('.vue')) module = { default: passThrough }
+    if (specifier.endsWith('.vue')) module = { default: components[specifier] || passThrough }
     else if (specifier === '@lucide/vue') module = new Proxy({}, { get: () => ({ render: () => null }) })
     else if (specifier.startsWith('.')) module = await import(new URL(`${specifier}.ts`, url).href)
     else module = await import(specifier)

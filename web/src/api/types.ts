@@ -598,6 +598,17 @@ export type ContactPhone = {
   primary: boolean
 }
 
+export type ContactIndexPhone = {
+  number: string
+  normalized_number: string
+}
+
+export type ContactIndexEntry = {
+  id: string
+  display_name: string
+  phones: ContactIndexPhone[]
+}
+
 export type Contact = {
   id: string
   display_name: string

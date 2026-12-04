@@ -10,7 +10,7 @@ const props = withDefaults(
     channel?: CommunicationChannel
     name: string
     number: string
-    avatar?: string
+    contactId?: string
     contactBound?: boolean
     muted?: boolean
     line: LineTagLine
@@ -18,7 +18,6 @@ const props = withDefaults(
   }>(),
   {
     channel: 'call',
-    avatar: '',
     contactBound: false,
     muted: false
   }
@@ -36,7 +35,7 @@ const showNumber = computed(
     :channel="channel"
     :name="name"
     :address="number"
-    :src="avatar"
+    :contact-id="contactId"
     :contact-bound="contactBound"
     :muted="muted"
     size="small"

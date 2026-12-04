@@ -363,6 +363,62 @@ func (s *Store) DeleteContacts(ctx context.Context, contacts []ContactRevision) 
 	return nil
 }
 
+type ContactIndexEntry struct {
+	ID          string              `json:"id"`
+	DisplayName string              `json:"display_name"`
+	Phones      []ContactIndexPhone `json:"phones"`
+}
+
+type ContactIndexPhone struct {
+	OriginalNumber string `json:"original_number"`
+	CanonicalE164  string `json:"canonical_e164"`
+}
+
+func (s *Store) ContactIndex(ctx context.Context) ([]ContactIndexEntry, error) {
+	statement := `SELECT contacts.id, contacts.display_name, contact_phones.contact_id,
+			contact_phones.original_number, contact_phones.canonical_e164
+		FROM contacts LEFT JOIN contact_phones ON contact_phones.contact_id = contacts.id`
+	var arguments []any
+	if ownerUserID, scoped := contactOwnerScope(ctx); scoped {
+		statement += " WHERE contacts.owner_user_id = ?"
+		arguments = append(arguments, ownerUserID)
+	}
+	statement += ` ORDER BY COALESCE(contacts.display_name, '') COLLATE NOCASE ASC, contacts.id ASC,
+		contact_phones.is_primary DESC, contact_phones.id ASC`
+	rows, err := s.database.QueryContext(ctx, statement, arguments...)
+	if err != nil {
+		return nil, fmt.Errorf("query contact index: %w", err)
+	}
+	defer rows.Close()
+
+	contacts := make([]ContactIndexEntry, 0)
+	for rows.Next() {
+		var id string
+		var name, phoneContactID, original, canonical sql.NullString
+		if err := rows.Scan(&id, &name, &phoneContactID, &original, &canonical); err != nil {
+			return nil, fmt.Errorf("scan contact index: %w", err)
+		}
+		if len(contacts) == 0 || contacts[len(contacts)-1].ID != id {
+			contacts = append(contacts, ContactIndexEntry{
+				ID:          id,
+				DisplayName: stringValue(name),
+				Phones:      []ContactIndexPhone{},
+			})
+		}
+		if phoneContactID.Valid {
+			contact := &contacts[len(contacts)-1]
+			contact.Phones = append(contact.Phones, ContactIndexPhone{
+				OriginalNumber: stringValue(original),
+				CanonicalE164:  stringValue(canonical),
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, rowsError("read contact index", err)
+	}
+	return contacts, nil
+}
+
 func (s *Store) Contacts(ctx context.Context, query ContactQuery) ([]Contact, error) {
 	limit := queryLimit(query.Limit, query.Lookahead)
 	statement := `SELECT id, owner_user_id, display_name, avatar, notes, preferred_line_id, is_favorite,

@@ -415,7 +415,7 @@ onBeforeUnmount(() => {
               channel="call"
               :name="contactName"
               :address="presentedNumber"
-              :src="contact?.avatar"
+              :contact-id="contact?.id"
               :contact-bound="Boolean(contact)"
               size="large"
             />

@@ -76,6 +76,7 @@ export async function mountMessagesView(t, initialProps = {}) {
   const network = { failThreads: false, loadMessages: null }
   gateway.getBootstrap = async () => bootstrap
   gateway.listContacts = async () => ({ items: [], meta })
+  gateway.listContactIndex = async () => []
   gateway.listThreads = async () => {
     if (network.failThreads) throw new Error('synthetic thread refresh failure')
     return { items: threads.map(thread => ({ ...thread })), meta }

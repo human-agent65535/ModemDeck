@@ -5,6 +5,7 @@ import type {
   ModemDeckGateway
 } from './gateway'
 import {
+  parseContactIndex,
   callTestPath,
   parseCallTestStatus,
   callActionContract,
@@ -1523,6 +1524,14 @@ const realGateway: ConfiguredModemDeckGateway = {
         })}`
       )
     )
+  },
+
+  async listContactIndex() {
+    return parseContactIndex(await conditionalGet(`${API_ROOT}/contacts/index`))
+  },
+
+  async getContact(id: string) {
+    return parseContactResponse(await get(`${API_ROOT}/contacts/${encodeURIComponent(id)}`))
   },
 
   async createContact(input: ContactInput): Promise<Contact> {

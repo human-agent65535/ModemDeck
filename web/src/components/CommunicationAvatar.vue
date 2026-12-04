@@ -14,6 +14,7 @@ const props = withDefaults(
     name: string
     address: string
     src?: string
+    contactId?: string
     size?: 'small' | 'medium' | 'large'
     contactBound?: boolean
     muted?: boolean
@@ -60,6 +61,7 @@ const badgeIconSize = computed(() => {
     <BaseAvatar
       :name="name || address"
       :src="src"
+      :contact-id="contactId"
       :size="size"
       :fallback="fallback"
       :palette-key="paletteKey"

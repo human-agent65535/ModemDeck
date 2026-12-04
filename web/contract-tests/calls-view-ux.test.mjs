@@ -25,7 +25,7 @@ test('call history marks the calls the server reports as recorded', async () => 
   assert.match(calls, /import CallHistoryListItem from/)
   assert.match(
     row,
-    /<CommunicationAvatar[\s\S]*channel="call"[\s\S]*:address="number"[\s\S]*:src="avatar"/
+    /<CommunicationAvatar[\s\S]*channel="call"[\s\S]*:address="number"[\s\S]*:contact-id="contactId"/
   )
   assert.match(row, /class="call-list-item__avatar"/)
   assert.match(row, /AudioLines/)
@@ -58,7 +58,7 @@ test('call detail keeps communication and contact actions in one shared compact 
   )
   assert.match(
     calls,
-    /<template #identity>[\s\S]*?<ContactHeaderIdentity[\s\S]*?:number="callDisplayNumber\(selected\)"[\s\S]*?\/>[\s\S]*?<template #actions>[\s\S]*?<ContactNumberActions[\s\S]*?:contact="selectedContact"[\s\S]*?compact/
+    /<template #identity>[\s\S]*?<ContactHeaderIdentity[\s\S]*?:number="callDisplayNumber\(selected\)"[\s\S]*?\/>[\s\S]*?<template #actions>[\s\S]*?<ContactNumberActions[\s\S]*?:contact-id="selected\.contact_id"[\s\S]*?compact/
   )
   assert.match(calls, /<FavoriteActionButton/)
   assert.doesNotMatch(calls, /<div class="call-detail__actions">/)

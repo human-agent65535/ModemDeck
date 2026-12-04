@@ -38,7 +38,7 @@ test('dialing and messages resolve context, contact, and global default lines', 
 
   assert.match(workspace, /export function resolveLine\(/)
   assert.match(workspace, /const contextLine = byID\(options\.contextKey\)/)
-  assert.match(workspace, /contact\?\.preferred_line_id/)
+  assert.match(workspace, /contactDetailResource\(contact\?\.id\)\?\.data\?\.preferred_line_id/)
   assert.match(workspace, /line_settings\.default_line_id/)
   assert.match(workspace, /return line\.id\.trim\(\)/)
   assert.doesNotMatch(workspace, /return line\.id \|\| line\.iccid/)

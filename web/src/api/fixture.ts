@@ -2079,6 +2079,27 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       )
     },
 
+    async listContactIndex() {
+      return contacts
+        .map(contact => ({
+          id: contact.id,
+          display_name: contact.display_name,
+          phones: contact.phones.slice().sort((a, b) =>
+            Number(b.primary) - Number(a.primary) || a.id.localeCompare(b.id)
+          ).map(phone => ({
+            number: phone.number,
+            normalized_number: phone.normalized_number ?? ''
+          }))
+        }))
+        .sort((a, b) => a.display_name.localeCompare(b.display_name) || a.id.localeCompare(b.id))
+    },
+
+    async getContact(id: string) {
+      const contact = contacts.find(contact => contact.id === id)
+      if (!contact) throw new ApiError('联系人不存在', 404, 'contact_not_found')
+      return clone(contact)
+    },
+
     async createContact(input: ContactInput): Promise<Contact> {
       sequence += 1
       const contact: Contact = {

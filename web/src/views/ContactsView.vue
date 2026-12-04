@@ -37,6 +37,7 @@ import WorkspaceDetailPane from '../components/workspace/WorkspaceDetailPane.vue
 import WorkspaceListHeader from '../components/workspace/WorkspaceListHeader.vue'
 import WorkspaceMasterDetail from '../components/workspace/WorkspaceMasterDetail.vue'
 import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
+import { useContactDetails } from '../composables/useContactDetails'
 import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
@@ -57,6 +58,7 @@ import {
   lineKey,
   lineLabel,
   loadBootstrap,
+  loadContactDetails,
   loadContacts,
   loadMoreContacts,
   refreshContacts,
@@ -111,7 +113,13 @@ const filteredContacts = computed(() => {
 })
 
 const selectedId = computed(() => String(route.params.contactId || ''))
-const selected = computed(() => contactsResource.data.find(contact => contact.id === selectedId.value))
+const listedContact = computed(() => contactsResource.data.find(contact => contact.id === selectedId.value))
+const selectedDetails = useContactDetails(() =>
+  selectedId.value && !listedContact.value && contactsResource.status === 'ready'
+    ? selectedId.value
+    : undefined
+)
+const selected = computed(() => listedContact.value || selectedDetails.value?.data || undefined)
 const messageUnavailable = computed(() => capabilityReason('message'))
 const dialUnavailable = computed(() => capabilityReason('dial'))
 const selectedPrimaryNumber = computed(() =>
@@ -126,24 +134,6 @@ const contactLines = computed(
   () => bootstrapResource.data?.lines.filter(line => Boolean(lineKey(line))) || []
 )
 const batchContacts = computed(() => selection.selected(filteredContacts.value))
-
-watch(
-  [
-    () => contactsResource.status,
-    selectedId,
-    selected,
-    () => contactsPagination.hasMore,
-    () => contactsPagination.loadingMore
-  ],
-  ([status, id, contact, hasMore, loadingMore]) => {
-    if (status !== 'ready' || !id || contact) return
-    if (hasMore) {
-      if (!loadingMore) void loadMoreContacts()
-    } else {
-      void router.replace({ name: 'contacts' })
-    }
-  }
-)
 
 watch(search, () => selection.clear())
 watch(filteredContacts, contacts => selection.reconcile(contacts))
@@ -584,7 +574,7 @@ onMounted(() => {
           </div>
         </template>
         <template #empty>
-          <LoadingSkeletonBoundary :loading="initialLoading">
+          <LoadingSkeletonBoundary :loading="initialLoading || selectedDetails?.status === 'loading'">
             <template #skeleton>
               <WorkspaceDetailSkeleton
                 :label="t('contacts.loading')"
@@ -592,6 +582,14 @@ onMounted(() => {
               />
             </template>
             <StatePanel
+              v-if="selectedDetails?.status === 'error' || selectedDetails?.status === 'forbidden'"
+              :state="selectedDetails.status"
+              :title="t('contacts.loadFailed')"
+              :detail="selectedDetails.error"
+              @retry="loadContactDetails(selectedId)"
+            />
+            <StatePanel
+              v-else
               state="empty"
               :title="t('contacts.select')"
               :detail="t('contacts.detailPlaceholder')"

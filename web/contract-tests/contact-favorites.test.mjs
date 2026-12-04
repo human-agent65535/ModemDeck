@@ -15,7 +15,7 @@ import {
 import {
   bootstrapResource,
   contactForNumber,
-  contactsResource,
+  contactIndexResource,
   displayPhoneNumber,
   resolveLine
 } from '../src/state/workspace.ts'
@@ -109,7 +109,7 @@ test('message conversations reuse contact create and add actions', async () => {
     /<WorkspaceDetailHeader>[\s\S]*?<template[^>]*#actions>[\s\S]*?<ContactNumberActions/
   )
   assert.match(source, /<ContactNumberActions[\s\S]*:number="selectedThread\.peer"/)
-  assert.match(source, /:contact="activeContact"/)
+  assert.match(source, /:contact-id="selectedThread\.contact_id"/)
   assert.match(source, /compact/)
   assert.match(source, /@saved="contactSaved"/)
   assert.doesNotMatch(source, /class="conversation-contact-actions"/)
@@ -158,7 +158,7 @@ test('recordings reuse the compact contact identity and actions in the header', 
   assert.match(source, /<ContactHeaderIdentity/)
   assert.match(
     source,
-    /<CommunicationAvatar[\s\S]*channel="recording"[\s\S]*:address="recordingDisplayNumber\(recording\)"[\s\S]*:src="communicationPeerAvatar\(recording\.call\.remote_number\)"/
+    /<CommunicationAvatar[\s\S]*channel="recording"[\s\S]*:address="recordingDisplayNumber\(recording\)"[\s\S]*:contact-id="contactForNumber\(recording\.call\.remote_number\)\?\.id \|\| recording\.call\.contact_id"/
   )
   assert.match(source, /class="recording-list-item__avatar"/)
   assert.match(source, /:number="selected\.call\.remote_number"/)
@@ -166,7 +166,7 @@ test('recordings reuse the compact contact identity and actions in the header', 
     source,
     /<WorkspaceDetailHeader>[\s\S]*?<template #actions>/
   )
-  assert.match(source, /<ContactNumberActions[\s\S]*:contact="selectedContact"[\s\S]*compact/)
+  assert.match(source, /<ContactNumberActions[\s\S]*:contact-id="selected\.call\.contact_id"[\s\S]*compact/)
 })
 
 test('contact details keep their avatar within the shared header geometry', async () => {
@@ -184,7 +184,7 @@ test('incoming and outgoing call surfaces reuse a matched contact avatar', async
   assert.match(source, /contactForNumber\(session\.value\.remote_number\)/)
   assert.match(
     source,
-    /<CommunicationAvatar[\s\S]*channel="call"[\s\S]*:address="presentedNumber"[\s\S]*:src="contact\?\.avatar"/
+    /<CommunicationAvatar[\s\S]*channel="call"[\s\S]*:address="presentedNumber"[\s\S]*:contact-id="contact\?\.id"/
   )
 })
 
@@ -263,7 +263,7 @@ test('contact number regions cover and search the full calling-code catalog', ()
 })
 
 test('contact lookup associates only one canonical owner', () => {
-  const previous = contactsResource.data
+  const previous = contactIndexResource.data
   const previousBootstrap = bootstrapResource.data
   const sharedPhone = {
     id: 'phone-shared',
@@ -274,7 +274,7 @@ test('contact lookup associates only one canonical owner', () => {
     primary: true
   }
   try {
-    contactsResource.data = [
+    contactIndexResource.data = [
       {
         id: 'contact-a',
         display_name: 'Aiko',
@@ -288,8 +288,8 @@ test('contact lookup associates only one canonical owner', () => {
       '090-1234-5678'
     )
 
-    contactsResource.data = [
-      ...contactsResource.data,
+    contactIndexResource.data = [
+      ...contactIndexResource.data,
       {
         id: 'contact-b',
         display_name: 'Shared household',
@@ -318,7 +318,7 @@ test('contact lookup associates only one canonical owner', () => {
       'line-secondary'
     )
   } finally {
-    contactsResource.data = previous
+    contactIndexResource.data = previous
     bootstrapResource.data = previousBootstrap
   }
 })
@@ -335,11 +335,12 @@ test('explicit contact selection carries its preferred line until the number is 
   )
   assert.match(
     dialerSource,
-    /selectedContactPreferredLineID\.value = suggestion\.contact\.preferred_line_id \|\| ''/
+    /selectedContactID\.value = suggestion\.contact\.id/
   )
+  assert.match(dialerSource, /useContactDetails\(\(\) => dialContactID\.value\)/)
   assert.match(
     dialerSource,
-    /function editNumber[\s\S]*selectedContactPreferredLineID\.value = ''/
+    /function editNumber[\s\S]*selectedContactID\.value = ''/
   )
   assert.match(
     messagesSource,
@@ -347,11 +348,12 @@ test('explicit contact selection carries its preferred line until the number is 
   )
   assert.match(
     messagesSource,
-    /selectedRecipientPreferredLineID\.value = suggestion\.contact\.preferred_line_id \|\| ''/
+    /selectedRecipientContactID\.value = suggestion\.contact\.id/
   )
+  assert.match(messagesSource, /useContactDetails\(\(\) =>[\s\S]*?selectedRecipientContactID\.value/)
   assert.match(
     messagesSource,
-    /function editRecipient[\s\S]*selectedRecipientPreferredLineID\.value = ''/
+    /function editRecipient[\s\S]*selectedRecipientContactID\.value = ''/
   )
 })
 

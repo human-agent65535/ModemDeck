@@ -19,6 +19,7 @@ import type {
   CommandReceipt,
   ConnectionProfile,
   Contact,
+  ContactIndexEntry,
   ContactInput,
   ContactRevision,
   CreateMemberInput,
@@ -136,6 +137,8 @@ export interface ModemDeckGateway {
   setMemberPassword(id: string, password: string): Promise<void>
   revokeUserIOSPairing(id: string): Promise<void>
   listContacts(query?: ListQuery): Promise<Page<Contact>>
+  listContactIndex(): Promise<ContactIndexEntry[]>
+  getContact(id: string): Promise<Contact>
   listThreads(query?: ListQuery): Promise<Page<MessageThread>>
   listMessages(query: MessageQuery): Promise<Page<Message>>
   subscribeMessageEvents(handlers: MessageEventStreamHandlers): () => void

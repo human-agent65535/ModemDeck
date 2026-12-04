@@ -6,6 +6,8 @@ import type {
   CallRecord,
   CommunicationCapabilityName,
   Contact,
+  ContactIndexEntry,
+  ContactIndexPhone,
   ContactInput,
   ContactPhone,
   CreateDeviceInput,
@@ -70,6 +72,7 @@ async function load<T>(target: Resource<T>, loader: () => Promise<T>): Promise<T
 
 export const bootstrapResource = resource<BootstrapResponse | null>(null)
 export const contactsResource = resource<Contact[]>([])
+export const contactIndexResource = resource<ContactIndexEntry[]>([])
 export const threadsResource = resource<MessageThread[]>([])
 export const callsResource = resource<CallRecord[]>([])
 export const devicesResource = resource<Device[]>([])
@@ -87,6 +90,11 @@ export const contactEditingAvailable = gateway.interactions.contacts
 let threadsLoad: Promise<MessageThread[] | null> | undefined
 let bootstrapLoad: Promise<BootstrapResponse | null> | undefined
 let contactsLoad: Promise<Contact[] | null> | undefined
+let contactIndexLoad: Promise<ContactIndexEntry[] | null> | undefined
+let contactIndexRefreshHolds = 0
+let contactIndexRefreshPending = false
+const contactDetails = reactive(new Map<string, Resource<Contact | null>>())
+const contactDetailLoads = new Map<string, Promise<Contact | null>>()
 let devicesLoad: Promise<Device[] | null> | undefined
 let telegramLoad: Promise<TelegramUnit[] | null> | undefined
 let threadsRefresh: Promise<MessageThread[] | null> | undefined
@@ -334,7 +342,7 @@ export function resolveLine(
   const contextLine = byID(options.contextKey)
   if (contextLine) return contextLine
 
-  const preferredLine = byID(contact?.preferred_line_id)
+  const preferredLine = byID(contactDetailResource(contact?.id)?.data?.preferred_line_id)
   if (preferredLine) return preferredLine
 
   return byID(bootstrapResource.data?.line_settings.default_line_id)
@@ -439,16 +447,24 @@ export function deviceName(id: string): string {
   return device?.name || device?.model || id
 }
 
-export function contactForNumber(number: string): Contact | undefined {
-  const identity = normalizedPhoneIdentity(number)
-  if (!identity.startsWith('+')) return undefined
-  const matches = contactsResource.data.filter(contact =>
-    contact.phones.some(phone => contactPhoneIdentity(phone) === identity)
-  )
-  return matches.length === 1 ? matches[0] : undefined
+const indexedPhoneOwners = computed(() => {
+  const owners = new Map<string, ContactIndexEntry | undefined>()
+  for (const contact of contactIndexResource.data) {
+    for (const phone of contact.phones) {
+      const identity = contactPhoneIdentity(phone)
+      if (!identity) continue
+      if (!owners.has(identity)) owners.set(identity, contact)
+      else if (owners.get(identity)?.id !== contact.id) owners.set(identity, undefined)
+    }
+  }
+  return owners
+})
+
+export function contactForNumber(number: string): ContactIndexEntry | undefined {
+  return indexedPhoneOwners.value.get(normalizedPhoneIdentity(number))
 }
 
-export function contactPhoneForNumber(number: string): ContactPhone | undefined {
+export function contactPhoneForNumber(number: string): ContactIndexPhone | undefined {
   const identity = normalizedPhoneIdentity(number)
   const contact = contactForNumber(number)
   if (!contact) return undefined
@@ -489,11 +505,7 @@ export function communicationPeerName(
   return displayPhoneNumber(peer.number, peer.lineID) || translate('calls.unknownNumber')
 }
 
-export function communicationPeerAvatar(number: string): string {
-  return contactForNumber(number)?.avatar || ''
-}
-
-function contactPhoneIdentity(phone: ContactPhone): string {
+function contactPhoneIdentity(phone: Pick<ContactPhone, 'number' | 'normalized_number'>): string {
   const canonical = normalizedPhoneIdentity(phone.normalized_number)
   if (canonical.startsWith('+')) return canonical
   const explicitNumber = normalizedPhoneIdentity(phone.number)
@@ -536,6 +548,80 @@ export function loadContacts(force = false): Promise<Contact[] | null> {
     contactsLoad = undefined
   })
   return contactsLoad
+}
+
+export function loadContactIndex(): Promise<ContactIndexEntry[] | null> {
+  if (contactIndexLoad) return contactIndexLoad
+  if (contactIndexResource.status === 'ready') return Promise.resolve(contactIndexResource.data)
+  return refreshContactIndex()
+}
+
+export function refreshContactIndex(): Promise<ContactIndexEntry[] | null> {
+  contactIndexResource.status = 'loading'
+  contactIndexResource.error = ''
+  if (contactIndexRefreshHolds) {
+    contactIndexRefreshPending = true
+    return contactIndexLoad ?? Promise.resolve(null)
+  }
+  const previous = contactIndexLoad
+  const operation = Promise.resolve(previous).then(async () => {
+    if (contactIndexLoad !== operation || contactIndexRefreshPending) return null
+    try {
+      const data = await gateway.listContactIndex()
+      if (contactIndexLoad !== operation || contactIndexRefreshPending) return null
+      contactIndexResource.data = data
+      contactIndexResource.status = 'ready'
+      return data
+    } catch (error) {
+      if (contactIndexLoad !== operation || contactIndexRefreshPending) return null
+      contactIndexResource.status = errorResourceStatus(error)
+      contactIndexResource.error = userErrorMessage(error, translate('contacts.loadFailed'))
+      return null
+    }
+  }).finally(() => {
+    if (contactIndexLoad === operation) contactIndexLoad = undefined
+  })
+  contactIndexLoad = operation
+  return operation
+}
+
+export async function deferContactIndexRefresh<T>(mutate: () => Promise<T>): Promise<T> {
+  const generation = workspaceGeneration
+  contactIndexRefreshHolds += 1
+  try {
+    return await mutate()
+  } finally {
+    if (generation === workspaceGeneration) {
+      contactIndexRefreshHolds -= 1
+      if (contactIndexRefreshHolds === 0 && contactIndexRefreshPending) {
+        contactIndexRefreshPending = false
+        void refreshContactIndex()
+      }
+    }
+  }
+}
+
+export function contactDetailResource(id: string | undefined): Resource<Contact | null> | undefined {
+  return id ? contactDetails.get(id) : undefined
+}
+
+export function loadContactDetails(id: string): Promise<Contact | null> {
+  const pending = contactDetailLoads.get(id)
+  if (pending) return pending
+  const target = contactDetails.get(id) ?? resource<Contact | null>(null)
+  if (target.status === 'ready') return Promise.resolve(target.data)
+  contactDetails.set(id, target)
+  const operation = load(target, () => gateway.getContact(id)).finally(() => {
+    if (contactDetailLoads.get(id) === operation) contactDetailLoads.delete(id)
+  })
+  contactDetailLoads.set(id, operation)
+  return operation
+}
+
+export function refreshContactIdentity(): Promise<ContactIndexEntry[] | null> {
+  contactDetails.clear()
+  contactDetailLoads.clear()
+  return refreshContactIndex()
 }
 
 // Transfers need an authoritative full collection without replacing the
@@ -1011,6 +1097,7 @@ export function resetWorkspaceState(): void {
   bootstrapResource.data = null
   bootstrapResource.error = ''
   for (const target of [
+    contactIndexResource,
     contactsResource,
     threadsResource,
     callsResource,
@@ -1045,6 +1132,11 @@ export function resetWorkspaceState(): void {
   threadsLoad = undefined
   bootstrapLoad = undefined
   contactsLoad = undefined
+  contactIndexLoad = undefined
+  contactIndexRefreshHolds = 0
+  contactIndexRefreshPending = false
+  contactDetails.clear()
+  contactDetailLoads.clear()
   devicesLoad = undefined
   telegramLoad = undefined
   threadsRefresh = undefined
@@ -1189,6 +1281,7 @@ export async function updateDefaultLine(lineID: string): Promise<void> {
 }
 
 export async function saveContact(input: ContactInput, id?: string): Promise<Contact> {
+  const generation = workspaceGeneration
   let saved: Contact
   if (id) {
     if (!gateway.updateContact) throw new LocalizedError(translate('runtime.contactWriteUnsupported'))
@@ -1197,11 +1290,15 @@ export async function saveContact(input: ContactInput, id?: string): Promise<Con
     if (!gateway.createContact) throw new LocalizedError(translate('runtime.contactWriteUnsupported'))
     saved = await gateway.createContact(input)
   }
+  if (generation !== workspaceGeneration) return saved
   contactsResource.data = contactsResource.data
     .filter(contact => contact.id !== saved.id)
     .concat(saved)
     .sort((a, b) => a.display_name.localeCompare(b.display_name))
   contactsResource.status = 'ready'
+  contactDetailLoads.delete(saved.id)
+  contactDetails.set(saved.id, reactive({ status: 'ready', data: saved, error: '' }))
+  void refreshContactIndex()
   return saved
 }
 
@@ -1221,9 +1318,16 @@ export async function deleteContacts(contacts: Contact[]): Promise<void> {
   if (targets.some(target => target.revision <= 0)) {
     throw new LocalizedError(translate('errors.revision_conflict'))
   }
+  const generation = workspaceGeneration
   await gateway.deleteContacts(targets)
+  if (generation !== workspaceGeneration) return
   const deleted = new Set(unique.map(contact => contact.id))
   contactsResource.data = contactsResource.data.filter(item => !deleted.has(item.id))
+  for (const id of deleted) {
+    contactDetails.delete(id)
+    contactDetailLoads.delete(id)
+  }
+  void refreshContactIndex()
 }
 
 function findThreadForSentMessage(

@@ -8,16 +8,18 @@ import BaseAvatar from './BaseAvatar.vue'
 import ContactEditor from './ContactEditor.vue'
 import OverlayDialog from './OverlayDialog.vue'
 import SearchField from './SearchField.vue'
+import { useContactDetails } from '../composables/useContactDetails'
 import { isContactPhoneCandidate } from '../utils/communicationAddress'
 import { phoneIdentitiesMatch } from '../utils/lineIdentity'
 import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
 import {
   bootstrapResource,
   contactEditingAvailable,
-  contactsResource,
+  contactForNumber,
+  contactIndexResource,
   defaultLineID,
   lineKey,
-  loadContacts,
+  loadContactIndex,
   saveContact
 } from '../state/workspace'
 import { contactInputFromContact, contactPhoneInputs } from '../utils/contactInput'
@@ -26,7 +28,7 @@ import { userErrorMessage } from '../utils/errorMessage'
 const props = withDefaults(
   defineProps<{
     number: string
-    contact?: Contact
+    contactId?: string
     compact?: boolean
   }>(),
   { compact: false }
@@ -45,10 +47,16 @@ const selectedContactID = ref('')
 const saving = ref(false)
 const error = ref('')
 const numberIsContactable = computed(() => isContactPhoneCandidate(props.number))
+const contactID = computed(() => contactForNumber(props.number)?.id || props.contactId)
+const indexReady = computed(() => contactIndexResource.status === 'ready')
+const indexFailed = computed(() =>
+  contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden'
+)
+const canEditNumber = computed(() => contactEditingAvailable && indexReady.value && !contactID.value)
 
 const filteredContacts = computed(() => {
   const query = communicationQuery(search.value)
-  return contactsResource.data
+  return contactIndexResource.data
     .filter(contact => {
       if (!query.text) return true
       return matchesCommunicationQuery(query, {
@@ -63,12 +71,11 @@ const contactLines = computed(
   () => bootstrapResource.data?.lines.filter(line => Boolean(lineKey(line))) || []
 )
 
-const selectedContact = computed(() =>
-  contactsResource.data.find(contact => contact.id === selectedContactID.value)
-)
+const selectedContactDetails = useContactDetails(() => selectedContactID.value || undefined)
+const selectedContact = computed(() => selectedContactDetails.value?.data)
 
 watch(
-  () => props.contact,
+  contactID,
   contact => {
     if (contact) {
       closeCreate()
@@ -78,10 +85,13 @@ watch(
 )
 
 watch(numberIsContactable, contactable => {
-  if (contactable) return
+  if (contactable) {
+    if (contactIndexResource.status === 'idle') void loadContactIndex()
+    return
+  }
   createOpen.value = false
   addOpen.value = false
-})
+}, { immediate: true })
 
 function closeCreate(): void {
   if (saving.value) return
@@ -98,23 +108,22 @@ function closeAdd(): void {
 }
 
 function openCreate(): void {
-  if (!numberIsContactable.value) return
+  if (!numberIsContactable.value || !canEditNumber.value) return
   error.value = ''
   createOpen.value = true
 }
 
-async function openAdd(): Promise<void> {
-  if (!numberIsContactable.value) return
+function openAdd(): void {
+  if (!numberIsContactable.value || !canEditNumber.value) return
   phoneLabel.value = t('contacts.mobile')
   search.value = ''
   selectedContactID.value = ''
   error.value = ''
   addOpen.value = true
-  await loadContacts()
 }
 
 async function createContact(input: ContactInput): Promise<void> {
-  if (saving.value) return
+  if (!canEditNumber.value || saving.value) return
   saving.value = true
   error.value = ''
   try {
@@ -131,7 +140,7 @@ async function createContact(input: ContactInput): Promise<void> {
 
 async function addToContact(): Promise<void> {
   const contact = selectedContact.value
-  if (!contact || !numberIsContactable.value || saving.value) return
+  if (!contact || !canEditNumber.value || !numberIsContactable.value || saving.value) return
   if (
     contact.phones.some(phone =>
       phoneIdentitiesMatch(phone.normalized_number || phone.number, props.number)
@@ -174,17 +183,20 @@ async function addToContact(): Promise<void> {
     class="contact-number-actions"
     :class="{ 'is-compact': compact }"
   >
+    <p v-if="indexFailed" class="field-error" role="alert">
+      {{ contactIndexResource.error || t('contacts.loadFailed') }}
+    </p>
     <RouterLink
-      v-if="contact"
+      v-if="contactID"
       class="secondary-button"
-      :to="{ name: 'contacts', params: { contactId: contact.id } }"
+      :to="{ name: 'contacts', params: { contactId: contactID } }"
       :aria-label="t('contacts.view')"
       :title="t('contacts.view')"
     >
       <ContactRound :size="17" />
       <span class="contact-number-action__label">{{ t('contacts.view') }}</span>
     </RouterLink>
-    <template v-else-if="contactEditingAvailable">
+    <template v-else-if="canEditNumber">
       <button
         class="secondary-button"
         type="button"
@@ -255,17 +267,17 @@ async function addToContact(): Promise<void> {
       </label>
       <SearchField v-model="search" :placeholder="t('contacts.search')" />
       <p
-        v-if="contactsResource.status === 'loading' || contactsResource.status === 'idle'"
+        v-if="!indexReady && !indexFailed"
         class="quick-contact-state"
       >
         {{ t('contacts.loading') }}
       </p>
       <p
-        v-else-if="contactsResource.status === 'error' || contactsResource.status === 'forbidden'"
+        v-else-if="indexFailed"
         class="field-error"
         role="alert"
       >
-        {{ contactsResource.error || t('contacts.loadFailed') }}
+        {{ contactIndexResource.error || t('contacts.loadFailed') }}
       </p>
       <div v-else-if="filteredContacts.length" class="quick-contact-list" role="listbox">
         <button
@@ -278,7 +290,7 @@ async function addToContact(): Promise<void> {
           :aria-selected="candidate.id === selectedContactID"
           @click="selectedContactID = candidate.id"
         >
-          <BaseAvatar :name="candidate.display_name" :src="candidate.avatar" />
+          <BaseAvatar :name="candidate.display_name" :contact-id="candidate.id" />
           <span>
             <strong>{{ candidate.display_name }}</strong>
             <small>{{ candidate.phones[0]?.number || t('contacts.noNumber') }}</small>
@@ -286,6 +298,9 @@ async function addToContact(): Promise<void> {
         </button>
       </div>
       <p v-else class="quick-contact-state">{{ t('contacts.noMatches') }}</p>
+      <p v-if="selectedContactDetails?.error" class="field-error" role="alert">
+        {{ selectedContactDetails.error }}
+      </p>
       <p v-if="error" class="field-error" role="alert">{{ error }}</p>
       <footer class="dialog-actions">
         <button class="secondary-button" type="button" :disabled="saving" @click="closeAdd">
@@ -294,7 +309,7 @@ async function addToContact(): Promise<void> {
         <button
           class="primary-button"
           type="submit"
-          :disabled="!selectedContact || saving"
+          :disabled="!selectedContact || !canEditNumber || saving"
         >
           {{ saving ? t('common.saving') : t('contacts.addNumber') }}
         </button>

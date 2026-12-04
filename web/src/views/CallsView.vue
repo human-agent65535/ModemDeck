@@ -56,7 +56,6 @@ import {
   callsResource,
   callsPagination,
   capabilityReason,
-  communicationPeerAvatar,
   communicationPeerName,
   contactForNumber,
   defaultLineID,
@@ -69,12 +68,11 @@ import {
   loadBootstrap,
   loadCalls,
   loadMoreCalls,
-  loadContacts,
+  loadContactIndex,
   markMissedCallRead,
   markMissedCallUnread,
   CONTACT_NAME_FIRST,
   refreshCalls,
-  refreshContacts,
   resetMissingLineFilter,
   setCallsFavorite,
   updateMissedCallsReadState
@@ -121,7 +119,6 @@ const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadB
 useDurablePageRefresh(
   () => Promise.all([
     refreshCalls(),
-    refreshContacts(),
     refreshRecordingWorkspace(false)
   ]),
   { enabled: () => route.name === 'calls' }
@@ -556,13 +553,13 @@ onMounted(() => {
       ? [
           () => loadBootstrap(),
           () => loadCalls(),
-          () => loadContacts(),
+          () => loadContactIndex(),
           () => loadRecordingEntries()
         ]
       : [
           () => loadBootstrap(),
           () => refreshCalls(),
-          () => refreshContacts(),
+          () => loadContactIndex(),
           () => refreshRecordingWorkspace(false)
         ]
   )
@@ -737,7 +734,7 @@ onBeforeUnmount(() => {
                 :call="call"
                 :name="displayName(call)"
                 :number="callDisplayNumber(call)"
-                :avatar="communicationPeerAvatar(call.remote_number)"
+                :contact-id="contactForNumber(call.remote_number)?.id || call.contact_id"
                 :contact-bound="Boolean(
                   call.contact_id || contactForNumber(call.remote_number)
                 )"
@@ -832,7 +829,7 @@ onBeforeUnmount(() => {
             <ContactHeaderIdentity
               :name="displayName(selected)"
               :number="callDisplayNumber(selected)"
-              :avatar="selectedContact?.avatar"
+              :contact-id="selectedContact?.id || selected.contact_id"
               :contact-bound="Boolean(selected.contact_id || selectedContact)"
               :line="lineTagLine(lineForKey(selected.line_id), selected.line_id)"
               :line-fallback="lineFallbackFor(selected.line_id)"
@@ -869,7 +866,7 @@ onBeforeUnmount(() => {
               <template #secondary>
                 <ContactNumberActions
                   :number="selected.remote_number"
-                  :contact="selectedContact"
+                  :contact-id="selected.contact_id"
                   compact
                 />
                 <button

@@ -36,6 +36,7 @@ var (
 type Repository interface {
 	Ping(context.Context) error
 	Contacts(context.Context, store.ContactQuery) ([]store.Contact, error)
+	ContactIndex(context.Context) ([]store.ContactIndexEntry, error)
 	Contact(context.Context, string) (store.Contact, error)
 	CreateContact(context.Context, store.ContactInput) (store.Contact, error)
 	UpdateContact(context.Context, string, store.ContactInput) (store.Contact, error)
@@ -491,6 +492,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.prepareOutgoingCall)
 	case "/api/v1/contacts":
 		api.contactsCollection(response, request)
+	case "/api/v1/contacts/index":
+		api.getOnly(response, request, api.contactIndex)
 	case "/api/v1/contacts/batch":
 		api.contactsBatch(response, request)
 	case "/api/v1/messages/threads":
@@ -968,6 +971,20 @@ func (api *API) contacts(response http.ResponseWriter, request *http.Request) {
 		}
 	}
 	writeJSON(response, http.StatusOK, contactsResponse{Contacts: contacts, Meta: meta})
+}
+
+func (api *API) contactIndex(response http.ResponseWriter, request *http.Request) {
+	if _, notModified := api.prepareConditionalCollectionRead(response, request); notModified {
+		return
+	}
+	contacts, err := api.repository.ContactIndex(request.Context())
+	if err != nil {
+		api.writeInternalError(response, request, "load contact index", err)
+		return
+	}
+	writeJSON(response, http.StatusOK, struct {
+		Contacts []store.ContactIndexEntry `json:"contacts"`
+	}{Contacts: contacts})
 }
 
 func (api *API) contact(response http.ResponseWriter, request *http.Request, id string) {

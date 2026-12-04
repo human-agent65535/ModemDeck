@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   AudioLines,
   CircleHelp,
@@ -8,11 +8,13 @@ import {
   UserRound
 } from '@lucide/vue'
 import { initials } from '../utils/format'
+import { useContactDetails } from '../composables/useContactDetails'
 
 const props = withDefaults(
   defineProps<{
     name: string
     src?: string
+    contactId?: string
     size?: 'small' | 'medium' | 'large'
     fallback?:
       | 'initials'
@@ -31,6 +33,19 @@ const props = withDefaults(
     paletteKey: ''
   }
 )
+
+const avatar = ref<HTMLElement>()
+const visible = ref(false)
+watch([avatar, () => Boolean(props.contactId) && !props.src], ([element, needsContact], _, cleanup) => {
+  if (!element || !needsContact) return
+  const observer = new IntersectionObserver(entries => {
+    visible.value = entries.some(entry => entry.isIntersecting)
+  })
+  observer.observe(element)
+  cleanup(() => observer.disconnect())
+}, { flush: 'post' })
+const details = useContactDetails(() => visible.value && !props.src ? props.contactId : undefined)
+const imageSource = computed(() => props.src || details.value?.data?.avatar)
 
 const palette = computed(() => {
   let hash = 0
@@ -53,17 +68,18 @@ const iconSize = computed(() => {
   return 20
 })
 const fallbackClass = computed(() =>
-  props.src ? '' : `avatar--fallback-${props.fallback}`
+  imageSource.value ? '' : `avatar--fallback-${props.fallback}`
 )
 </script>
 
 <template>
   <span
+    ref="avatar"
     class="avatar"
     :class="[`avatar--${size}`, palette, fallbackClass]"
     aria-hidden="true"
   >
-    <img v-if="src" :src="src" alt="" />
+    <img v-if="imageSource" :src="imageSource" alt="" />
     <component
       :is="fallbackIcon"
       v-else-if="fallbackIcon"

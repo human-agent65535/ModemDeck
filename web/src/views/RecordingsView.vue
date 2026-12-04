@@ -49,7 +49,6 @@ import {
 } from '../state/recording'
 import {
   bootstrapResource,
-  communicationPeerAvatar,
   communicationPeerName,
   contactForNumber,
   defaultLineID,
@@ -59,7 +58,7 @@ import {
   lineKey,
   loadBootstrap,
   CONTACT_NAME_FIRST,
-  refreshContacts,
+  loadContactIndex,
   resetMissingLineFilter
 } from '../state/workspace'
 import {
@@ -90,10 +89,7 @@ const selecting = selection.active
 const selectionCount = selection.count
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
 useDurablePageRefresh(
-  () => Promise.all([
-    refreshRecordingEntries(search.value),
-    refreshContacts()
-  ]),
+  () => refreshRecordingEntries(search.value),
   { enabled: () => route.name === 'recordings' }
 )
 const recordingArrivals = useListArrivals(
@@ -336,7 +332,7 @@ onMounted(() => {
   void waitForInitialLoad([
     () => loadBootstrap(),
     () => refreshRecordingEntries(search.value),
-    () => refreshContacts()
+    () => loadContactIndex()
   ])
 })
 
@@ -473,7 +469,7 @@ onBeforeUnmount(() => {
                     channel="recording"
                     :name="displayName(recording)"
                     :address="recordingDisplayNumber(recording)"
-                    :src="communicationPeerAvatar(recording.call.remote_number)"
+                    :contact-id="contactForNumber(recording.call.remote_number)?.id || recording.call.contact_id"
                     :contact-bound="Boolean(
                       recording.call.contact_id ||
                         contactForNumber(recording.call.remote_number)
@@ -587,7 +583,7 @@ onBeforeUnmount(() => {
               channel="recording"
               :name="displayName(selected)"
               :number="recordingDisplayNumber(selected)"
-              :avatar="communicationPeerAvatar(selected.call.remote_number)"
+              :contact-id="selectedContact?.id || selected.call.contact_id"
               :contact-bound="Boolean(selected.call.contact_id || selectedContact)"
               :muted="!selected.playable"
               :line="lineTagLine(lineForKey(selected.call.line_id), selected.call.line_id)"
@@ -599,7 +595,7 @@ onBeforeUnmount(() => {
               <template #secondary>
                 <ContactNumberActions
                   :number="selected.call.remote_number"
-                  :contact="selectedContact"
+                  :contact-id="selected.call.contact_id"
                   compact
                 />
                 <button

@@ -14,7 +14,7 @@ const props = withDefaults(
     thread: MessageThread
     name: string
     peer: string
-    avatar?: string
+    contactId?: string
     contactBound?: boolean
     line: LineTagLine
     lineFallback?: string
@@ -23,7 +23,6 @@ const props = withDefaults(
     favoriteInteractive?: boolean
   }>(),
   {
-    avatar: '',
     contactBound: false,
     lineFallback: '',
     selected: false,
@@ -66,7 +65,7 @@ const { t } = useI18n()
         channel="message"
         :name="name"
         :address="peer"
-        :src="avatar"
+        :contact-id="contactId"
         :contact-bound="contactBound"
       />
     </ListItemAvatarStatus>

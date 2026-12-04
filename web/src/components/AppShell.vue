@@ -57,11 +57,13 @@ import {
 } from '../state/staleAssetRecovery'
 import { openDialer, showCallSurface, uiState } from '../state/ui'
 import { messageComposeRoute } from '../router/messageRoute'
+import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import {
   bootstrapResource,
   capabilityReason,
   loadBootstrap,
-  loadContacts
+  loadContactIndex,
+  refreshContactIdentity
 } from '../state/workspace'
 import { NON_MODAL_DIALER_QUERY, PERSISTENT_DIALER_QUERY } from '../utils/breakpoints'
 import AccountMenu from './AccountMenu.vue'
@@ -76,6 +78,7 @@ import OverlayDialog from './OverlayDialog.vue'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+useDurablePageRefresh(refreshContactIdentity)
 const permanentDialer = ref(false)
 const nonModalDialer = ref(false)
 const mobileMoreOpen = ref(false)
@@ -419,7 +422,7 @@ onMounted(() => {
   initializeMessageRuntime(router)
   stopForegroundCommunicationRefresh = initializeForegroundCommunicationRefresh()
   void initializeWorkspaceRuntime(currentGeneration)
-  void loadContacts()
+  void loadContactIndex()
   document.addEventListener('keydown', onShellKeydown)
   dialerMediaQuery = window.matchMedia(PERSISTENT_DIALER_QUERY)
   nonModalDialerMediaQuery = window.matchMedia(NON_MODAL_DIALER_QUERY)

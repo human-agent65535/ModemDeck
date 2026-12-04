@@ -133,16 +133,18 @@ test('each durable page declares only its persisted list dependencies', async ()
     /useDurablePageRefresh\([\s\S]*?refreshCalls\(\)[\s\S]*?refreshThreads\(\)[\s\S]*?refreshContacts\(\)[\s\S]*?refreshRecordingWorkspace\(false\)/
   )
   assert.match(sources.Contacts, /useDurablePageRefresh\(\(\) => refreshContacts\(\)/)
+  const shell = await readFile(new URL('../src/components/AppShell.vue', import.meta.url), 'utf8')
+  assert.match(shell, /useDurablePageRefresh\(refreshContactIdentity\)/)
   assert.match(
     sources.Messages,
-    /useDurablePageRefresh\([\s\S]*?refreshContacts\(\)[\s\S]*?refreshMessageWorkspace\(selectedKey\.value\)/
+    /useDurablePageRefresh\([\s\S]*?refreshMessageWorkspace\(selectedKey\.value\)/
   )
   assert.match(
     sources.Calls,
-    /useDurablePageRefresh\([\s\S]*?refreshCalls\(\)[\s\S]*?refreshContacts\(\)[\s\S]*?refreshRecordingWorkspace\(false\)/
+    /useDurablePageRefresh\([\s\S]*?refreshCalls\(\)[\s\S]*?refreshRecordingWorkspace\(false\)/
   )
   assert.match(
     sources.Recordings,
-    /useDurablePageRefresh\([\s\S]*?refreshRecordingEntries\(search\.value\)[\s\S]*?refreshContacts\(\)/
+    /useDurablePageRefresh\([\s\S]*?refreshRecordingEntries\(search\.value\)/
   )
 })

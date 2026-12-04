@@ -16,10 +16,9 @@ import { loadNextPage, paginationState } from '../src/state/pagination.ts'
 import {
   attachedLineForKey,
   bootstrapResource,
-  communicationPeerAvatar,
   communicationPeerName,
   CONTACT_NAME_FIRST,
-  contactsResource,
+  contactIndexResource,
   defaultLineID,
   displayPhoneNumber,
   lineFallbackFor,
@@ -509,12 +508,10 @@ test('Escape leaves selection mode only while the list is mounted', () => {
 test('peer names keep each page\'s order between the record name and the contact name', t => {
   t.after(resetWorkspaceState)
   resetWorkspaceState()
-  contactsResource.data = [{
+  contactIndexResource.data = [{
     id: 'contact-1',
     display_name: 'Saved Contact',
-    avatar: 'data:image/png;base64,AA==',
-    favorite: false,
-    phones: [{ id: 'phone-1', label: 'mobile', number: '090-1111-2222', normalized_number: '+819011112222', primary: true }]
+    phones: [{ number: '090-1111-2222', normalized_number: '+819011112222' }]
   }]
   const known = { number: '+819011112222', lineID: 'line-1', recordName: 'Name On Record' }
   const unnamed = { number: '+819011112222', lineID: 'line-1' }
@@ -543,10 +540,6 @@ test('peer names keep each page\'s order between the record name and the contact
       translate('calls.unknownNumber')
     )
   }
-  assert.equal(communicationPeerAvatar(''), '')
-
-  assert.equal(communicationPeerAvatar('+819011112222'), 'data:image/png;base64,AA==')
-  assert.equal(communicationPeerAvatar('+819099998888'), '')
 })
 
 test('a line filter resets to every line only when its line is gone', () => {

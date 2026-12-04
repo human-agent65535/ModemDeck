@@ -26,6 +26,7 @@ import type {
   EffectiveIncomingCallPolicy,
   CloudflareOriginRouteStatus,
   CloudflareOriginTLSStatus,
+  ContactIndexEntry,
   ExternalAccessStatus,
   GlobalCallSettings,
   IncomingCallActionResult,
@@ -217,6 +218,28 @@ export function parseCallTestStatus(value: unknown): CallTestStatus {
 
 function requiredString(source: JsonRecord, path: string, key: string, allowEmpty = false): string {
   return parseRequiredString(source, path, key, { allowEmpty })
+}
+
+export function parseContactIndex(value: unknown): ContactIndexEntry[] {
+  const source = objectValue(value, 'contact_index')
+  if (!Array.isArray(source.contacts)) throw new Error('contact_index.contacts 必须是数组')
+  return source.contacts.map((item, index) => {
+    const path = `contact_index.contacts[${index}]`
+    const contact = objectValue(item, path)
+    if (!Array.isArray(contact.phones)) throw new Error(`${path}.phones 必须是数组`)
+    return {
+      id: requiredString(contact, path, 'id'),
+      display_name: requiredString(contact, path, 'display_name', true),
+      phones: contact.phones.map((item, phoneIndex) => {
+        const phonePath = `${path}.phones[${phoneIndex}]`
+        const phone = objectValue(item, phonePath)
+        return {
+          number: requiredString(phone, phonePath, 'original_number', true),
+          normalized_number: requiredString(phone, phonePath, 'canonical_e164', true)
+        }
+      })
+    }
+  })
 }
 
 function optionalString(source: JsonRecord, key: string): string | undefined {

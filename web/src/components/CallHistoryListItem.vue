@@ -21,7 +21,7 @@ const props = withDefaults(
     call: CallRecord
     name: string
     number: string
-    avatar?: string
+    contactId?: string
     contactBound?: boolean
     line: LineTagLine
     lineFallback?: string
@@ -29,7 +29,6 @@ const props = withDefaults(
     hasRecording?: boolean
   }>(),
   {
-    avatar: '',
     contactBound: false,
     lineFallback: '',
     selected: false,
@@ -79,7 +78,7 @@ const showNumber = computed(
         channel="call"
         :name="name"
         :address="number"
-        :src="avatar"
+        :contact-id="contactId"
         :contact-bound="contactBound"
       />
     </ListItemAvatarStatus>

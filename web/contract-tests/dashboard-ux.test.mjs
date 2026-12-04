@@ -269,10 +269,10 @@ test('dashboard keeps favorite initials centered and delegated details retain co
   assert.match(calls, /import ContactNumberActions/)
   assert.match(
     calls,
-    /<ContactNumberActions[\s\S]*:number="selected\.remote_number"[\s\S]*:contact="selectedContact"/
+    /<ContactNumberActions[\s\S]*:number="selected\.remote_number"[\s\S]*:contact-id="selected\.contact_id"/
   )
   assert.match(
     messages,
-    /<ContactNumberActions[\s\S]*:number="selectedThread\.peer"[\s\S]*:contact="activeContact"/
+    /<ContactNumberActions[\s\S]*:number="selectedThread\.peer"[\s\S]*:contact-id="selectedThread\.contact_id"/
   )
 })

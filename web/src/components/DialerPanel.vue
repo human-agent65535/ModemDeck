@@ -35,12 +35,13 @@ import {
 import {
   bootstrapResource,
   capabilityReason,
-  contactsResource,
+  contactForNumber,
+  contactIndexResource,
   defaultLineID,
   lineCanPlaceVoiceCall,
   lineForKey,
   lineKey,
-  loadContacts,
+  loadContactIndex,
   resolveLine
 } from '../state/workspace'
 import { playDTMFTone } from '../state/dtmfAudio'
@@ -48,6 +49,7 @@ import { normalizeDialTarget } from '../utils/dialTarget'
 import { formatDialInput, isDialEntry, phoneDestination, stripDialFormatting } from '../utils/format'
 import { phoneKeypad } from '../utils/phoneKeypad'
 import { dialSuggestions } from '../utils/dialSearch'
+import { useContactDetails } from '../composables/useContactDetails'
 import BaseAvatar from './BaseAvatar.vue'
 import ContactSuggestInput from './ContactSuggestInput.vue'
 import CallSurface from './CallSurface.vue'
@@ -73,7 +75,12 @@ const selectedLineId = ref('')
 const formattedNumber = computed(() =>
   formatDialInput(number.value, lineForKey(selectedLineId.value)?.home_country_iso)
 )
-const selectedContactPreferredLineID = ref('')
+const selectedContactID = ref('')
+const dialContactID = computed(() => selectedContactID.value || contactForNumber(number.value)?.id)
+const dialContactDetails = useContactDetails(() => dialContactID.value)
+const selectedContactPreferredLineID = computed(() =>
+  selectedContactID.value ? dialContactDetails.value?.data?.preferred_line_id : undefined
+)
 const inputAutofocus = ref(false)
 const draftContextLineKey = ref('')
 const lineSelectionOverridden = ref(false)
@@ -179,6 +186,8 @@ const callUnavailableReason = computed(
   () =>
     dialUnavailable.value ||
     activeCallUnavailable.value ||
+    (!lineSelectionOverridden.value && dialContactDetails.value?.status === 'loading'
+      ? t('contacts.loading') : '') ||
     (dialLines.value.length === 0 ? t('dialer.noLines') : '') ||
     (!selectedLineId.value ? t('dialer.selectLine') : '') ||
     (selectedLineBusy.value ? t('calls.lineInUse') : '') ||
@@ -236,7 +245,7 @@ function beginDraft(target = '', label = '', focus = false, contextLineKey = '')
   resettingDraft = true
   number.value = target
   contactLabel.value = label
-  selectedContactPreferredLineID.value = ''
+  selectedContactID.value = ''
   draftContextLineKey.value = contextLineKey
   lineSelectionOverridden.value = false
   numberTouched.value = false
@@ -258,7 +267,7 @@ watch(
   () => uiState.dialRequestRevision,
   revision => {
     if (revision > 0) applyDialRequest(true)
-    void loadContacts()
+    void loadContactIndex()
   }
 )
 
@@ -275,7 +284,7 @@ watch(
         dialerReturnFocus = document.activeElement
       }
       focusNumber()
-      void loadContacts()
+      void loadContactIndex()
       return
     }
     if (
@@ -313,10 +322,13 @@ watch(
 )
 
 watch(
-  [dialLines, occupiedLineIDs, defaultLineID, () => contactsResource.data, number],
+  [dialLines, occupiedLineIDs, defaultLineID, number],
   () => syncResolvedLine(),
   { immediate: true }
 )
+watch(() => dialContactDetails.value?.data, contact => {
+  if (contact && !lineSelectionOverridden.value) syncResolvedLine(true)
+})
 
 watch(number, (value, previous) => {
   numberTouched.value = false
@@ -330,7 +342,7 @@ function appendDigit(digit: string): void {
   typedOnKeypad.value = true
   number.value += digit
   contactLabel.value = ''
-  selectedContactPreferredLineID.value = ''
+  selectedContactID.value = ''
   void playDTMFTone(digit)
   // Suggestions show while the field has focus; a tap on a phone keypad key can take it away.
   if (!numberFocused.value) focusNumber()
@@ -341,7 +353,7 @@ function appendDigit(digit: string): void {
 const typedOnKeypad = ref(false)
 const keypadSuggestions = computed(() =>
   typedOnKeypad.value && !contactLabel.value
-    ? dialSuggestions(contactsResource.data, number.value, {
+    ? dialSuggestions(contactIndexResource.data, number.value, {
         spellsNames: true,
         minimumNumberDigits: 3,
         limit: 6
@@ -424,7 +436,7 @@ function preventZeroContextMenu(digit: string, event: MouseEvent): void {
 function removeDigit(): void {
   number.value = Array.from(number.value).slice(0, -1).join('')
   contactLabel.value = ''
-  selectedContactPreferredLineID.value = ''
+  selectedContactID.value = ''
 }
 
 const dialCharacter = /[\d+*#]/
@@ -432,7 +444,7 @@ const dialCharacter = /[\d+*#]/
 function editNumber(value: string): void {
   typedOnKeypad.value = false
   contactLabel.value = ''
-  selectedContactPreferredLineID.value = ''
+  selectedContactID.value = ''
   const stripped = stripDialFormatting(value)
   // The field also searches contacts by name: only a dialable entry loses its grouping.
   if (!isDialEntry(value)) {
@@ -465,12 +477,13 @@ function editNumber(value: string): void {
 }
 
 function chooseContact(suggestion: {
-  contact: { display_name: string; preferred_line_id?: string }
+  contact: { id: string; display_name: string }
   phone: { number: string; normalized_number?: string }
 }): void {
   number.value = phoneDestination(suggestion.phone)
   contactLabel.value = suggestion.contact.display_name
-  selectedContactPreferredLineID.value = suggestion.contact.preferred_line_id || ''
+  selectedContactID.value = suggestion.contact.id
+  lineSelectionOverridden.value = false
   numberTouched.value = false
   validationAttempted.value = false
   syncResolvedLine(true)
@@ -564,7 +577,7 @@ function trapCallFocus(event: KeyboardEvent): void {
 
 onMounted(() => {
   applyDialRequest(false)
-  void loadContacts()
+  void loadContactIndex()
   coarsePointerQuery = window.matchMedia('(pointer: coarse)')
   syncTouchInput()
   coarsePointerQuery.addEventListener('change', syncTouchInput)
@@ -696,7 +709,6 @@ onBeforeUnmount(() => {
                   <ContactSuggestInput
                     ref="numberInput"
                     :model-value="formattedNumber"
-                    :contacts="contactsResource.data"
                     :autofocus="inputAutofocus"
                     :invalid="validationVisible"
                     :described-by="validationVisible ? validationMessageId : ''"
@@ -746,7 +758,11 @@ onBeforeUnmount(() => {
                     @mousedown.prevent
                     @click="chooseContact(keypadSuggestions[0])"
                   >
-                    <BaseAvatar :name="keypadSuggestions[0].contact.display_name" size="small" />
+                    <BaseAvatar
+                      :name="keypadSuggestions[0].contact.display_name"
+                      :contact-id="keypadSuggestions[0].contact.id"
+                      size="small"
+                    />
                     <span class="dialer-contact-match__copy">
                       <strong>{{ keypadSuggestions[0].contact.display_name }}</strong>
                       <small>{{ keypadSuggestions[0].phone.number }}</small>

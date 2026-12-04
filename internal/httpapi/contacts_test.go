@@ -2,14 +2,115 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
+	platformdb "github.com/human-agent65535/modemdeck/internal/platform/database"
+	"github.com/human-agent65535/modemdeck/internal/runtimeevents"
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
+
+func TestContactIndexIncludesEveryVisibleContact(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	database, err := platformdb.Open(ctx, platformdb.Config{
+		TargetPath: filepath.Join(t.TempDir(), "contacts.db"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	repository, err := store.New(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticator, sessionToken, csrfToken := newAPIUserAuthenticator(t)
+	hub := runtimeevents.NewHub()
+	api, err := New(repository, Options{Authenticator: authenticator, RuntimeEvents: hub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const indexPath = "/api/v1/contacts/index"
+	get := func(path, etag string) *httptest.ResponseRecorder {
+		t.Helper()
+		response := httptest.NewRecorder()
+		request := authorizedAPIRequest(http.MethodGet, path, nil, sessionToken, "")
+		request.Header.Set("If-None-Match", etag)
+		api.ServeHTTP(response, request)
+		return response
+	}
+	anonymous := httptest.NewRecorder()
+	api.ServeHTTP(anonymous, httptest.NewRequest(http.MethodGet, indexPath, nil))
+	assertAPIError(t, anonymous, http.StatusUnauthorized, "authentication_required")
+	empty := get(indexPath, "")
+	if empty.Code != http.StatusOK || empty.Body.String() != "{\"contacts\":[]}\n" {
+		t.Fatalf("empty index status/body = %d %s", empty.Code, empty.Body)
+	}
+
+	for i := range 52 {
+		id := fmt.Sprintf("contact-%02d", i)
+		if _, err := database.ExecContext(ctx,
+			`INSERT INTO contacts (id, owner_user_id, display_name, notes)
+			 VALUES (?, 'user-1', ?, 'private details')`, id, id,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := database.ExecContext(ctx, `
+		INSERT INTO contacts (id, owner_user_id, display_name)
+		VALUES ('other-contact', 'user-2', 'Other account');
+		INSERT INTO contact_phones (id, contact_id, label, original_number, canonical_e164, is_primary)
+		VALUES ('own-secondary', 'contact-51', 'work', '1234', '', 0),
+		       ('own-primary', 'contact-51', 'mobile', '+81 90 1234 5678', '+819012345678', 1),
+		       ('other-phone', 'other-contact', 'mobile', '+81 90 1234 5678', '+819012345678', 1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	hub.Publish(runtimeevents.Change{Durable: true})
+	firstPage := get("/api/v1/contacts", "")
+	var page contactsResponse
+	if err := json.Unmarshal(firstPage.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if firstPage.Code != http.StatusOK || len(page.Contacts) != 50 || !page.Meta.HasMore {
+		t.Fatalf("first page status/count/meta = %d/%d/%+v", firstPage.Code, len(page.Contacts), page.Meta)
+	}
+	fullIndex := get(indexPath, empty.Header().Get("ETag"))
+	var index struct {
+		Contacts []json.RawMessage `json:"contacts"`
+	}
+	if err := json.Unmarshal(fullIndex.Body.Bytes(), &index); err != nil {
+		t.Fatal(err)
+	}
+	if fullIndex.Code != http.StatusOK || len(index.Contacts) != 52 {
+		t.Fatalf("index status/count = %d/%d", fullIndex.Code, len(index.Contacts))
+	}
+	for i := range index.Contacts {
+		id := fmt.Sprintf("contact-%02d", i)
+		phones := `[]`
+		if i == 51 {
+			phones = `[{"original_number":"+81 90 1234 5678","canonical_e164":"+819012345678"},{"original_number":"1234","canonical_e164":""}]`
+		}
+		want := fmt.Sprintf(`{"id":%q,"display_name":%q,"phones":%s}`, id, id, phones)
+		if got := string(index.Contacts[i]); got != want {
+			t.Fatalf("contact %d = %s, want %s", i, got, want)
+		}
+	}
+	etag := fullIndex.Header().Get("ETag")
+	if etag == "" || get(indexPath, etag).Code != http.StatusNotModified {
+		t.Fatal("index does not honor its ETag")
+	}
+	write := httptest.NewRecorder()
+	api.ServeHTTP(write, authorizedAPIRequest(http.MethodPost, indexPath, nil, sessionToken, csrfToken))
+	assertAPIError(t, write, http.StatusMethodNotAllowed, "method_not_allowed")
+}
 
 func TestCreateContact(t *testing.T) {
 	t.Parallel()

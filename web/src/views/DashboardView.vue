@@ -67,7 +67,6 @@ import {
   bootstrapResource,
   callsResource,
   capabilityReason,
-  communicationPeerAvatar,
   communicationPeerName,
   contactEditingAvailable,
   contactForNumber,
@@ -798,7 +797,7 @@ onMounted(() => {
               :thread="activity.thread"
               :name="threadName(activity.thread)"
               :peer="displayPhoneNumber(activity.thread.peer, activity.thread.line_id)"
-              :avatar="communicationPeerAvatar(activity.thread.peer)"
+              :contact-id="contactForNumber(activity.thread.peer)?.id || activity.thread.contact_id"
               :contact-bound="Boolean(
                 activity.thread.contact_id || contactForNumber(activity.thread.peer)
               )"
@@ -813,7 +812,7 @@ onMounted(() => {
               :call="activity.call"
               :name="callName(activity.call)"
               :number="displayPhoneNumber(activity.call.remote_number, activity.call.line_id)"
-              :avatar="communicationPeerAvatar(activity.call.remote_number)"
+              :contact-id="contactForNumber(activity.call.remote_number)?.id || activity.call.contact_id"
               :contact-bound="Boolean(
                 activity.call.contact_id ||
                   contactForNumber(activity.call.remote_number)

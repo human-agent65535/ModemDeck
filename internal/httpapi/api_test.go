@@ -202,6 +202,10 @@ func (repository *fakeRepository) Contacts(_ context.Context, query store.Contac
 	return repository.contacts, nil
 }
 
+func (repository *fakeRepository) ContactIndex(context.Context) ([]store.ContactIndexEntry, error) {
+	return []store.ContactIndexEntry{}, nil
+}
+
 func (repository *fakeRepository) Contact(context.Context, string) (store.Contact, error) {
 	return repository.contact, repository.contactError
 }
