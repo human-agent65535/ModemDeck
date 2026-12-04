@@ -520,6 +520,44 @@ func TestQuectelATHangupFailureForcesModemReset(t *testing.T) {
 	}
 }
 
+func TestQuectelATHangupFailureOnRemotelyEndedCallDoesNotResetModem(t *testing.T) {
+	t.Parallel()
+
+	objects := emptyLineObjects(false, true)
+	properties := objects[testModemPath][modemInterface]
+	properties["Revision"] = dbus.MakeVariant("QDC507GLEFM21")
+	caller := newFakeCaller(objects)
+	caller.atResponses[quectelUSBVoiceQuery] =
+		`+QCFG: "usbcfg",0x2C7C,0x125,1,1,1,1,1,0,1`
+	caller.atCommandErrors[quectelPCMEnable] = errors.New("unsupported")
+	caller.atResponses[quectelCallListQuery] =
+		`+CLCC: 1,0,0,0,0,"+818012345678",145`
+	provider := newTestProvider(caller)
+	provider.observeATCalls(context.Background())
+
+	snapshot, err := provider.Snapshot(context.Background())
+	if err != nil || len(snapshot.Calls) != 1 {
+		t.Fatalf("Snapshot() calls = %+v, error = %v", snapshot.Calls, err)
+	}
+	caller.atHangupRaceErr = errors.New("AT+CHUP: no call to hang up")
+	before := len(caller.invocations())
+
+	if _, err := provider.HangupCall(
+		context.Background(),
+		domain.CallCommandRequest{
+			RequestID: "request-at-remote-ended",
+			CallID:    snapshot.Calls[0].ID,
+		},
+	); err != nil {
+		t.Fatalf("HangupCall() error = %v", err)
+	}
+	after := caller.invocations()[before:]
+	assertATInvocation(t, after, quectelHangupCall)
+	if count := countMethod(after, modemInterface+".Reset"); count != 0 {
+		t.Fatalf("Reset calls = %d, want 0", count)
+	}
+}
+
 func TestQuectelATAnswerConfirmsPCMInitializedDuringModeling(t *testing.T) {
 	t.Parallel()
 

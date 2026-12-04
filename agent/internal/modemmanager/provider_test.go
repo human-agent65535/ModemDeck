@@ -49,9 +49,17 @@ type fakeCaller struct {
 	calls               []dbusInvocation
 	terminateOnHangup   bool
 	terminateATOnHangup bool
-	hangupObserved      bool
-	terminateAfterPoll  int
-	hangupPolls         int
+	// hangupRaceErr makes Hangup fail because the far end ended the call
+	// first: the call is terminated (or removed when hangupRaceRemoves is
+	// set) before the error is returned, as ModemManager does in that race.
+	hangupRaceErr     error
+	hangupRaceRemoves bool
+	// atHangupRaceErr makes the AT hangup fail after the call has already
+	// disappeared from AT+CLCC.
+	atHangupRaceErr    error
+	hangupObserved     bool
+	terminateAfterPoll int
+	hangupPolls        int
 }
 
 func (f *fakeCaller) Call(
@@ -141,6 +149,14 @@ func (f *fakeCaller) Call(
 		return []any{f.createdMessagePath}, nil
 	case callInterface + ".Hangup":
 		f.hangupObserved = true
+		if f.hangupRaceErr != nil {
+			if f.hangupRaceRemoves {
+				removeTestCall(f.objects, path)
+			} else if callInterfaces, found := f.objects[path]; found {
+				terminateTestCall(callInterfaces)
+			}
+			return nil, f.hangupRaceErr
+		}
 		if f.terminateOnHangup {
 			if callInterfaces, found := f.objects[path]; found {
 				terminateTestCall(callInterfaces)
@@ -157,6 +173,10 @@ func (f *fakeCaller) Call(
 		}
 		if err := f.atCommandErrors[command]; err != nil {
 			return nil, err
+		}
+		if command == quectelHangupCall && f.atHangupRaceErr != nil {
+			f.atResponses[quectelCallListQuery] = ""
+			return nil, f.atHangupRaceErr
 		}
 		if command == quectelHangupCall && f.terminateATOnHangup {
 			f.atResponses[quectelCallListQuery] = ""
@@ -194,6 +214,24 @@ func (f *fakeCaller) Call(
 func terminateTestCalls(objects ManagedObjects) {
 	for _, interfaces := range objects {
 		terminateTestCall(interfaces)
+	}
+}
+
+func removeTestCall(objects ManagedObjects, path dbus.ObjectPath) {
+	delete(objects, path)
+	for _, interfaces := range objects {
+		voice, found := interfaces[voiceInterface]
+		if !found {
+			continue
+		}
+		paths, _ := objectPathValuesProperty(voice, "Calls")
+		remaining := make([]dbus.ObjectPath, 0, len(paths))
+		for _, candidate := range paths {
+			if candidate != path {
+				remaining = append(remaining, candidate)
+			}
+		}
+		voice["Calls"] = dbus.MakeVariant(remaining)
 	}
 }
 
@@ -1281,16 +1319,20 @@ func TestHangupFailureForcesModemResetAndRemainsRecordedAsFailure(t *testing.T) 
 		invocations,
 		objectManagerInterface+".GetManagedObjects",
 		callInterface+".Hangup",
+		objectManagerInterface+".GetManagedObjects",
 		modemInterface+".Reset",
 	)
-	if invocations[2].Path != testModemPath {
+	if err := invocations[2].ContextErr; err != nil {
+		t.Fatalf("post-failure call observation inherited a canceled command context: %v", err)
+	}
+	if invocations[3].Path != testModemPath {
 		t.Fatalf(
 			"forced Reset path = %q, want %q",
-			invocations[2].Path,
+			invocations[3].Path,
 			testModemPath,
 		)
 	}
-	if err := invocations[2].ContextErr; err != nil {
+	if err := invocations[3].ContextErr; err != nil {
 		t.Fatalf("forced Reset inherited a canceled command context: %v", err)
 	}
 }
@@ -1318,6 +1360,7 @@ func TestRejectFailureUsesTheSameForcedTerminationPath(t *testing.T) {
 		caller.invocations(),
 		objectManagerInterface+".GetManagedObjects",
 		callInterface+".Hangup",
+		objectManagerInterface+".GetManagedObjects",
 		modemInterface+".Reset",
 	)
 }
@@ -1415,8 +1458,66 @@ func TestHangupReportsWhenForcedModemResetAlsoFails(t *testing.T) {
 		caller.invocations(),
 		objectManagerInterface+".GetManagedObjects",
 		callInterface+".Hangup",
+		objectManagerInterface+".GetManagedObjects",
 		modemInterface+".Reset",
 	)
+}
+
+func TestHangupFailureOnRemotelyEndedCallDoesNotResetModem(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name    string
+		removes bool
+		reject  bool
+		err     error
+	}{
+		{
+			name: "hangup of terminated call",
+			err: dbus.NewError(
+				modemManagerCoreErrorPrefix+"WrongState",
+				[]any{"call is already terminated"},
+			),
+		},
+		{
+			name:    "reject of removed call",
+			removes: true,
+			reject:  true,
+			err:     dbus.NewError(dbusErrorPrefix+"UnknownObject", nil),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			objects := emptyLineObjects(true, false)
+			state := int32(4)
+			if test.reject {
+				state = 3
+			}
+			addCall(objects, "/org/freedesktop/ModemManager1/Call/7", state)
+			caller := newFakeCaller(objects)
+			caller.hangupRaceErr = test.err
+			caller.hangupRaceRemoves = test.removes
+			provider := newTestProvider(caller)
+			callID := ParseManagedObjects(objects, provider.ids).Calls[0].ID
+			request := domain.CallCommandRequest{
+				RequestID: "request-remote-ended-" + test.name,
+				CallID:    callID,
+			}
+
+			var err error
+			if test.reject {
+				_, err = provider.RejectCall(context.Background(), request)
+			} else {
+				_, err = provider.HangupCall(context.Background(), request)
+			}
+			if err != nil {
+				t.Fatalf("termination error = %v", err)
+			}
+			if count := countMethod(caller.invocations(), modemInterface+".Reset"); count != 0 {
+				t.Fatalf("Reset calls = %d, want 0", count)
+			}
+		})
+	}
 }
 
 func TestSendDTMFUsesSequentialDigitsBeforeModemManager126(t *testing.T) {

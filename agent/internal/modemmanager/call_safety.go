@@ -129,7 +129,7 @@ func (p *Provider) terminateCall(
 			operation,
 			command,
 		); err != nil {
-			return p.forceTerminateCall(ctx, operation, call, parsed, err)
+			return p.terminationCommandFailed(ctx, operation, call, parsed, err)
 		}
 	} else if _, err := p.call(
 		ctx,
@@ -138,7 +138,7 @@ func (p *Provider) terminateCall(
 		operation,
 		"ModemManager failed to terminate the call",
 	); err != nil {
-		return p.forceTerminateCall(ctx, operation, call, parsed, err)
+		return p.terminationCommandFailed(ctx, operation, call, parsed, err)
 	}
 
 	if err := p.verifyCallTerminated(ctx, operation, call, parsed); err != nil {
@@ -147,6 +147,41 @@ func (p *Provider) terminateCall(
 
 	p.publishChange()
 	return nil
+}
+
+// terminationCommandFailed observes the call once after a failed hangup or
+// reject command. The far end or the network may have ended the call between
+// the command snapshot and the command, so a call that is already terminated
+// or gone counts as ended; only a call that is still present forces a reset.
+func (p *Provider) terminationCommandFailed(
+	ctx context.Context,
+	operation string,
+	call domain.Call,
+	parsed ParsedObjects,
+	commandErr error,
+) error {
+	observeContext, cancelObserve := detachedTimeoutContext(
+		ctx,
+		callTerminationVerificationTimeout,
+	)
+	defer cancelObserve()
+	terminated, observeErr := p.observeCallTermination(
+		observeContext,
+		operation,
+		call,
+		parsed,
+	)
+	if observeErr == nil && terminated {
+		p.publishChange()
+		return nil
+	}
+	return p.forceTerminateCall(
+		ctx,
+		operation,
+		call,
+		parsed,
+		errors.Join(commandErr, observeErr),
+	)
 }
 
 func (p *Provider) forceTerminateCall(
