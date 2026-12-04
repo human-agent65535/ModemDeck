@@ -5,11 +5,47 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	platformdb "github.com/human-agent65535/modemdeck/internal/platform/database"
 )
+
+func TestContactIndexTracksDetailOnlyEdit(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	repository, _ := newContactTestStore(t)
+	input := ContactInput{
+		DisplayName: "Aiko",
+		Phones: []ContactPhoneInput{{
+			Label: "mobile", Number: "+819012345678", Primary: true,
+		}},
+	}
+	created := mustCreateContact(t, repository, input)
+	before, err := repository.ContactIndex(ctx)
+	if err != nil || len(before) != 1 || before[0].Revision != created.Revision {
+		t.Fatalf("initial index = %+v, err = %v", before, err)
+	}
+
+	input.Revision = created.Revision
+	input.Avatar = "data:image/png;base64,iVBORw0KGgo="
+	input.Phones[0].Label = "work"
+	updated, err := repository.UpdateContact(ctx, created.ID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := repository.ContactIndex(ctx)
+	if err != nil || len(after) != 1 {
+		t.Fatalf("index after detail edit = %+v, err = %v", after, err)
+	}
+	if after[0].ID != before[0].ID || after[0].DisplayName != before[0].DisplayName ||
+		after[0].PreferredLineID != before[0].PreferredLineID || !slices.Equal(after[0].Phones, before[0].Phones) ||
+		after[0].Revision != before[0].Revision+1 || after[0].Revision != updated.Revision {
+		t.Fatalf("index after detail edit = %+v, want same contact with revision %d", after[0], updated.Revision)
+	}
+}
 
 func TestContactCRUD(t *testing.T) {
 	t.Parallel()

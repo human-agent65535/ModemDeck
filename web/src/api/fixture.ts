@@ -129,7 +129,9 @@ function fixtureThreadForQuery(
   })
 }
 
-const contacts: Contact[] = [
+type FixtureContact = Contact & { revision: number }
+
+const contacts: FixtureContact[] = [
   {
     id: 'contact-alex',
     display_name: ALEX_NAME,
@@ -2084,6 +2086,8 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
         .map(contact => ({
           id: contact.id,
           display_name: contact.display_name,
+          revision: contact.revision,
+          preferred_line_id: contact.preferred_line_id ?? '',
           phones: contact.phones.slice().sort((a, b) =>
             Number(b.primary) - Number(a.primary) || a.id.localeCompare(b.id)
           ).map(phone => ({
@@ -2102,7 +2106,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
 
     async createContact(input: ContactInput): Promise<Contact> {
       sequence += 1
-      const contact: Contact = {
+      const contact: FixtureContact = {
         id: `contact-fixture-${sequence}`,
         display_name: input.display_name,
         avatar: input.avatar,
@@ -2126,14 +2130,14 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       const index = contacts.findIndex(contact => contact.id === id)
       const current = contacts[index]
       if (index < 0 || !current) throw new ApiError('联系人不存在', 404)
-      const updated: Contact = {
+      const updated: FixtureContact = {
         ...current,
         display_name: input.display_name,
         avatar: input.avatar,
         favorite: input.favorite,
         notes: input.notes,
         preferred_line_id: input.preferred_line_id,
-        revision: (current.revision || 0) + 1,
+        revision: current.revision + 1,
         phones: input.phones.map((phone, phoneIndex) => ({
           id: phone.id || `phone-fixture-${sequence}-${phoneIndex + 1}`,
           label: phone.label,

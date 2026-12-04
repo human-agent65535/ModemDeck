@@ -579,14 +579,14 @@ export function refreshContactIdentity(): Promise<ContactIndexEntry[] | null> {
 function acceptContactIndex(data: ContactIndexEntry[]): void {
   const previous = contactIndexResource.data
   if (data.length === previous.length && data.every((contact, index) =>
-    sameIndexedContact(previous[index]!, contact)
+    sameContactVersion(previous[index]!, contact)
   )) return
 
   const nextByID = new Map(data.map(contact => [contact.id, contact]))
   for (const old of previous) {
     const next = nextByID.get(old.id)
     const details = contactDetails.get(old.id)?.data
-    if (next && (sameIndexedContact(old, next) || (details && sameIndexedContact(details, next)))) {
+    if (next && (details ? sameContactVersion(details, next) : sameContactVersion(old, next))) {
       continue
     }
     contactDetails.delete(old.id)
@@ -595,14 +595,10 @@ function acceptContactIndex(data: ContactIndexEntry[]): void {
   contactIndexResource.data = data
 }
 
-function sameIndexedContact(previous: ContactIndexEntry | Contact, next: ContactIndexEntry): boolean {
+function sameContactVersion(previous: ContactIndexEntry | Contact, next: ContactIndexEntry): boolean {
   return previous.id === next.id &&
-    previous.display_name === next.display_name &&
-    previous.phones.length === next.phones.length &&
-    next.phones.every((phone, index) => {
-      const old = previous.phones[index]!
-      return old.number === phone.number && (old.normalized_number ?? '') === phone.normalized_number
-    })
+    previous.revision === next.revision &&
+    (previous.preferred_line_id ?? '') === next.preferred_line_id
 }
 
 function readContactIndex(invalidate: boolean): Promise<ContactIndexEntry[] | null> {

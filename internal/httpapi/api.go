@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -974,17 +976,36 @@ func (api *API) contacts(response http.ResponseWriter, request *http.Request) {
 }
 
 func (api *API) contactIndex(response http.ResponseWriter, request *http.Request) {
-	if _, notModified := api.prepareConditionalCollectionRead(response, request); notModified {
-		return
-	}
 	contacts, err := api.repository.ContactIndex(request.Context())
 	if err != nil {
 		api.writeInternalError(response, request, "load contact index", err)
 		return
 	}
-	writeJSON(response, http.StatusOK, struct {
+	body, err := json.Marshal(struct {
 		Contacts []store.ContactIndexEntry `json:"contacts"`
 	}{Contacts: contacts})
+	if err != nil {
+		api.writeInternalError(response, request, "encode contact index", err)
+		return
+	}
+	body = append(body, '\n')
+	// Stable-line merges can change a preferred line without advancing the
+	// durable watermark, so validate the representation itself.
+	digest := sha256.New()
+	if principal, ok := auth.PrincipalFromContext(request.Context()); ok {
+		_, _ = io.WriteString(digest, principal.UserID)
+	}
+	_, _ = digest.Write([]byte{0})
+	_, _ = digest.Write(body)
+	etag := fmt.Sprintf(`W/"%x"`, digest.Sum(nil))
+	response.Header().Set("ETag", etag)
+	response.Header().Set("Cache-Control", "no-store")
+	if etagListContains(request.Header.Get("If-None-Match"), etag) {
+		response.WriteHeader(http.StatusNotModified)
+		return
+	}
+	response.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = response.Write(body)
 }
 
 func (api *API) contact(response http.ResponseWriter, request *http.Request, id string) {

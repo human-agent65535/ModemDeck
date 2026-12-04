@@ -230,6 +230,8 @@ export function parseContactIndex(value: unknown): ContactIndexEntry[] {
     return {
       id: requiredString(contact, path, 'id'),
       display_name: requiredString(contact, path, 'display_name', true),
+      revision: requiredRevision(contact, path),
+      preferred_line_id: requiredString(contact, path, 'preferred_line_id', true),
       phones: contact.phones.map((item, phoneIndex) => {
         const phonePath = `${path}.phones[${phoneIndex}]`
         const phone = objectValue(item, phonePath)

@@ -511,6 +511,8 @@ test('peer names keep each page\'s order between the record name and the contact
   contactIndexResource.data = [{
     id: 'contact-1',
     display_name: 'Saved Contact',
+    revision: 1,
+    preferred_line_id: '',
     phones: [{ number: '090-1111-2222', normalized_number: '+819011112222' }]
   }]
   const known = { number: '+819011112222', lineID: 'line-1', recordName: 'Name On Record' }

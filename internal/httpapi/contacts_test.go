@@ -64,6 +64,7 @@ func TestContactIndexIncludesEveryVisibleContact(t *testing.T) {
 		}
 	}
 	if _, err := database.ExecContext(ctx, `
+		UPDATE contacts SET revision = 7, preferred_line_id = 'line-provisional' WHERE id = 'contact-51';
 		INSERT INTO contacts (id, owner_user_id, display_name)
 		VALUES ('other-contact', 'user-2', 'Other account');
 		INSERT INTO contact_phones (id, contact_id, label, original_number, canonical_e164, is_primary)
@@ -94,11 +95,14 @@ func TestContactIndexIncludesEveryVisibleContact(t *testing.T) {
 	}
 	for i := range index.Contacts {
 		id := fmt.Sprintf("contact-%02d", i)
-		phones := `[]`
+		phones, preferredLine, revision := `[]`, "", 1
 		if i == 51 {
 			phones = `[{"original_number":"+81 90 1234 5678","canonical_e164":"+819012345678"},{"original_number":"1234","canonical_e164":""}]`
+			preferredLine, revision = "line-provisional", 7
 		}
-		want := fmt.Sprintf(`{"id":%q,"display_name":%q,"phones":%s}`, id, id, phones)
+		want := fmt.Sprintf(`{"id":%q,"display_name":%q,"revision":%d,"preferred_line_id":%q,"phones":%s}`,
+			id, id, revision, preferredLine, phones,
+		)
 		if got := string(index.Contacts[i]); got != want {
 			t.Fatalf("contact %d = %s, want %s", i, got, want)
 		}
@@ -106,6 +110,28 @@ func TestContactIndexIncludesEveryVisibleContact(t *testing.T) {
 	etag := fullIndex.Header().Get("ETag")
 	if etag == "" || get(indexPath, etag).Code != http.StatusNotModified {
 		t.Fatal("index does not honor its ETag")
+	}
+	hub.Publish(runtimeevents.Change{Durable: true})
+	if get(indexPath, etag).Code != http.StatusNotModified {
+		t.Fatal("unrelated durable write changed the index representation")
+	}
+	// A stable-line rebind writes the preferred line without advancing the
+	// contact revision or the runtime durable watermark.
+	if _, err := database.ExecContext(ctx,
+		`UPDATE contacts SET preferred_line_id = 'line-stable' WHERE preferred_line_id = 'line-provisional'`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	hub.Publish(runtimeevents.Change{Sections: runtimeevents.SectionCommunication})
+	rebound := get(indexPath, etag)
+	if rebound.Code != http.StatusOK || rebound.Header().Get("ETag") == etag {
+		t.Fatalf("rebound index = %d, ETag %q, want 200 with a fresh ETag", rebound.Code, rebound.Header().Get("ETag"))
+	}
+	if err := json.Unmarshal(rebound.Body.Bytes(), &index); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(index.Contacts[51], []byte(`"revision":7,"preferred_line_id":"line-stable"`)) {
+		t.Fatalf("rebound contact = %s, want new preferred line and original revision", index.Contacts[51])
 	}
 	write := httptest.NewRecorder()
 	api.ServeHTTP(write, authorizedAPIRequest(http.MethodPost, indexPath, nil, sessionToken, csrfToken))

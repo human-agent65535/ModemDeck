@@ -19,10 +19,12 @@ import { findNodes, hasClass, loadComponent, mountComponent } from './helpers/co
 const target = {
   id: 'contact-51',
   display_name: '张伟',
+  revision: 1,
+  preferred_line_id: '',
   phones: [{ number: '090-1234-5678', normalized_number: '+819012345678' }]
 }
 const firstPage = Array.from({ length: 50 }, (_, index) => ({
-  id: `contact-${index + 1}`, display_name: `Person ${index + 1}`, phones: []
+  id: `contact-${index + 1}`, display_name: `Person ${index + 1}`, revision: 1, preferred_line_id: '', phones: []
 }))
 const component = (name, options) => loadComponent(
   new URL(`../src/components/${name}.vue`, import.meta.url), options
@@ -70,14 +72,44 @@ function substituteGateway(t, overrides) {
 }
 
 test('the index parses both number forms and requires the compact fields', () => {
-  const entry = { id: target.id, display_name: target.display_name, phones: [
+  const entry = { ...target, phones: [
     { original_number: '090-1234-5678', canonical_e164: '+819012345678' }
   ] }
   assert.deepEqual(parseContactIndex({ contacts: [entry] }), [target])
   assert.throws(() => parseContactIndex({ contacts: [{ ...entry, phones: undefined }] }), /phones/)
+  assert.throws(() => parseContactIndex({ contacts: [{ ...entry, revision: undefined }] }), /revision/)
+  assert.throws(() => parseContactIndex({ contacts: [{ ...entry, revision: 0 }] }), /revision/)
+  assert.throws(() => parseContactIndex({ contacts: [{ ...entry, preferred_line_id: undefined }] }), /preferred_line_id/)
   assert.throws(() => parseContactIndex({ contacts: [
     { ...entry, phones: [{ original_number: '090-1234-5678' }] }
   ] }), /canonical_e164/)
+})
+
+test('the fixture index carries contact revision and preferred line after an edit', async () => {
+  const fixture = createFixtureGateway()
+  const created = await fixture.createContact({
+    display_name: 'Fixture revision', favorite: false,
+    phones: [{ label: 'mobile', number: '+819011112222', primary: true }]
+  })
+  try {
+    const getEntry = async () => (await fixture.listContactIndex()).find(entry => entry.id === created.id)
+    const initial = await getEntry()
+    assert.equal(initial.revision, 1)
+    assert.equal(initial.preferred_line_id, '')
+    await fixture.updateContact(created.id, {
+      display_name: created.display_name,
+      revision: 1,
+      favorite: false,
+      preferred_line_id: 'line-fixture-main',
+      phones: created.phones
+    })
+    const edited = await getEntry()
+    assert.equal(edited.revision, 2)
+    assert.equal(edited.preferred_line_id, 'line-fixture-main')
+    assert.deepEqual(edited.phones, initial.phones)
+  } finally {
+    await fixture.deleteContact(created.id)
+  }
 })
 
 test('a contact beyond the first page appears in dial and recipient suggestions and has a view action', async t => {
@@ -189,7 +221,7 @@ test('the add-to-existing picker finds a later contact and edits its full record
   }
   const crowdedIndex = [
     ...Array.from({ length: 999 }, (_, index) => ({
-      id: `listed-${index}`, display_name: `Contact ${index}`, phones: []
+      id: `listed-${index}`, display_name: `Contact ${index}`, revision: 1, preferred_line_id: '', phones: []
     })),
     target
   ]
@@ -348,7 +380,7 @@ test('unrelated durable writes preserve ready suggestions and in-flight or cache
   assert.equal(workspace.contactDetailResource(other.id), cached)
   assert.equal(options(view).length, 1)
 
-  const replacement = { ...target, phones: [{ number: '090-1111-2222', normalized_number: '+819011112222' }] }
+  const replacement = { ...target, revision: 2, phones: [{ number: '090-1111-2222', normalized_number: '+819011112222' }] }
   gateway.listContactIndex = async () => [other, replacement]
   acceptRuntimeState({ epoch: 'unchanged', revision: 3, data_revision: 3 })
   await flush()
@@ -358,6 +390,51 @@ test('unrelated durable writes preserve ready suggestions and in-flight or cache
   assert.ok(visibleNodes({ container: updated }, node => node.text?.includes('090-1111-2222')).length)
   finishDetail(replacement)
   await flush()
+})
+
+test('detail-only edits and line rebinds refresh the affected cached contact', async t => {
+  const other = firstPage[0]
+  let indexContact = { ...target, preferred_line_id: 'line-provisional' }
+  let detailContact = { ...indexContact, avatar: 'data:image/png;base64,AA==' }
+  const detailRequests = []
+  substituteGateway(t, {
+    listContactIndex: async () => [other, indexContact],
+    getContact: async id => {
+      detailRequests.push(id)
+      return id === indexContact.id ? detailContact : other
+    }
+  })
+  const scope = effectScope()
+  t.after(() => { scope.stop(); shutdownRuntimeEvents() })
+  acceptRuntimeState({ epoch: 'contact-detail', revision: 1, data_revision: 1 })
+  scope.run(() => {
+    useDurablePageRefresh(workspace.refreshContactIdentity, { includeCommunicationChanges: true })
+    useContactDetails(() => target.id)
+    useContactDetails(() => other.id)
+  })
+  await workspace.loadContactIndex()
+  await flush()
+  const cached = workspace.contactDetailResource(other.id)
+  assert.equal(workspace.contactDetailResource(target.id)?.data?.avatar, detailContact.avatar)
+
+  indexContact = { ...indexContact, revision: 2 }
+  detailContact = { ...indexContact, avatar: 'data:image/png;base64,AQ==' }
+  acceptRuntimeState({ epoch: 'contact-detail', revision: 2, data_revision: 2 })
+  await flush()
+  assert.equal(workspace.contactDetailResource(target.id)?.data?.avatar, detailContact.avatar)
+  assert.equal(workspace.contactDetailResource(other.id), cached)
+
+  indexContact = { ...indexContact, preferred_line_id: 'line-stable' }
+  detailContact = { ...detailContact, preferred_line_id: indexContact.preferred_line_id }
+  acceptRuntimeState({
+    epoch: 'contact-detail', revision: 3, data_revision: 2,
+    communication: { capabilities: {}, lines: [], line_catalog: [] }
+  })
+  await flush()
+  assert.equal(workspace.contactDetailResource(target.id)?.data?.preferred_line_id, 'line-stable')
+  assert.equal(workspace.contactDetailResource(target.id)?.data?.revision, 2)
+  assert.equal(workspace.contactDetailResource(other.id), cached)
+  assert.deepEqual(detailRequests, [target.id, other.id, target.id, target.id])
 })
 
 test('invalidating the index disables stale suggestions through a failed reload', async t => {
@@ -579,14 +656,14 @@ test('durable events and batched imports refresh the same index', async t => {
   let reads = 0
   gateway.listContactIndex = async () => { reads += 1; return contacts }
   gateway.updateContact = async (id, input) => {
-    const updated = { ...target, ...input, id }
+    const updated = { ...target, ...input, id, revision: contacts[0].revision + 1 }
     contacts = [updated]
     return updated
   }
   acceptRuntimeState({ epoch: 'fixture', revision: 1, data_revision: 1 })
   const { request } = scope.run(() => useDurablePageRefresh(workspace.refreshContactIdentity))
   await workspace.loadContactIndex()
-  contacts = [{ ...target, display_name: 'Remote edit' }]
+  contacts = [{ ...target, display_name: 'Remote edit', revision: 2 }]
   acceptRuntimeState({ epoch: 'fixture', revision: 2, data_revision: 2 })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(workspace.contactForNumber(target.phones[0].normalized_number)?.display_name, 'Remote edit')

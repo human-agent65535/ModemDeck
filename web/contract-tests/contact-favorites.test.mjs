@@ -266,19 +266,16 @@ test('contact lookup associates only one canonical owner', () => {
   const previous = contactIndexResource.data
   const previousBootstrap = bootstrapResource.data
   const sharedPhone = {
-    id: 'phone-shared',
-    label: 'mobile',
     number: '090-1234-5678',
-    normalized_number: '+819012345678',
-    region: 'JP',
-    primary: true
+    normalized_number: '+819012345678'
   }
   try {
     contactIndexResource.data = [
       {
         id: 'contact-a',
         display_name: 'Aiko',
-        favorite: false,
+        revision: 1,
+        preferred_line_id: '',
         phones: [sharedPhone]
       }
     ]
@@ -293,9 +290,9 @@ test('contact lookup associates only one canonical owner', () => {
       {
         id: 'contact-b',
         display_name: 'Shared household',
-        favorite: false,
+        revision: 1,
         preferred_line_id: 'line-secondary',
-        phones: [{ ...sharedPhone, id: 'phone-shared-b' }]
+        phones: [sharedPhone]
       }
     ]
     assert.equal(contactForNumber('+819012345678'), undefined)

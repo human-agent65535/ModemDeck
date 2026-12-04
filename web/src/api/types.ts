@@ -606,6 +606,8 @@ export type ContactIndexPhone = {
 export type ContactIndexEntry = {
   id: string
   display_name: string
+  revision: number
+  preferred_line_id: string
   phones: ContactIndexPhone[]
 }
 

@@ -17,7 +17,8 @@ const state = reactive({
   lastObservedAt: '',
   epoch: '',
   dataRevision: 0,
-  dataWatermark: ''
+  dataWatermark: '',
+  communicationWatermark: ''
 })
 
 let closeStream: (() => void) | undefined
@@ -52,6 +53,7 @@ export function acceptRuntimeState(runtime: RuntimeState): void {
   state.dataWatermark = `${runtime.epoch}:${runtime.data_revision}`
 
   if (runtime.communication) {
+    state.communicationWatermark = `${runtime.epoch}:${runtime.revision}`
     const signature = stateSignature(runtime.communication)
     if (signature !== lastCommunication) {
       lastCommunication = signature
@@ -158,4 +160,5 @@ export function shutdownRuntimeEvents(): void {
   state.epoch = ''
   state.dataRevision = 0
   state.dataWatermark = ''
+  state.communicationWatermark = ''
 }

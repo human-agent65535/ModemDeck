@@ -364,9 +364,11 @@ func (s *Store) DeleteContacts(ctx context.Context, contacts []ContactRevision) 
 }
 
 type ContactIndexEntry struct {
-	ID          string              `json:"id"`
-	DisplayName string              `json:"display_name"`
-	Phones      []ContactIndexPhone `json:"phones"`
+	ID              string              `json:"id"`
+	DisplayName     string              `json:"display_name"`
+	Revision        int64               `json:"revision"`
+	PreferredLineID string              `json:"preferred_line_id"`
+	Phones          []ContactIndexPhone `json:"phones"`
 }
 
 type ContactIndexPhone struct {
@@ -375,7 +377,8 @@ type ContactIndexPhone struct {
 }
 
 func (s *Store) ContactIndex(ctx context.Context) ([]ContactIndexEntry, error) {
-	statement := `SELECT contacts.id, contacts.display_name, contact_phones.contact_id,
+	statement := `SELECT contacts.id, contacts.display_name, contacts.revision, contacts.preferred_line_id,
+			contact_phones.contact_id,
 			contact_phones.original_number, contact_phones.canonical_e164
 		FROM contacts LEFT JOIN contact_phones ON contact_phones.contact_id = contacts.id`
 	var arguments []any
@@ -393,17 +396,18 @@ func (s *Store) ContactIndex(ctx context.Context) ([]ContactIndexEntry, error) {
 
 	contacts := make([]ContactIndexEntry, 0)
 	for rows.Next() {
-		var id string
-		var name, phoneContactID, original, canonical sql.NullString
-		if err := rows.Scan(&id, &name, &phoneContactID, &original, &canonical); err != nil {
+		var contact ContactIndexEntry
+		var name, preferredLineID, phoneContactID, original, canonical sql.NullString
+		if err := rows.Scan(
+			&contact.ID, &name, &contact.Revision, &preferredLineID, &phoneContactID, &original, &canonical,
+		); err != nil {
 			return nil, fmt.Errorf("scan contact index: %w", err)
 		}
-		if len(contacts) == 0 || contacts[len(contacts)-1].ID != id {
-			contacts = append(contacts, ContactIndexEntry{
-				ID:          id,
-				DisplayName: stringValue(name),
-				Phones:      []ContactIndexPhone{},
-			})
+		if len(contacts) == 0 || contacts[len(contacts)-1].ID != contact.ID {
+			contact.DisplayName = stringValue(name)
+			contact.PreferredLineID = stringValue(preferredLineID)
+			contact.Phones = []ContactIndexPhone{}
+			contacts = append(contacts, contact)
 		}
 		if phoneContactID.Valid {
 			contact := &contacts[len(contacts)-1]
