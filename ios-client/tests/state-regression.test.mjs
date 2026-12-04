@@ -406,6 +406,9 @@ const endingOwnerFields = `
  var preferredRecordingByUUID: [UUID: Bool] = [:]
  var callAudioSessions: [UUID: Audio] = [:]
  var testCallTimeouts: [UUID: DispatchWorkItem] = [:]
+ var ringTimeouts: [UUID: DispatchWorkItem] = [:]
+ var callStatePolls: [UUID: DispatchWorkItem] = [:]
+ var runtimeCallTargetID: String?
  let testCallTone = Audio()
  var callStateObserver: Observer? = Observer()
  var readCompletion: ((Result<ModemDeckCallEndOperation.Observation, Error>) -> Void)?
@@ -420,6 +423,7 @@ const endingOwnerFields = `
  func failRequestedCallActions(_ error: Error, for uuid: UUID) {}
  func rememberEndedCall(_ uuid: UUID) {}
  func stopRuntimeCallStream() {}
+ func startRuntimeCallStream() {}
  func currentCallStatePayload() -> [String: Any] { ["state": "idle"] }
  func publishCallState() { callStateObserver?.callStateDidChange(currentCallStatePayload()) }
 `
