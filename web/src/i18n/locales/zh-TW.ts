@@ -801,6 +801,8 @@ export default {
     speaker: '揚聲器',
     retryBrowserAudio: '重試瀏覽器音訊',
     retryAudio: '重試音訊',
+    audioInOtherTab: '通話音訊正在另一個分頁中播放',
+    moveAudioHere: '將音訊移到此分頁',
     pressedKeys: '已按按鍵',
     sendDigit: '傳送 {digit}',
     reject: '拒接',

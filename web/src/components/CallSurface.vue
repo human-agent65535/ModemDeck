@@ -26,6 +26,7 @@ import {
 } from '../state/call'
 import {
   callMediaState,
+  moveCallAudioHere,
   resumeCallAudio,
   toggleCallMute
 } from '../state/callMedia'
@@ -246,8 +247,9 @@ const showMediaControls = computed(
     !devicesOpen.value
 )
 // Audio problems decide whether the call can be heard, so they are a banner with the fix.
-const audioNotice = computed<{ message: string; action?: 'resume' | 'retry' } | null>(() => {
+const audioNotice = computed<{ message: string; action?: 'resume' | 'retry' | 'move' } | null>(() => {
   if (isTestCall.value || terminal.value || !owned.value) return null
+  if (callMediaState.status === 'elsewhere') return { message: t('calls.audioInOtherTab'), action: 'move' }
   if (callMediaState.playbackBlocked) return { message: t('calls.audioBlockedNotice'), action: 'resume' }
   if (callMediaState.status === 'error') return { message: t('calls.audioFailedNotice'), action: 'retry' }
   if (callMediaState.status === 'unavailable') return { message: t('calls.serverAudioUnavailable') }
@@ -458,6 +460,14 @@ onBeforeUnmount(() => {
             @click="retryActiveCallMedia(session)"
           >
             {{ t('calls.retryAudio') }}
+          </button>
+          <button
+            v-else-if="audioNotice.action === 'move'"
+            class="secondary-button"
+            type="button"
+            @click="moveCallAudioHere(session)"
+          >
+            {{ t('calls.moveAudioHere') }}
           </button>
         </div>
 

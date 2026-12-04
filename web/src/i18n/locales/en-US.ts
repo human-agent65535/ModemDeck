@@ -822,6 +822,8 @@ export default {
     speaker: 'Speaker',
     retryBrowserAudio: 'Retry browser audio',
     retryAudio: 'Retry audio',
+    audioInOtherTab: 'Call audio is playing in another tab',
+    moveAudioHere: 'Move audio here',
     pressedKeys: 'Entered keys',
     sendDigit: 'Send {digit}',
     reject: 'Decline',

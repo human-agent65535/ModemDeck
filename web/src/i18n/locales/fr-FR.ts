@@ -789,6 +789,8 @@ export default {
     "speaker": "Haut-parleur",
     "retryBrowserAudio": "Réessayez l'audio du navigateur",
     "retryAudio": "Réessayer l'audio",
+    "audioInOtherTab": "L'audio de l'appel est lu dans un autre onglet",
+    "moveAudioHere": "Déplacer l'audio ici",
     "pressedKeys": "Clés saisies",
     "sendDigit": "Envoyer {digit}",
     "reject": "Refuser",

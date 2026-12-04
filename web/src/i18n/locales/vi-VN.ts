@@ -789,6 +789,8 @@ export default {
     "speaker": "Loa",
     "retryBrowserAudio": "Thử lại âm thanh trình duyệt",
     "retryAudio": "Thử lại âm thanh",
+    "audioInOtherTab": "Âm thanh cuộc gọi đang phát trong một thẻ khác",
+    "moveAudioHere": "Chuyển âm thanh sang đây",
     "pressedKeys": "Phím đã nhập",
     "sendDigit": "Gửi {digit}",
     "reject": "Từ chối",

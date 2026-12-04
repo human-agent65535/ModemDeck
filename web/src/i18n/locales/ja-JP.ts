@@ -789,6 +789,8 @@ export default {
     "speaker": "スピーカー",
     "retryBrowserAudio": "ブラウザオーディオを再試行します",
     "retryAudio": "音声を再試行します",
+    "audioInOtherTab": "通話音声は別のタブで再生されています",
+    "moveAudioHere": "音声をこのタブに移動",
     "pressedKeys": "入力されたキー",
     "sendDigit": "{digit} を送信",
     "reject": "辞退",

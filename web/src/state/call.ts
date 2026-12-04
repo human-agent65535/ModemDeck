@@ -22,7 +22,10 @@ import {
 } from './workspace'
 import { closeDialer, showCallSurface } from './ui'
 import {
+  claimCallMedia,
   retryCallMedia,
+  startCallMediaCoordination,
+  stopCallMediaCoordination,
   prepareOutgoingCallMedia,
   adoptPreparedCallMedia,
   preparedCallMediaIsReady,
@@ -495,6 +498,7 @@ export function initializeCallRuntime(router?: Router): void {
   if (runtimeStarted) return
   runtimeStarted = true
   activeRouter = router
+  startCallMediaCoordination()
   callState.syncStatus = 'idle'
   callState.syncError = ''
   if (typeof window !== 'undefined') {
@@ -552,6 +556,7 @@ export function shutdownCallRuntime(): void {
   }
   syncCallSounds(null)
   shutdownCallMedia()
+  stopCallMediaCoordination()
   syncCallRecording(null)
   callState.sessions = []
   callState.reservations = []
@@ -675,6 +680,8 @@ async function act(action: CallAction): Promise<void> {
   callState.errorStatus = 0
   syncCallSounds(null)
   if (endingIntent?.callID === id) syncCallMedia(null)
+  // Other tabs of this session see the answered call too; the audio belongs here.
+  if (action === 'answer') claimCallMedia(id)
   try {
     await gateway.callAction(
       id,

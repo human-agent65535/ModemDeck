@@ -16,7 +16,7 @@ const client = await readFile(
 )
 
 test('one tab exclusively owns browser call media', () => {
-  assert.match(callMedia, /const MEDIA_LOCK_PREFIX = 'modemdeck-call-media:'/)
+  assert.match(callMedia, /const MEDIA_LOCK = 'modemdeck-call-media'/)
   assert.match(
     callMedia,
     /navigator\.locks\.request\([\s\S]*?\{ mode: 'exclusive', signal: controller\.signal \}/

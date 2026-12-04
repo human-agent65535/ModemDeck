@@ -789,6 +789,8 @@ export default {
     "speaker": "Sprecher",
     "retryBrowserAudio": "Browser-Audio erneut versuchen",
     "retryAudio": "Audio erneut versuchen",
+    "audioInOtherTab": "Der Anrufton wird in einem anderen Tab wiedergegeben",
+    "moveAudioHere": "Audio hierher verschieben",
     "pressedKeys": "Eingegebene Schlüssel",
     "sendDigit": "Senden Sie {digit}",
     "reject": "Ablehnen",

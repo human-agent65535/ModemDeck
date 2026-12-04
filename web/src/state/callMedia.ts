@@ -6,6 +6,7 @@ import { translate } from '../i18n'
 import { LocalizedError, userErrorMessage } from '../utils/errorMessage'
 import { browserSoundState } from './browserSounds'
 import type { CallMediaTarget } from './callAudioProtocol'
+import { CALL_MEDIA_CHANNEL, createCallMediaClaims, type CallMediaClaims } from './callMediaClaim'
 import { CALL_AUDIO_FORMAT, callAudioWebSocketURL, decodeCallAudioPacket, encodeCallAudioPacket, isCallAudioReady, isRecoverableCallAudioError, validateCallAudioProgress } from './callAudioProtocol'
 import {
   applySelectedAudioOutput,
@@ -29,6 +30,8 @@ export type CallMediaStatus =
   | 'recovering'
   | 'active'
   | 'error'
+  /** Another tab sharing this session plays the call's audio. */
+  | 'elsewhere'
 
 const MEDIA_CONNECT_TIMEOUT_MS = 5000
 const MEDIA_RECONNECT_DELAY_MS = 500
@@ -40,7 +43,8 @@ const MEDIA_HEALTH_INTERVAL_MS = 1000
 const MEDIA_RECOVERY_TIMEOUT_MS = 15_000
 // How long a prepared outgoing call waits for its media before the dial fails.
 const OUTGOING_MEDIA_READY_TIMEOUT_MS = 15_000
-const MEDIA_LOCK_PREFIX = 'modemdeck-call-media:'
+// One lock for every call: only one tab of this browser can play call audio.
+const MEDIA_LOCK = 'modemdeck-call-media'
 
 export const callMediaState = reactive<{
   callID: string
@@ -650,53 +654,111 @@ async function connect(callID: string, token: number, ownership: MediaOwnership)
   }
 }
 
+let mediaClaims: CallMediaClaims | undefined
+
+// Without Web Locks no tab can hold call media, so there is nothing to claim.
+function callMediaClaims(): CallMediaClaims | undefined {
+  if (!navigator.locks?.request) return undefined
+  mediaClaims ??= createCallMediaClaims({
+    tabID: globalThis.crypto.randomUUID(),
+    locks: navigator.locks,
+    channel: typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(CALL_MEDIA_CHANNEL),
+    onClaimedElsewhere: callID => {
+      // Step aside, so the claiming tab can take the microphone and speaker.
+      // A committed outgoing call keeps its preparation ID until then.
+      if ((preparationMedia?.callID || currentCallID) === callID) startCallMedia(callID)
+    }
+  })
+  return mediaClaims
+}
+
+/** Starts listening for other tabs' claims, before any call reaches this tab. */
+export function startCallMediaCoordination(): void {
+  if (fixtureMode) return
+  callMediaClaims()
+}
+
+export function stopCallMediaCoordination(): void {
+  mediaClaims?.close()
+  mediaClaims = undefined
+}
+
+/** Marks this tab as the one that should play the call's audio. */
+export function claimCallMedia(callID: string): void {
+  if (fixtureMode) return
+  callMediaClaims()?.claim(callID)
+}
+
+async function holdMedia(callID: string, token: number): Promise<void> {
+  let releaseLock: () => void = () => undefined
+  const released = new Promise<void>(resolve => {
+    releaseLock = resolve
+  })
+  let completeCleanup: () => void = () => undefined
+  const cleanup = new Promise<void>(resolve => {
+    completeCleanup = resolve
+  })
+  const ownership: MediaOwnership = {
+    target: testMediaCallID === callID ? 'call-tests' : 'calls',
+    ownerToken: globalThis.crypto.randomUUID(),
+    claimed: false,
+    releaseCallID: preparationMedia ? undefined : callID,
+    release: releaseLock,
+    cleanup
+  }
+  mediaOwnership = ownership
+  try {
+    await connect(callID, token, ownership)
+    await released
+  } finally {
+    try {
+      if (ownership.claimed && ownership.releaseCallID) {
+        await releaseOwnedMedia(callID, ownership).catch(() => undefined)
+      }
+    } finally {
+      if (mediaOwnership === ownership) mediaOwnership = undefined
+      completeCleanup()
+    }
+  }
+}
+
 async function ownAndConnect(
   callID: string,
   token: number,
   controller: AbortController
 ): Promise<void> {
   try {
-    if (!navigator.locks?.request) {
-      throw new LocalizedError(translate('runtime.callAudioFailed'))
-    }
-    await navigator.locks.request(
-      `${MEDIA_LOCK_PREFIX}${callID}`,
-      { mode: 'exclusive', signal: controller.signal },
-      async lock => {
-        if (!lock || generation !== token || currentCallID !== callID) return
-
-        let releaseLock: () => void = () => undefined
-        const released = new Promise<void>(resolve => {
-          releaseLock = resolve
-        })
-        let completeCleanup: () => void = () => undefined
-        const cleanup = new Promise<void>(resolve => {
-          completeCleanup = resolve
-        })
-        const ownership: MediaOwnership = {
-          target: testMediaCallID === callID ? 'call-tests' : 'calls',
-          ownerToken: globalThis.crypto.randomUUID(),
-          claimed: false,
-          releaseCallID: preparationMedia ? undefined : callID,
-          release: releaseLock,
-          cleanup
-        }
-        mediaOwnership = ownership
-        try {
-          await connect(callID, token, ownership)
-          await released
-        } finally {
-          try {
-            if (ownership.claimed && ownership.releaseCallID) {
-              await releaseOwnedMedia(callID, ownership).catch(() => undefined)
-            }
-          } finally {
-            if (mediaOwnership === ownership) mediaOwnership = undefined
-            completeCleanup()
-          }
-        }
+    const claims = callMediaClaims()
+    if (!claims) throw new LocalizedError(translate('runtime.callAudioFailed'))
+    for (;;) {
+      if (!isCurrent(callID, token)) return
+      if (claims.claimedElsewhere(callID)) {
+        callMediaState.status = 'elsewhere'
+        await claims.waitForClaimantExit(callID, controller.signal)
+        continue
       }
-    )
+      if (!claims.claimedHere(callID)) {
+        // Unclaimed (for example after a reload): take the audio only if no tab plays it.
+        const held = await navigator.locks.request(MEDIA_LOCK, { ifAvailable: true }, lock =>
+          lock && isCurrent(callID, token) ? holdMedia(callID, token).then(() => true) : Boolean(lock)
+        )
+        if (held || !isCurrent(callID, token)) return
+        callMediaState.status = 'elsewhere'
+      }
+      // Wait for the tab that plays the audio to let go of it.
+      const claimedMeanwhile = await navigator.locks.request(
+        MEDIA_LOCK,
+        { mode: 'exclusive', signal: controller.signal },
+        async lock => {
+          if (!lock || !isCurrent(callID, token)) return false
+          if (claims.claimedElsewhere(callID)) return true
+          callMediaState.status = 'requesting'
+          await holdMedia(callID, token)
+          return false
+        }
+      )
+      if (!claimedMeanwhile) return
+    }
   } catch (error) {
     if (controller.signal.aborted || generation !== token || currentCallID !== callID) {
       return
@@ -734,6 +796,7 @@ export async function prepareOutgoingCallMedia(preparation: OutgoingCallPreparat
   const controller = new AbortController()
   mediaLockAbort = controller
   logPreparation('prepare')
+  claimCallMedia(id)
   void ownAndConnect(id, generation, controller)
   await ready
 }
@@ -751,6 +814,7 @@ export function adoptPreparedCallMedia(session: CallSession): void {
     preparationMedia.callID = session.id
     if (mediaOwnership) mediaOwnership.releaseCallID = session.id
     logPreparation('commit')
+    claimCallMedia(session.id)
   }
   callMediaState.callID = session.id
 }
@@ -797,11 +861,14 @@ export function syncCallMedia(session: Pick<CallSession, 'id' | 'phase' | 'media
     return
   }
   if (currentCallID === session.id || attemptedCallID === session.id) return
+  startCallMedia(session.id)
+}
 
+function startCallMedia(callID: string): void {
   stopResources()
-  attemptedCallID = session.id
-  currentCallID = session.id
-  callMediaState.callID = session.id
+  attemptedCallID = callID
+  currentCallID = callID
+  callMediaState.callID = callID
   callMediaState.status = 'requesting'
   callMediaState.error = ''
   callMediaState.muted = false
@@ -810,13 +877,21 @@ export function syncCallMedia(session: Pick<CallSession, 'id' | 'phase' | 'media
   const token = generation
   const controller = new AbortController()
   mediaLockAbort = controller
-  void ownAndConnect(session.id, token, controller)
+  void ownAndConnect(callID, token, controller)
 }
 
 export function retryCallMedia(session: CallSession | null): void {
   if (!session || !['active', 'dialing', 'ringing-out', 'connecting'].includes(session.phase) || !session.media_available) return
+  claimCallMedia(session.id)
   attemptedCallID = ''
   syncCallMedia(session)
+}
+
+/** Takes the call's audio from the tab that plays it now. */
+export function moveCallAudioHere(session: CallSession | null): void {
+  if (!session || callMediaState.status !== 'elsewhere' || currentCallID !== session.id) return
+  claimCallMedia(session.id)
+  startCallMedia(session.id)
 }
 
 export function toggleCallMute(): void {

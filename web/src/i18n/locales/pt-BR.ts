@@ -789,6 +789,8 @@ export default {
     "speaker": "Palestrante",
     "retryBrowserAudio": "Tente novamente o áudio do navegador",
     "retryAudio": "Tentar áudio novamente",
+    "audioInOtherTab": "O áudio da chamada está tocando em outra aba",
+    "moveAudioHere": "Mover o áudio para cá",
     "pressedKeys": "Chaves inseridas",
     "sendDigit": "Enviar {digit}",
     "reject": "Recusar",
