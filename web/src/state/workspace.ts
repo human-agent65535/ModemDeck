@@ -32,7 +32,7 @@ import { translate } from '../i18n'
 import { errorResourceStatus, LocalizedError, userErrorMessage } from '../utils/errorMessage'
 import { formatPhoneNumber } from '../utils/format'
 import { playOutgoingMessageSound } from './browserSounds'
-import { lineTagFallback, normalizedPhoneIdentity } from '../utils/lineIdentity'
+import { compactPhoneSyntax, lineTagFallback, normalizedPhoneIdentity } from '../utils/lineIdentity'
 import {
   acceptFirstPage,
   loadNextPage as loadNextPageFrom,
@@ -73,6 +73,9 @@ async function load<T>(target: Resource<T>, loader: () => Promise<T>): Promise<T
 export const bootstrapResource = resource<BootstrapResponse | null>(null)
 export const contactsResource = resource<Contact[]>([])
 export const contactIndexResource = resource<ContactIndexEntry[]>([])
+export const searchableContactIndex = computed(() =>
+  contactIndexResource.status === 'ready' ? contactIndexResource.data : []
+)
 export const threadsResource = resource<MessageThread[]>([])
 export const callsResource = resource<CallRecord[]>([])
 export const devicesResource = resource<Device[]>([])
@@ -447,21 +450,29 @@ export function deviceName(id: string): string {
   return device?.name || device?.model || id
 }
 
-const indexedPhoneOwners = computed(() => {
+const indexedPhones = computed(() => {
   const owners = new Map<string, ContactIndexEntry | undefined>()
+  const saved = new Set<string>()
   for (const contact of contactIndexResource.data) {
     for (const phone of contact.phones) {
+      const original = compactPhoneSyntax(phone.number)
+      if (original) saved.add(original)
       const identity = contactPhoneIdentity(phone)
       if (!identity) continue
+      saved.add(identity)
       if (!owners.has(identity)) owners.set(identity, contact)
       else if (owners.get(identity)?.id !== contact.id) owners.set(identity, undefined)
     }
   }
-  return owners
+  return { owners, saved }
 })
 
 export function contactForNumber(number: string): ContactIndexEntry | undefined {
-  return indexedPhoneOwners.value.get(normalizedPhoneIdentity(number))
+  return indexedPhones.value.owners.get(normalizedPhoneIdentity(number))
+}
+
+export function isSavedContactNumber(number: string): boolean {
+  return indexedPhones.value.saved.has(compactPhoneSyntax(number))
 }
 
 export function contactPhoneForNumber(number: string): ContactIndexPhone | undefined {
@@ -557,8 +568,48 @@ export function loadContactIndex(): Promise<ContactIndexEntry[] | null> {
 }
 
 export function refreshContactIndex(): Promise<ContactIndexEntry[] | null> {
-  contactIndexResource.status = 'loading'
-  contactIndexResource.error = ''
+  return readContactIndex(true)
+}
+
+export function refreshContactIdentity(): Promise<ContactIndexEntry[] | null> {
+  // The runtime watermark also advances for unrelated writes, such as incoming SMS.
+  return readContactIndex(false)
+}
+
+function acceptContactIndex(data: ContactIndexEntry[]): void {
+  const previous = contactIndexResource.data
+  if (data.length === previous.length && data.every((contact, index) =>
+    sameIndexedContact(previous[index]!, contact)
+  )) return
+
+  const nextByID = new Map(data.map(contact => [contact.id, contact]))
+  for (const old of previous) {
+    const next = nextByID.get(old.id)
+    const details = contactDetails.get(old.id)?.data
+    if (next && (sameIndexedContact(old, next) || (details && sameIndexedContact(details, next)))) {
+      continue
+    }
+    contactDetails.delete(old.id)
+    contactDetailLoads.delete(old.id)
+  }
+  contactIndexResource.data = data
+}
+
+function sameIndexedContact(previous: ContactIndexEntry | Contact, next: ContactIndexEntry): boolean {
+  return previous.id === next.id &&
+    previous.display_name === next.display_name &&
+    previous.phones.length === next.phones.length &&
+    next.phones.every((phone, index) => {
+      const old = previous.phones[index]!
+      return old.number === phone.number && (old.normalized_number ?? '') === phone.normalized_number
+    })
+}
+
+function readContactIndex(invalidate: boolean): Promise<ContactIndexEntry[] | null> {
+  if (invalidate || contactIndexResource.status === 'idle') {
+    contactIndexResource.status = 'loading'
+    contactIndexResource.error = ''
+  }
   if (contactIndexRefreshHolds) {
     contactIndexRefreshPending = true
     return contactIndexLoad ?? Promise.resolve(null)
@@ -569,9 +620,10 @@ export function refreshContactIndex(): Promise<ContactIndexEntry[] | null> {
     try {
       const data = await gateway.listContactIndex()
       if (contactIndexLoad !== operation || contactIndexRefreshPending) return null
-      contactIndexResource.data = data
+      acceptContactIndex(data)
       contactIndexResource.status = 'ready'
-      return data
+      contactIndexResource.error = ''
+      return contactIndexResource.data
     } catch (error) {
       if (contactIndexLoad !== operation || contactIndexRefreshPending) return null
       contactIndexResource.status = errorResourceStatus(error)
@@ -595,7 +647,7 @@ export async function deferContactIndexRefresh<T>(mutate: () => Promise<T>): Pro
       contactIndexRefreshHolds -= 1
       if (contactIndexRefreshHolds === 0 && contactIndexRefreshPending) {
         contactIndexRefreshPending = false
-        void refreshContactIndex()
+        void refreshContactIdentity()
       }
     }
   }
@@ -616,12 +668,6 @@ export function loadContactDetails(id: string): Promise<Contact | null> {
   })
   contactDetailLoads.set(id, operation)
   return operation
-}
-
-export function refreshContactIdentity(): Promise<ContactIndexEntry[] | null> {
-  contactDetails.clear()
-  contactDetailLoads.clear()
-  return refreshContactIndex()
 }
 
 // Transfers need an authoritative full collection without replacing the
@@ -1295,7 +1341,6 @@ export async function saveContact(input: ContactInput, id?: string): Promise<Con
     .filter(contact => contact.id !== saved.id)
     .concat(saved)
     .sort((a, b) => a.display_name.localeCompare(b.display_name))
-  contactsResource.status = 'ready'
   contactDetailLoads.delete(saved.id)
   contactDetails.set(saved.id, reactive({ status: 'ready', data: saved, error: '' }))
   void refreshContactIndex()

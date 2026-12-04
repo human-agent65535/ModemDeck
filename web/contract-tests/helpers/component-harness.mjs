@@ -10,8 +10,10 @@ function createTestNode(fields) {
   return {
     children: [],
     props: {},
+    style: {},
     parent: null,
     addEventListener() {},
+    focus() {},
     contains(other) {
       // A template ref holds a reactive proxy of the node, so compare raw objects.
       const self = toRaw(this)
@@ -32,7 +34,9 @@ function createTestNode(fields) {
 // A renderer over test nodes, so components run their real setup, template
 // and lifecycle without a browser.
 export function createTestRenderer() {
+  const body = createTestNode({ tag: 'body' })
   return createRenderer({
+    querySelector: selector => selector === 'body' ? body : null,
     createElement: tag => createTestNode({ tag }),
     createText: text => createTestNode({ text }),
     createComment: text => createTestNode({ text }),
@@ -84,7 +88,7 @@ export function withSetup(composable, { plugins = [] } = {}) {
 
 // Child .vue components render only their default slot, so a wrapper such as
 // a transition stays transparent; icon components render nothing.
-const passThrough = { setup: (_props, { slots }) => () => slots.default?.() }
+const passThrough = { inheritAttrs: false, setup: (_props, { slots }) => () => slots.default?.() }
 
 /**
  * Compiles a production SFC (script setup and template) into a component.

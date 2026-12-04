@@ -3,7 +3,7 @@ import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search } from '@lucide/vue'
 import type { ContactIndexEntry, ContactIndexPhone } from '../api/types'
-import { contactDetailResource, contactIndexResource, loadContactIndex } from '../state/workspace'
+import { contactDetailResource, contactIndexResource, loadContactIndex, searchableContactIndex } from '../state/workspace'
 import { phoneDestination } from '../utils/format'
 import { dialSuggestions, type DialSuggestion } from '../utils/dialSearch'
 import BaseAvatar from './BaseAvatar.vue'
@@ -53,7 +53,7 @@ const listboxId = `${inputId}-listbox`
 const resolvedPlaceholder = computed(() => props.placeholder || t('dialer.numberOrContact'))
 
 const suggestions = computed<Suggestion[]>(() =>
-  dialSuggestions(contactIndexResource.data, props.modelValue, {
+  dialSuggestions(searchableContactIndex.value, props.modelValue, {
     spellsNames: props.spellsNames,
     minimumNumberDigits: props.spellsNames ? 3 : 1,
     limit: 6
@@ -87,6 +87,7 @@ watch(suggestions, () => {
 })
 
 function choose(suggestion: Suggestion): void {
+  if (!suggestions.value.includes(suggestion)) return
   emit('update:modelValue', phoneDestination(suggestion.phone))
   emit('select', suggestion)
   focused.value = false

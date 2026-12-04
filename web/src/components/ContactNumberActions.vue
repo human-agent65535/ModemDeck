@@ -18,6 +18,7 @@ import {
   contactForNumber,
   contactIndexResource,
   defaultLineID,
+  isSavedContactNumber,
   lineKey,
   loadContactIndex,
   saveContact
@@ -44,28 +45,37 @@ const addOpen = ref(false)
 const phoneLabel = ref(t('contacts.mobile'))
 const search = ref('')
 const selectedContactID = ref('')
+const page = ref(0)
 const saving = ref(false)
 const error = ref('')
 const numberIsContactable = computed(() => isContactPhoneCandidate(props.number))
-const contactID = computed(() => contactForNumber(props.number)?.id || props.contactId)
 const indexReady = computed(() => contactIndexResource.status === 'ready')
+const contactID = computed(() =>
+  (indexReady.value ? contactForNumber(props.number)?.id : undefined) || props.contactId
+)
 const indexFailed = computed(() =>
   contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden'
 )
-const canEditNumber = computed(() => contactEditingAvailable && indexReady.value && !contactID.value)
+const numberIsSaved = computed(() => Boolean(contactID.value || isSavedContactNumber(props.number)))
+const canEditNumber = computed(() => contactEditingAvailable && indexReady.value && !numberIsSaved.value)
 
+const pageSize = 50
+const sortedContacts = computed(() =>
+  contactIndexResource.data.slice().sort((a, b) => a.display_name.localeCompare(b.display_name))
+)
 const filteredContacts = computed(() => {
   const query = communicationQuery(search.value)
-  return contactIndexResource.data
-    .filter(contact => {
-      if (!query.text) return true
-      return matchesCommunicationQuery(query, {
-        text: [contact.display_name],
-        numbers: contact.phones.map(phone => phone.number)
-      })
-    })
-    .slice()
-    .sort((a, b) => a.display_name.localeCompare(b.display_name))
+  if (!query.text) return sortedContacts.value
+  return sortedContacts.value.filter(contact => matchesCommunicationQuery(query, {
+    text: [contact.display_name],
+    numbers: contact.phones.flatMap(phone => [phone.number, phone.normalized_number])
+  }))
+})
+const pageCount = computed(() => Math.ceil(filteredContacts.value.length / pageSize))
+const currentPage = computed(() => Math.min(page.value, Math.max(0, pageCount.value - 1)))
+const visibleContacts = computed(() => {
+  const offset = currentPage.value * pageSize
+  return filteredContacts.value.slice(offset, offset + pageSize)
 })
 const contactLines = computed(
   () => bootstrapResource.data?.lines.filter(line => Boolean(lineKey(line))) || []
@@ -74,15 +84,13 @@ const contactLines = computed(
 const selectedContactDetails = useContactDetails(() => selectedContactID.value || undefined)
 const selectedContact = computed(() => selectedContactDetails.value?.data)
 
-watch(
-  contactID,
-  contact => {
-    if (contact) {
-      closeCreate()
-      closeAdd()
-    }
+watch(search, () => { page.value = 0 })
+watch(numberIsSaved, saved => {
+  if (saved) {
+    closeCreate()
+    closeAdd()
   }
-)
+})
 
 watch(numberIsContactable, contactable => {
   if (contactable) {
@@ -117,6 +125,7 @@ function openAdd(): void {
   if (!numberIsContactable.value || !canEditNumber.value) return
   phoneLabel.value = t('contacts.mobile')
   search.value = ''
+  page.value = 0
   selectedContactID.value = ''
   error.value = ''
   addOpen.value = true
@@ -279,24 +288,35 @@ async function addToContact(): Promise<void> {
       >
         {{ contactIndexResource.error || t('contacts.loadFailed') }}
       </p>
-      <div v-else-if="filteredContacts.length" class="quick-contact-list" role="listbox">
-        <button
-          v-for="candidate in filteredContacts"
-          :key="candidate.id"
-          class="quick-contact-option"
-          :class="{ 'is-selected': candidate.id === selectedContactID }"
-          type="button"
-          role="option"
-          :aria-selected="candidate.id === selectedContactID"
-          @click="selectedContactID = candidate.id"
-        >
-          <BaseAvatar :name="candidate.display_name" :contact-id="candidate.id" />
-          <span>
-            <strong>{{ candidate.display_name }}</strong>
-            <small>{{ candidate.phones[0]?.number || t('contacts.noNumber') }}</small>
-          </span>
-        </button>
-      </div>
+      <template v-else-if="visibleContacts.length">
+        <div :key="currentPage" class="quick-contact-list" role="listbox">
+          <button
+            v-for="candidate in visibleContacts"
+            :key="candidate.id"
+            class="quick-contact-option"
+            :class="{ 'is-selected': candidate.id === selectedContactID }"
+            type="button"
+            role="option"
+            :aria-selected="candidate.id === selectedContactID"
+            @click="selectedContactID = candidate.id"
+          >
+            <BaseAvatar :name="candidate.display_name" :contact-id="candidate.id" />
+            <span>
+              <strong>{{ candidate.display_name }}</strong>
+              <small>{{ candidate.phones[0]?.number || t('contacts.noNumber') }}</small>
+            </span>
+          </button>
+        </div>
+        <div v-if="pageCount > 1" class="quick-contact-pages">
+          <button type="button" class="secondary-button" :disabled="currentPage === 0" @click="page = currentPage - 1">
+            {{ t('contacts.previousResults') }}
+          </button>
+          <span role="status">{{ currentPage + 1 }} / {{ pageCount }}</span>
+          <button type="button" class="secondary-button" :disabled="currentPage + 1 >= pageCount" @click="page = currentPage + 1">
+            {{ t('contacts.nextResults') }}
+          </button>
+        </div>
+      </template>
       <p v-else class="quick-contact-state">{{ t('contacts.noMatches') }}</p>
       <p v-if="selectedContactDetails?.error" class="field-error" role="alert">
         {{ selectedContactDetails.error }}
@@ -379,6 +399,14 @@ async function addToContact(): Promise<void> {
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+
+.quick-contact-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .quick-contact-option {

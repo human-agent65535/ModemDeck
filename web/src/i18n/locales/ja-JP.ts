@@ -708,6 +708,8 @@ export default {
     "noNumber": "番号なし",
     "noMatches": "一致する連絡先がありません",
     "searchNameOrNumber": "名前または番号を検索する",
+    "previousResults": "前の結果",
+    "nextResults": "次の結果",
     "forbidden": "連絡先にアクセスできません",
     "empty": "まだ連絡先がありません",
     "favorited": "お気に入りに追加しました",

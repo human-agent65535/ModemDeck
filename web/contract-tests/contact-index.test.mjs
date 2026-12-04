@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { effectScope, nextTick } from 'vue'
+import { effectScope, h, nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { gateway } from '../src/api/client.ts'
 import { parseContactIndex } from '../src/api/contract.ts'
+import { createFixtureGateway } from '../src/api/fixture.ts'
+import { useContactDetails } from '../src/composables/useContactDetails.ts'
 import { useDurablePageRefresh } from '../src/composables/useDurablePageRefresh.ts'
 import { i18n } from '../src/i18n/index.ts'
+import { messageComposeRoute } from '../src/router/messageRoute.ts'
+import { shutdownCallRuntime } from '../src/state/call.ts'
 import { resetFeedback } from '../src/state/feedback.ts'
 import { acceptRuntimeState, shutdownRuntimeEvents } from '../src/state/runtimeEvents.ts'
+import { openDialerAndCall, resetUIState } from '../src/state/ui.ts'
 import * as workspace from '../src/state/workspace.ts'
-import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
+import { findNodes, hasClass, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
 const target = {
   id: 'contact-51',
@@ -22,7 +27,8 @@ const firstPage = Array.from({ length: 50 }, (_, index) => ({
 const component = (name, options) => loadComponent(
   new URL(`../src/components/${name}.vue`, import.meta.url), options
 )
-const loadActions = () => component('ContactNumberActions', { components: {
+const loadActions = async () => component('ContactNumberActions', { components: {
+  './SearchField.vue': await component('SearchField'),
   './OverlayDialog.vue': {
     props: ['open'],
     inheritAttrs: false,
@@ -30,12 +36,37 @@ const loadActions = () => component('ContactNumberActions', { components: {
   }
 } })
 const action = (view, key) => findNodes(view.container, node => node.props['aria-label'] === i18n.global.t(key))
-async function contactRouter() {
+const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
+const renderSlot = name => ({
+  inheritAttrs: false, setup: (_props, { slots }) => () => h('div', slots[name]?.())
+})
+const visibleNodes = (view, predicate) => findNodes(view.container, predicate)
+const options = view => visibleNodes(view, node => node.props.role === 'option')
+const browser = {
+  window: {
+    addEventListener() {}, removeEventListener() {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  },
+  document: {
+    visibilityState: 'visible', hasFocus: () => true, querySelectorAll: () => [],
+    addEventListener() {}, removeEventListener() {}
+  },
+  HTMLInputElement: class {}
+}
+
+async function contactRouter(initialPath = '/contacts') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { name: 'contacts', path: '/contacts/:contactId?', component: {} }
   ] })
-  await router.push('/contacts')
+  await router.push(initialPath)
   return router
+}
+
+function substituteGateway(t, overrides) {
+  workspace.resetWorkspaceState()
+  const original = { ...gateway }
+  Object.assign(gateway, overrides)
+  t.after(() => { Object.assign(gateway, original); workspace.resetWorkspaceState() })
 }
 
 test('the index parses both number forms and requires the compact fields', () => {
@@ -88,14 +119,59 @@ test('a contact beyond the first page appears in dial and recipient suggestions 
   assert.equal(links()[0]?.props.href, '/contacts/contact-51')
   assert.equal(create().length, 0)
 
+})
+
+test('an unknown number cannot create or attach a contact until the index is ready', async t => {
+  let publishIndex
+  substituteGateway(t, { listContactIndex: () => new Promise(resolve => { publishIndex = resolve }) })
+  const view = mountComponent(await loadActions(), {
+    props: { number: '+819011111111' },
+    plugins: [i18n, await contactRouter()]
+  })
+  t.after(view.unmount)
+  const create = () => action(view, 'contacts.new')
+  const add = () => action(view, 'contacts.addExisting')
+  await flush()
+  assert.equal(create().length, 0, 'initial load does not enable creation')
+  assert.equal(add().length, 0, 'initial load does not enable attaching')
+  publishIndex([target])
+  await flush()
+  assert.equal(create().length, 1, 'a ready index identifies the number as unknown')
+  assert.equal(add().length, 1)
+
   gateway.listContactIndex = async () => { throw new Error('index offline') }
   const failed = workspace.refreshContactIndex()
   await nextTick()
   assert.equal(create().length, 0, 'loading an index must not enable creation')
+  assert.equal(add().length, 0)
   await failed
   await nextTick()
   assert.ok(findNodes(view.container, node => node.props.role === 'alert').length)
   assert.equal(create().length, 0, 'a failed index must not enable creation')
+  assert.equal(add().length, 0)
+})
+
+test('shared canonical numbers and saved national forms do not offer duplicate actions', async t => {
+  const { number, normalized_number } = target.phones[0]
+  substituteGateway(t, {
+    listContactIndex: async () => [target, {
+      ...target, id: 'shared', phones: [{ number: normalized_number, normalized_number }]
+    }]
+  })
+  await workspace.loadContactIndex()
+  const actions = await loadActions()
+  const router = await contactRouter()
+  for (const input of [normalized_number, number, number.replaceAll('-', '')]) {
+    assert.equal(workspace.contactForNumber(input), undefined)
+    const view = mountComponent(actions, { props: { number: input }, plugins: [i18n, router] })
+    try {
+      assert.equal(action(view, 'contacts.new').length, 0, input)
+      assert.equal(action(view, 'contacts.addExisting').length, 0, input)
+      assert.equal(action(view, 'contacts.view').length, 0, input)
+    } finally {
+      view.unmount()
+    }
+  }
 })
 
 test('the add-to-existing picker finds a later contact and edits its full record by ID', async t => {
@@ -111,7 +187,13 @@ test('the add-to-existing picker finds a later contact and edits its full record
     revision: 7,
     phones: [{ ...target.phones[0], id: 'existing-phone', label: 'mobile', primary: true }]
   }
-  gateway.listContactIndex = async () => [...firstPage, target]
+  const crowdedIndex = [
+    ...Array.from({ length: 999 }, (_, index) => ({
+      id: `listed-${index}`, display_name: `Contact ${index}`, phones: []
+    })),
+    target
+  ]
+  gateway.listContactIndex = async () => crowdedIndex
   const requestedIDs = []
   gateway.getContact = async id => { requestedIDs.push(id); return fullContact }
   const updates = []
@@ -126,10 +208,22 @@ test('the add-to-existing picker finds a later contact and edits its full record
   t.after(view.unmount)
   action(view, 'contacts.addExisting')[0].props.onClick()
   await nextTick()
-  const options = findNodes(view.container, node => node.props.role === 'option')
-  assert.equal(options.length, 51)
-  const candidate = options.find(option => findNodes(option, node => node.text === target.display_name).length)
+  const first = options(view)[0]
+  assert.equal(options(view).length, 50, 'the first page renders only 50 of 1000 candidates')
+  const pageButton = key => visibleNodes(view, node => node.tag === 'button' && node.text === i18n.global.t(key))[0]
+  pageButton('contacts.nextResults').props.onClick()
+  await nextTick()
+  assert.equal(options(view).length, 50)
+  assert.notEqual(options(view)[0], first)
+  pageButton('contacts.previousResults').props.onClick()
+  await nextTick()
+  assert.equal(visibleNodes(view, node => node.props.role === 'status')[0].text, '1 / 20')
+  const [search] = visibleNodes(view, node => node.tag === 'input' && node.props.type === 'search')
+  search.props.onInput({ target: { value: '张伟' } })
+  await nextTick()
+  const [candidate] = options(view)
   assert.ok(candidate)
+  assert.ok(findNodes(candidate, node => node.text === target.display_name).length)
   candidate.props.onClick()
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(requestedIDs, [target.id])
@@ -167,6 +261,15 @@ test('visible avatars and preferred lines use cached contact details fetched by 
       disconnect() {}
     }
   } })
+  for (const number of ['', '+819099998888']) {
+    const unknown = mountComponent(BaseAvatar, {
+      props: { contactId: workspace.contactForNumber(number)?.id, name: number }
+    })
+    await nextTick()
+    assert.equal(visibleNodes(unknown, node => node.tag === 'img').length, 0)
+    unknown.unmount()
+  }
+  assert.deepEqual(requests, [])
   const view = mountComponent(BaseAvatar, { props: { contactId: target.id, name: target.display_name } })
   t.after(view.unmount)
   await nextTick()
@@ -178,6 +281,260 @@ test('visible avatars and preferred lines use cached contact details fetched by 
   assert.equal(workspace.resolveLine('dial', { number: phone })?.id, 'line-preferred')
   await workspace.loadContactDetails(target.id)
   assert.deepEqual(requests, [target.id])
+})
+
+test('the first runtime watermark revalidates an index read before SSE connects', async t => {
+  let current = []
+  let reads = 0
+  substituteGateway(t, { listContactIndex: async () => { reads += 1; return current } })
+  const scope = effectScope()
+  t.after(() => { scope.stop(); shutdownRuntimeEvents() })
+  scope.run(() => useDurablePageRefresh(workspace.refreshContactIdentity, { includeFirstWatermark: true }))
+  await workspace.loadContactIndex()
+  assert.equal(reads, 1)
+  current = [target]
+  acceptRuntimeState({ epoch: 'first-frame', revision: 1, data_revision: 1 })
+  await flush()
+  assert.equal(reads, 2)
+  assert.equal(workspace.contactForNumber(target.phones[0].normalized_number)?.id, target.id)
+})
+
+test('unrelated durable writes preserve ready suggestions and in-flight or cached details', async t => {
+  let finishIndex
+  let finishDetail
+  let finishOtherDetail
+  const detailRequests = []
+  const other = firstPage[0]
+  substituteGateway(t, {
+    listContactIndex: async () => [other, target],
+    getContact: id => new Promise(resolve => {
+      detailRequests.push(id)
+      if (id === target.id) finishDetail = resolve
+      else finishOtherDetail = resolve
+    })
+  })
+  const scope = effectScope()
+  t.after(() => { scope.stop(); shutdownRuntimeEvents() })
+  acceptRuntimeState({ epoch: 'unchanged', revision: 1, data_revision: 1 })
+  scope.run(() => {
+    useDurablePageRefresh(workspace.refreshContactIdentity)
+    useContactDetails(() => target.id)
+    useContactDetails(() => other.id)
+  })
+  await workspace.loadContactIndex()
+  finishOtherDetail(other)
+  await flush()
+  const cached = workspace.contactDetailResource(other.id)
+  const pending = workspace.loadContactDetails(target.id)
+  const view = mountComponent(await component('ContactSuggestInput'), {
+    props: { modelValue: 'zhangwei' }, plugins: [i18n]
+  })
+  t.after(view.unmount)
+  visibleNodes(view, node => node.tag === 'input')[0].props.onFocus({})
+  await nextTick()
+  assert.equal(options(view).length, 1)
+
+  gateway.listContactIndex = () => new Promise(resolve => { finishIndex = resolve })
+  acceptRuntimeState({ epoch: 'unchanged', revision: 2, data_revision: 2 })
+  await flush()
+  assert.equal(workspace.contactIndexResource.status, 'ready')
+  assert.equal(options(view).length, 1)
+  assert.equal(workspace.contactDetailResource(other.id), cached)
+  assert.equal(workspace.loadContactDetails(target.id), pending)
+  finishIndex(structuredClone([other, target]))
+  finishDetail(target)
+  await flush()
+  assert.deepEqual(detailRequests.sort(), [other.id, target.id].sort())
+  assert.equal(workspace.contactDetailResource(other.id), cached)
+  assert.equal(options(view).length, 1)
+
+  const replacement = { ...target, phones: [{ number: '090-1111-2222', normalized_number: '+819011112222' }] }
+  gateway.listContactIndex = async () => [other, replacement]
+  acceptRuntimeState({ epoch: 'unchanged', revision: 3, data_revision: 3 })
+  await flush()
+  assert.equal(workspace.contactDetailResource(other.id), cached, 'a different contact changed')
+  assert.equal(detailRequests.filter(id => id === target.id).length, 2, 'only the changed detail is requested')
+  const [updated] = options(view)
+  assert.ok(visibleNodes({ container: updated }, node => node.text?.includes('090-1111-2222')).length)
+  finishDetail(replacement)
+  await flush()
+})
+
+test('invalidating the index disables stale suggestions through a failed reload', async t => {
+  let failIndex
+  const selections = []
+  substituteGateway(t, { listContactIndex: async () => [target] })
+  await workspace.loadContactIndex()
+  const view = mountComponent(await component('ContactSuggestInput'), {
+    props: { modelValue: 'zhangwei', onSelect: suggestion => selections.push(suggestion) },
+    plugins: [i18n]
+  })
+  t.after(view.unmount)
+  visibleNodes(view, node => node.tag === 'input')[0].props.onFocus({})
+  await nextTick()
+  const [oldOption] = options(view)
+  assert.ok(oldOption)
+
+  gateway.listContactIndex = () => new Promise((_, reject) => { failIndex = reject })
+  const pending = workspace.refreshContactIndex()
+  await flush()
+  assert.equal(options(view).length, 0)
+  oldOption.props.onMousedown({ preventDefault() {} })
+  assert.deepEqual(selections, [], 'an exiting suggestion cannot populate a draft')
+  failIndex(new Error('index offline'))
+  await pending
+  await nextTick()
+  assert.equal(options(view).length, 0)
+  assert.ok(visibleNodes(view, node => node.props.role === 'alert').length)
+})
+
+test('saving from a call leaves the initial Contacts page loadable by global search', async t => {
+  let reads = 0
+  const empty = { items: [], meta: { limit: 50, has_more: false, next_cursor: '' } }
+  substituteGateway(t, {
+    createContact: async () => target,
+    listContactIndex: async () => [...firstPage, target],
+    listContacts: async () => { reads += 1; return { ...empty, items: firstPage } },
+    listCalls: async () => empty,
+    listThreads: async () => empty
+  })
+  await workspace.saveContact({ display_name: target.display_name })
+  await workspace.ensureSearchData()
+  assert.equal(reads, 1)
+  assert.equal(workspace.contactsResource.data.length, 50)
+})
+
+test('a late contact detail error offers Retry in the selected mobile detail pane', async t => {
+  const fixture = createFixtureGateway()
+  let reads = 0
+  substituteGateway(t, {
+    getBootstrap: fixture.getBootstrap,
+    listContacts: async () => ({ items: firstPage, meta: { limit: 50, has_more: true, next_cursor: 'next' } }),
+    getContact: async id => {
+      reads += 1
+      assert.equal(id, target.id)
+      if (reads === 1) throw new Error('detail offline')
+      return { ...target, favorite: false }
+    }
+  })
+  const view = mountComponent(await loadComponent(new URL('../src/views/ContactsView.vue', import.meta.url), {
+    components: {
+      '../components/workspace/WorkspaceMasterDetail.vue': await component('workspace/WorkspaceMasterDetail'),
+      '../components/workspace/WorkspaceDetailPane.vue': await component('workspace/WorkspaceDetailPane'),
+      '../components/workspace/WorkspaceDetailHeader.vue': renderSlot('identity'),
+      '../components/StatePanel.vue': await component('StatePanel')
+    }
+  }), { plugins: [i18n, await contactRouter(`/contacts/${target.id}`)] })
+  t.after(view.unmount)
+  await flush()
+  assert.equal(reads, 1)
+  assert.ok(visibleNodes(view, node => hasClass(node, 'workspace') && hasClass(node, 'has-selection')).length)
+  const [retry] = visibleNodes(view, node => node.tag === 'button' && node.text === i18n.global.t('common.retry'))
+  assert.ok(retry)
+  retry.props.onClick()
+  await flush()
+  assert.equal(reads, 2)
+  assert.ok(visibleNodes(view, node => node.tag === 'h2' && node.text === target.display_name).length)
+})
+
+async function mountDialer(t, overrides = {}) {
+  resetUIState()
+  shutdownCallRuntime()
+  const fixture = createFixtureGateway()
+  const bootstrap = await fixture.getBootstrap()
+  substituteGateway(t, {
+    ...fixture, listContactIndex: async () => [...firstPage, target],
+    getContact: async () => target, ...overrides
+  })
+  workspace.bootstrapResource.data = bootstrap
+  workspace.bootstrapResource.status = 'ready'
+  await workspace.loadContactIndex()
+  const view = mountComponent(await component('DialerPanel', {
+    globals: browser,
+    components: { './ContactSuggestInput.vue': await component('ContactSuggestInput') }
+  }), { props: { permanent: true }, plugins: [i18n] })
+  t.after(() => { view.unmount(); resetUIState(); shutdownCallRuntime() })
+  await flush()
+  return { view, lines: bootstrap.lines }
+}
+
+test('immediate callbacks submit on the requested line without waiting for the contact', async t => {
+  const prepared = []
+  let finishContact
+  const { lines } = await mountDialer(t, {
+    getContact: () => new Promise(resolve => { finishContact = resolve }),
+    prepareCall: async (line, number) => {
+      prepared.push({ line, number })
+      throw new Error('synthetic preparation failure before dialing')
+    }
+  })
+  const line = lines.findLast(line => line.capabilities.dial && line.capabilities.media)
+  const number = target.phones[0].normalized_number
+  openDialerAndCall(number, target.display_name, line.id)
+  await flush()
+  assert.deepEqual(prepared, [{ line: line.id, number }])
+  finishContact(target)
+  await flush()
+  assert.equal(prepared.length, 1)
+})
+
+test('dialer keypad matches and selects a T9 result from beyond the first page', async t => {
+  const { view } = await mountDialer(t)
+  const keypadMatch = () => visibleNodes(view, node => hasClass(node, 'dialer-keypad-match__best'))[0]
+  for (const digit of '942649') {
+    const [key] = visibleNodes(view, node => node.props['aria-label'] === digit)
+    key.props.onClick({ detail: 1 })
+    await nextTick()
+  }
+  const oldMatch = keypadMatch()
+  assert.ok(findNodes(oldMatch, node => node.text === target.display_name).length)
+  gateway.listContactIndex = async () => { throw new Error('index offline') }
+  await workspace.refreshContactIdentity()
+  await flush()
+  assert.equal(keypadMatch(), undefined)
+  oldMatch.props.onClick()
+  const [input] = visibleNodes(view, node => node.props.role === 'combobox')
+  assert.equal(input.props.value, '942649')
+
+  gateway.listContactIndex = async () => [...firstPage, target]
+  await workspace.refreshContactIdentity()
+  await flush()
+  keypadMatch().props.onClick()
+  await flush()
+  assert.match(input.props.value.replace(/\s|-/g, ''), /^\+819012345678$/)
+  assert.ok(visibleNodes(view, node => node.text === target.display_name).length)
+})
+
+test('selecting a pinyin recipient fills the actual message compose field', async t => {
+  const fixture = createFixtureGateway()
+  substituteGateway(t, {
+    ...fixture, listContactIndex: async () => [...firstPage, target],
+    getContact: async () => target
+  })
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { name: 'messages', path: '/messages/:threadRef?', component: {} }
+  ] })
+  await router.push(messageComposeRoute({ recipient: '', name: '', lineKey: '' }))
+  const view = mountComponent(await loadComponent(new URL('../src/views/MessagesView.vue', import.meta.url), {
+    globals: browser,
+    components: {
+      '../components/workspace/WorkspaceMasterDetail.vue': renderSlot('detail'),
+      '../components/workspace/WorkspaceDetailHeader.vue': renderSlot('identity'),
+      '../components/ContactSuggestInput.vue': await component('ContactSuggestInput')
+    }
+  }), { plugins: [i18n, router] })
+  t.after(view.unmount)
+  await flush()
+  const [input] = visibleNodes(view, node => node.props.role === 'combobox')
+  input.props.onFocus({})
+  input.props.onInput({ target: { value: 'zhangwei' } })
+  await nextTick()
+  const [option] = options(view)
+  assert.ok(findNodes(option, node => node.text === target.display_name).length)
+  option.props.onMousedown({ preventDefault() {} })
+  await flush()
+  assert.equal(input.props.value, target.phones[0].normalized_number)
+  assert.ok(visibleNodes(view, node => node.text === target.display_name).length)
 })
 
 test('contact mutations refresh the index even if an older read is in flight', async t => {

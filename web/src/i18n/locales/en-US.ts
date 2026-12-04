@@ -741,6 +741,8 @@ export default {
     noNumber: 'No number',
     noMatches: 'No matching contacts',
     searchNameOrNumber: 'Search names or numbers',
+    previousResults: 'Previous results',
+    nextResults: 'Next results',
     forbidden: 'You do not have access to contacts',
     empty: 'No contacts yet',
     favorited: 'Favorited',

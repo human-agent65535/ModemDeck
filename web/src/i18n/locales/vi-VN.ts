@@ -708,6 +708,8 @@ export default {
     "noNumber": "Không có số",
     "noMatches": "Không có liên hệ phù hợp",
     "searchNameOrNumber": "Tìm kiếm tên hoặc số",
+    "previousResults": "Kết quả trước",
+    "nextResults": "Kết quả tiếp theo",
     "forbidden": "Bạn không có quyền truy cập vào danh bạ",
     "empty": "Chưa có địa chỉ liên hệ nào",
     "favorited": "Yêu thích",

@@ -9,6 +9,7 @@ type VisibilityTarget = Pick<
 type DurablePageRefreshOptions = {
   enabled?: () => boolean
   documentTarget?: VisibilityTarget
+  includeFirstWatermark?: boolean
 }
 
 export function useDurablePageRefresh(
@@ -51,9 +52,10 @@ export function useDurablePageRefresh(
   const stop = watch(
     () => runtimeEventState.dataWatermark,
     (watermark, previous) => {
-      if (!watermark || !previous || watermark === previous) return
+      if (!watermark || watermark === previous || (!previous && !options.includeFirstWatermark)) return
       void request()
-    }
+    },
+    { immediate: options.includeFirstWatermark }
   )
 
   const resumeVisiblePage = () => {

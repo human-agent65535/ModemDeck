@@ -42,7 +42,8 @@ import {
   lineForKey,
   lineKey,
   loadContactIndex,
-  resolveLine
+  resolveLine,
+  searchableContactIndex
 } from '../state/workspace'
 import { playDTMFTone } from '../state/dtmfAudio'
 import { normalizeDialTarget } from '../utils/dialTarget'
@@ -186,7 +187,7 @@ const callUnavailableReason = computed(
   () =>
     dialUnavailable.value ||
     activeCallUnavailable.value ||
-    (!lineSelectionOverridden.value && dialContactDetails.value?.status === 'loading'
+    (selectedContactID.value && !lineSelectionOverridden.value && dialContactDetails.value?.status === 'loading'
       ? t('contacts.loading') : '') ||
     (dialLines.value.length === 0 ? t('dialer.noLines') : '') ||
     (!selectedLineId.value ? t('dialer.selectLine') : '') ||
@@ -353,7 +354,7 @@ function appendDigit(digit: string): void {
 const typedOnKeypad = ref(false)
 const keypadSuggestions = computed(() =>
   typedOnKeypad.value && !contactLabel.value
-    ? dialSuggestions(contactIndexResource.data, number.value, {
+    ? dialSuggestions(searchableContactIndex.value, number.value, {
         spellsNames: true,
         minimumNumberDigits: 3,
         limit: 6
@@ -476,10 +477,11 @@ function editNumber(value: string): void {
   })
 }
 
-function chooseContact(suggestion: {
+function chooseContact(suggestion?: {
   contact: { id: string; display_name: string }
   phone: { number: string; normalized_number?: string }
 }): void {
+  if (!suggestion || contactIndexResource.status !== 'ready') return
   number.value = phoneDestination(suggestion.phone)
   contactLabel.value = suggestion.contact.display_name
   selectedContactID.value = suggestion.contact.id

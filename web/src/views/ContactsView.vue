@@ -115,7 +115,7 @@ const filteredContacts = computed(() => {
 const selectedId = computed(() => String(route.params.contactId || ''))
 const listedContact = computed(() => contactsResource.data.find(contact => contact.id === selectedId.value))
 const selectedDetails = useContactDetails(() =>
-  selectedId.value && !listedContact.value && contactsResource.status === 'ready'
+  selectedId.value && !listedContact.value
     ? selectedId.value
     : undefined
 )
@@ -273,7 +273,7 @@ onMounted(() => {
 
 <template>
   <WorkspaceMasterDetail
-    :has-selection="Boolean(selected)"
+    :has-selection="Boolean(selectedId)"
     :batch-selecting="selecting"
   >
     <template #list>
@@ -586,6 +586,7 @@ onMounted(() => {
               :state="selectedDetails.status"
               :title="t('contacts.loadFailed')"
               :detail="selectedDetails.error"
+              retryable
               @retry="loadContactDetails(selectedId)"
             />
             <StatePanel

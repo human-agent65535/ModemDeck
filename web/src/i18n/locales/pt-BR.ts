@@ -708,6 +708,8 @@ export default {
     "noNumber": "Sem número",
     "noMatches": "Nenhum contato correspondente",
     "searchNameOrNumber": "Pesquise nomes ou números",
+    "previousResults": "Resultados anteriores",
+    "nextResults": "Próximos resultados",
     "forbidden": "Você não tem acesso aos contatos",
     "empty": "Nenhum contato ainda",
     "favorited": "Favorito",

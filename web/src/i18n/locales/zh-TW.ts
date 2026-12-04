@@ -720,6 +720,8 @@ export default {
     noNumber: '沒有號碼',
     noMatches: '沒有匹配的聯絡人',
     searchNameOrNumber: '搜尋姓名或號碼',
+    previousResults: '上一頁',
+    nextResults: '下一頁',
     forbidden: '無權檢視聯絡人',
     empty: '還沒有聯絡人',
     favorited: '已收藏',

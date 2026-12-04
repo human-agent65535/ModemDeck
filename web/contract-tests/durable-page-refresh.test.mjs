@@ -134,7 +134,7 @@ test('each durable page declares only its persisted list dependencies', async ()
   )
   assert.match(sources.Contacts, /useDurablePageRefresh\(\(\) => refreshContacts\(\)/)
   const shell = await readFile(new URL('../src/components/AppShell.vue', import.meta.url), 'utf8')
-  assert.match(shell, /useDurablePageRefresh\(refreshContactIdentity\)/)
+  assert.match(shell, /useDurablePageRefresh\(refreshContactIdentity, \{ includeFirstWatermark: true \}\)/)
   assert.match(
     sources.Messages,
     /useDurablePageRefresh\([\s\S]*?refreshMessageWorkspace\(selectedKey\.value\)/

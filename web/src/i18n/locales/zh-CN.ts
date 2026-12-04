@@ -720,6 +720,8 @@ export default {
     noNumber: '没有号码',
     noMatches: '没有匹配的联系人',
     searchNameOrNumber: '搜索姓名或号码',
+    previousResults: '上一页',
+    nextResults: '下一页',
     forbidden: '无权查看联系人',
     empty: '还没有联系人',
     favorited: '已收藏',
