@@ -141,13 +141,14 @@ func (p *Provider) activateOwnedBearerData(
 	if effectiveAPN == "" {
 		effectiveAPN = strings.TrimSpace(automaticAPN)
 	}
-	if owned, found := p.ownedBearers.get(lineID, providerEpoch); found {
-		if owned.ModemPath != modemPath {
-			return "", domain.Conflict(
-				operation,
-				"the saved ModemDeck bearer belongs to a different modem path",
-			)
+	owned, found := p.ownedBearers.get(lineID, providerEpoch)
+	if found && owned.ModemPath != modemPath {
+		if err := p.releaseOwnedBearerOfVanishedModem(ctx, owned, operation); err != nil {
+			return "", err
 		}
+		found = false
+	}
+	if found {
 		connection, found, err := p.readBearerConnection(
 			ctx,
 			owned.BearerPath,
@@ -231,7 +232,7 @@ func (p *Provider) activateOwnedBearerData(
 		)
 	}
 
-	owned := ownedBearer{
+	owned = ownedBearer{
 		LineID:        lineID,
 		ProviderEpoch: providerEpoch,
 		ModemPath:     modemPath,
@@ -322,10 +323,7 @@ func (p *Provider) deactivateOwnedBearerData(
 		return false, nil
 	}
 	if owned.ModemPath != modemPath {
-		return false, domain.Conflict(
-			operation,
-			"the saved ModemDeck bearer belongs to a different modem path",
-		)
+		return false, p.releaseOwnedBearerOfVanishedModem(ctx, owned, operation)
 	}
 	connection, bearerFound, err := p.readBearerConnection(
 		ctx,
@@ -498,6 +496,36 @@ func (p *Provider) cleanupOwnedBearerData(
 	defer cancel()
 	_, err := p.deactivateOwnedBearerData(ctx, modemPath, lineID)
 	return err
+}
+
+// releaseOwnedBearerOfVanishedModem handles a current-epoch ownership record
+// whose modem object path differs from the line's current modem. Ownership
+// follows the line identity: when ModemManager no longer exports the recorded
+// modem, the line re-enumerated and the record is released as stale. A
+// recorded modem that still exists is a different modem and stays a conflict.
+func (p *Provider) releaseOwnedBearerOfVanishedModem(
+	ctx context.Context,
+	owned ownedBearer,
+	operation string,
+) error {
+	objects, err := p.managedObjects(ctx, operation)
+	if err != nil {
+		return err
+	}
+	if _, found := objects[owned.ModemPath][modemInterface]; found {
+		return domain.Conflict(
+			operation,
+			"the saved ModemDeck bearer belongs to a different modem path",
+		)
+	}
+	if err := p.releaseStaleOwnedBearer(owned.LineID); err != nil {
+		return domain.VerificationFailed(
+			operation,
+			"network state of the bearer on the re-enumerated modem could not be removed",
+			err,
+		)
+	}
+	return nil
 }
 
 func (p *Provider) releaseStaleOwnedBearer(lineID string) error {

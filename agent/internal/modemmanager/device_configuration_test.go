@@ -1382,6 +1382,192 @@ func TestApplyDeviceConfigurationDoesNotDisconnectExternalConnection(t *testing.
 	}
 }
 
+const (
+	testReenumeratedModemPath = dbus.ObjectPath("/org/freedesktop/ModemManager1/Modem/9")
+	testReenumeratedBearer    = dbus.ObjectPath("/org/freedesktop/ModemManager1/Bearer/7")
+)
+
+// newReenumeratedBearerProvider returns a provider whose line holds a
+// current-epoch ModemDeck bearer record that still names the modem object
+// path the line had before it re-enumerated as testModemPath.
+func newReenumeratedBearerProvider(
+	t *testing.T,
+	objects ManagedObjects,
+) (*Provider, *configurationCaller, *recordingDataPlane, string, domain.DeviceConfiguration) {
+	t.Helper()
+	caller := &configurationCaller{objects: objects}
+	dataPlane := &recordingDataPlane{}
+	provider, err := newProviderWithOptions(
+		caller,
+		newInstanceIDsForTest("boot-test"),
+		Options{DataPlane: dataPlane},
+	)
+	if err != nil {
+		t.Fatalf("newProviderWithOptions() error = %v", err)
+	}
+	lineID := parsedLineID(objects, provider.ids)
+	if err := provider.ownedBearers.put(ownedBearer{
+		LineID:        lineID,
+		ProviderEpoch: provider.ids.providerEpoch(),
+		ModemPath:     testReenumeratedModemPath,
+		BearerPath:    testReenumeratedBearer,
+		APN:           "internet.example",
+		IPFamily:      bearerIPFamilyIPv4,
+	}); err != nil {
+		t.Fatalf("put owned bearer: %v", err)
+	}
+	current, err := provider.ReadDeviceConfiguration(context.Background(), lineID)
+	if err != nil {
+		t.Fatalf("ReadDeviceConfiguration() error = %v", err)
+	}
+	caller.calls = nil
+	return provider, caller, dataPlane, lineID, current
+}
+
+func assertReenumeratedBearerReleased(
+	t *testing.T,
+	provider *Provider,
+	dataPlane *recordingDataPlane,
+	lineID string,
+) {
+	t.Helper()
+	if len(dataPlane.released) == 0 || dataPlane.released[0] != lineID {
+		t.Fatalf("released data plane lines = %v, want %s first", dataPlane.released, lineID)
+	}
+	if owned, found := provider.ownedBearers.get(
+		lineID,
+		provider.ids.providerEpoch(),
+	); found && owned.ModemPath == testReenumeratedModemPath {
+		t.Fatalf("stale bearer ownership remained: %+v", owned)
+	}
+}
+
+func TestApplyDeviceConfigurationConnectsDataAfterModemReenumeration(t *testing.T) {
+	t.Parallel()
+	provider, caller, dataPlane, lineID, current := newReenumeratedBearerProvider(
+		t,
+		configurationObjects(),
+	)
+
+	connected, err := provider.ApplyGenericDeviceConfiguration(
+		context.Background(),
+		domain.ApplyDeviceConfigurationRequest{
+			RequestID:        "connect-after-reenumeration",
+			LineID:           lineID,
+			ExpectedRevision: current.Revision,
+			Operation:        domain.DeviceConfigurationConnectData,
+			APN:              "internet.example",
+			IPFamily:         "ipv4",
+		},
+	)
+	if err != nil {
+		t.Fatalf("connect error = %v", err)
+	}
+	if !connected.NetworkEnabled {
+		t.Fatalf("connected configuration = %+v", connected)
+	}
+	assertReenumeratedBearerReleased(t, provider, dataPlane, lineID)
+	owned, found := provider.ownedBearers.get(lineID, provider.ids.providerEpoch())
+	if !found || owned.ModemPath != testModemPath || owned.BearerPath != testOwnedBearerPath {
+		t.Fatalf("owned bearer = %+v, found=%t", owned, found)
+	}
+	if count := caller.methodCount(modemInterface + ".CreateBearer"); count != 1 {
+		t.Fatalf("CreateBearer calls = %d, methods = %v", count, caller.methods())
+	}
+}
+
+func TestApplyDeviceConfigurationDisconnectsDataAfterModemReenumeration(t *testing.T) {
+	t.Parallel()
+	provider, caller, dataPlane, lineID, current := newReenumeratedBearerProvider(
+		t,
+		configurationObjects(),
+	)
+
+	disconnected, err := provider.ApplyGenericDeviceConfiguration(
+		context.Background(),
+		domain.ApplyDeviceConfigurationRequest{
+			RequestID:        "disconnect-after-reenumeration",
+			LineID:           lineID,
+			ExpectedRevision: current.Revision,
+			Operation:        domain.DeviceConfigurationDisconnectData,
+		},
+	)
+	if err != nil {
+		t.Fatalf("disconnect error = %v", err)
+	}
+	if disconnected.NetworkEnabled {
+		t.Fatalf("disconnected configuration = %+v", disconnected)
+	}
+	assertReenumeratedBearerReleased(t, provider, dataPlane, lineID)
+	if count := caller.methodCount(modemInterface + ".DeleteBearer"); count != 0 {
+		t.Fatalf("DeleteBearer calls = %d, methods = %v", count, caller.methods())
+	}
+}
+
+func TestApplyDeviceConfigurationDisablesRadioAfterModemReenumeration(t *testing.T) {
+	t.Parallel()
+	provider, caller, dataPlane, lineID, current := newReenumeratedBearerProvider(
+		t,
+		configurationObjects(),
+	)
+
+	disabled := false
+	updated, err := provider.ApplyGenericDeviceConfiguration(
+		context.Background(),
+		domain.ApplyDeviceConfigurationRequest{
+			RequestID:        "disable-radio-after-reenumeration",
+			LineID:           lineID,
+			ExpectedRevision: current.Revision,
+			Operation:        domain.DeviceConfigurationSetRadioEnabled,
+			RadioEnabled:     &disabled,
+		},
+	)
+	if err != nil {
+		t.Fatalf("disable radio error = %v", err)
+	}
+	if !updated.Radio.EnabledKnown || updated.Radio.Enabled {
+		t.Fatalf("disabled configuration = %+v", updated)
+	}
+	assertReenumeratedBearerReleased(t, provider, dataPlane, lineID)
+	if count := caller.methodCount(modemInterface + ".Enable"); count != 1 {
+		t.Fatalf("Enable calls = %d, methods = %v", count, caller.methods())
+	}
+}
+
+func TestApplyDeviceConfigurationKeepsBearerOwnedByAnotherLiveModem(t *testing.T) {
+	t.Parallel()
+	objects := configurationObjects()
+	other := multipleConfigurationObjects(2)
+	objects[testReenumeratedModemPath] = other["/org/freedesktop/ModemManager1/Modem/1"]
+	provider, caller, dataPlane, lineID, current := newReenumeratedBearerProvider(
+		t,
+		objects,
+	)
+
+	_, err := provider.ApplyGenericDeviceConfiguration(
+		context.Background(),
+		domain.ApplyDeviceConfigurationRequest{
+			RequestID:        "disconnect-other-modem-bearer",
+			LineID:           lineID,
+			ExpectedRevision: current.Revision,
+			Operation:        domain.DeviceConfigurationDisconnectData,
+		},
+	)
+	operationError, ok := domain.AsOperationError(err)
+	if !ok || operationError.Code != domain.ErrorConflict {
+		t.Fatalf("error = %#v, want conflict", err)
+	}
+	if len(dataPlane.released) != 0 {
+		t.Fatalf("released data plane lines = %v", dataPlane.released)
+	}
+	if _, found := provider.ownedBearers.get(lineID, provider.ids.providerEpoch()); !found {
+		t.Fatal("bearer ownership of a live modem was removed")
+	}
+	if count := caller.methodCount(modemInterface + ".DeleteBearer"); count != 0 {
+		t.Fatalf("DeleteBearer calls = %d", count)
+	}
+}
+
 func TestApplyDeviceConfigurationReportsBearerAPNRejection(t *testing.T) {
 	t.Parallel()
 	objects := configurationObjects()
