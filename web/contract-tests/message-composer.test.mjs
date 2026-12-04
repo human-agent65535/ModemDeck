@@ -155,8 +155,11 @@ test('retrying a message whose send outcome is unknown reuses its request ID', (
 
 test('a send the server finally rejected retries under a new request ID', () => {
   for (const error of [
-    new ApiError('network rejected', 422, 'network_rejected'),
-    new ApiError('unavailable', 503, 'communications_unavailable')
+    new ApiError('invalid recipient', 400, 'invalid_argument'),
+    new ApiError('forbidden', 403, 'forbidden'),
+    new ApiError('line missing', 404, 'line_not_found'),
+    new ApiError('precondition', 412, 'failed_precondition'),
+    new ApiError('network rejected', 422, 'network_rejected')
   ]) {
     const { composer: c, send } = sendingComposer()
     assert.equal(sendOutcomeUnknown(error), false)
@@ -164,5 +167,24 @@ test('a send the server finally rejected retries under a new request ID', () => 
     const retry = c.beginSend(target)
     assert.notEqual(retry.input.request_id, send.input.request_id)
   }
-  assert.equal(sendOutcomeUnknown(new ApiError('in progress', 409, 'conflict')), true)
+})
+
+test('a server or transport failure keeps the request ID because the SMS may have gone out', () => {
+  for (const error of [
+    new TypeError('network'),
+    new ApiError('timeout', 0, 'request_timeout'),
+    new ApiError('request timeout', 408),
+    new ApiError('in progress', 409, 'conflict'),
+    new ApiError('internal', 500, 'internal'),
+    new ApiError('bad gateway', 502),
+    // An Agent transport failure is recorded as indeterminate and answered with 503.
+    new ApiError('host agent is unavailable', 503, 'unavailable'),
+    new ApiError('gateway timeout', 504)
+  ]) {
+    const { composer: c, send } = sendingComposer()
+    assert.equal(sendOutcomeUnknown(error), true)
+    c.fail(send, 'failed', sendOutcomeUnknown(error))
+    const retry = c.beginSend(target)
+    assert.equal(retry.input.request_id, send.input.request_id)
+  }
 })

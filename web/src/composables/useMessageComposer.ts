@@ -18,13 +18,15 @@ type Draft = {
 }
 
 /**
- * Whether a failed send may still have been accepted: no response arrived, or
- * the server or a gateway reported the command as unfinished or unknown. Any
- * other error response is the server's final answer for that request ID.
+ * Whether a failed send may still have been accepted. Only a client error that
+ * rejects the request itself (validation, permission, missing resource) is a
+ * final answer. No response, a timeout, a 409 for a reused request ID, and every
+ * 5xx (the server answers an Agent transport failure whose SMS may already have
+ * gone out with 503) leave the outcome unknown.
  */
 export function sendOutcomeUnknown(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status < 400) return true
-  return [408, 409, 502, 504].includes(error.status)
+  if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) return true
+  return error.status === 408 || error.status === 409
 }
 
 export type MessageComposerPresentation = Readonly<{
