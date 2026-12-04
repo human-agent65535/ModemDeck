@@ -839,7 +839,7 @@ async function submit(): Promise<void> {
   } catch (error) {
     composer.fail(
       send,
-      sendRequestAlreadyUsed(error)
+      sendRequestAlreadyUsed(send, error)
         ? t('messages.sendAlreadySubmitted')
         : userErrorMessage(error, t('messages.sendFailed')),
       sendOutcomeUnknown(error)

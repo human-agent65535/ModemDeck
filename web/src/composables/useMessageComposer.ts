@@ -30,12 +30,14 @@ export function sendOutcomeUnknown(error: unknown): boolean {
 }
 
 /**
- * The server refused a send whose request ID it already holds: the earlier send
+ * The server refused a retry whose request ID it already holds: the earlier send
  * is still in progress, its outcome is unknown, or it already failed. Retrying
  * the unchanged draft repeats the refusal; changing the text makes a new message.
+ * A 409 for a first send (fresh request ID) is a line or SIM conflict instead,
+ * and that message was not sent.
  */
-export function sendRequestAlreadyUsed(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 409
+export function sendRequestAlreadyUsed(send: MessageSend, error: unknown): boolean {
+  return send.requestIDReused && error instanceof ApiError && error.status === 409
 }
 
 export type MessageComposerPresentation = Readonly<{
@@ -46,6 +48,8 @@ export type MessageComposerPresentation = Readonly<{
 
 export type MessageSend = MessageComposerPresentation & Readonly<{
   input: Readonly<SendMessageInput>
+  // The request ID was already sent at least once: this is a retry of the same message.
+  requestIDReused: boolean
 }>
 
 /**
@@ -139,13 +143,17 @@ export function useMessageComposer() {
     if (disposed || pending.value || !draft || !snapshot || !content) return null
     // The server identifies a send by its line, recipient and text.
     const payload = JSON.stringify([target.line_id.trim(), target.to.trim(), content])
-    if (!draft.requestID || draft.requestPayload !== payload) {
+    // A request ID is only ever assigned here, right before it is sent, so a
+    // kept one has already been sent at least once.
+    const requestIDReused = Boolean(draft.requestID) && draft.requestPayload === payload
+    if (!requestIDReused) {
       draft.requestID = randomRequestID()
       draft.requestPayload = payload
     }
     const send = Object.freeze({
       ...snapshot,
-      input: Object.freeze({ ...target, content, request_id: draft.requestID })
+      input: Object.freeze({ ...target, content, request_id: draft.requestID }),
+      requestIDReused
     })
     draft.error = ''
     pending.value = send

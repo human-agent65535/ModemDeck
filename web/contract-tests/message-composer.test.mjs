@@ -194,26 +194,38 @@ test('a server or transport failure keeps the request ID because the SMS may hav
   }
 })
 
-test('a reused request ID refusal tells the person to check the conversation or change the text', async () => {
-  assert.equal(sendRequestAlreadyUsed(new ApiError('already used', 409, 'conflict')), true)
+test('only a 409 for a retried request ID says the message was already submitted', async () => {
+  const conflict = new ApiError('conflict', 409, 'conflict')
+
+  // A first send with a fresh request ID can get 409 for a line or SIM
+  // conflict; that message was not sent, so it is not "already submitted".
+  const { composer: c, send } = sendingComposer()
+  assert.equal(send.requestIDReused, false)
+  assert.equal(sendRequestAlreadyUsed(send, conflict), false)
+
+  // The unchanged draft keeps its ID after a 409; that retry is a reused ID.
+  c.fail(send, 'conflict', sendOutcomeUnknown(conflict))
+  const retry = c.beginSend(target)
+  assert.equal(retry.input.request_id, send.input.request_id)
+  assert.equal(retry.requestIDReused, true)
+  assert.equal(sendRequestAlreadyUsed(retry, conflict), true)
   for (const error of [
     new ApiError('unavailable', 503, 'unavailable'),
     new ApiError('invalid', 400, 'invalid_argument'),
     new TypeError('network')
-  ]) assert.equal(sendRequestAlreadyUsed(error), false)
+  ]) assert.equal(sendRequestAlreadyUsed(retry, error), false)
 
-  // The unchanged draft keeps its ID after a 409, and changing the text gets a new one.
-  const { composer: c, send } = sendingComposer()
-  c.fail(send, 'already used', sendOutcomeUnknown(new ApiError('already used', 409, 'conflict')))
-  const retry = c.beginSend(target)
-  assert.equal(retry.input.request_id, send.input.request_id)
+  // Changing the text makes a new message with a fresh, unsent ID.
   c.fail(retry, 'already used', true)
   c.text.value = 'first, again'
-  assert.notEqual(c.beginSend(target).input.request_id, send.input.request_id)
+  const edited = c.beginSend(target)
+  assert.notEqual(edited.input.request_id, send.input.request_id)
+  assert.equal(edited.requestIDReused, false)
+  assert.equal(sendRequestAlreadyUsed(edited, conflict), false)
 
   const view = await readFile(new URL('../src/views/MessagesView.vue', import.meta.url), 'utf8')
   assert.match(
     view,
-    /sendRequestAlreadyUsed\(error\)\s*\?\s*t\('messages\.sendAlreadySubmitted'\)/
+    /sendRequestAlreadyUsed\(send, error\)\s*\?\s*t\('messages\.sendAlreadySubmitted'\)/
   )
 })
