@@ -1168,7 +1168,7 @@ test('the privacy manifest ships in the App target and declares every required-r
   assert.match(project, /path = PrivacyInfo\.xcprivacy; sourceTree = "<group>"/)
   assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/)
   assert.match(manifest, /<key>NSPrivacyTrackingDomains<\/key>\s*<array\/>/)
-  assert.doesNotMatch(manifest, /<key>NSPrivacyCollectedDataTypeTracking<\/key>\s*<true\/>/)
+  assert.match(manifest, /<key>NSPrivacyCollectedDataTypes<\/key>\s*<array\/>/)
 
   const declared = new Map([...manifest.matchAll(
     /<string>(NSPrivacyAccessedAPICategory\w+)<\/string>\s*<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>([\s\S]*?)<\/array>/g
@@ -1186,8 +1186,8 @@ test('the privacy manifest ships in the App target and declares every required-r
   for (const [category, pattern] of Object.entries(uses)) {
     assert.equal(declared.has(category), pattern.test(appSources), category)
   }
-  // Defaults stay in the app's own container; elapsed time is measured, never the boot date.
+  // Defaults stay in the app's own container.
   assert.doesNotMatch(appSources, /UserDefaults\(suiteName:/)
   assert.deepEqual(declared.get('NSPrivacyAccessedAPICategoryUserDefaults'), ['CA92.1'])
-  assert.deepEqual(declared.get('NSPrivacyAccessedAPICategorySystemBootTime'), ['35F9.1'])
+  assert.deepEqual(declared.get('NSPrivacyAccessedAPICategorySystemBootTime'), ['35F9.1', '8FFB.1'])
 })
