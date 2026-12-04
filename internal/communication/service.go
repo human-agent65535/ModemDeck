@@ -1463,12 +1463,12 @@ func (s *Service) Run(ctx context.Context, every time.Duration, report func(erro
 		case <-maintenanceTimer.C:
 			status := s.CurrentStatus()
 			switch {
-			case status.Capabilities.Events && status.Capabilities.Telemetry:
-				reportDistinct(s.refreshTelemetry(ctx), &lastTelemetryError)
-			case !status.Capabilities.Events:
+			case !status.Capabilities.Events || !s.agentEventStreamHealthy():
 				if refreshed, ok := refresh(); ok {
 					startWatcher(refreshed)
 				}
+			case status.Capabilities.Telemetry:
+				reportDistinct(s.refreshTelemetry(ctx), &lastTelemetryError)
 			}
 			maintenanceTimer.Reset(every)
 		case <-controlLeaseTicker.C:

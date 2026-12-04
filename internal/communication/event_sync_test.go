@@ -249,6 +249,71 @@ func TestRunKeepsPeriodicRefreshWhenAgentHasNoEvents(t *testing.T) {
 	waitForAppliedSnapshots(t, repository, 2)
 }
 
+type failingEventStreamAgent struct {
+	*fakeAgent
+	watchCalls atomic.Int32
+	telemetry  agentclient.TelemetrySnapshot
+}
+
+func (agent *failingEventStreamAgent) WatchChanges(context.Context, func()) error {
+	agent.watchCalls.Add(1)
+	return errors.New("fixture agent event stream unavailable")
+}
+
+func (agent *failingEventStreamAgent) Telemetry(
+	context.Context,
+) (agentclient.TelemetrySnapshot, error) {
+	return agent.telemetry, nil
+}
+
+func TestRunKeepsPeriodicRefreshWhileAgentEventStreamIsDown(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		telemetry bool
+	}{
+		{name: "events only"},
+		{name: "events and telemetry", telemetry: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
+			baseAgent := connectedAgent(now)
+			baseAgent.health.Provider.Capabilities.Events = true
+			baseAgent.health.Provider.Capabilities.Telemetry = test.telemetry
+			agent := &failingEventStreamAgent{
+				fakeAgent: baseAgent,
+				telemetry: agentclient.TelemetrySnapshot{
+					BootEpoch:  "boot-1",
+					ObservedAt: now.Add(time.Second),
+				},
+			}
+			repository := &eventCountingRepository{
+				fakeRepository: &fakeRepository{},
+				signal:         make(chan struct{}, 8),
+			}
+			service, err := New(agent, repository, messageevents.NewBuffer(8))
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				service.Run(ctx, 100*time.Millisecond, func(err error) {
+					t.Logf("Run() report = %v", err)
+				})
+			}()
+			defer func() {
+				cancel()
+				<-done
+			}()
+
+			waitForCount(t, &agent.watchCalls, 1, "event stream attempts")
+			waitForAppliedSnapshots(t, repository, 3)
+		})
+	}
+}
+
 func TestRunSamplesTelemetryWithoutApplyingHardwareSnapshot(t *testing.T) {
 	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
 	baseAgent := connectedAgent(now)
