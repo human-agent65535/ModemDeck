@@ -278,7 +278,7 @@ compose-logs:
 	docker compose logs --follow hardware api modemdeck
 
 install-check:
-	./install.sh --check --allow-dirty
+	./install.sh --check --git --allow-dirty
 
 clean:
 	rm -rf "$(DIST_DIR)" web/dist
