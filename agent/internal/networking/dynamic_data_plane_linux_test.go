@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -787,6 +788,54 @@ func TestLinuxDataPlaneRefreshExtendsKernelAddressLifetime(t *testing.T) {
 	}
 	if err := dataPlane.Release(context.Background(), "line-lifetime"); err != nil {
 		t.Fatalf("Release() error = %v", err)
+	}
+}
+
+func TestLinuxDataPlaneReleaseAcceptsKernelExpiredAddress(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 7, 26, 11, 20, 0, 0, time.UTC)
+	stateFile := filepath.Join(t.TempDir(), "network.json")
+	fake := newFakeNetlink("wwan-gone", 45)
+	session := &fakeLeaseSession{lease: dhcp4Lease(
+		start,
+		"10.45.0.2",
+		"10.45.0.1",
+		30*time.Minute,
+		time.Hour,
+	)}
+	dataPlane, err := newLinuxDataPlaneWithDependencies(
+		DataPlaneOptions{StateFile: stateFile},
+		fake,
+		newFakeSysctlController("wwan-gone"),
+		&fakeDynamicAcquirer{ipv4: []acquireResult{{session: session}}},
+		func() time.Time { return start },
+	)
+	if err != nil {
+		t.Fatalf("newLinuxDataPlaneWithDependencies() error = %v", err)
+	}
+	if err := dataPlane.Configure(
+		context.Background(),
+		"line-gone",
+		dhcp4Connection("wwan-gone"),
+	); err != nil {
+		t.Fatalf("Configure() error = %v", err)
+	}
+	delete(fake.existingAddrs, netlink.FAMILY_V4)
+	if err := dataPlane.Release(context.Background(), "line-gone"); err != nil {
+		t.Fatalf("Release() after kernel expired the address error = %v", err)
+	}
+	if lines := dataPlane.OwnedLines(); len(lines) != 0 {
+		t.Fatalf("released line remained owned: %v", lines)
+	}
+	if countFakeRoutes(fake) != 0 || countFakeRules(fake) != 0 {
+		t.Fatal("Release() left routes or rules behind")
+	}
+	content, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatalf("read state file: %v", err)
+	}
+	if strings.Contains(string(content), "line-gone") {
+		t.Fatalf("released line remained in state file: %s", content)
 	}
 }
 

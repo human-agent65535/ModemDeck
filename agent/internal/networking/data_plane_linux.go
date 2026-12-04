@@ -1688,7 +1688,7 @@ func (dataPlane *linuxDataPlane) remove(
 		if err == nil {
 			err = dataPlane.netlink.AddrDel(link, address)
 		}
-		if err != nil && !isMissingNetlinkObject(err) {
+		if err != nil && !isMissingAddress(err) {
 			result = errors.Join(result, err)
 		}
 	}
@@ -1697,7 +1697,7 @@ func (dataPlane *linuxDataPlane) remove(
 		if err == nil {
 			err = dataPlane.netlink.AddrDel(link, address)
 		}
-		if err != nil && !isMissingNetlinkObject(err) {
+		if err != nil && !isMissingAddress(err) {
 			result = errors.Join(result, err)
 		}
 	}
@@ -2036,6 +2036,11 @@ func isMissingNetlinkObject(err error) bool {
 	return errors.Is(err, unix.ENOENT) ||
 		errors.Is(err, unix.ENODEV) ||
 		errors.Is(err, unix.ESRCH)
+}
+
+// RTM_DELADDR reports an address that is already gone as EADDRNOTAVAIL.
+func isMissingAddress(err error) bool {
+	return isMissingNetlinkObject(err) || errors.Is(err, unix.EADDRNOTAVAIL)
 }
 
 func cloneAppliedNetworks(source map[string]appliedNetwork) map[string]appliedNetwork {

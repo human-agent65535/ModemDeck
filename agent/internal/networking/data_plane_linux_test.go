@@ -125,6 +125,7 @@ func (fake *fakeNetlinkController) AddrReplace(
 	return nil
 }
 
+// AddrDel follows RTM_DELADDR: a missing address yields EADDRNOTAVAIL.
 func (fake *fakeNetlinkController) AddrDel(
 	_ netlink.Link,
 	address *netlink.Addr,
@@ -141,10 +142,10 @@ func (fake *fakeNetlinkController) AddrDel(
 				current[:index],
 				current[index+1:]...,
 			)
-			break
+			return nil
 		}
 	}
-	return nil
+	return unix.EADDRNOTAVAIL
 }
 
 func (fake *fakeNetlinkController) RouteAdd(route *netlink.Route) error {
