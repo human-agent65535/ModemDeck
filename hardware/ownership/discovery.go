@@ -168,6 +168,17 @@ func (scanner *sysfsScanner) collectPorts(physicalPath string) ([]kernelPort, er
 			if !pathWithin(actualPath, physicalPath) {
 				continue
 			}
+			if subsystem == "wwan" {
+				// The WWAN core registers each wwanN parent in the wwan class
+				// without a devt; only its child ports are character devices.
+				hasDeviceNumber, err := hasDeviceNumberAttribute(classPath)
+				if err != nil {
+					return nil, err
+				}
+				if !hasDeviceNumber {
+					continue
+				}
+			}
 
 			port := kernelPort{
 				Subsystem: subsystem,
@@ -239,6 +250,17 @@ func readTrimmedFile(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(value))
+}
+
+func hasDeviceNumberAttribute(classPath string) (bool, error) {
+	path := filepath.Join(classPath, "dev")
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect device number %s: %w", path, err)
+	}
+	return true, nil
 }
 
 func udevDatabaseKey(classPath string, subsystem string) string {
