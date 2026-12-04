@@ -742,7 +742,9 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         )
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .outgoing
-        interaction.donate { error in
+        // Intents may call this off-main and the SDK block is not @Sendable, so it must not
+        // inherit this type's main-actor isolation.
+        interaction.donate { @Sendable error in
             if let error { ModemDeckDiagnostics.shared.record(.app, "message_donation_failed", error: error) }
         }
     }
@@ -761,14 +763,14 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         )
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = outgoing ? .outgoing : .incoming
-        interaction.donate { error in
+        interaction.donate { @Sendable error in
             if let error { ModemDeckDiagnostics.shared.record(.callkit, "call_donation_failed", error: error) }
         }
     }
 
     func clearConfiguration() {
         // The numbers this pairing called or wrote to leave with it.
-        INInteraction.deleteAll { _ in }
+        INInteraction.deleteAll { @Sendable _ in }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.cancelPendingCallEnds()
@@ -1139,7 +1141,8 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
                 case .denied:
                     completion(false)
                 case .undetermined:
-                    AVAudioApplication.requestRecordPermission { granted in
+                    // Like the iOS 16 block below: not @Sendable in the SDK, called off-main.
+                    AVAudioApplication.requestRecordPermission { @Sendable granted in
                         DispatchQueue.main.async { completion(granted) }
                     }
                 @unknown default:

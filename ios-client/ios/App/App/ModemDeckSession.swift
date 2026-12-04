@@ -1895,7 +1895,8 @@ final class ModemDeckMessagesStore: ObservableObject {
     }
 
     private func updateSystemBadge(_ count: Int) {
-        UNUserNotificationCenter.current().setBadgeCount(max(0, count)) { error in
+        // The SDK block is not @Sendable and UserNotifications may call it off-main.
+        UNUserNotificationCenter.current().setBadgeCount(max(0, count)) { @Sendable error in
             if let error {
                 ModemDeckDiagnostics.shared.record(.push, "badge_update_failed", error: error)
             }
@@ -2366,7 +2367,8 @@ final class ModemDeckContactImporter: ObservableObject {
             let store = CNContactStore()
             let granted = try await withCheckedThrowingContinuation {
                 (continuation: CheckedContinuation<Bool, Error>) in
-                store.requestAccess(for: .contacts) { granted, error in
+                // Contacts calls this on an arbitrary queue and the SDK block is not @Sendable.
+                store.requestAccess(for: .contacts) { @Sendable granted, error in
                     if let error {
                         continuation.resume(throwing: error)
                     } else {

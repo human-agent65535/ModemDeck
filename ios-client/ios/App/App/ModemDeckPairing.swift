@@ -154,7 +154,8 @@ struct ModemDeckPairingView: View {
         case .authorized:
             showingScanner = true
         case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { granted in
+            // AVFoundation calls this on an arbitrary queue and the SDK block is not @Sendable.
+            AVCaptureDevice.requestAccess(for: .video) { @Sendable granted in
                 DispatchQueue.main.async {
                     if granted {
                         showingScanner = true

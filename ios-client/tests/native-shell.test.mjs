@@ -1110,3 +1110,32 @@ test('administrators update the server from About with confirmation and restart-
   // The UAT server simulates the update, including the restart.
   assert.match(mock, /url\.pathname\.startsWith\('\/api\/v1\/updates\/'\) && updateRestarting\(\)/)
 })
+
+test('system callbacks that arrive off-main stay nonisolated under Swift 6', async () => {
+  const sources = await Promise.all(
+    [
+      'ios/App/App/ModemDeckNative.swift',
+      'ios/App/App/ModemDeckSession.swift',
+      'ios/App/App/ModemDeckPairing.swift'
+    ].map(source)
+  )
+  // These SDK blocks are not imported as @Sendable and the system calls them on its own
+  // queues. Written inside main-actor code, a plain closure inherits main-actor isolation
+  // and Swift 6 traps on its executor check, so each one must be marked @Sendable.
+  const offMainCallbacks = [
+    'requestRecordPermission',
+    'interaction.donate',
+    'INInteraction.deleteAll',
+    'AVCaptureDevice.requestAccess',
+    'requestAccess(for: .contacts)',
+    'setBadgeCount'
+  ]
+  for (const api of offMainCallbacks) {
+    const escaped = api.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const calls = sources.flatMap((text) => [...text.matchAll(new RegExp(`${escaped}[^{\\n]*\\{([^\\n]*)`, 'g'))])
+    assert.ok(calls.length > 0, `${api} is still called`)
+    for (const call of calls) {
+      assert.match(call[1], /^\s*@Sendable\b/, `${api} callback must be @Sendable: ${call[0].trim()}`)
+    }
+  }
+})
