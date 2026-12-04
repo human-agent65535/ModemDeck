@@ -63,7 +63,8 @@ test('message loads, reads, and post-send reconciliation use backend line identi
   assert.match(source, /line_id: thread\.line_id/)
   assert.match(source, /peer: thread\.peer/)
   assert.match(source, /gateway\.listMessages\(messageQueryForThread\(thread\)\)/)
-  assert.match(source, /requestThreadRead\(messageQueryForThread\(thread\)\)/)
+  assert.match(source, /requestThreadRead\(messageReadThroughInput\(thread\)\)/)
+  assert.match(source, /return \{ \.\.\.messageQueryForThread\(thread\), through_message_id: through \}/)
   assert.match(source, /const threads = await refreshThreads\(\)/)
   assert.match(source, /thread\.line_id === lineID/)
   assert.match(
