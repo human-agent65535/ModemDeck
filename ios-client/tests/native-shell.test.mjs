@@ -183,6 +183,8 @@ test('every VoIP push that must be reported reaches CallKit', async () => {
   const beforeClaim = incoming.slice(0, incoming.indexOf('callIDsByUUID[uuid] = callID'))
   assert.doesNotMatch(beforeClaim, /\bcompletion\(\)/)
   assert.equal(beforeClaim.match(/reportUnpresentedPush\(/g)?.length, 2)
+  assert.match(beforeClaim, /declineConcurrentCall\([\s\S]*mustReport: mustReport, completion: completion\)/)
+  assert.match(body('declineConcurrentCall'), /guard mustReport else[\s\S]*reportNewIncomingCall\(with: uuid, update: update\)/)
 
   const terminal = body('reportTerminalCall')
   const beforeReport = terminal.slice(0, terminal.indexOf('guard mustReport else'))

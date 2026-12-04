@@ -189,6 +189,27 @@ test('a ringing or unfollowed call is read from the server and an unanswered rin
   assert.match(declaration(source, 'private func handleVoIPPush('), /payload\["modemdeck_call_end"\][\s\S]*reportTerminalCall/)
 })
 
+test('a second call is declined locally and the current call and stream target are deterministic', { skip: process.platform !== 'darwin' }, async () => {
+  const source = await readFile(new URL('../ios/App/App/ModemDeckNative.swift', import.meta.url), 'utf8')
+  const output = await verify('call-concurrency-stubs.swift', [
+    'private func primaryCallUUID(', 'private func currentCallStatePayload(', 'private func declineConcurrentCall('
+  ].map(marker => declaration(source, marker).replace('private func', 'func')))
+  assert.match(output, /call concurrency regressions passed/)
+
+  // Before a new call claims its UUID, any existing or starting call sends the push to the decline.
+  const incoming = declaration(source, 'private func reportIncomingCall(')
+  const beforeClaim = incoming.slice(0, incoming.indexOf('callIDsByUUID[uuid] = callID'))
+  assert.match(beforeClaim, /if !callIDsByUUID\.isEmpty \|\| !pendingOutgoingCalls\.isEmpty \{\s*declineConcurrentCall\(/)
+  // A decline never asks the server to reject: that would end the call on every ringing device.
+  assert.doesNotMatch(declaration(source, 'private func declineConcurrentCall('), /sendCallAction|sendEndCallAction|"reject"/)
+
+  // The stream follows the primary real call and moves to a remaining call when its target ends.
+  assert.match(declaration(source, 'private func startRuntimeCallStream('), /guard let target = primaryCallUUID\(realOnly: true\)/)
+  assert.match(declaration(source, 'private func cleanupCall('),
+    /stopRuntimeCallStream\(\)\s*\} else if endedCallID != nil, endedCallID == runtimeCallTargetID \{[^}]*startRuntimeCallStream\(\)/)
+  assert.doesNotMatch(source, /callIDsByUUID\.keys\.first|callIDsByUUID\.first\(where: \{\s*!testCallUUIDs/)
+})
+
 test('runtime reconciliation accepts ownership-only changes and rejects obsolete streams', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckNative.swift', import.meta.url), 'utf8')
   await verify('call-state-cursor-stubs.swift', [declaration(source, 'private func acceptRuntimeCallState(').replace('private func', 'func')])

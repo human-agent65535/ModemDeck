@@ -846,15 +846,12 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
     private func startRuntimeCallStream(forceRestart: Bool = false) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard credentialStore != nil else { return }
-        guard let target = callIDsByUUID.first(where: {
-            !testCallUUIDs.contains($0.key)
-        }) else {
+        guard let target = primaryCallUUID(realOnly: true), let callID = callIDsByUUID[target] else {
             if runtimeCallStream != nil || runtimeCallReconnectWorkItem != nil {
                 stopRuntimeCallStream()
             }
             return
         }
-        let callID = target.value
         if runtimeCallStream != nil,
            runtimeCallTargetID == callID,
            !forceRestart {
@@ -1523,6 +1520,12 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
             reportUnpresentedPush(uuid: uuid, call: call, mustReport: mustReport, completion: completion)
             return
         }
+        // One call at a time: a call arriving while another rings or is in progress is declined.
+        if !callIDsByUUID.isEmpty || !pendingOutgoingCalls.isEmpty {
+            declineConcurrentCall(uuid: uuid, callID: callID, update: update,
+                                  testCall: isTestCall, mustReport: mustReport, completion: completion)
+            return
+        }
 
         callIDsByUUID[uuid] = callID
         presentedCalls[uuid] = PresentedCall(
@@ -1645,6 +1648,42 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
                         reason: reason
                     )
                 }
+                completion()
+            }
+        }
+    }
+
+    /// Reports the second call, as PushKit requires, then ends it at once as missed. The
+    /// server is not told to reject it: a reject ends the modem call on every device that
+    /// rings for it, and another device may still answer it.
+    private func declineConcurrentCall(
+        uuid: UUID,
+        callID: String,
+        update: CXCallUpdate,
+        testCall: Bool,
+        mustReport: Bool,
+        completion: @escaping @MainActor () -> Void
+    ) {
+        ModemDeckDiagnostics.shared.record(.callkit, "concurrent_call_declined", callID: callID)
+        rememberEndedCall(uuid)
+        guard mustReport else {
+            completion()
+            return
+        }
+        let previousRecents = callProvider.configuration.includesCallsInRecents
+        configureCallHistory(enabled: !testCall)
+        callProvider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self else {
+                    completion()
+                    return
+                }
+                if let error {
+                    ModemDeckDiagnostics.shared.record(.callkit, "report_incoming_failed", error: error)
+                } else {
+                    self.callProvider.reportCall(with: uuid, endedAt: Date(), reason: .unanswered)
+                }
+                self.configureCallHistory(enabled: previousRecents)
                 completion()
             }
         }
@@ -2376,8 +2415,18 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         }
     }
 
+    /// The call the app shows and its stream follows: the earliest one presented. A second
+    /// call is declined while one exists, so this only decides a race between the two.
+    private func primaryCallUUID(realOnly: Bool = false) -> UUID? {
+        callIDsByUUID.keys.filter { !realOnly || !testCallUUIDs.contains($0) }.min { lhs, rhs in
+            let left = presentedCalls[lhs]?.createdAt ?? .distantFuture
+            let right = presentedCalls[rhs]?.createdAt ?? .distantFuture
+            return left != right ? left < right : lhs.uuidString < rhs.uuidString
+        }
+    }
+
     private func currentCallStatePayload() -> [String: Any] {
-        guard let uuid = callIDsByUUID.keys.first,
+        guard let uuid = primaryCallUUID(),
               let call = presentedCalls[uuid] else {
             return ["state": "idle"]
         }
@@ -2759,6 +2808,9 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         }
         if !callIDsByUUID.contains(where: { !testCallUUIDs.contains($0.key) }) {
             stopRuntimeCallStream()
+        } else if endedCallID != nil, endedCallID == runtimeCallTargetID {
+            // The stream followed the ended call; a remaining real call needs its own.
+            startRuntimeCallStream()
         }
         if callIDsByUUID.isEmpty {
             var payload = currentCallStatePayload()
