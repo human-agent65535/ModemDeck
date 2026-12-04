@@ -126,11 +126,21 @@ test('first web visit exposes Quick Start and creates the administrator', async 
     /writePublicJSON\(`\$\{API_ROOT\}\/setup`, 'POST', input, 201\)/
   )
   assert.match(client, /typeof source\.setup_required !== 'boolean'/)
-  assert.match(session, /clearSession\('', session\.setup_required\)/)
-  assert.match(session, /await gateway\.setup\(\{ username, password \}\)/)
+  assert.match(client, /typeof source\.setup_code_required !== 'boolean'/)
+  assert.match(
+    session,
+    /clearSession\('', session\.setup_required, session\.setup_code_required\)/
+  )
+  assert.match(
+    session,
+    /await gateway\.setup\(\{ username, password, setup_code: setupCode \}\)/
+  )
   assert.match(login, /sessionState\.setupRequired/)
   assert.match(login, /t\('auth\.quickStart'\)/)
   assert.match(login, /v-model="confirmation"/)
+  assert.match(login, /<label v-if="isSetupCodeRequired" class="field">/)
+  assert.match(login, /v-model="setupCode"/)
+  assert.match(login, /t\('auth\.enterSetupCode'\)/)
 })
 
 test('normal sign-in and account identity copy is role-neutral', async () => {

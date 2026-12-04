@@ -23,7 +23,9 @@ export default {
     "update_in_progress": "アップデートが既に進行中です。",
     "network_rejected": "モバイルネットワークがこのリクエストを拒否しました。",
     "invalid_line": "利用可能な回線を選んでください。",
-    "not_supported": "このモデムはその操作に対応していません。"
+    "not_supported": "このモデムはその操作に対応していません。",
+    "setup_code_invalid": "セットアップコードが正しくありません。セットアップコードファイルからもう一度コピーしてください。",
+    "setup_code_not_configured": "この ModemDeck にはセットアップコードが設定されていません。インストーラーを再実行してから、もう一度お試しください。"
   },
   callTest: {
     "title": "通話診断",
@@ -321,6 +323,9 @@ export default {
     "settingUp": "セットアップ中…",
     "enterCredentials": "ユーザー名とパスワードを入力してください",
     "enterSetupCredentials": "ユーザー名とパスワードを選択してください",
+    "setupCode": "セットアップコード",
+    "setupCodeHint": "このコードを保存したファイルのパスは、インストーラーの終了時に表示されています。",
+    "enterSetupCode": "セットアップコードを入力してください",
     "setupPasswordTooShort": "パスワードは {count} 文字以上必要です",
     "passwordMismatch": "パスワードが一致しません",
     "setupFailed": "セットアップを完了できません",

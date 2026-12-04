@@ -24,6 +24,9 @@ const (
 	// inspection keeps active devices signed in; the server-side idle timeout
 	// (auth.SessionIdleTimeout), not this transport limit, is the auth policy.
 	persistentCookieLifetime = 400 * 24 * time.Hour
+	// setupCodeFailureKey keys failed setup codes in the login failure limiter.
+	// It is not a valid username, so setup failures do not lock out an account.
+	setupCodeFailureKey = "\x00setup-code"
 )
 
 type loginRequest struct {
@@ -32,8 +35,9 @@ type loginRequest struct {
 }
 
 type setupRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username  string `json:"username"`
+	Password  string `json:"password"`
+	SetupCode string `json:"setup_code"`
 }
 
 type changePasswordRequest struct {
@@ -76,9 +80,10 @@ func (api *API) getSession(response http.ResponseWriter, request *http.Request) 
 	if !status.Configured {
 		api.clearAuthCookies(response)
 		writeJSON(response, http.StatusOK, sessionResponse{
-			Authenticated: false,
-			SetupRequired: true,
-			Language:      language,
+			Authenticated:     false,
+			SetupRequired:     true,
+			SetupCodeRequired: true,
+			Language:          language,
 		})
 		return
 	}
@@ -173,6 +178,14 @@ func (api *API) setup(response http.ResponseWriter, request *http.Request) {
 		writeError(response, http.StatusConflict, "setup_complete", "Administrator setup is already complete", "")
 		return
 	}
+	if !api.setupCode.Configured() {
+		writeError(response, http.StatusServiceUnavailable, "setup_code_not_configured", "Administrator setup code is not configured", "")
+		return
+	}
+	if retryAfter := api.loginFailures.retryAfter(setupCodeFailureKey); retryAfter > 0 {
+		writeLoginRateLimit(response, retryAfter)
+		return
+	}
 
 	select {
 	case api.loginSlots <- struct{}{}:
@@ -181,6 +194,13 @@ func (api *API) setup(response http.ResponseWriter, request *http.Request) {
 		writeError(response, http.StatusTooManyRequests, "setup_busy", "Another setup is in progress", "")
 		return
 	}
+
+	if !api.setupCode.Matches(strings.TrimSpace(input.SetupCode)) {
+		api.loginFailures.recordFailure(setupCodeFailureKey)
+		writeError(response, http.StatusForbidden, "setup_code_invalid", "Administrator setup code is incorrect", "setup_code")
+		return
+	}
+	api.loginFailures.recordSuccess(setupCodeFailureKey)
 
 	if err := api.authenticator.Setup(request.Context(), input.Username, input.Password); err != nil {
 		switch {

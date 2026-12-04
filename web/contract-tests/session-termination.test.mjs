@@ -8,6 +8,7 @@ function sessionResponse() {
     JSON.stringify({
       authenticated: true,
       setup_required: false,
+      setup_code_required: false,
       user_id: 'user_member',
       username: 'member',
       role: 'member',

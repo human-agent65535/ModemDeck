@@ -1332,6 +1332,7 @@ export type ApiErrorBody = {
 export type SessionResponse = {
   authenticated: boolean
   setup_required: boolean
+  setup_code_required: boolean
   user_id?: string
   username?: string
   role?: 'admin' | 'member'
@@ -1395,6 +1396,7 @@ export type UpdateMemberInput = {
 export type SetupInput = {
   username: string
   password: string
+  setup_code: string
 }
 
 export type LoginInput = {

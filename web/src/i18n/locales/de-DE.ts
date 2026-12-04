@@ -23,7 +23,9 @@ export default {
     "update_in_progress": "Es läuft bereits ein Update.",
     "network_rejected": "Das Mobilfunknetz hat die Anfrage abgelehnt.",
     "invalid_line": "Wählen Sie eine verfügbare Leitung.",
-    "not_supported": "Dieses Modem unterstützt das nicht."
+    "not_supported": "Dieses Modem unterstützt das nicht.",
+    "setup_code_invalid": "Der Einrichtungscode ist falsch. Kopieren Sie ihn erneut aus der Einrichtungscode-Datei.",
+    "setup_code_not_configured": "Für dieses ModemDeck ist kein Einrichtungscode konfiguriert. Führen Sie das Installationsprogramm erneut aus und versuchen Sie es dann noch einmal."
   },
   callTest: {
     "title": "Anrufdiagnose",
@@ -321,6 +323,9 @@ export default {
     "settingUp": "Einrichten…",
     "enterCredentials": "Geben Sie Ihren Benutzernamen und Ihr Passwort ein",
     "enterSetupCredentials": "Wählen Sie einen Benutzernamen und ein Passwort",
+    "setupCode": "Einrichtungscode",
+    "setupCodeHint": "Das Installationsprogramm hat den Pfad der Datei angezeigt, die diesen Code enthält.",
+    "enterSetupCode": "Geben Sie den Einrichtungscode ein",
     "setupPasswordTooShort": "Das Passwort muss mindestens {count} Zeichen enthalten",
     "passwordMismatch": "Passwörter stimmen nicht überein",
     "setupFailed": "Die Einrichtung konnte nicht abgeschlossen werden",

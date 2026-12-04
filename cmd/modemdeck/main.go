@@ -60,6 +60,7 @@ func main() {
 	databasePath := flag.String("database", database.DefaultPath, "ModemDeck SQLite database path")
 	agentSocketPath := flag.String("agent-socket", environmentOrDefault("MODEMDECK_AGENT_SOCKET", "/run/modemdeck/agent.sock"), "ModemDeck host agent Unix socket")
 	settingsKeyFile := flag.String("settings-key-file", os.Getenv("MODEMDECK_SETTINGS_KEY_FILE"), "path to the 32-byte settings encryption key")
+	setupCodeFile := flag.String("setup-code-file", os.Getenv("MODEMDECK_SETUP_CODE_FILE"), "path to the one-time first administrator setup code")
 	recordingsPath := flag.String("recordings", environmentOrDefault("MODEMDECK_RECORDINGS_PATH", "/data/recordings"), "call recording directory")
 	tlsDirectory := flag.String(
 		"tls-directory",
@@ -83,6 +84,11 @@ func main() {
 		logger.Error("load settings encryption key", "error", err)
 		os.Exit(1)
 	}
+	setupCode, err := loadSetupCode(*setupCodeFile)
+	if err != nil {
+		logger.Error("load administrator setup code", "error", err)
+		os.Exit(1)
+	}
 	if err := run(
 		logger,
 		*listenAddress,
@@ -93,6 +99,7 @@ func main() {
 		parseCommaSeparatedList(*tlsHosts),
 		*secureCookies,
 		settingsSecrets,
+		setupCode,
 		logBuffer,
 	); err != nil {
 		logger.Error("ModemDeck stopped", "error", err)
@@ -107,6 +114,7 @@ func run(
 	tlsHosts []string,
 	secureCookies bool,
 	settingsSecrets *secretbox.Box,
+	setupCode auth.SetupCode,
 	logBuffer *diagnostics.LogBuffer,
 ) error {
 	ctx := context.Background()
@@ -345,6 +353,7 @@ func run(
 		CallTests:          callTests,
 		MessageBadgeSync:   applePushRuntime,
 		Authenticator:      authenticator,
+		SetupCode:          setupCode,
 		SecureCookies:      secureCookies,
 		Logger:             logger.With("component", "http"),
 		DiagnosticLogs:     logBuffer,

@@ -23,7 +23,9 @@ export default {
     update_in_progress: '已有更新正在進行。',
     network_rejected: '行動網路拒絕了此請求。',
     invalid_line: '請選擇可用線路。',
-    not_supported: '此模組不支援該操作。'
+    not_supported: '此模組不支援該操作。',
+    setup_code_invalid: '設定碼不正確，請從設定碼檔案重新複製。',
+    setup_code_not_configured: '此 ModemDeck 未設定設定碼。請重新執行安裝程式後再試。'
   },
   callTest: {
     "title": "通話診斷",
@@ -321,6 +323,9 @@ export default {
     settingUp: '正在設定…',
     enterCredentials: '請輸入使用者名稱和密碼',
     enterSetupCredentials: '請設定使用者名稱和密碼',
+    setupCode: '設定碼',
+    setupCodeHint: '安裝程式結束時顯示了儲存設定碼的檔案路徑。',
+    enterSetupCode: '請輸入設定碼',
     setupPasswordTooShort: '密碼至少需要 {count} 個字元',
     passwordMismatch: '兩次輸入的密碼不一致',
     setupFailed: '無法完成初始化',

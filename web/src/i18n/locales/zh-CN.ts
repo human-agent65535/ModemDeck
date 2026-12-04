@@ -23,7 +23,9 @@ export default {
     update_in_progress: '已有更新正在进行。',
     network_rejected: '移动网络拒绝了此请求。',
     invalid_line: '请选择可用线路。',
-    not_supported: '此模组不支持该操作。'
+    not_supported: '此模组不支持该操作。',
+    setup_code_invalid: '设置码不正确，请从设置码文件中重新复制。',
+    setup_code_not_configured: '此 ModemDeck 未配置设置码。请重新运行安装程序后再试。'
   },
   callTest: {
     "title": "通话诊断",
@@ -321,6 +323,9 @@ export default {
     settingUp: '正在设置…',
     enterCredentials: '请输入用户名和密码',
     enterSetupCredentials: '请设置用户名和密码',
+    setupCode: '设置码',
+    setupCodeHint: '安装程序结束时显示了保存设置码的文件路径。',
+    enterSetupCode: '请输入设置码',
     setupPasswordTooShort: '密码至少需要 {count} 个字符',
     passwordMismatch: '两次输入的密码不一致',
     setupFailed: '无法完成初始化',

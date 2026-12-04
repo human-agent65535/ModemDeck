@@ -10,6 +10,7 @@ import (
 type sessionResponse struct {
 	Authenticated     bool     `json:"authenticated"`
 	SetupRequired     bool     `json:"setup_required"`
+	SetupCodeRequired bool     `json:"setup_code_required"`
 	UserID            string   `json:"user_id,omitempty"`
 	Username          string   `json:"username,omitempty"`
 	Role              string   `json:"role,omitempty"`

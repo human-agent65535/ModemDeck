@@ -23,7 +23,9 @@ export default {
     "update_in_progress": "Ya hay una actualización en curso.",
     "network_rejected": "La red móvil rechazó esta solicitud.",
     "invalid_line": "Elige una línea disponible.",
-    "not_supported": "Este módem no lo admite."
+    "not_supported": "Este módem no lo admite.",
+    "setup_code_invalid": "El código de configuración no es correcto. Cópielo de nuevo desde el archivo del código de configuración.",
+    "setup_code_not_configured": "Este ModemDeck no tiene un código de configuración. Vuelva a ejecutar el instalador e inténtelo de nuevo."
   },
   callTest: {
     "title": "Diagnóstico de llamadas",
@@ -321,6 +323,9 @@ export default {
     "settingUp": "Configurando…",
     "enterCredentials": "Ingrese su nombre de usuario y contraseña",
     "enterSetupCredentials": "Elija un nombre de usuario y contraseña",
+    "setupCode": "Código de configuración",
+    "setupCodeHint": "El instalador mostró la ruta del archivo que contiene este código.",
+    "enterSetupCode": "Introduzca el código de configuración",
     "setupPasswordTooShort": "La contraseña debe contener al menos {count} caracteres",
     "passwordMismatch": "Las contraseñas no coinciden",
     "setupFailed": "No se puede completar la configuración",

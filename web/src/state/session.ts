@@ -29,6 +29,7 @@ const state = reactive({
   iosPairingEnabled: fixtureMode,
   allowedLineIDs: [] as string[],
   setupRequired: false,
+  setupCodeRequired: false,
   error: ''
 })
 
@@ -64,7 +65,7 @@ function authorizationScopeSignature(scope: AuthorizationScope): string {
 
 async function applySession(session: SessionResponse): Promise<boolean> {
   if (!session.authenticated) {
-    clearSession('', session.setup_required)
+    clearSession('', session.setup_required, session.setup_code_required)
     return false
   }
 
@@ -102,17 +103,23 @@ async function applySession(session: SessionResponse): Promise<boolean> {
   state.iosPairingEnabled = session.ios_pairing_enabled
   state.allowedLineIDs = [...(session.allowed_line_ids || [])]
   state.setupRequired = false
+  state.setupCodeRequired = false
   state.error = ''
   setClientCSRFToken(session.csrf_token)
   if (reloadForAuthorizationChange) window.location.reload()
   return true
 }
 
-export function clearSession(message = '', setupRequired = false): void {
+export function clearSession(
+  message = '',
+  setupRequired = false,
+  setupCodeRequired = false
+): void {
   if (fixtureMode) return
   void setSystemLanguage('en-US')
   if (state.status === 'anonymous') {
     state.setupRequired = setupRequired
+    state.setupCodeRequired = setupCodeRequired
     state.error = message
     return
   }
@@ -125,6 +132,7 @@ export function clearSession(message = '', setupRequired = false): void {
   state.iosPairingEnabled = false
   state.allowedLineIDs = []
   state.setupRequired = setupRequired
+  state.setupCodeRequired = setupCodeRequired
   state.error = message
   setClientCSRFToken()
   resetWorkspaceState()
@@ -199,20 +207,25 @@ export async function login(username: string, password: string): Promise<void> {
   }
 }
 
-export async function setup(username: string, password: string): Promise<void> {
+export async function setup(
+  username: string,
+  password: string,
+  setupCode: string
+): Promise<void> {
   if (fixtureMode) return
 
+  const setupCodeRequired = state.setupCodeRequired
   rotateAuthenticationRequestScope()
   state.status = 'checking'
   state.error = ''
   try {
-    const session = await gateway.setup({ username, password })
+    const session = await gateway.setup({ username, password, setup_code: setupCode })
     if (!(await applySession(session))) {
       throw new LocalizedError(translate('auth.setupFailed'))
     }
   } catch (error) {
     const message = userErrorMessage(error, translate('auth.setupFailed'))
-    clearSession(message, true)
+    clearSession(message, true, setupCodeRequired)
     throw error
   }
 }

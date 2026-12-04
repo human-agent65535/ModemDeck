@@ -17,9 +17,13 @@ const username = ref('')
 const password = ref('')
 const showPassword = ref(false)
 const confirmation = ref('')
+const setupCode = ref('')
 const submitting = ref(false)
 const submitError = ref('')
 const isSetup = computed(() => sessionState.setupRequired)
+const isSetupCodeRequired = computed(
+  () => isSetup.value && sessionState.setupCodeRequired
+)
 const visibleError = computed(() => submitError.value || sessionState.error)
 const visibleNotice = computed(() =>
   !isSetup.value && route.query.passwordChanged === '1' && !visibleError.value
@@ -61,12 +65,21 @@ async function submit(): Promise<void> {
     submitError.value = t('auth.passwordMismatch')
     return
   }
+  const normalizedSetupCode = setupCode.value.trim()
+  if (isSetupCodeRequired.value && !normalizedSetupCode) {
+    submitError.value = t('auth.enterSetupCode')
+    return
+  }
 
   submitting.value = true
   submitError.value = ''
   try {
     if (isSetup.value) {
-      await setupAdministrator(normalizedUsername, password.value)
+      await setupAdministrator(
+        normalizedUsername,
+        password.value,
+        normalizedSetupCode
+      )
     } else {
       await login(normalizedUsername, password.value)
     }
@@ -95,6 +108,22 @@ async function submit(): Promise<void> {
       </header>
 
       <form class="login-form" @submit.prevent="submit">
+        <label v-if="isSetupCodeRequired" class="field">
+          <span>{{ t('auth.setupCode') }}</span>
+          <input
+            v-model="setupCode"
+            name="setup-code"
+            type="text"
+            autocomplete="one-time-code"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-describedby="login-setup-code-hint"
+            :aria-invalid="Boolean(visibleError)"
+            :disabled="submitting"
+          />
+          <small id="login-setup-code-hint">{{ t('auth.setupCodeHint') }}</small>
+        </label>
+
         <label class="field">
           <span>{{ t('auth.username') }}</span>
           <input

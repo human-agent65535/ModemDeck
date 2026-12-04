@@ -23,7 +23,9 @@ export default {
     update_in_progress: 'An update is already in progress.',
     network_rejected: 'The mobile network rejected this request.',
     invalid_line: 'Choose an available line.',
-    not_supported: 'This modem doesn\'t support that.'
+    not_supported: 'This modem doesn\'t support that.',
+    setup_code_invalid: 'The setup code is incorrect. Copy it again from the setup code file.',
+    setup_code_not_configured: 'This ModemDeck has no setup code configured. Rerun the installer, then try again.'
   },
   callTest: {
     "title": "Call diagnostics",
@@ -321,6 +323,9 @@ export default {
     settingUp: 'Setting up…',
     enterCredentials: 'Enter your username and password',
     enterSetupCredentials: 'Choose a username and password',
+    setupCode: 'Setup code',
+    setupCodeHint: 'The installer printed the path of the file that contains this code.',
+    enterSetupCode: 'Enter the setup code',
     setupPasswordTooShort: 'Password must contain at least {count} characters',
     passwordMismatch: 'Passwords do not match',
     setupFailed: 'Unable to complete setup',

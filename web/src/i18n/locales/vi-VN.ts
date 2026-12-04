@@ -23,7 +23,9 @@ export default {
     "update_in_progress": "Đang có một bản cập nhật chạy.",
     "network_rejected": "Mạng di động đã từ chối yêu cầu này.",
     "invalid_line": "Hãy chọn một đường dây khả dụng.",
-    "not_supported": "Modem này không hỗ trợ thao tác đó."
+    "not_supported": "Modem này không hỗ trợ thao tác đó.",
+    "setup_code_invalid": "Mã thiết lập không đúng. Hãy sao chép lại từ tệp mã thiết lập.",
+    "setup_code_not_configured": "ModemDeck này chưa được cấu hình mã thiết lập. Hãy chạy lại trình cài đặt rồi thử lại."
   },
   callTest: {
     "title": "Chẩn đoán cuộc gọi",
@@ -321,6 +323,9 @@ export default {
     "settingUp": "Đang thiết lập…",
     "enterCredentials": "Nhập tên người dùng và mật khẩu của bạn",
     "enterSetupCredentials": "Chọn tên người dùng và mật khẩu",
+    "setupCode": "Mã thiết lập",
+    "setupCodeHint": "Trình cài đặt đã hiển thị đường dẫn của tệp chứa mã này.",
+    "enterSetupCode": "Nhập mã thiết lập",
     "setupPasswordTooShort": "Mật khẩu phải có ít nhất {count} ký tự",
     "passwordMismatch": "Mật khẩu không khớp",
     "setupFailed": "Không thể hoàn tất thiết lập",

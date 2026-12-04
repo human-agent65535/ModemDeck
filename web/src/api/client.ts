@@ -320,7 +320,8 @@ function parseSession(value: unknown): SessionResponse {
   if (
     !source ||
     typeof source.authenticated !== 'boolean' ||
-    typeof source.setup_required !== 'boolean'
+    typeof source.setup_required !== 'boolean' ||
+    typeof source.setup_code_required !== 'boolean'
   ) {
     throw new ApiError('ModemDeck 服务返回了无效的会话状态', 0, 'invalid_response')
   }
@@ -350,6 +351,7 @@ function parseSession(value: unknown): SessionResponse {
   const session: SessionResponse = {
     authenticated: source.authenticated,
     setup_required: source.setup_required,
+    setup_code_required: source.setup_code_required,
     user_id: stringProperty(source, 'user_id'),
     username: stringProperty(source, 'username'),
     csrf_token: stringProperty(source, 'csrf_token'),
@@ -2351,6 +2353,7 @@ function configureFixture(gateway: ModemDeckGateway): ConfiguredModemDeckGateway
   const session: SessionResponse = {
     authenticated: true,
     setup_required: false,
+    setup_code_required: false,
     user_id: 'user_admin',
     username: 'fixture',
     role: 'admin',

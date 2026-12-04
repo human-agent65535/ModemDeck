@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -207,7 +209,8 @@ func TestSessionAndProtectedAPI(t *testing.T) {
 	var anonymous sessionResponse
 	if err := json.Unmarshal(anonymousSession.Body.Bytes(), &anonymous); err != nil ||
 		anonymous.Authenticated ||
-		anonymous.SetupRequired {
+		anonymous.SetupRequired ||
+		anonymous.SetupCodeRequired {
 		t.Fatalf("anonymous session = %+v, err = %v", anonymous, err)
 	}
 
@@ -767,7 +770,10 @@ func TestQuickStartCreatesAdministratorAndSession(t *testing.T) {
 			CSRFToken:    auth.CSRFToken(opaqueTestToken(12)),
 		},
 	}
-	api, err := New(&fakeRepository{}, Options{Authenticator: authenticator})
+	api, err := New(&fakeRepository{}, Options{
+		Authenticator: authenticator,
+		SetupCode:     testSetupCode(t),
+	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -781,14 +787,14 @@ func TestQuickStartCreatesAdministratorAndSession(t *testing.T) {
 	if err := json.Unmarshal(sessionRecorder.Body.Bytes(), &before); err != nil {
 		t.Fatalf("decode setup status: %v", err)
 	}
-	if before.Authenticated || !before.SetupRequired {
+	if before.Authenticated || !before.SetupRequired || !before.SetupCodeRequired {
 		t.Fatalf("session before setup = %+v", before)
 	}
 
 	setupRequest := httptest.NewRequest(
 		http.MethodPost,
 		"/api/v1/setup",
-		bytes.NewBufferString(`{"username":"owner","password":"a secure initial password"}`),
+		bytes.NewBufferString(`{"username":"owner","password":"a secure initial password","setup_code":"`+testSetupCodeValue+`"}`),
 	)
 	setupRequest.Header.Set("Content-Type", "application/json")
 	setupRecorder := httptest.NewRecorder()
@@ -800,7 +806,7 @@ func TestQuickStartCreatesAdministratorAndSession(t *testing.T) {
 	if err := json.Unmarshal(setupRecorder.Body.Bytes(), &after); err != nil {
 		t.Fatalf("decode setup response: %v", err)
 	}
-	if !after.Authenticated || after.SetupRequired || after.Username != "owner" || after.CSRFToken == "" {
+	if !after.Authenticated || after.SetupRequired || after.SetupCodeRequired || after.Username != "owner" || after.CSRFToken == "" {
 		t.Fatalf("setup response = %+v", after)
 	}
 	if authenticator.setupCalls != 1 ||
@@ -824,7 +830,7 @@ func TestQuickStartCreatesAdministratorAndSession(t *testing.T) {
 	second := httptest.NewRequest(
 		http.MethodPost,
 		"/api/v1/setup",
-		bytes.NewBufferString(`{"username":"other","password":"another secure password"}`),
+		bytes.NewBufferString(`{"username":"other","password":"another secure password","setup_code":"`+testSetupCodeValue+`"}`),
 	)
 	second.Header.Set("Content-Type", "application/json")
 	secondRecorder := httptest.NewRecorder()
@@ -1118,4 +1124,149 @@ func TestSetupAfterConfigurationDoesNotTakeLoginSlots(t *testing.T) {
 	if len(api.loginSlots) != cap(api.loginSlots) {
 		t.Fatalf("setup changed login slots: %d of %d held", len(api.loginSlots), cap(api.loginSlots))
 	}
+}
+
+const testSetupCodeValue = "quick-start-setup-code-0123456789"
+
+func testSetupCode(t *testing.T) auth.SetupCode {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "setup-code")
+	if err := os.WriteFile(path, []byte(testSetupCodeValue+"\n"), 0o600); err != nil {
+		t.Fatalf("write setup code: %v", err)
+	}
+	code, err := auth.LoadSetupCodeFile(path)
+	if err != nil {
+		t.Fatalf("LoadSetupCodeFile() error = %v", err)
+	}
+	return code
+}
+
+func newUnconfiguredSetupAPI(t *testing.T, setupCode auth.SetupCode) (*API, *apiTestAuthenticator) {
+	t.Helper()
+
+	service, err := auth.NewService(&apiAuthRepository{})
+	if err != nil {
+		t.Fatalf("auth.NewService() error = %v", err)
+	}
+	authenticator := &apiTestAuthenticator{
+		service: service,
+		loginResult: auth.LoginResult{
+			SessionToken: auth.SessionToken(opaqueTestToken(13)),
+			CSRFToken:    auth.CSRFToken(opaqueTestToken(14)),
+		},
+	}
+	api, err := New(&fakeRepository{}, Options{
+		Authenticator: authenticator,
+		SetupCode:     setupCode,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	return api, authenticator
+}
+
+func setupAttempt(api *API, setupCode string, includeCode bool) *httptest.ResponseRecorder {
+	body := map[string]string{
+		"username": "owner",
+		"password": "a secure initial password",
+	}
+	if includeCode {
+		body["setup_code"] = setupCode
+	}
+	encoded, _ := json.Marshal(body)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/setup", bytes.NewReader(encoded))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	api.ServeHTTP(response, request)
+	return response
+}
+
+func TestSetupRequiresMatchingSetupCode(t *testing.T) {
+	t.Parallel()
+
+	api, authenticator := newUnconfiguredSetupAPI(t, testSetupCode(t))
+	for _, attempt := range []struct {
+		code        string
+		includeCode bool
+	}{
+		{"", false},
+		{"", true},
+		{testSetupCodeValue[:len(testSetupCodeValue)-1], true},
+		{testSetupCodeValue + "x", true},
+	} {
+		response := setupAttempt(api, attempt.code, attempt.includeCode)
+		assertAPIError(t, response, http.StatusForbidden, "setup_code_invalid")
+	}
+	if authenticator.setupCalls != 0 || authenticator.loginCalls != 0 {
+		t.Fatalf("setup/login calls = %d/%d, want 0/0", authenticator.setupCalls, authenticator.loginCalls)
+	}
+
+	created := setupAttempt(api, " "+testSetupCodeValue+"\n", true)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d; body = %s", created.Code, created.Body.String())
+	}
+	if authenticator.setupCalls != 1 {
+		t.Fatalf("setup calls = %d, want 1", authenticator.setupCalls)
+	}
+}
+
+func TestSetupWithoutConfiguredSetupCodeIsRefused(t *testing.T) {
+	t.Parallel()
+
+	api, authenticator := newUnconfiguredSetupAPI(t, auth.SetupCode{})
+	statusRecorder := httptest.NewRecorder()
+	api.ServeHTTP(statusRecorder, httptest.NewRequest(http.MethodGet, "/api/v1/session", nil))
+	var status sessionResponse
+	if err := json.Unmarshal(statusRecorder.Body.Bytes(), &status); err != nil {
+		t.Fatalf("decode setup status: %v", err)
+	}
+	if !status.SetupRequired || !status.SetupCodeRequired {
+		t.Fatalf("setup status = %+v", status)
+	}
+
+	for _, code := range []string{"", testSetupCodeValue} {
+		response := setupAttempt(api, code, true)
+		assertAPIError(t, response, http.StatusServiceUnavailable, "setup_code_not_configured")
+	}
+	if authenticator.setupCalls != 0 {
+		t.Fatalf("setup calls = %d, want 0", authenticator.setupCalls)
+	}
+}
+
+func TestSetupCodeFailuresAreRateLimited(t *testing.T) {
+	t.Parallel()
+
+	api, authenticator := newUnconfiguredSetupAPI(t, testSetupCode(t))
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	api.loginFailures.now = func() time.Time { return now }
+
+	for range loginAccountFailureThreshold {
+		assertAPIError(t, setupAttempt(api, "wrong-setup-code-0123456789", true), http.StatusForbidden, "setup_code_invalid")
+	}
+	limited := setupAttempt(api, testSetupCodeValue, true)
+	assertAPIError(t, limited, http.StatusTooManyRequests, "login_rate_limited")
+	if limited.Header().Get("Retry-After") == "" {
+		t.Fatal("rate-limited setup has no Retry-After header")
+	}
+	if authenticator.setupCalls != 0 {
+		t.Fatalf("setup calls while rate limited = %d, want 0", authenticator.setupCalls)
+	}
+
+	now = now.Add(loginFailureInitialBackoff)
+	created := setupAttempt(api, testSetupCodeValue, true)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("setup after backoff status = %d; body = %s", created.Code, created.Body.String())
+	}
+}
+
+func TestSetupCodeCheckUsesLoginSlots(t *testing.T) {
+	t.Parallel()
+
+	api, _ := newUnconfiguredSetupAPI(t, testSetupCode(t))
+	for range cap(api.loginSlots) {
+		api.loginSlots <- struct{}{}
+	}
+	response := setupAttempt(api, "wrong-setup-code-0123456789", true)
+	assertAPIError(t, response, http.StatusTooManyRequests, "setup_busy")
 }
