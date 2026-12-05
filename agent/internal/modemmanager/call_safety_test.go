@@ -116,6 +116,54 @@ func TestHangupDiscoversTargetThroughListCalls(t *testing.T) {
 	}
 }
 
+func TestTerminationWhileAnotherCallOnTheSameModemCannotBeRead(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name      string
+		state     int32
+		listCalls bool
+		command   func(*Provider, context.Context, domain.CallCommandRequest) (domain.CommandReceipt, error)
+	}{
+		{"hangup with exported list", 4, false, (*Provider).HangupCall},
+		{"reject with exported list", 3, false, (*Provider).RejectCall},
+		{"hangup through ListCalls", 4, true, (*Provider).HangupCall},
+		{"reject through ListCalls", 3, true, (*Provider).RejectCall},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			objects := oneLineObjects(healthyCallPath, test.state)
+			unreadableCall := dbus.ObjectPath("/org/freedesktop/ModemManager1/Call/2")
+			listed := []dbus.ObjectPath{unreadableCall, healthyCallPath}
+			objects[testModemPath][voiceInterface]["Calls"] = dbus.MakeVariant(listed)
+			caller := newFakeCaller(objects)
+			if test.listCalls {
+				delete(objects[testModemPath][voiceInterface], "Calls")
+				caller.callLists[testModemPath] = listed
+			}
+			caller.terminateOnHangup = true
+			siblingReads := 0
+			bus := cleanupTestBus{caller, func(_ context.Context, _ string, path dbus.ObjectPath, method string, _ []any) error {
+				if path == unreadableCall && method == propertiesInterface+".GetAll" {
+					siblingReads++
+					return errors.New("unrelated call properties are unreadable")
+				}
+				return nil
+			}}
+			provider := newTestProvider(bus)
+			callID := provider.ids.callID(healthyCallPath)
+			receipt, err := test.command(provider, context.Background(), domain.CallCommandRequest{
+				RequestID: "terminate-confirmed-call",
+				CallID:    callID,
+			})
+			if err != nil || receipt.ResourceID != callID {
+				t.Fatalf("termination receipt = %+v, error = %v, want call %s", receipt, err, callID)
+			}
+			if count := countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup"); count != 1 || siblingReads != 0 {
+				t.Fatalf("target hangups = %d, unrelated property reads = %d, want 1 and 0", count, siblingReads)
+			}
+		})
+	}
+}
+
 func TestEmergencyHangupDoesNotResetHealthyModemWhileAnotherCannotBeEnumerated(t *testing.T) {
 	t.Parallel()
 	caller := newFakeCaller(twoModemCallObjects())
