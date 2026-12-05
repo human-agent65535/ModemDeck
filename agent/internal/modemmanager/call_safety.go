@@ -34,14 +34,7 @@ func (p *Provider) verifyCallTerminated(
 	call domain.Call,
 	parsed ParsedObjects,
 ) error {
-	timeout := callTerminationVerificationTimeout
-	if deadline, ok := ctx.Deadline(); ok {
-		// The watchdog may need to reset this modem. Leave at least a third
-		// of its remaining time for reset while waiting for the state reply.
-		remaining := time.Until(deadline)
-		timeout = min(timeout, remaining-remaining/3)
-	}
-	verifyContext, cancelVerify := context.WithTimeout(ctx, timeout)
+	verifyContext, cancelVerify := context.WithTimeout(ctx, callTerminationVerificationTimeout)
 	defer cancelVerify()
 
 	var lastObservationErr error
@@ -161,6 +154,9 @@ func (p *Provider) terminateCallWithCleanup(
 			"ModemManager failed to terminate the call",
 		)
 	}
+	if err := cleanupCtx.Err(); err != nil {
+		return fmt.Errorf("hangup: %w", err)
+	}
 	// A watchdog command deadline can expire after D-Bus delivered the
 	// hangup. Give the modem its verification window to finish the command.
 	watchdogReplyTimedOut := operation == emergencyHangupOperation && errors.Is(commandErr, context.DeadlineExceeded)
@@ -187,10 +183,8 @@ func (p *Provider) terminationCommandFailed(
 	parsed ParsedObjects,
 	commandErr error,
 ) error {
-	observationBudget, cancelBudget := cleanupStepContext(ctx, 2)
-	defer cancelBudget()
 	observeContext, cancelObserve := context.WithTimeout(
-		observationBudget,
+		ctx,
 		callTerminationVerificationTimeout,
 	)
 	defer cancelObserve()
@@ -220,6 +214,9 @@ func (p *Provider) forceTerminateCall(
 	parsed ParsedObjects,
 	hangupErr error,
 ) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("verify call termination: %w", err)
+	}
 	modemPath := parsed.LinePaths[call.LineID]
 	if !modemPath.IsValid() {
 		pathErr := errors.New("the call modem path is unavailable")
@@ -266,6 +263,9 @@ func (p *Provider) forceTerminateCall(
 			"hangup_error", hangupErr,
 			"reset_error", resetErr,
 		)
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("reset modem: %w", err)
+		}
 		return domain.Internal(
 			operation,
 			"call hangup and forced modem reset both failed",

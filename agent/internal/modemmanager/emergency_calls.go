@@ -5,7 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
+	"maps"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -14,7 +15,7 @@ import (
 
 const (
 	emergencyHangupOperation    = "emergency_hangup_all"
-	emergencyCallCleanupTimeout = 2 * time.Second
+	emergencyEnumerationTimeout = 5 * time.Second
 )
 
 // EmergencyHangupAll is the watchdog's narrow fail-safe. It bypasses the
@@ -33,80 +34,84 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 	if err != nil {
 		return err
 	}
-	enumerationStart := time.Now()
-	enumerationCtx, cancelEnumeration := cleanupStepContext(ctx, 2)
-	parsed, result := p.emergencySnapshot(enumerationCtx, owner, objects)
-	cancelEnumeration()
-
-	lineIndexes := make([]int, 0, len(parsed.Lines))
-	for index := range parsed.Lines {
-		line := parsed.Lines[index]
-		if line.Capabilities.VoiceInterface || !requiresQuectelPCMProbe(line) {
-			continue
-		}
-		lineIndexes = append(lineIndexes, index)
-	}
-	sort.Slice(lineIndexes, func(i, j int) bool {
-		return parsed.Lines[lineIndexes[i]].ID < parsed.Lines[lineIndexes[j]].ID
-	})
-	calls := activeCallsForEmergency(parsed.Calls)
-	workItems := len(calls) + len(lineIndexes)
-	var reservedCommandTime time.Duration
-	if deadline, ok := ctx.Deadline(); ok && len(calls) > 0 {
-		// Enumeration can spend half the round. Size each normal hangup's
-		// share from the time available before any modem was enumerated.
-		reservedCommandTime = deadline.Sub(enumerationStart) / time.Duration(workItems) / 3
-	}
-	for i, call := range calls {
-		if _, isATCall := parsed.ATCallLines[call.ID]; isATCall {
-			continue
-		}
-		lineCtx, cancel := cleanupStepContext(ctx, workItems-i)
-		lineDeadline, _ := lineCtx.Deadline()
-		lineTime := time.Until(lineDeadline)
-		commandTime := max(reservedCommandTime, lineTime/3)
-		// Even a late start must leave room to verify and, if necessary, reset.
-		commandTime = min(commandTime, lineTime-lineTime/3)
-		commandCtx, cancelCommand := context.WithTimeout(lineCtx, commandTime)
-		err := p.terminateCallWithCleanup(commandCtx, lineCtx, emergencyHangupOperation, call, parsed)
-		cancelCommand()
-		cancel()
-		if err != nil && !errors.Is(err, domain.ErrForcedCallTermination) {
-			result = errors.Join(result, fmt.Errorf("end ModemManager call %s: %w", call.ID, err))
+	_, result := retainRoutableCallModems(objects)
+	// ListCalls can name an exported call even if Voice.Calls was absent.
+	// Share those read-only objects; each worker hydrates only its own map.
+	exportedCalls := ManagedObjects{}
+	for path, interfaces := range objects {
+		if properties, call := interfaces[callInterface]; call {
+			exportedCalls[path] = Interfaces{callInterface: properties}
 		}
 	}
 
-	for i, index := range lineIndexes {
-		line := parsed.Lines[index]
-		path := parsed.LinePaths[line.ID]
-		lineCtx, cancel := cleanupStepContext(ctx, len(lineIndexes)-i)
-		err := p.emergencyHangupATLine(lineCtx, line, path, reason)
-		cancel()
-		if err != nil {
-			result = errors.Join(result, err)
+	var workers sync.WaitGroup
+	var resultMu sync.Mutex
+	var claimedCalls sync.Map // preserve one hangup per call object across modem lists
+	for path, interfaces := range objects {
+		if _, modem := interfaces[modemInterface]; !modem {
+			continue
 		}
+		local := maps.Clone(exportedCalls)
+		local[path] = interfaces
+		workers.Go(func() {
+			if err := p.emergencyHangupModem(ctx, owner, path, local, &claimedCalls, reason); err != nil {
+				resultMu.Lock()
+				result = errors.Join(result, fmt.Errorf("modem %s: %w", path, err))
+				resultMu.Unlock()
+			}
+		})
 	}
+	workers.Wait()
 	return result
 }
 
-// emergencySnapshot keeps the calls of readable modems alongside enumeration
-// errors so the watchdog can still clean up those calls and the AT-only lines.
-func (p *Provider) emergencySnapshot(
+func (p *Provider) emergencyHangupModem(
 	ctx context.Context,
 	owner callOwner,
+	path dbus.ObjectPath,
 	objects ManagedObjects,
-) (ParsedObjects, error) {
-	_, routeErr := retainRoutableCallModems(objects)
-	_, hydrateErr := p.hydrateCleanupCalls(ctx, emergencyHangupOperation, objects)
-	partialErr := errors.Join(routeErr, hydrateErr)
+	claimedCalls *sync.Map,
+	reason string,
+) error {
+	var result error
+	_, voice := objects[path][voiceInterface]
+	if voice {
+		enumCtx, cancel := context.WithTimeout(ctx, emergencyEnumerationTimeout)
+		err := p.hydrateModemCalls(enumCtx, emergencyHangupOperation, objects, path, true)
+		cancel()
+		if err != nil {
+			// Other calls in the exported list can still be readable.
+			result = fmt.Errorf("enumerate calls: %w", err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("enumerate calls: %w", err)
+	}
 	parsed := ParseManagedObjects(objects, owner.identity)
 	if !p.projectCallLifecycleForLines(&parsed, owner.watermark, p.now().UTC(), false) {
-		partialErr = errors.Join(
-			partialErr,
-			domain.Unavailable(emergencyHangupOperation, "ModemManager changed during the snapshot", nil),
-		)
+		return errors.Join(result, domain.Unavailable(emergencyHangupOperation, "ModemManager changed during the snapshot", nil))
 	}
-	return parsed, partialErr
+	if !voice {
+		return p.emergencyHangupATLine(ctx, parsed.Lines[0], path, reason)
+	}
+	for _, call := range parsed.Calls {
+		if call.ID == "" || call.StateCode == callStateTerminated {
+			continue
+		}
+		if _, claimed := claimedCalls.LoadOrStore(call.ID, struct{}{}); claimed {
+			continue
+		}
+		commandCtx, cancel := context.WithTimeout(ctx, callTerminationCommandTimeout)
+		err := p.terminateCallWithCleanup(commandCtx, ctx, emergencyHangupOperation, call, parsed)
+		cancel()
+		if err != nil && !errors.Is(err, domain.ErrForcedCallTermination) {
+			result = errors.Join(result, fmt.Errorf("end ModemManager call %s: %w", call.ID, err))
+			if ctx.Err() != nil {
+				return result
+			}
+		}
+	}
+	return result
 }
 
 func (p *Provider) emergencyHangupATLine(
@@ -115,7 +120,7 @@ func (p *Provider) emergencyHangupATLine(
 	path dbus.ObjectPath,
 	reason string,
 ) error {
-	queryCtx, cancelQuery := cleanupStepContext(ctx, 4)
+	queryCtx, cancelQuery := context.WithTimeout(ctx, emergencyEnumerationTimeout)
 	response, queryErr := p.commandATPath(
 		queryCtx,
 		path,
@@ -123,6 +128,9 @@ func (p *Provider) emergencyHangupATLine(
 		quectelCallListQuery,
 	)
 	cancelQuery()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("enumerate AT calls: %w", err)
+	}
 	if queryErr == nil {
 		records, err := parseQuectelCLCC(response)
 		if err != nil {
@@ -132,7 +140,7 @@ func (p *Provider) emergencyHangupATLine(
 		}
 	}
 
-	commandCtx, cancelCommand := cleanupStepContext(ctx, 3)
+	commandCtx, cancelCommand := context.WithTimeout(ctx, callTerminationCommandTimeout)
 	_, hangupErr := p.commandATPath(
 		commandCtx,
 		path,
@@ -140,10 +148,14 @@ func (p *Provider) emergencyHangupATLine(
 		quectelHangupCall,
 	)
 	cancelCommand()
-	if hangupErr == nil {
-		verifyCtx, cancelVerify := cleanupStepContext(ctx, 2)
-		hangupErr = p.waitForATCallsToEnd(verifyCtx, path)
-		cancelVerify()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("AT hangup: %w", err)
+	}
+	if hangupErr == nil || errors.Is(hangupErr, context.DeadlineExceeded) {
+		hangupErr = p.waitForATCallsToEnd(ctx, path)
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("verify AT hangup: %w", err)
+		}
 	}
 	if hangupErr == nil {
 		slog.Warn(
@@ -163,14 +175,19 @@ func (p *Provider) emergencyHangupATLine(
 		"reason", reason,
 		"error", cause,
 	)
+	resetCtx, cancelReset := context.WithTimeout(ctx, forcedModemResetTimeout)
+	defer cancelReset()
 	_, resetErr := p.call(
-		ctx,
+		resetCtx,
 		path,
 		modemInterface+".Reset",
 		emergencyHangupOperation,
 		"ModemManager failed to reset a modem after emergency call cleanup",
 	)
 	if resetErr != nil {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("reset AT modem: %w", err)
+		}
 		return fmt.Errorf(
 			"end AT calls on line %s and reset modem: %w",
 			line.ID,
@@ -186,7 +203,7 @@ func (p *Provider) waitForATCallsToEnd(
 ) error {
 	verifyContext, cancel := context.WithTimeout(
 		ctx,
-		emergencyCallCleanupTimeout,
+		callTerminationVerificationTimeout,
 	)
 	defer cancel()
 
@@ -219,22 +236,7 @@ func (p *Provider) waitForATCallsToEnd(
 	}
 }
 
-func activeCallsForEmergency(calls []domain.Call) []domain.Call {
-	active := make([]domain.Call, 0, len(calls))
-	for _, call := range calls {
-		if call.ID == "" || call.StateCode == callStateTerminated {
-			continue
-		}
-		active = append(active, call)
-	}
-	sort.Slice(active, func(i, j int) bool {
-		return active[i].ID < active[j].ID
-	})
-	return active
-}
-
-// Divide the remaining time between pending steps. A quick step leaves its
-// unused budget available to the following ones.
+// Non-watchdog call snapshots share their remaining time between pending reads.
 func cleanupStepContext(ctx context.Context, remaining int) (context.Context, context.CancelFunc) {
 	if deadline, ok := ctx.Deadline(); ok {
 		return context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
