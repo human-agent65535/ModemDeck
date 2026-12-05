@@ -682,7 +682,7 @@ async function act(action: CallAction): Promise<void> {
   syncCallSounds(null)
   if (endingIntent?.callID === id) syncCallMedia(null)
   // Other tabs of this session see the answered call too; the audio belongs here.
-  if (action === 'answer') claimCallMedia(session.line_id)
+  if (action === 'answer') claimCallMedia(session.line_id, session.id)
   try {
     await gateway.callAction(
       id,

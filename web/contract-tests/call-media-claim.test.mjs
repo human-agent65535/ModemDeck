@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
@@ -84,8 +85,120 @@ function broadcastHub() {
   }
 }
 
+const mediaURL = new URL('../src/state/callMedia.ts', import.meta.url)
+const mediaRequire = createRequire(mediaURL)
+const imports = new Map(await Promise.all([
+  'vue', '../api/client', '../i18n', '../utils/errorMessage', './browserSounds',
+  './callMediaClaim', './callAudioProtocol', './audio'
+].map(async name => [name, await import(mediaRequire.resolve(name))])))
+const mediaScript = new vm.Script(ts.transpileModule(readFileSync(mediaURL, 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+}).outputText)
+
+// Run the full media module per tab. Stop at worklet initialization, after the
+// real capture graph is connected and before any socket opens.
+function captureTab(t, tabID, locks, hub) {
+  const atConnection = []
+  const connected = Promise.withResolvers()
+  const track = { enabled: true, stop() {} }
+  const capture = { getAudioTracks: () => [track], getTracks: () => [track] }
+  class AudioNode {
+    connect(next) { return next }
+    disconnect() {}
+  }
+  const audio = { setAttribute() {}, play: async () => {}, pause() {}, remove() {} }
+  const channel = hub.join()
+  const media = {}
+  mediaScript.runInNewContext({
+    exports: media,
+    require(name) {
+      if (name === './audioCore.ts') return { loadAudioCore: async () => new ArrayBuffer(0) }
+      if (name.endsWith('?worker&url')) return { default: 'test-worklet' }
+      return imports.get(name)
+    },
+    crypto: { randomUUID: () => tabID },
+    navigator: { locks, mediaDevices: { getUserMedia: async () => capture } },
+    BroadcastChannel: class { constructor() { return channel } },
+    AbortController, AbortSignal, DOMException, performance,
+    window: { setTimeout, clearTimeout },
+    document: { createElement: () => audio, body: { append() {} } },
+    AudioWorkletNode: class extends AudioNode { port = { postMessage() {} } },
+    AudioContext: class {
+      state = 'running'
+      audioWorklet = { addModule: async () => {} }
+      async resume() {}
+      async close() {}
+      createMediaStreamDestination() { return Object.assign(new AudioNode(), { stream: { getTracks: () => [] } }) }
+      createMediaStreamSource(stream) {
+        atConnection.push(stream.getAudioTracks()[0].enabled)
+        connected.resolve()
+        return new AudioNode()
+      }
+      createGain() { return Object.assign(new AudioNode(), { gain: {} }) }
+      createDynamicsCompressor() {
+        return Object.assign(new AudioNode(), { threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} })
+      }
+    }
+  })
+  media.startCallMediaCoordination()
+  t.after(() => { media.shutdownCallMedia(); media.stopCallMediaCoordination() })
+  return {
+    media, track, atConnection, connected: connected.promise,
+    crash(lineID) {
+      channel.close()
+      locks.close(CALL_MEDIA_TAB_LOCK_PREFIX + tabID)
+      locks.close(lineLock(lineID))
+    }
+  }
+}
+
+for (const takeover of ['move muted', 'move unmuted', 'owner exit', 'different call on same SIM', 'move after dial']) {
+  test(`${takeover} sets the receiving tab's mute and capture track before connecting`, { timeout: 2000 }, async t => {
+    const locks = browserLocks()
+    const hub = broadcastHub()
+    const a = captureTab(t, 'tab-a', locks, hub)
+    const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
+    if (takeover === 'move after dial') {
+      const preparing = a.media.prepareOutgoingCallMedia({
+        preparation_id: 'preparation-1', media_socket_path: '/test'
+      }, session.line_id)
+      // This harness ends before the synthetic worklet reports ready.
+      const stopped = assert.rejects(preparing, /preparation stopped/)
+      t.after(() => stopped)
+    } else {
+      a.media.claimCallMedia(session.line_id, session.id)
+      a.media.syncCallMedia(session)
+    }
+    await a.connected
+    assert.deepEqual(a.atConnection, [true], 'a fresh answer or dial enables its microphone')
+    if (takeover === 'move after dial') a.media.adoptPreparedCallMedia(session)
+    a.media.toggleCallMute()
+    assert.equal(a.track.enabled, false)
+    if (takeover !== 'move muted') a.media.toggleCallMute()
+
+    const b = captureTab(t, 'tab-b', locks, hub)
+    await tick()
+    await tick()
+    const target = takeover === 'different call on same SIM' ? { ...session, id: 'call-2' } : session
+    b.media.syncCallMedia(target)
+    await tick()
+    assert.equal(b.media.callMediaState.status, 'elsewhere')
+    assert.deepEqual(b.atConnection, [])
+    if (takeover === 'owner exit') a.crash(session.line_id)
+    else b.media.moveCallAudioHere(target)
+    await b.connected
+    const enabled = takeover === 'move unmuted' || takeover === 'move after dial'
+    assert.deepEqual(b.atConnection, [enabled])
+    assert.equal(b.track.enabled, enabled)
+    assert.equal(b.media.callMediaState.muted, !enabled)
+    b.media.toggleCallMute()
+    assert.equal(b.track.enabled, !enabled)
+    assert.equal(b.media.callMediaState.muted, enabled)
+  })
+}
+
 function tab(tabID, locks, hub, onClaimedElsewhere = () => undefined) {
-  return createCallMediaClaims({ tabID, locks, channel: hub.join(), onClaimedElsewhere })
+  return createCallMediaClaims({ tabID, locks, channel: hub.join(), muteForCall: () => undefined, onClaimedElsewhere })
 }
 
 // Runs the real ownAndConnect of one tab against the shared locks and its
