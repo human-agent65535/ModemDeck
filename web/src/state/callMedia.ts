@@ -266,12 +266,12 @@ function stopResources(): void {
   markAudioOutputInactive()
 }
 
-function setIdle(status: 'idle' | 'unavailable', callID = ''): void {
+function setIdle(status: 'idle' | 'unavailable', callID = '', muted = false): void {
   stopResources()
   callMediaState.callID = callID
   callMediaState.status = status
   callMediaState.error = ''
-  callMediaState.muted = false
+  callMediaState.muted = muted
   callMediaState.playbackBlocked = false
   callMediaState.microphoneLevel = 0
 }
@@ -889,9 +889,12 @@ export function syncCallMedia(session: (Pick<CallSession, 'id' | 'phase' | 'medi
     setIdle('idle')
     return
   }
+  const freshAnswer = session.id === answeredCallID
+  const sameCall = callMediaState.callID === session.id
+  const muted = target === 'calls' && !freshAnswer && (!sameCall || callMediaState.muted)
   if (!session.media_available) {
     attemptedCallID = ''
-    setIdle('unavailable', session.id)
+    setIdle('unavailable', session.id, muted)
     return
   }
   if (currentCallID === session.id || attemptedCallID === session.id) return
@@ -900,9 +903,7 @@ export function syncCallMedia(session: (Pick<CallSession, 'id' | 'phase' | 'medi
     return
   }
   if (!session.line_id) throw new Error('Call media needs the call line')
-  const retrying = callMediaState.callID === session.id && callMediaState.status === 'error'
-  const muted = retrying ? callMediaState.muted : session.id !== answeredCallID
-  if (session.id === answeredCallID) answeredCallID = ''
+  if (freshAnswer) answeredCallID = ''
   startCallMedia(session.id, lineMediaScope(session.line_id), muted)
 }
 

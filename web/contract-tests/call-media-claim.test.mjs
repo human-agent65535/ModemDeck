@@ -335,6 +335,56 @@ test('a mute reply during worklet loading updates the acquired track before it c
   assert.deepEqual(b.atConnection, [true])
 })
 
+for (const muted of [false, true]) {
+  test(`the same call resumes with its last mute choice (${muted}) after media is unavailable`, async t => {
+    const a = captureTab(t, 'tab-a', browserLocks(), broadcastHub())
+    const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
+    a.media.claimCallMedia(session.line_id, session.id)
+    a.media.syncCallMedia(session)
+    await a.connected
+    if (muted) a.media.toggleCallMute()
+    const original = a.track
+    const unavailable = { ...session, media_available: false }
+    a.media.syncCallMedia(unavailable)
+    a.media.syncCallMedia(unavailable)
+    assert.equal(original.stops, 1)
+    a.media.syncCallMedia(session)
+    await tick()
+    assert.notEqual(a.track, original)
+    assert.deepEqual(a.atConnection, [true, !muted])
+    assert.equal(a.track.enabled, !muted)
+    assert.equal(a.media.callMediaState.muted, muted)
+  })
+}
+
+test('restoring media for a different call on the line cannot inherit the previous unmute', async t => {
+  const a = captureTab(t, 'tab-a', browserLocks(), broadcastHub())
+  const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
+  a.media.claimCallMedia(session.line_id, session.id)
+  a.media.syncCallMedia(session)
+  await a.connected
+  a.media.syncCallMedia({ ...session, media_available: false })
+  const otherCall = { ...session, id: 'call-2' }
+  a.media.syncCallMedia({ ...otherCall, media_available: false })
+  a.media.syncCallMedia(otherCall)
+  await tick()
+  assert.deepEqual(a.atConnection, [true, false])
+  assert.equal(a.media.callMediaState.muted, true)
+})
+
+test('losing the line while media is unavailable discards the former owner\'s unmute', async t => {
+  const { a, b, session } = await tabsWithAnsweredCall(t, broadcastHub())
+  a.media.syncCallMedia({ ...session, media_available: false })
+  b.media.moveCallAudioHere(session)
+  await b.connected
+  await tick()
+  b.crash(session.line_id)
+  a.media.syncCallMedia(session)
+  await tick()
+  assert.deepEqual(a.atConnection, [true, false])
+  assert.equal(a.media.callMediaState.muted, true)
+})
+
 function tab(tabID, locks, hub, onClaimedElsewhere = () => undefined) {
   return createCallMediaClaims({ tabID, locks, channel: hub.join(), muteForCall: () => undefined, onClaimedElsewhere })
 }
