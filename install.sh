@@ -1412,13 +1412,17 @@ if [ "$check_only" = true ]; then
     exit 0
 fi
 
+create_private_directory_if_missing() {
+    [ -d "$1" ] || install -d -o root -g root -m 0700 "$1"
+}
+
 prepare_secret() {
     secret_file=$1
     random_bytes=$2
     description=$3
     secret_directory=$(dirname -- "$secret_file")
 
-    install -d -o root -g root -m 0700 "$secret_directory"
+    create_private_directory_if_missing "$secret_directory"
     if [ -e "$secret_file" ] || [ -L "$secret_file" ]; then
         if [ ! -f "$secret_file" ] || [ -L "$secret_file" ]; then
             fail "$description must be a regular non-symlink file: $secret_file"
@@ -1454,7 +1458,7 @@ prepare_cloudflare_token() {
 
     tr -d '\r\n' <"$token_source" >"$normalized_token"
     printf '\n' >>"$normalized_token"
-    install -d -o root -g root -m 0700 "$token_directory"
+    create_private_directory_if_missing "$token_directory"
     install -o "$token_owner" -g "$token_group" -m 0440 \
         "$normalized_token" \
         "$token_destination"
@@ -1578,7 +1582,7 @@ mark_state_installed() {
 }
 
 if [ "$mode" = simple ]; then
-    install -d -o root -g root -m 0700 "$state_dir"
+    create_private_directory_if_missing "$state_dir"
     if [ -e "$rollback_state_file" ]; then
         validate_service_state "$rollback_state_file"
         [ "$(state_status "$rollback_state_file")" = pending ] ||

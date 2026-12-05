@@ -705,6 +705,7 @@ mkdir -p \
     "${test_root}/data/tls" \
     "${test_root}/secrets" \
     "${test_root}/systemctl"
+chmod 0751 "${test_root}/secrets"
 printf '%s\n' database-before >"${test_root}/data/modemdeck.db"
 printf '%s\n' recording-before \
     >"${test_root}/data/recordings/call_existing/segment.opus"
@@ -769,6 +770,13 @@ grep -Eq '^docker\|compose .* down( |$)' "${test_root}/commands.log" ||
     fail "successful simple rollback retained transaction state"
 [ ! -e "${fixture}/.env" ] ||
     fail "failed simple installation persisted Compose environment"
+[ "$(file_mode "${test_root}/secrets")" = 751 ] ||
+    fail "installation changed the existing secret directory mode"
+for directory in "${fixture}/secrets" "${test_root}/state/install"; do
+    [ "$(file_mode "$directory")" = 700 ] ||
+        fail "installer did not create a private directory: $directory"
+    chmod 0750 "$directory"
+done
 [ "$(file_mode "${test_root}/data/recordings")" = 700 ] ||
     fail "recording root was not normalized to mode 0700"
 [ "$(file_mode "${test_root}/data/recordings/call_existing")" = 700 ] ||
@@ -890,6 +898,7 @@ grep -qx "$setup_code" "$setup_code_file" ||
 
 # Cloudflare is an installer-owned optional service. The connector works
 # using WSS, while the API hostname is discovered from active ingress.
+mkdir -m 0755 "${test_root}/tunnel"
 printf '%s\n' \
     'eyJhbGciOiJIUzI1NiJ9X19tb2RlbWRlY2tfZGVwbG95bWVudF90ZXN0X3Rva2VuX19sb25nX2Vub3VnaF9mb3JfdmFsaWRhdGlvbg' \
     >"${test_root}/cloudflare-token-input"
@@ -901,6 +910,7 @@ printf '%s\n' \
 common_env \
     MODEMDECK_TEST_DOCKER_HEALTH=healthy \
     MODEMDECK_HOST_DBUS_SOCKET=/var/run/docker.sock \
+    MODEMDECK_CLOUDFLARE_TOKEN_FILE="${test_root}/tunnel/token" \
     "${fixture}/install.sh" \
         --git \
         --mode advanced \
@@ -908,6 +918,10 @@ common_env \
         --cloudflare-token-file "${test_root}/cloudflare-token-input" \
         --allow-dirty \
         >"${test_root}/cloudflare-only-output.log" 2>&1
+[ "$(file_mode "${test_root}/tunnel")" = 755 ] ||
+    fail "installation changed the existing Cloudflare token directory mode"
+[ "$(file_mode "${test_root}/tunnel/token")" = 440 ] ||
+    fail "installed Cloudflare token does not have mode 0440"
 if [ -e "${fixture}/secrets/cloudflare-turn-token" ]; then
     fail "Tunnel-only installation created a TURN token secret"
 fi
@@ -987,6 +1001,10 @@ done
 grep -qx 'status|installed' \
     "${test_root}/state/install/host-services.state" ||
     fail "simple success did not retain the original host service state"
+for directory in "${fixture}/secrets" "${test_root}/state/install"; do
+    [ "$(file_mode "$directory")" = 750 ] ||
+        fail "repeat installation changed the existing directory mode: $directory"
+done
 [ ! -e "${test_root}/state/install/host-services.rollback" ] ||
     fail "simple success retained a completed rollback transaction"
 grep -Fq 'MODEMDECK_HARDWARE_MODE=simple' "${fixture}/.env" ||
