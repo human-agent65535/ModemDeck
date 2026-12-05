@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
@@ -824,7 +826,8 @@ func (p *Provider) SendMessage(ctx context.Context, request domain.SendMessageRe
 		}
 		if !request.DeliveryReportRequested ||
 			deliveryReportUnsupported ||
-			!deliveryReportSendRejected(err) {
+			!deliveryReportSendRejected(err) ||
+			!singlePartSMS(request.Text) {
 			return domain.CommandReceipt{}, err
 		}
 		messagePath, err = p.createSMS(ctx, linePath, request.Number, request.Text, false)
@@ -844,6 +847,33 @@ func (p *Provider) SendMessage(ctx context.Context, request domain.SendMessageRe
 		ResourceID:                parsed.ids.messageID(messagePath),
 		DeliveryReportUnsupported: deliveryReportUnsupported,
 	}, nil
+}
+
+// A multipart Send may submit earlier segments before the report is rejected.
+// Limit the delivery-report retry to messages that fit in one segment.
+func singlePartSMS(text string) bool {
+	const gsmBasic = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
+	const gsmExtension = "\f^{}\\[~]|€"
+	if !utf8.ValidString(text) {
+		return false
+	}
+	gsm := true
+	septets, utf16Units := 0, 0
+	for _, character := range text {
+		utf16Units += utf16.RuneLen(character)
+		switch {
+		case strings.ContainsRune(gsmBasic, character):
+			septets++
+		case strings.ContainsRune(gsmExtension, character):
+			septets += 2
+		default:
+			gsm = false
+		}
+	}
+	if gsm {
+		return septets <= 160
+	}
+	return utf16Units <= 70
 }
 
 func (p *Provider) createSMS(

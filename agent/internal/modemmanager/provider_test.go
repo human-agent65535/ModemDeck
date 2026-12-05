@@ -1760,6 +1760,81 @@ func TestSendMessageFallsBackOnlyAfterExplicitDeliveryReportRejection(t *testing
 	}
 }
 
+func TestSendMessageDeliveryReportRetryBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		text      string
+		wantRetry bool
+	}{
+		{"350 ASCII characters", strings.Repeat("a", 350), false},
+		{"160 GSM septets", strings.Repeat("é", 160), true},
+		{"161 GSM septets", strings.Repeat("é", 161), false},
+		{"160 septets with euro", strings.Repeat("a", 158) + "€", true},
+		{"161 septets with euro", strings.Repeat("a", 159) + "€", false},
+		{"70 UTF-16 units", strings.Repeat("€", 69) + "界", true},
+		{"71 UTF-16 units", strings.Repeat("€", 70) + "界", false},
+		{"35 surrogate pairs", strings.Repeat("🙂", 35), true},
+		{"35 surrogate pairs and one ASCII character", strings.Repeat("🙂", 35) + "a", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			caller := newFakeCaller(emptyLineObjects(false, true))
+			caller.errorSequences[smsInterface+".Send"] = []error{
+				dbus.NewError(messageErrorPrefix+"Unknown", []any{"+CMS ERROR: 50"}),
+			}
+			provider := newTestProvider(caller)
+			receipt, err := provider.SendMessage(context.Background(), domain.SendMessageRequest{
+				RequestID:               "request-sms-boundary",
+				LineID:                  parsedLineID(caller.objects, provider.ids),
+				ExpectedSIMIdentifier:   testSIMIdentifier,
+				Number:                  "+818012345678",
+				Text:                    test.text,
+				DeliveryReportRequested: true,
+			})
+			sends := countMethod(caller.invocations(), smsInterface+".Send")
+			if test.wantRetry {
+				if sends != 2 || err != nil || !receipt.DeliveryReportUnsupported {
+					t.Fatalf("Send calls = %d, receipt = %+v, error = %v; want one successful retry", sends, receipt, err)
+				}
+				return
+			}
+			var sendErr *domain.MessageSendError
+			if sends != 1 || !errors.As(err, &sendErr) || sendErr.Outcome != domain.MessageSendUnknown {
+				t.Fatalf("Send calls = %d, error = %#v; want one send and unknown outcome", sends, err)
+			}
+		})
+	}
+}
+
+func TestSendMessageMultipartFallsBackWhenCreateRejectsReport(t *testing.T) {
+	caller := newFakeCaller(emptyLineObjects(false, true))
+	caller.errorSequences[messagingInterface+".Create"] = []error{
+		dbus.NewError(modemManagerCoreErrorPrefix+"Unsupported", nil),
+	}
+	provider := newTestProvider(caller)
+	receipt, err := provider.SendMessage(context.Background(), domain.SendMessageRequest{
+		RequestID:               "request-sms-create-fallback",
+		LineID:                  parsedLineID(caller.objects, provider.ids),
+		ExpectedSIMIdentifier:   testSIMIdentifier,
+		Number:                  "+818012345678",
+		Text:                    strings.Repeat("a", 350),
+		DeliveryReportRequested: true,
+	})
+	if err != nil || !receipt.DeliveryReportUnsupported {
+		t.Fatalf("SendMessage() = %+v, %v", receipt, err)
+	}
+	calls := caller.invocations()
+	assertMethods(t, calls,
+		objectManagerInterface+".GetManagedObjects",
+		messagingInterface+".Create",
+		messagingInterface+".Create",
+		smsInterface+".Send",
+	)
+	properties := calls[2].Args[0].(map[string]dbus.Variant)
+	if _, found := properties["delivery-report-request"]; found {
+		t.Fatalf("fallback Create properties = %#v", properties)
+	}
+}
+
 func TestSendMessageDoesNotRetryAmbiguousDeliveryReportFailure(t *testing.T) {
 	caller := newFakeCaller(emptyLineObjects(false, true))
 	caller.errors[smsInterface+".Send"] = dbus.NewError(
