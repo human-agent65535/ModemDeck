@@ -44,8 +44,10 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 		if _, isATCall := parsed.ATCallLines[call.ID]; isATCall {
 			continue
 		}
-		callCtx, cancel := cleanupStepContext(ctx, len(calls)-i+len(lineIndexes))
-		err := p.terminateCallWithCleanup(callCtx, callCtx, operation, call, parsed)
+		lineCtx, cancel := cleanupStepContext(ctx, len(calls)-i+len(lineIndexes))
+		commandCtx, cancelCommand := cleanupStepContext(lineCtx, 3)
+		err := p.terminateCallWithCleanup(commandCtx, lineCtx, operation, call, parsed)
+		cancelCommand()
 		cancel()
 		if err != nil && !errors.Is(err, domain.ErrForcedCallTermination) {
 			result = errors.Join(result, fmt.Errorf("end ModemManager call %s: %w", call.ID, err))
@@ -107,12 +109,14 @@ func (p *Provider) emergencyHangupATLine(
 	path dbus.ObjectPath,
 	reason string,
 ) error {
+	queryCtx, cancelQuery := cleanupStepContext(ctx, 4)
 	response, queryErr := p.commandATPath(
-		ctx,
+		queryCtx,
 		path,
 		"emergency_hangup_all",
 		quectelCallListQuery,
 	)
+	cancelQuery()
 	if queryErr == nil {
 		records, err := parseQuectelCLCC(response)
 		if err != nil {
@@ -122,14 +126,18 @@ func (p *Provider) emergencyHangupATLine(
 		}
 	}
 
+	commandCtx, cancelCommand := cleanupStepContext(ctx, 3)
 	_, hangupErr := p.commandATPath(
-		ctx,
+		commandCtx,
 		path,
 		"emergency_hangup_all",
 		quectelHangupCall,
 	)
+	cancelCommand()
 	if hangupErr == nil {
-		hangupErr = p.waitForATCallsToEnd(ctx, path)
+		verifyCtx, cancelVerify := cleanupStepContext(ctx, 2)
+		hangupErr = p.waitForATCallsToEnd(verifyCtx, path)
+		cancelVerify()
 	}
 	if hangupErr == nil {
 		slog.Warn(

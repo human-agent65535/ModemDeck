@@ -159,3 +159,46 @@ func TestEmergencyHangupAllResetsUnverifiableATLine(t *testing.T) {
 		)
 	}
 }
+
+func TestEmergencyHangupReservesTimeForVerificationAndReset(t *testing.T) {
+	t.Parallel()
+	for _, timeout := range []time.Duration{15 * time.Second, time.Second} {
+		t.Run(timeout.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				objects := twoModemCallObjects()
+				delete(objects[unreadableModemPath], voiceInterface)
+				objects[unreadableModemPath][modemInterface]["Revision"] = dbus.MakeVariant("QDC507")
+				caller := newFakeCaller(objects)
+				caller.atResponses[quectelCallListQuery] = `+CLCC: 1,0,0,0,0,"123",129`
+				caller.terminateATOnHangup = true
+				var hungUp, verified int
+				provider := newTestProvider(cleanupTestBus{caller, func(ctx context.Context, _ string, path dbus.ObjectPath, method string, _ []any) error {
+					if path != healthyCallPath {
+						return nil
+					}
+					switch method {
+					case callInterface + ".Hangup":
+						hungUp++
+					case propertiesInterface + ".GetAll":
+						verified++
+					default:
+						return nil
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}})
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
+				defer cancel()
+				err := provider.EmergencyHangupAll(ctx, "test")
+				invocations := caller.invocations()
+				if err != nil || hungUp != 1 || verified != 1 || countInvocations(invocations, healthyModemPath, modemInterface+".Reset") != 1 {
+					t.Fatalf("hangups=%d verifications=%d resets=%d error=%v", hungUp, verified, countMethod(invocations, modemInterface+".Reset"), err)
+				}
+				assertATInvocation(t, invocations, quectelHangupCall)
+				if ctx.Err() != nil || countInvocations(invocations, unreadableModemPath, modemInterface+".Reset") != 0 {
+					t.Fatal("healthy AT line was reset or round deadline exhausted")
+				}
+			})
+		})
+	}
+}

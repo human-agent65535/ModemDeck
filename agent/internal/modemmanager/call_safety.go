@@ -161,7 +161,10 @@ func (p *Provider) terminateCallWithCleanup(
 		return p.terminationCommandFailed(cleanupCtx, operation, call, parsed, err)
 	}
 
-	if err := p.verifyCallTerminated(cleanupCtx, operation, call, parsed); err != nil {
+	verifyCtx, cancelVerify := cleanupStepContext(cleanupCtx, 2)
+	err := p.verifyCallTerminated(verifyCtx, operation, call, parsed)
+	cancelVerify()
+	if err != nil {
 		return p.forceTerminateCall(cleanupCtx, operation, call, parsed, err)
 	}
 
@@ -180,8 +183,10 @@ func (p *Provider) terminationCommandFailed(
 	parsed ParsedObjects,
 	commandErr error,
 ) error {
+	observationBudget, cancelBudget := cleanupStepContext(ctx, 2)
+	defer cancelBudget()
 	observeContext, cancelObserve := context.WithTimeout(
-		ctx,
+		observationBudget,
 		callTerminationVerificationTimeout,
 	)
 	defer cancelObserve()
