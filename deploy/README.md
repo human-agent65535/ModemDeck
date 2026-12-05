@@ -37,11 +37,16 @@ Keep real assignment JSON outside the repository; `deploy/` also ignores
 `device-assignments.json` and `*.local.json` as a last-line safeguard.
 
 Re-running the installer preserves SQLite data, settings secrets, certificates,
-and saved Cloudflare credentials. Updates applied from **Settings > About** do
-not change this checkout's `VERSION`, so a release install refuses to deploy a
-release older than the installed one (the updater's record, else `.env`)
-unless `--version` names it explicitly; it then records the deployed release
-for the updater.
+and saved Cloudflare credentials. **After updating from Settings > About,
+update the deployment checkout to the installed release tag before running
+`install.sh` again.** A Web update leaves the checkout's installer and
+`VERSION` at their previous release. Installers from before v1.27.0 can
+silently downgrade services to that checkout's version.
+
+Starting with v1.27.0, the release installer checks the installed version in
+the updater's record or, if that is unavailable, in `.env`. Deploying an older
+release requires an explicit `--version`. The installer then records the
+deployed release for the updater.
 
 The default install uses published images. Use `sudo ./install.sh --git` to
 build the current checkout instead.
