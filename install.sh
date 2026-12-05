@@ -1289,6 +1289,10 @@ compose config --quiet
 # Snapshot the whole project before changing it, including stopped services
 # and containers from a previously enabled profile or override.
 previous_container_ids=$(compose ps --all -q)
+if [ -n "$previous_container_ids" ]; then
+    # An operator's Compose environment can also enable project-wide removal.
+    export COMPOSE_REMOVE_ORPHANS=false
+fi
 existing_hardware_id=
 existing_api_id=
 existing_web_id=
@@ -1783,13 +1787,6 @@ record_service_update() {
     else
         created_services="${created_services:+${created_services} }${1}"
     fi
-    if [ "$remove_cloudflared" = true ]; then
-        # --remove-orphans removes the disabled connector with the first update.
-        case " $replaced_services " in
-            *" cloudflared "*) ;;
-            *) replaced_services="${replaced_services} cloudflared" ;;
-        esac
-    fi
 }
 
 # selective_update SERVICE EXISTING_CONTAINER_ID
@@ -1802,10 +1799,16 @@ selective_update() {
         --no-build \
         --no-deps \
         --force-recreate \
-        --remove-orphans \
         "$selective_service"
     wait_for_healthy "$selective_service" 60
 }
+
+if [ "$remove_cloudflared" = true ]; then
+    log "Removing the disabled Cloudflare Tunnel connector"
+    record_service_update cloudflared "$existing_cloudflared_id"
+    compose_started=true
+    previous_compose rm --stop --force cloudflared
+fi
 
 if [ "$rebuild_all" = true ]; then
     log "Force-recreating the all-Docker deployment"
@@ -1816,7 +1819,9 @@ if [ "$rebuild_all" = true ]; then
         record_service_update cloudflared "$existing_cloudflared_id"
     fi
     compose_started=true
-    compose up --detach --no-build --force-recreate --remove-orphans
+    set -- --detach --no-build --force-recreate
+    [ -n "$previous_container_ids" ] || set -- "$@" --remove-orphans
+    compose up "$@"
 elif [ -z "$previous_container_ids" ]; then
     log "Starting the all-Docker deployment"
     compose_started=true

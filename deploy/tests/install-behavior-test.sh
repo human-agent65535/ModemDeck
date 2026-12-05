@@ -511,6 +511,9 @@ case "$action" in
         ;;
     rm|start|stop)
         for service in $services; do
+            if [ "$service" = cloudflared ]; then
+                case "$compose_files" in *docker-compose.cloudflare.yml*) ;; *) exit 1 ;; esac
+            fi
             if [ "$action" = start ] && [ "$service" = api ]; then
                 [ -f "${services_dir}/hardware" ] || exit 1
                 printf '%s\n' true >"${services_dir}/hardware"
@@ -526,6 +529,19 @@ case "$action" in
         # Record which Compose environment the running containers use, and
         # the image ID each created container runs.
         printf '%s\n' "$env_file" >"${MODEMDECK_TEST_DOCKER_UP_MARKER}"
+        case " $* " in *' --remove-orphans '*) COMPOSE_REMOVE_ORPHANS=true ;; esac
+        if [ "${COMPOSE_REMOVE_ORPHANS:-false}" = true ]; then
+            for state_file in "$services_dir"/*; do
+                [ -f "$state_file" ] || continue
+                case "${state_file##*/}" in
+                    hardware|api|modemdeck|updater) continue ;;
+                    cloudflared)
+                        case "$compose_files" in *docker-compose.cloudflare.yml*) continue ;; esac
+                        ;;
+                esac
+                rm "$state_file"
+            done
+        fi
         if [ -z "$services" ]; then
             services='hardware api modemdeck'
             case "$compose_files" in
@@ -706,6 +722,55 @@ assert_release_pulls() {
             fail "default release deployment did not pull the signed ${release_image}"
     done
 }
+
+if [ "${1:-}" = --extra-service ]; then
+    cat >"${test_root}/extra.yml" <<'EOF'
+services:
+  metrics:
+    image: metrics-image
+EOF
+    extra_compose() {
+        common_env docker compose --project-name modemdeck -f "${test_root}/extra.yml" "$@"
+    }
+    extra_compose up --detach metrics
+    metrics_id=$(extra_compose ps -q metrics)
+    [ -n "$metrics_id" ] || fail "fixture did not create the extra service"
+    assert_metrics_retained() {
+        [ "$(extra_compose ps -q metrics)" = "$metrics_id" ] ||
+            fail "update lost the running extra service"
+        [ "$(awk -v id="$metrics_id" '$1 == id { n++ } END { print n+0 }' "${test_root}/containers")" = 1 ] ||
+            fail "update recreated the extra service"
+    }
+    printf '%s\n' 'eyJhbGciOiJIUzI1NiJ9X19tb2RlbWRlY2tfZGVwbG95bWVudF90ZXN0X3Rva2VuX19sb25nX2Vub3VnaF9mb3JfdmFsaWRhdGlvbg' \
+        >"${test_root}/token"
+    for plan in selective rebuild; do
+        common_env "${fixture}/install.sh" --git --cloudflare-token-file "${test_root}/token" \
+            >"${test_root}/enable.log" 2>&1 || fail "could not enable the connector"
+        assert_metrics_retained
+        grep -qx true "${test_root}/services/cloudflared" || fail "fixture connector is missing"
+        cp "${fixture}/.env" "${test_root}/enabled.env"
+        set -- --git --disable-cloudflare
+        [ "$plan" = selective ] || set -- "$@" --rebuild-all
+        if common_env COMPOSE_REMOVE_ORPHANS=true MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
+            MODEMDECK_TEST_UNHEALTHY_ID=web-id MODEMDECK_TEST_PREVIOUS_ENV="${test_root}/enabled.env" \
+            "${fixture}/install.sh" "$@" >"${test_root}/failed-disable.log" 2>&1
+        then
+            fail "expected $plan update to fail at Web health check"
+        fi
+        grep -Fq 'modemdeck did not become healthy' "${test_root}/failed-disable.log" ||
+            fail "$plan update did not reach the Web health check"
+        assert_metrics_retained
+        grep -qx true "${test_root}/services/cloudflared" || fail "$plan rollback lost the connector"
+        grep -Fq 'replaced services were restored' "${test_root}/failed-disable.log" ||
+            fail "$plan rollback could not confirm recovery"
+        common_env COMPOSE_REMOVE_ORPHANS=true "${fixture}/install.sh" "$@" \
+            >"${test_root}/disable.log" 2>&1 || fail "$plan update could not disable the connector"
+        assert_metrics_retained
+        [ ! -e "${test_root}/services/cloudflared" ] || fail "$plan update kept the disabled connector"
+    done
+    printf '%s\n' 'extra-service: selective updates and rebuilds preserved the running sidecar on success and rollback'
+    exit 0
+fi
 
 if [ "${1:-}" = --late-rollback ]; then
     common_env "${fixture}/install.sh" --git --version old >"${test_root}/install.log" 2>&1
@@ -1243,7 +1308,7 @@ grep -qx 'MODEMDECK_CLOUDFLARE_ENABLED=true' "${fixture}/.env" ||
     fail "relay cleanup disabled Tunnel"
 grep -Fq 'docker-compose.cloudflare.yml' "${test_root}/commands.log" ||
     fail "relay cleanup removed Tunnel override"
-grep -Eq '^docker\|compose .* up .* --force-recreate .* api( |$)' \
+grep -Eq '^docker\|compose .* up .* --force-recreate api$' \
     "${test_root}/commands.log" || fail "relay cleanup did not reload API mounts"
 if grep -Eq '^docker\|compose .* up .* (hardware|cloudflared)( |$)' "${test_root}/commands.log"; then
     fail "relay cleanup restarted hardware or Tunnel"
@@ -1330,10 +1395,10 @@ if grep -Eq '^docker\|compose .* up .* hardware( |$)' \
 then
     fail "API/Web update restarted the hardware container"
 fi
-grep -Eq '^docker\|compose .* up .* --no-deps .*--force-recreate .* api( |$)' \
+grep -Eq '^docker\|compose .* up .* --no-deps .*--force-recreate api$' \
     "${test_root}/commands.log" ||
     fail "API/Web update did not target the API container independently"
-grep -Eq '^docker\|compose .* up .* --no-deps .*--force-recreate .* modemdeck( |$)' \
+grep -Eq '^docker\|compose .* up .* --no-deps .*--force-recreate modemdeck$' \
     "${test_root}/commands.log" ||
     fail "API/Web update did not target the Web container independently"
 grep -Fq 'Containers:    hardware=retain, api=update, web=update' \
@@ -1376,7 +1441,7 @@ if grep -Eq '^docker\|compose .* build( |$)' \
 then
     fail "external media-binding update rebuilt a component image"
 fi
-grep -Eq '^docker\|compose .* up .* --force-recreate .* hardware( |$)' \
+grep -Eq '^docker\|compose .* up .* --force-recreate hardware$' \
     "${test_root}/commands.log" ||
     fail "external media-binding update did not replace Hardware"
 
@@ -1571,7 +1636,7 @@ common_env \
 grep -Eq '^docker\|compose .* build hardware( |$)' \
     "${test_root}/commands.log" ||
     fail "missing retained Hardware image was not rebuilt"
-grep -Eq '^docker\|compose .* up .* --force-recreate .* hardware( |$)' \
+grep -Eq '^docker\|compose .* up .* --force-recreate hardware$' \
     "${test_root}/commands.log" ||
     fail "rebuilt missing Hardware image did not replace its container"
 if grep -Eq '^docker\|compose .* build .*(api|modemdeck)' \
