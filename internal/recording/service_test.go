@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -954,6 +956,118 @@ func TestRecoverRemovesReadyFileWithoutMetadata(t *testing.T) {
 	}
 }
 
+func TestRecoverDefersOnlyUnreadablePublishedSegment(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	page := createPagesForSerial(
+		generateChecksumTable(), []byte{0x08, 0x00}, pageHeaderTypeEndOfStream, 960, 1, 0,
+	)[0].data
+	createSegment := func(name string, published bool) store.RecordingSegment {
+		t.Helper()
+		callID, segmentID := "call-"+name, "segment-"+name
+		applyServiceTestCall(t, fixture.repository, callID, "", "incoming", true)
+		if _, err := fixture.repository.SetCallRecordingEnabled(ctx, callID, true); err != nil {
+			t.Fatal(err)
+		}
+		segment, err := fixture.repository.CreateRecordingSegment(ctx, store.RecordingSegment{
+			ID: segmentID, CallID: callID, RelativePath: callID + "/" + segmentID + ".ogg",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if published {
+			path := filepath.Join(fixture.service.files.root, segment.RelativePath)
+			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, page, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return segment
+	}
+	first := createSegment("one", true)
+	second := createSegment("two", true)
+	missing := createSegment("missing", false)
+
+	// Fail the first published file regardless of directory iteration order.
+	var unreadableFile string
+	fixture.service.durationOf = func(reader io.Reader) (time.Duration, error) {
+		if unreadableFile == "" {
+			unreadableFile = reader.(*os.File).Name()
+			return oggOpusDuration(iotest.ErrReader(unix.EIO))
+		}
+		return oggOpusDuration(reader)
+	}
+	if err := fixture.service.Recover(ctx); err != nil {
+		t.Errorf("Recover() returned %v for one unreadable segment", err)
+	}
+	deferred, healthy := first, second
+	if unreadableFile == second.ID+".ogg" {
+		deferred, healthy = second, first
+	}
+	select {
+	case err := <-fixture.reports:
+		if !errors.Is(err, unix.EIO) || !strings.Contains(err.Error(), deferred.CallID) ||
+			!strings.Contains(err.Error(), deferred.ID) {
+			t.Errorf("read failure report = %v, want EIO for %s/%s", err, deferred.CallID, deferred.ID)
+		}
+	default:
+		t.Error("unreadable segment was not reported")
+	}
+	readSegment := func(segment store.RecordingSegment) store.RecordingSegment {
+		t.Helper()
+		got, err := fixture.repository.RecordingSegment(ctx, segment.CallID, segment.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := readSegment(deferred); !reflect.DeepEqual(got, deferred) {
+		t.Errorf("deferred segment changed from %+v to %+v", deferred, got)
+	}
+	path := filepath.Join(fixture.service.files.root, deferred.RelativePath)
+	if contents, err := os.ReadFile(path); err != nil || !bytes.Equal(contents, page) {
+		t.Errorf("deferred file after recovery = %x, %v", contents, err)
+	}
+	state, err := fixture.repository.CallRecordingState(ctx, deferred.CallID)
+	if err != nil || state.ActiveSegmentID != deferred.ID || state.Status != store.RecordingStatePending {
+		t.Errorf("deferred call state = %+v, %v", state, err)
+	}
+	assertReady := func(segment store.RecordingSegment) {
+		t.Helper()
+		got := readSegment(segment)
+		if got.Status != store.RecordingSegmentReady || got.DurationMS != 20 ||
+			got.SizeBytes != int64(len(page)) || got.FailureCode != "interrupted" {
+			t.Errorf("recovered segment = %+v", got)
+		}
+	}
+	assertReady(healthy)
+	if got := readSegment(missing); got.Status != store.RecordingSegmentFailed || got.FailureCode != "interrupted" {
+		t.Errorf("missing segment = %+v", got)
+	}
+	state, err = fixture.repository.CallRecordingState(ctx, missing.CallID)
+	if err != nil || state.ActiveSegmentID != "" || state.LastErrorCode != "interrupted" {
+		t.Errorf("interrupted call state = %+v, %v", state, err)
+	}
+
+	fixture.service.durationOf = oggOpusDuration
+	if err := fixture.service.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertReady(deferred)
+}
+
+func TestRecoverReturnsDirectoryScanFailure(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	if err := os.WriteFile(filepath.Join(fixture.service.files.root, "unexpected"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.Recover(context.Background()); !errors.Is(err, ErrStorage) {
+		t.Errorf("Recover() with an invalid recording directory returned %v, want ErrStorage", err)
+	}
+}
+
 func TestServiceKeepsPartialRecordingAfterMidCallFailure(t *testing.T) {
 	fixture := newServiceFixture(t, nil)
 	useOggWriter(fixture, 3)
@@ -1053,10 +1167,15 @@ func TestRecoverCompletesPublishedSegmentAfterCompletionWriteFailed(t *testing.T
 	if err != nil {
 		t.Fatalf("published recording was not kept: %v", err)
 	}
+	if err := fixture.service.Recover(ctx); !errors.Is(err, failing.completeErr) {
+		t.Fatalf("recovery with failing database returned %v, want %v", err, failing.completeErr)
+	}
 
+	var reported error
 	restarted, err := New(fixture.repository, fixture.core, Options{
 		RootDirectory: fixture.service.files.root,
 		CodecFactory:  unusedCodecFactory{},
+		Report:        func(err error) { reported = err },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1065,8 +1184,8 @@ func TestRecoverCompletesPublishedSegmentAfterCompletionWriteFailed(t *testing.T
 	restarted.durationOf = func(io.Reader) (time.Duration, error) {
 		return oggOpusDuration(iotest.ErrReader(unix.EIO))
 	}
-	if err := restarted.Recover(ctx); !errors.Is(err, unix.EIO) {
-		t.Errorf("first recovery error = %v, want EIO", err)
+	if err := restarted.Recover(ctx); err != nil || !errors.Is(reported, unix.EIO) {
+		t.Errorf("recovery with unreadable file returned %v, reported %v, want nil and EIO", err, reported)
 	}
 	kept, err := os.Stat(published)
 	if err != nil || !os.SameFile(info, kept) {

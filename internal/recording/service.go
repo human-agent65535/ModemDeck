@@ -24,6 +24,8 @@ const (
 	requestCleanupBatch = 256
 )
 
+var errDeferredSegmentRead = errors.New("defer published recording recovery")
+
 type Service struct {
 	repository Repository
 	media      Media
@@ -365,6 +367,7 @@ func (s *Service) Recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var deferredIDs []string
 	for _, relativePath := range readyFiles {
 		callID, fileName, parseErr := parseRelativeRecording(relativePath)
 		if parseErr != nil {
@@ -383,6 +386,11 @@ func (s *Service) Recover(ctx context.Context) error {
 			continue
 		case segmentErr == nil && segment.RelativePath == relativePath:
 			adopted, adoptErr := s.completePublishedSegment(normalizeContext(ctx), segment)
+			if errors.Is(adoptErr, errDeferredSegmentRead) {
+				s.reportWorkerError(adoptErr)
+				deferredIDs = append(deferredIDs, segment.ID)
+				continue
+			}
 			if adoptErr != nil {
 				return adoptErr
 			}
@@ -397,7 +405,7 @@ func (s *Service) Recover(ctx context.Context) error {
 			return removeErr
 		}
 	}
-	interrupted, err := s.repository.InterruptedRecordingSegments(normalizeContext(ctx))
+	interrupted, err := s.repository.InterruptedRecordingSegments(normalizeContext(ctx), deferredIDs...)
 	if err != nil {
 		return translateStoreError(err)
 	}
@@ -406,7 +414,7 @@ func (s *Service) Recover(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := s.repository.FailInterruptedRecordingSegments(normalizeContext(ctx)); err != nil {
+	if err := s.repository.FailInterruptedRecordingSegments(normalizeContext(ctx), deferredIDs...); err != nil {
 		return translateStoreError(err)
 	}
 	if len(interrupted) > 0 {
@@ -436,7 +444,9 @@ func (s *Service) completePublishedSegment(
 	duration, err := s.durationOf(file)
 	if err != nil {
 		if !errors.Is(err, errInvalidPublishedOgg) {
-			return false, fmt.Errorf("recover call %s segment %s: %w", segment.CallID, segment.ID, err)
+			return false, fmt.Errorf(
+				"%w for call %s segment %s: %w", errDeferredSegmentRead, segment.CallID, segment.ID, err,
+			)
 		}
 		s.reportWorkerError(fmt.Errorf(
 			"discard invalid recording %s segment %s: %w",

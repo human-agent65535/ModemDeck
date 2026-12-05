@@ -1123,15 +1123,18 @@ func (s *Store) DeleteRecordingSegment(
 
 func (s *Store) InterruptedRecordingSegments(
 	ctx context.Context,
+	deferredIDs ...string,
 ) ([]RecordingSegment, error) {
+	exclude, args := excludeDeferredSegments(
+		"id", deferredIDs, RecordingSegmentPending, RecordingSegmentRecording,
+	)
 	rows, err := s.database.QueryContext(
 		ctx,
 		recordingSegmentColumns+`
 		 FROM modemdeck_call_recordings
-		 WHERE status IN (?, ?)
+		 WHERE status IN (?, ?)`+exclude+`
 		 ORDER BY created_at ASC, call_id ASC, segment_index ASC`,
-		RecordingSegmentPending,
-		RecordingSegmentRecording,
+		args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query interrupted recording segments: %w", err)
@@ -1148,31 +1151,33 @@ func (s *Store) InterruptedRecordingSegments(
 	return segments, rowsError("read interrupted recording segments", rows.Err())
 }
 
-func (s *Store) FailInterruptedRecordingSegments(ctx context.Context) error {
+func (s *Store) FailInterruptedRecordingSegments(ctx context.Context, deferredIDs ...string) error {
 	transaction, err := s.database.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin interrupted recording cleanup: %w", err)
 	}
 	defer transaction.Rollback()
+	exclude, args := excludeDeferredSegments(
+		"id", deferredIDs, RecordingSegmentFailed, RecordingSegmentPending, RecordingSegmentRecording,
+	)
 	if _, err := transaction.ExecContext(
 		ctx,
 		`UPDATE modemdeck_call_recordings
 		 SET status = ?, ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP),
 			failure_code = 'interrupted', updated_at = CURRENT_TIMESTAMP
-		 WHERE status IN (?, ?)`,
-		RecordingSegmentFailed,
-		RecordingSegmentPending,
-		RecordingSegmentRecording,
+		 WHERE status IN (?, ?)`+exclude,
+		args...,
 	); err != nil {
 		return fmt.Errorf("fail interrupted recording segments: %w", err)
 	}
+	exclude, args = excludeDeferredSegments("active_segment_id", deferredIDs, RecordingStateFailed)
 	if _, err := transaction.ExecContext(
 		ctx,
 		`UPDATE modemdeck_call_recording_state
 		 SET status = ?, active_segment_id = '', last_error_code = 'interrupted',
 			updated_at = CURRENT_TIMESTAMP
-		 WHERE active_segment_id <> ''`,
-		RecordingStateFailed,
+		 WHERE active_segment_id <> ''`+exclude,
+		args...,
 	); err != nil {
 		return fmt.Errorf("fail interrupted call recording state: %w", err)
 	}
@@ -1196,6 +1201,16 @@ func (s *Store) FailInterruptedRecordingSegments(ctx context.Context) error {
 		return fmt.Errorf("commit interrupted recording cleanup: %w", err)
 	}
 	return nil
+}
+
+func excludeDeferredSegments(column string, deferredIDs []string, args ...any) (string, []any) {
+	if len(deferredIDs) == 0 {
+		return "", args
+	}
+	for _, id := range deferredIDs {
+		args = append(args, id)
+	}
+	return " AND " + column + " NOT IN (" + placeholders(len(deferredIDs)) + ")", args
 }
 
 func (s *Store) FinalizePendingCallRecording(
