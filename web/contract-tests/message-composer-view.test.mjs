@@ -75,6 +75,45 @@ test('only pending or indeterminate SMS conflicts show that the message was alre
   }
 })
 
+test('a line missing after an uncertain send shows the error and preserves the request ID', async t => {
+  const c = await mountMessagesView(t)
+  c.state.draft = 'still awaiting confirmation'
+  const first = c.state.submit()
+  const requestID = c.sends[0].input.request_id
+  c.sends[0].reject(new ApiError('agent unavailable', 503, 'communications_unavailable'))
+  await first
+
+  const replay = c.state.submit()
+  assert.equal(c.sends[1].input.request_id, requestID)
+  c.sends[1].reject(new ApiError('line missing', 404, 'not_found'))
+  await replay
+  assert.equal(c.sends.length, 2)
+  assert.equal(c.state.sendError, translate('errors.not_found'))
+
+  const restored = c.state.submit()
+  assert.equal(c.sends[2].input.request_id, requestID)
+  c.sends[2].reject(new ApiError('outcome unknown', 409, 'request_indeterminate'))
+  await restored
+  assert.equal(c.sends.length, 3)
+  assert.equal(c.state.sendError, translate('messages.sendAlreadySubmitted'))
+})
+
+test('a first send refused because the line is missing releases its request ID', async t => {
+  const c = await mountMessagesView(t)
+  c.state.draft = 'line will return'
+  const first = c.state.submit()
+  c.sends[0].reject(new ApiError('line missing', 404, 'not_found'))
+  await first
+  assert.equal(c.sends.length, 1)
+  assert.equal(c.state.sendError, translate('errors.not_found'))
+
+  const retry = c.state.submit()
+  assert.notEqual(c.sends[1].input.request_id, c.sends[0].input.request_id)
+  c.sends[1].complete()
+  await retry
+  assert.equal(c.state.draft, '')
+})
+
 test('a thread refresh preserves its reading position and does not reopen the conversation', async t => {
   const c = await mountMessagesView(t)
   c.readOlder()

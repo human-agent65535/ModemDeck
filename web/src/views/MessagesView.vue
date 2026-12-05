@@ -860,7 +860,7 @@ async function submit(): Promise<void> {
         failure === 'submitted'
           ? t('messages.sendAlreadySubmitted')
           : userErrorMessage(error, t('messages.sendFailed')),
-        failure === 'submitted' || failure === 'uncertain'
+        failure
       )
       return
     }

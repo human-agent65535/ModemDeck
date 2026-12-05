@@ -52,7 +52,7 @@ test('normal success can still present after clearing, and settles only once', (
   c.text.value = 'next'
   assert.equal(c.isCurrent(send), false)
   assert.equal(c.succeed(send), false)
-  c.fail(send, 'late error', false)
+  c.fail(send, 'late error', 'rejected')
   assert.equal(c.text.value, 'next')
   assert.equal(c.error.value, '')
 })
@@ -89,7 +89,7 @@ test('failure belongs to the original unedited draft, not the currently open con
   const { composer: c, send } = sendingComposer()
   c.openThread('B')
   assert.equal(c.beginSend(target), null, 'another view cannot duplicate the pending send')
-  c.fail(send, 'send failed', false)
+  c.fail(send, 'send failed', 'rejected')
   assert.equal(c.error.value, '')
   assert.equal(c.sending.value, false)
   c.openThread('A')
@@ -99,7 +99,7 @@ test('failure belongs to the original unedited draft, not the currently open con
   assert.equal(c.error.value, '')
   const retry = c.beginSend(target)
   c.text.value = 'newer'
-  c.fail(retry, 'old error', false)
+  c.fail(retry, 'old error', 'rejected')
   assert.equal(c.text.value, 'newer')
   assert.equal(c.error.value, '')
 })
@@ -114,7 +114,7 @@ test('cancelled compose, deleted threads and disposed pages cannot be revived by
   c.openThread('A'); c.text.value = 'deleted'
   const deleted = c.beginSend(target)
   c.forgetThread('A'); c.openThread('A')
-  c.fail(deleted, 'old error', false)
+  c.fail(deleted, 'old error', 'rejected')
   assert.equal(c.text.value, '')
   assert.equal(c.error.value, '')
   c.text.value = 'last'
@@ -129,23 +129,23 @@ test('retrying a message whose send outcome is unknown reuses its request ID', (
   assert.match(send.input.request_id, /^[0-9a-f-]{36}$/)
 
   // A timeout may hide an accepted send, so the retry must be replayable.
-  c.fail(send, 'timed out', true)
+  c.fail(send, 'timed out', 'uncertain')
   const retry = c.beginSend(target)
   assert.equal(retry.input.request_id, send.input.request_id)
 
   // Editing and restoring the text is still the same message.
-  c.fail(retry, 'gateway timeout', true)
+  c.fail(retry, 'gateway timeout', 'uncertain')
   c.text.value = 'firs'
   c.text.value = 'first'
   const restored = c.beginSend(target)
   assert.equal(restored.input.request_id, send.input.request_id)
-  c.fail(restored, 'dropped', true)
+  c.fail(restored, 'dropped', 'uncertain')
 
   // A different text or recipient is a different message.
   c.text.value = 'second'
   const edited = c.beginSend(target)
   assert.notEqual(edited.input.request_id, send.input.request_id)
-  c.fail(edited, 'dropped', true)
+  c.fail(edited, 'dropped', 'uncertain')
   const redirected = c.beginSend({ ...target, to: '+12025550102' })
   assert.notEqual(redirected.input.request_id, edited.input.request_id)
 
@@ -166,7 +166,7 @@ test('a send the server finally rejected retries under a new request ID', () => 
   ]) {
     const { composer: c, send } = sendingComposer()
     assert.equal(messageSendFailure(error), 'rejected')
-    c.fail(send, 'failed', false)
+    c.fail(send, 'failed', 'rejected')
     const retry = c.beginSend(target)
     assert.notEqual(retry.input.request_id, send.input.request_id)
   }
@@ -177,7 +177,6 @@ test('a server or transport failure keeps the request ID because the SMS may hav
     new TypeError('network'),
     new ApiError('timeout', 0, 'request_timeout'),
     new ApiError('request timeout', 408),
-    new ApiError('in progress', 409, 'conflict'),
     new ApiError('internal', 500, 'internal'),
     new ApiError('bad gateway', 502),
     // An Agent transport failure is recorded as indeterminate and answered with 503.
@@ -186,10 +185,40 @@ test('a server or transport failure keeps the request ID because the SMS may hav
   ]) {
     const { composer: c, send } = sendingComposer()
     assert.equal(messageSendFailure(error), 'uncertain')
-    c.fail(send, 'failed', true)
+    c.fail(send, 'failed', 'uncertain')
     const retry = c.beginSend(target)
     assert.equal(retry.input.request_id, send.input.request_id)
   }
+})
+
+test('submitted and uncertain responses both protect the request ID from later rejections', () => {
+  for (const error of [
+    new TypeError('network'),
+    new ApiError('timeout', 408),
+    new ApiError('unavailable', 503),
+    new ApiError('in progress', 409, 'request_pending'),
+    new ApiError('outcome unknown', 409, 'request_indeterminate')
+  ]) {
+    const { composer: c, send } = sendingComposer()
+    c.fail(send, 'failed', messageSendFailure(error))
+    const replay = c.beginSend(target)
+    c.fail(replay, 'conflict', messageSendFailure(new ApiError('conflict', 409, 'conflict')))
+    const validation = c.beginSend(target)
+    c.fail(validation, 'invalid', messageSendFailure(new ApiError('invalid', 400, 'invalid_argument')))
+    const confirmed = c.beginSend(target)
+    assert.equal(confirmed.input.request_id, send.input.request_id)
+    c.fail(confirmed, 'not sent', messageSendFailure(new ApiError('not sent', 409, 'request_failed')))
+    assert.notEqual(c.beginSend(target).input.request_id, send.input.request_id)
+  }
+})
+
+test('a plain conflict keeps the ID until a later definite refusal', () => {
+  const { composer: c, send } = sendingComposer()
+  c.fail(send, 'conflict', messageSendFailure(new ApiError('line conflict', 409, 'conflict')))
+  const replay = c.beginSend(target)
+  assert.equal(replay.input.request_id, send.input.request_id)
+  c.fail(replay, 'missing', messageSendFailure(new ApiError('line missing', 404, 'not_found')))
+  assert.notEqual(c.beginSend(target).input.request_id, send.input.request_id)
 })
 
 test('an automatic resend keeps its original payload and preserves later edits', () => {

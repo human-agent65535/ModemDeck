@@ -3,6 +3,12 @@ import { communicationContracts } from '../api/contract'
 import { ApiError, type SendMessageInput } from '../api/types'
 import { randomRequestID } from '../utils/id'
 
+type DraftRequest = {
+  id: string
+  payload: string
+  mayHaveBeenSubmitted: boolean
+}
+
 type Draft = {
   id: number
   threadKey: string
@@ -14,20 +20,24 @@ type Draft = {
   error: string
   // One idempotency key per outgoing message: a retry of the same message
   // reuses it so the server replays an accepted send instead of sending twice.
-  requestID: string
-  requestPayload: string
+  request: DraftRequest | null
 }
 
-export function messageSendFailure(error: unknown): 'failed' | 'submitted' | 'uncertain' | 'rejected' {
+type MessageSendFailure = 'failed' | 'submitted' | 'uncertain' | 'conflict' | 'rejected'
+
+export function messageSendFailure(error: unknown): MessageSendFailure {
   if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) return 'uncertain'
   const replay = communicationContracts.sendMessage.replayConflict
   if (error.status === replay.status) {
     if (error.code === replay.failed) return 'failed'
     if (error.code === replay.pending || error.code === replay.indeterminate) return 'submitted'
-    // A line conflict can precede the journal lookup on a retry. Keep its ID.
-    return 'uncertain'
+    return 'conflict'
   }
   return error.status === 408 ? 'uncertain' : 'rejected'
+}
+
+function newDraftRequest(payload: string): DraftRequest {
+  return { id: randomRequestID(), payload, mayHaveBeenSubmitted: false }
 }
 
 export type MessageComposerPresentation = Readonly<{
@@ -58,7 +68,7 @@ export function useMessageComposer() {
   function create(threadKey: string, composeKey: string | null, recipient = ''): Draft {
     const draft = reactive<Draft>({
       id: ++nextID, threadKey, composeKey, recipient,
-      text: '', lineID: '', revision: 0, error: '', requestID: '', requestPayload: ''
+      text: '', lineID: '', revision: 0, error: '', request: null
     })
     drafts.set(draft.id, draft)
     return draft
@@ -131,13 +141,10 @@ export function useMessageComposer() {
     if (disposed || pending.value || !draft || !snapshot || !content) return null
     // The server identifies a send by its line, recipient and text.
     const payload = JSON.stringify([target.line_id.trim(), target.to.trim(), content])
-    if (!draft.requestID || draft.requestPayload !== payload) {
-      draft.requestID = randomRequestID()
-      draft.requestPayload = payload
-    }
+    if (draft.request?.payload !== payload) draft.request = newDraftRequest(payload)
     const send = Object.freeze({
       ...snapshot,
-      input: Object.freeze({ ...target, content, request_id: draft.requestID })
+      input: Object.freeze({ ...target, content, request_id: draft.request.id })
     })
     draft.error = ''
     pending.value = send
@@ -146,11 +153,11 @@ export function useMessageComposer() {
 
   function retrySend(send: MessageSend): MessageSend | null {
     const draft = drafts.get(send.draftID)
-    if (!draft || pending.value !== send) return null
-    draft.requestID = randomRequestID()
+    if (!draft?.request || pending.value !== send) return null
+    draft.request = newDraftRequest(draft.request.payload)
     const retry = Object.freeze({
       ...send,
-      input: Object.freeze({ ...send.input, request_id: draft.requestID })
+      input: Object.freeze({ ...send.input, request_id: draft.request.id })
     })
     pending.value = retry
     return retry
@@ -162,27 +169,29 @@ export function useMessageComposer() {
     const present = isCurrent(send)
     const draft = drafts.get(send.draftID)
     pending.value = null
-    if (draft) releaseRequestID(draft, send)
-    if (draft?.revision === send.revision) {
+    if (!draft) return present
+    if (draft.request?.id === send.input.request_id) draft.request = null
+    if (draft.revision === send.revision) {
       draft.text = ''
       draft.error = ''
     }
     return present
   }
 
-  /** `outcomeUnknown` keeps the request ID so retrying the same message cannot send it twice. */
-  function fail(send: MessageSend, message: string, outcomeUnknown: boolean): void {
+  function fail(send: MessageSend, message: string, failure: MessageSendFailure): void {
     if (pending.value !== send) return
     pending.value = null
     const draft = drafts.get(send.draftID)
-    if (draft && !outcomeUnknown) releaseRequestID(draft, send)
-    if (draft?.revision === send.revision) draft.error = message
-  }
-
-  function releaseRequestID(draft: Draft, send: MessageSend): void {
-    if (draft.requestID !== send.input.request_id) return
-    draft.requestID = ''
-    draft.requestPayload = ''
+    if (!draft) return
+    const request = draft.request
+    if (request && request.id === send.input.request_id) {
+      if (failure === 'submitted' || failure === 'uncertain') request.mayHaveBeenSubmitted = true
+      // A rejection of this attempt can occur before the server reads the earlier outcome.
+      if (failure === 'failed' || (failure === 'rejected' && !request.mayHaveBeenSubmitted)) {
+        draft.request = null
+      }
+    }
+    if (draft.revision === send.revision) draft.error = message
   }
 
   function dispose(): void {
