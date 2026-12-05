@@ -151,6 +151,65 @@ manifest_job=$(workflow_job manifest)
 [ -n "$publish_job" ] || fail "release workflow has no publish job"
 [ -n "$manifest_job" ] || fail "release workflow has no manifest job"
 
+# Run the actual retain step with a local verifier and registry fixture.
+test_root=$(mktemp -d)
+trap 'rm -rf -- "$test_root"' EXIT
+printf '%s\n' "$publish_job" | awk -v condition="        if: matrix.mode == 'retain'" '
+    /^      - name:/ { retain = body = 0 }
+    $0 == condition { retain = 1 }
+    retain && /^        run: \|$/ { body = 1; next }
+    body { print }
+' >"${test_root}/retain.sh"
+cat >"${test_root}/mocks.bash" <<'EOF'
+node() {
+    [[ "$1" == deploy/verify-release-manifest.mjs && "$2" == "${SOURCE_VERSION}" &&
+       "$3" == "$(cat deploy/release-signing-key.pub)" &&
+       "$4" == "https://github.com/${GITHUB_REPOSITORY}/releases/download/%s/release-manifest.json" ]] || return 1
+    [[ "$VERIFY" == ok ]] || return 1
+    printf '%s %s %s\n' api ghcr.io/example/modemdeck "$OTHER_DIGEST" \
+        hardware "$IMAGE" "$SIGNED_DIGEST"
+}
+docker() {
+    case "$1 $2 $3" in
+        'buildx imagetools create') printf '%s\n' "$@" >>"$COPY_ARGS" ;;
+        'buildx imagetools inspect')
+            [[ "$4" == "${IMAGE}:${RELEASE_TAG}" ]] || return 1
+            printf '%s\n' "$COPIED_DIGEST" ;;
+        *) return 1 ;;
+    esac
+}
+EOF
+(
+    cd "$repo_dir"
+    export BASH_ENV="${test_root}/mocks.bash" GITHUB_OUTPUT="${test_root}/output"
+    export COPY_ARGS="${test_root}/copy" COMPONENT=hardware IMAGE=ghcr.io/example/modemdeck-hardware
+    export GITHUB_REPOSITORY=example/ModemDeck SOURCE_VERSION=v1.2.3 RELEASE_TAG=v1.2.4 VCS_REF=fixture
+    SIGNED_DIGEST="sha256:$(printf '%064d' 1)"
+    OTHER_DIGEST="sha256:$(printf '%064d' 2)"
+    export SIGNED_DIGEST OTHER_DIGEST
+    VERIFY=ok COPIED_DIGEST="$SIGNED_DIGEST" bash "${test_root}/retain.sh"
+    grep -Fxq "${IMAGE}@${SIGNED_DIGEST}" "$COPY_ARGS" ||
+        fail "retain did not copy the signed component digest"
+    grep -Fxq "${IMAGE}:${RELEASE_TAG}" "$COPY_ARGS" ||
+        fail "retain did not copy to the new release tag"
+    if grep -Fxq "${IMAGE}:${SOURCE_VERSION}" "$COPY_ARGS"; then
+        fail "retain used a mutable source tag"
+    fi
+    grep -Fxq "digest=${SIGNED_DIGEST}" "$GITHUB_OUTPUT" ||
+        fail "retain did not hand off the verified digest"
+    : >"$COPY_ARGS"
+    : >"$GITHUB_OUTPUT"
+    if VERIFY=invalid COPIED_DIGEST="$SIGNED_DIGEST" bash "${test_root}/retain.sh"; then
+        fail "retain accepted a failed manifest verification"
+    fi
+    [ ! -s "$COPY_ARGS" ] && [ ! -s "$GITHUB_OUTPUT" ] ||
+        fail "retain used an unverified manifest"
+    if VERIFY=ok COPIED_DIGEST="$OTHER_DIGEST" bash "${test_root}/retain.sh" 2>"${test_root}/mismatch"; then
+        fail "retain accepted a different destination digest"
+    fi
+    [ ! -s "$GITHUB_OUTPUT" ] || fail "retain handed off a mismatched digest"
+)
+
 # The manifest is signed only after the checks and every publish leg succeed,
 # and it signs the digests those legs produced, never a re-read mutable tag.
 for manifest_need in '      - checks' '      - publish'; do
@@ -173,6 +232,10 @@ printf '%s\n' "$manifest_job" | grep -Fq 'digest_file="image-digest/${component}
     fail "manifest job does not sign the handed-over digests"
 printf '%s\n' "$publish_job" | grep -Fq 'BUILT_DIGEST: ${{ steps.build.outputs.digest }}' ||
     fail "publish job does not take a rebuilt digest from its own build"
+printf '%s\n' "$publish_job" | grep -Fq 'RETAINED_DIGEST: ${{ steps.retain.outputs.digest }}' ||
+    fail "publish job does not take a retained digest from the verified copy"
+printf '%s\n' "$publish_job" | grep -Fq 'digest="${RETAINED_DIGEST}"' ||
+    fail "publish job does not use the retained digest"
 printf '%s\n' "$publish_job" | grep -Fq 'name: image-digest-${{ matrix.component }}' ||
     fail "publish job does not hand its digest to the manifest job"
 printf '%s\n' "$publish_job" | grep -Fq 'printf '"'"'%s\n'"'"' "${digest}" > "image-digest/${COMPONENT}"' ||

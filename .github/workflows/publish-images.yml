@@ -204,33 +204,50 @@ jobs:
 
       - name: Retain unchanged image under release tag
         if: matrix.mode == 'retain'
+        id: retain
         shell: bash
         env:
+          COMPONENT: ${{ matrix.component }}
           RELEASE_TAG: ${{ needs.release.outputs.release-tag }}
           SOURCE_VERSION: ${{ matrix.source_version }}
           VCS_REF: ${{ needs.release.outputs.vcs-ref }}
         run: |
           set -euo pipefail
+          verified_images="$(node deploy/verify-release-manifest.mjs "${SOURCE_VERSION}" \
+            "$(cat deploy/release-signing-key.pub)" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/%s/release-manifest.json")"
+          digest="$(awk -v component="${COMPONENT}" -v image="${IMAGE}" \
+            '$1 == component && $2 == image { print $3 }' <<<"${verified_images}")"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "signed ${SOURCE_VERSION} manifest does not publish ${COMPONENT} as ${IMAGE}" >&2
+            exit 1
+          fi
           docker buildx imagetools create \
             --tag "${IMAGE}:${RELEASE_TAG}" \
             --tag "${IMAGE}:sha-${VCS_REF}" \
-            "${IMAGE}:${SOURCE_VERSION}"
+            "${IMAGE}@${digest}"
+          copied_digest="$(docker buildx imagetools inspect \
+            "${IMAGE}:${RELEASE_TAG}" --format '{{.Manifest.Digest}}')"
+          if [[ "${copied_digest}" != "${digest}" ]]; then
+            echo "copied ${COMPONENT} digest ${copied_digest} differs from signed digest ${digest}" >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
 
       - name: Resolve published digest
         id: image
         shell: bash
         env:
           BUILT_DIGEST: ${{ steps.build.outputs.digest }}
+          RETAINED_DIGEST: ${{ steps.retain.outputs.digest }}
           COMPONENT: ${{ matrix.component }}
           MODE: ${{ matrix.mode }}
-          RELEASE_TAG: ${{ needs.release.outputs.release-tag }}
         run: |
           set -euo pipefail
           if [[ "${MODE}" == build ]]; then
             digest="${BUILT_DIGEST}"
           else
-            digest="$(docker buildx imagetools inspect \
-              "${IMAGE}:${RELEASE_TAG}" --format '{{.Manifest.Digest}}')"
+            digest="${RETAINED_DIGEST}"
           fi
           [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
