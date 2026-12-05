@@ -475,6 +475,24 @@ func (p *Provider) observeATCalls(ctx context.Context) {
 	}
 }
 
+func (p *Provider) lineForATCall(callID string) string {
+	p.atCallStateMu.Lock()
+	defer p.atCallStateMu.Unlock()
+	for lineID, calls := range p.atCalls {
+		for _, call := range calls {
+			if call.id == callID {
+				return lineID
+			}
+		}
+	}
+	for lineID, call := range p.atPendingCalls {
+		if call.id == callID {
+			return lineID
+		}
+	}
+	return ""
+}
+
 func (p *Provider) hasATCallActivity() bool {
 	p.atCallStateMu.Lock()
 	defer p.atCallStateMu.Unlock()

@@ -2,6 +2,8 @@ package modemmanager
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -187,4 +189,158 @@ func validCallPaths(
 		return result[i] < result[j]
 	})
 	return result, nil
+}
+
+// hydrateCleanupCalls records which call lists could not be verified while
+// leaving time for every subsequent modem in the same cleanup round.
+func (p *Provider) hydrateCleanupCalls(ctx context.Context, operation string, objects ManagedObjects) (failed []dbus.ObjectPath, partialErr error) {
+	paths := voiceModemPaths(objects)
+	for i, modemPath := range paths {
+		lineCtx, cancel := cleanupStepContext(ctx, len(paths)-i)
+		hydrateErr := p.hydrateModemCalls(lineCtx, operation, objects, modemPath)
+		cancel()
+		if hydrateErr != nil {
+			failed = append(failed, modemPath)
+			partialErr = errors.Join(
+				partialErr,
+				fmt.Errorf("enumerate calls on modem %s: %w", modemPath, hydrateErr),
+			)
+		}
+	}
+	return failed, partialErr
+}
+
+// CallsForLeaseCleanup returns confirmed calls even when some lines cannot be
+// inspected. Any error keeps the lease pending until a later complete read.
+func (p *Provider) CallsForLeaseCleanup(ctx context.Context) ([]domain.Call, error) {
+	p.callMu.Lock()
+	defer p.callMu.Unlock()
+	parsed, err := p.terminationSnapshot(ctx, "lease_call_cleanup", "")
+	return parsed.Calls, err
+}
+
+// terminationSnapshot requires a fresh call list on the target line. With
+// no target, return every confirmed call together with any inspection errors.
+func (p *Provider) terminationSnapshot(ctx context.Context, operation, targetID string) (ParsedObjects, error) {
+	identity, err := p.resolveProviderIdentity(ctx, operation)
+	if err != nil {
+		return ParsedObjects{}, err
+	}
+	watermark := p.callLifecycle.watermark()
+	objects, err := p.managedObjects(ctx, operation)
+	if err != nil {
+		return ParsedObjects{}, err
+	}
+
+	var partialErr error
+	if targetID == "" {
+		partialErr = p.retainReadableCallModems(ctx, operation, objects)
+	} else {
+		if err := p.selectCallModem(ctx, operation, objects, identity, targetID); err != nil {
+			return ParsedObjects{}, err
+		}
+		if _, err := p.hydrateCalls(ctx, operation, objects); err != nil {
+			return ParsedObjects{}, err
+		}
+		if _, err := p.hydrateReferencedSIMs(ctx, operation, objects); err != nil {
+			return ParsedObjects{}, err
+		}
+	}
+	parsed := ParseManagedObjects(objects, identity)
+	// Parsing exposes actionable calls only for routable lines. A live call
+	// without a stable line ID must still keep lease cleanup pending.
+	if targetID == "" {
+		for _, modem := range voiceModemPaths(objects) {
+			paths, _ := objectPathValuesProperty(objects[modem][voiceInterface], "Calls")
+			for _, path := range paths {
+				if _, routed := parsed.CallPaths[identity.callID(path)]; routed {
+					continue
+				}
+				if state, known := int32Property(objects[path][callInterface], "State"); !known || state != callStateTerminated {
+					partialErr = errors.Join(partialErr, fmt.Errorf("cannot route call %s on modem %s", path, modem))
+				}
+			}
+		}
+	}
+	if !p.projectCallLifecycleForLines(&parsed, watermark, p.now().UTC(), false) {
+		return ParsedObjects{}, domain.Unavailable(operation, "ModemManager changed during the snapshot", nil)
+	}
+	p.projectVoiceCapabilities(ctx, operation, &parsed)
+	for i := range parsed.Lines {
+		line := &parsed.Lines[i]
+		lineCtx, cancel := cleanupStepContext(ctx, len(parsed.Lines)-i+1)
+		err := p.refreshAuthoritativeATLineCalls(lineCtx, operation, &parsed, line)
+		cancel()
+		if err != nil {
+			// A cached AT lifecycle cannot authorize a hangup after CLCC failed.
+			removeProjectedATCalls(&parsed, line)
+			partialErr = errors.Join(partialErr, fmt.Errorf("enumerate calls on line %s: %w", line.ID, err))
+		}
+	}
+	if identity.providerEpoch() != p.ids.providerEpoch() || !p.callLifecycle.validWatermark(watermark) {
+		return ParsedObjects{}, domain.Unavailable(operation, "ModemManager changed during the snapshot", nil)
+	}
+	return parsed, partialErr
+}
+
+func (p *Provider) retainReadableCallModems(ctx context.Context, operation string, objects ManagedObjects) error {
+	// Reserve time for AT lines and the termination command.
+	enumerationCtx, cancel := cleanupStepContext(ctx, 2)
+	defer cancel()
+	failed, err := p.hydrateCleanupCalls(enumerationCtx, operation, objects)
+	for _, modem := range failed {
+		delete(objects, modem)
+	}
+	return err
+}
+
+func (p *Provider) selectCallModem(ctx context.Context, operation string, objects ManagedObjects, identity *instanceIDs, callID string) error {
+	owner, err := modemListingCall(objects, identity, operation, callID)
+	if err != nil {
+		return err
+	}
+	if owner == "" {
+		// A cached AT lifecycle only locates the modem. The command still
+		// requires the same ID in a fresh CLCC read on that line.
+		if lineID := p.lineForATCall(callID); lineID != "" {
+			owner = ParseManagedObjects(objects, identity).LinePaths[lineID]
+		}
+	}
+	if owner == "" {
+		// Some modems expose the association only through Voice.ListCalls.
+		partialErr := p.retainReadableCallModems(ctx, operation, objects)
+		owner, err = modemListingCall(objects, identity, operation, callID)
+		if err != nil {
+			return err
+		}
+		if owner == "" {
+			if partialErr != nil {
+				return partialErr
+			}
+			return domain.NotFound(operation, "active call was not found")
+		}
+	}
+	for path, interfaces := range objects {
+		if _, modem := interfaces[modemInterface]; modem && path != owner {
+			delete(objects, path)
+		}
+	}
+	return nil
+}
+
+func modemListingCall(objects ManagedObjects, identity *instanceIDs, operation, targetID string) (dbus.ObjectPath, error) {
+	var owner dbus.ObjectPath
+	for _, modem := range voiceModemPaths(objects) {
+		paths, _ := objectPathValuesProperty(objects[modem][voiceInterface], "Calls")
+		for _, path := range paths {
+			if identity.callID(path) != targetID {
+				continue
+			}
+			if owner != "" && owner != modem {
+				return "", domain.Conflict(operation, "call is listed by multiple modems")
+			}
+			owner = modem
+		}
+	}
+	return owner, nil
 }

@@ -2,11 +2,15 @@ package modemmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/human-agent65535/modemdeck/agent/internal/controllease"
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
 )
 
@@ -56,29 +60,115 @@ func listCallsFailures(count int) []error {
 	return failures
 }
 
-func TestHangupIsVerifiedWhileAnotherModemCannotBeEnumerated(t *testing.T) {
+func TestTerminationWhileAnotherModemCannotBeEnumerated(t *testing.T) {
 	t.Parallel()
-	caller := newFakeCaller(twoModemCallObjects())
-	// Modem A enumerates once for the command snapshot and then keeps failing.
+	for _, test := range []struct {
+		name    string
+		state   int32
+		command func(*Provider, context.Context, domain.CallCommandRequest) (domain.CommandReceipt, error)
+	}{
+		{"hangup", 4, (*Provider).HangupCall},
+		{"reject", 3, (*Provider).RejectCall},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			objects := twoModemCallObjects()
+			objects[healthyCallPath][callInterface]["State"] = dbus.MakeVariant(test.state)
+			caller := newFakeCaller(objects)
+			caller.errors[voiceInterface+".ListCalls"] = errors.New("modem A unavailable")
+			caller.terminateOnHangup = true
+			provider := newTestProvider(caller)
+			callID := provider.ids.callID(healthyCallPath)
+
+			if _, err := test.command(provider, context.Background(), domain.CallCommandRequest{
+				RequestID: "request-end-beside-unreadable-modem",
+				CallID:    callID,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if count := countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup"); count != 1 {
+				t.Fatalf("healthy call hangups = %d, want 1", count)
+			}
+			if count := countMethod(caller.invocations(), modemInterface+".Reset"); count != 0 {
+				t.Fatalf("Reset calls = %d, want 0", count)
+			}
+		})
+	}
+}
+
+func TestHangupDiscoversTargetThroughListCalls(t *testing.T) {
+	t.Parallel()
+	objects := twoModemCallObjects()
+	delete(objects[healthyModemPath][voiceInterface], "Calls")
+	caller := newFakeCaller(objects)
+	caller.callLists[healthyModemPath] = []dbus.ObjectPath{healthyCallPath}
 	caller.errorSequences = map[string][]error{
-		voiceInterface + ".ListCalls": append([]error{nil}, listCallsFailures(64)...),
+		voiceInterface + ".ListCalls": {errors.New("modem A unavailable"), nil},
 	}
 	caller.terminateOnHangup = true
 	provider := newTestProvider(caller)
-	var callID string
-	for _, call := range ParseManagedObjects(twoModemCallObjects(), provider.ids).Calls {
-		callID = call.ID
+	_, err := provider.HangupCall(context.Background(), domain.CallCommandRequest{
+		RequestID: "hangup-after-call-list-discovery",
+		CallID:    provider.ids.callID(healthyCallPath),
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	if count := countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup"); count != 1 {
+		t.Fatalf("healthy call hangups = %d, want 1", count)
+	}
+}
 
-	if _, err := provider.HangupCall(context.Background(), domain.CallCommandRequest{
-		RequestID: "request-hangup-beside-unreadable-modem",
-		CallID:    callID,
-	}); err != nil {
-		t.Fatalf("HangupCall() error = %v", err)
+func TestLeaseCleanupCannotConfirmEmptyWhenActiveCallHasNoRoutableLine(t *testing.T) {
+	t.Parallel()
+	objects := twoModemCallObjects()
+	delete(objects, unreadableModemPath)
+	delete(objects[healthyModemPath][modemInterface], "Physdev")
+	delete(objects[healthyModemPath][modemInterface], "EquipmentIdentifier")
+	provider := newTestProvider(newFakeCaller(objects))
+	if calls, err := provider.CallsForLeaseCleanup(context.Background()); err == nil || len(calls) != 0 {
+		t.Fatalf("cleanup of an unroutable active call = %+v, %v", calls, err)
 	}
-	if count := countMethod(caller.invocations(), modemInterface+".Reset"); count != 0 {
-		t.Fatalf("Reset calls = %d, want 0", count)
-	}
+}
+
+func TestLeaseReleaseEndsReadableCallsAndBlocksUntilAllLinesAreReadable(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		caller := newFakeCaller(twoModemCallObjects())
+		caller.errors[voiceInterface+".ListCalls"] = errors.New("modem A unavailable")
+		caller.terminateOnHangup = true
+		provider := newTestProvider(caller)
+		manager, err := controllease.New(provider, controllease.Options{CheckInterval: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manager.Renew("app-a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.Release(context.Background(), "app-a"); err == nil {
+			t.Fatal("release accepted an unreadable line")
+		}
+		if count := countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup"); count != 1 {
+			t.Fatalf("healthy call hangups = %d, want 1", count)
+		}
+		if _, err := manager.Renew("app-b"); err == nil {
+			t.Fatal("new controller acquired while line A is unreadable")
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go manager.Run(ctx)
+		synctest.Wait()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if _, err := manager.Renew("app-b"); err == nil {
+			t.Fatal("new controller acquired after another incomplete cleanup")
+		}
+		delete(caller.errors, voiceInterface+".ListCalls")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if _, err := manager.Renew("app-b"); err != nil {
+			t.Fatalf("lease after both lines are confirmed empty: %v", err)
+		}
+	})
 }
 
 func TestEmergencyHangupDoesNotResetHealthyModemWhileAnotherCannotBeEnumerated(t *testing.T) {

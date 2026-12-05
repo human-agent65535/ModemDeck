@@ -75,6 +75,12 @@ func (l *callLifecycle) watermark() uint64 {
 	return l.revision
 }
 
+func (l *callLifecycle) validWatermark(watermark uint64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return watermark >= l.clearedAt
+}
+
 func (l *callLifecycle) clear() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -302,6 +308,10 @@ func (p *Provider) seedOutgoingCall(identity *instanceIDs, path dbus.ObjectPath,
 }
 
 func (p *Provider) projectCallLifecycle(parsed *ParsedObjects, watermark uint64, at time.Time) bool {
+	return p.projectCallLifecycleForLines(parsed, watermark, at, true)
+}
+
+func (p *Provider) projectCallLifecycleForLines(parsed *ParsedObjects, watermark uint64, at time.Time, complete bool) bool {
 	l := p.callLifecycle
 	if l == nil {
 		return true
@@ -348,6 +358,11 @@ func (p *Provider) projectCallLifecycle(parsed *ParsedObjects, watermark uint64,
 	}
 	for id, c := range l.calls {
 		if present[id] {
+			continue
+		}
+		// A target-only or partial inventory carries no evidence about
+		// calls on lines omitted from this read.
+		if _, included := parsed.LinePaths[c.projection.LineID]; !complete && !included {
 			continue
 		}
 		if at.Sub(c.seen) >= terminalCallRetention {

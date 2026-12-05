@@ -22,6 +22,7 @@ const (
 )
 
 type CallController interface {
+	CallsForLeaseCleanup(context.Context) ([]domain.Call, error)
 	Snapshot(context.Context) (domain.Snapshot, error)
 	HangupCall(context.Context, domain.CallCommandRequest) (domain.CommandReceipt, error)
 }
@@ -185,7 +186,7 @@ func (m *Manager) Release(ctx context.Context, controllerID string) error {
 	m.expiring = true
 	m.mu.Unlock()
 
-	err = m.hangupAll(ctx, "released")
+	err = m.cleanupLease(ctx, "released")
 	m.finishExpiration(err == nil)
 	return err
 }
@@ -236,7 +237,7 @@ func (m *Manager) expire(ctx context.Context) (bool, error) {
 	if !m.beginExpiration() {
 		return false, nil
 	}
-	err := m.hangupAll(ctx, "lease_expired")
+	err := m.cleanupLease(ctx, "lease_expired")
 	m.finishExpiration(err == nil)
 	return true, err
 }
@@ -271,6 +272,38 @@ func (m *Manager) finishExpiration(success bool) {
 	m.mu.Unlock()
 }
 
+func (m *Manager) cleanupLease(ctx context.Context, reason string) error {
+	ctx = normalizeContext(ctx)
+	calls, inspectErr := m.inspectLeaseCalls(ctx, reason)
+	if len(calls) == 0 {
+		return inspectErr
+	}
+	if err := errors.Join(inspectErr, m.hangupCalls(ctx, reason, calls)); err != nil {
+		return err
+	}
+
+	// A successful command (including forced reset) covers its target. Only
+	// a complete, empty inventory authorizes the next lease owner.
+	calls, err := m.inspectLeaseCalls(ctx, reason)
+	if err != nil {
+		return err
+	}
+	if len(calls) > 0 {
+		return fmt.Errorf("active calls remain after %s", reason)
+	}
+	return nil
+}
+
+func (m *Manager) inspectLeaseCalls(ctx context.Context, reason string) ([]domain.Call, error) {
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	calls, err := m.controller.CallsForLeaseCleanup(ctx)
+	if err != nil {
+		err = fmt.Errorf("inspect calls during %s: %w", reason, err)
+	}
+	return activeCalls(calls), err
+}
+
 func (m *Manager) hangupAll(ctx context.Context, reason string) error {
 	ctx = normalizeContext(ctx)
 	snapshotContext, cancel := context.WithTimeout(ctx, m.timeout)
@@ -280,9 +313,13 @@ func (m *Manager) hangupAll(ctx context.Context, reason string) error {
 		return fmt.Errorf("inspect calls during %s: %w", reason, err)
 	}
 
+	return m.hangupCalls(ctx, reason, activeCalls(snapshot.Calls))
+}
+
+func (m *Manager) hangupCalls(ctx context.Context, reason string, calls []domain.Call) error {
 	var result error
 	failedLines := make(map[string]struct{})
-	for _, call := range activeCalls(snapshot.Calls) {
+	for _, call := range calls {
 		if call.LineID != "" {
 			if _, failed := failedLines[call.LineID]; failed {
 				continue

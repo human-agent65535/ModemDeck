@@ -92,6 +92,17 @@ func TestAuthoritativeATSnapshotFailsWhenFreshCallListCannotBeRead(t *testing.T)
 	if _, err := provider.Snapshot(context.Background()); err == nil {
 		t.Fatal("Snapshot() accepted cached AT calls after fresh enumeration failed")
 	}
+	if calls, err := provider.CallsForLeaseCleanup(context.Background()); err == nil || len(calls) != 0 {
+		t.Fatalf("lease cleanup accepted an unverified AT call: calls=%+v err=%v", calls, err)
+	}
+	_, err = provider.HangupCall(context.Background(), domain.CallCommandRequest{
+		RequestID: "hangup-unreadable-at-line",
+		CallID:    first.Calls[0].ID,
+	})
+	if err == nil {
+		t.Fatal("hangup accepted an unverified AT call")
+	}
+	assertATInvocationCount(t, caller.invocations(), quectelHangupCall, 0)
 }
 
 func TestAuthoritativeATSnapshotPreservesVerifiedCallMedia(t *testing.T) {

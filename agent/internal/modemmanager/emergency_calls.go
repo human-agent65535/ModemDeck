@@ -44,7 +44,7 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 		if _, isATCall := parsed.ATCallLines[call.ID]; isATCall {
 			continue
 		}
-		callCtx, cancel := emergencyStepContext(ctx, len(calls)-i+len(lineIndexes))
+		callCtx, cancel := cleanupStepContext(ctx, len(calls)-i+len(lineIndexes))
 		err := p.terminateCallWithCleanup(callCtx, callCtx, operation, call, parsed)
 		cancel()
 		if err != nil && !errors.Is(err, domain.ErrForcedCallTermination) {
@@ -58,7 +58,7 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 		if !path.IsValid() {
 			continue
 		}
-		lineCtx, cancel := emergencyStepContext(ctx, len(lineIndexes)-i)
+		lineCtx, cancel := cleanupStepContext(ctx, len(lineIndexes)-i)
 		err := p.emergencyHangupATLine(lineCtx, line, path, reason)
 		cancel()
 		if err != nil {
@@ -88,20 +88,9 @@ func (p *Provider) emergencySnapshot(
 		return ParsedObjects{}, nil, err
 	}
 	// Reserve half of the remaining round for hangups and AT-only lines.
-	enumerationCtx, cancelEnumeration := emergencyStepContext(ctx, 2)
+	enumerationCtx, cancelEnumeration := cleanupStepContext(ctx, 2)
 	defer cancelEnumeration()
-	paths := voiceModemPaths(objects)
-	for i, modemPath := range paths {
-		lineCtx, cancel := emergencyStepContext(enumerationCtx, len(paths)-i)
-		hydrateErr := p.hydrateModemCalls(lineCtx, operation, objects, modemPath)
-		cancel()
-		if hydrateErr != nil {
-			partialErr = errors.Join(
-				partialErr,
-				fmt.Errorf("enumerate calls on modem %s: %w", modemPath, hydrateErr),
-			)
-		}
-	}
+	_, partialErr = p.hydrateCleanupCalls(enumerationCtx, operation, objects)
 	parsed = ParseManagedObjects(objects, identity)
 	if !p.projectCallLifecycle(&parsed, callWatermark, p.now().UTC()) {
 		partialErr = errors.Join(
@@ -232,7 +221,7 @@ func activeCallsForEmergency(calls []domain.Call) []domain.Call {
 
 // Divide the remaining time between pending steps. A quick step leaves its
 // unused budget available to the following ones.
-func emergencyStepContext(ctx context.Context, remaining int) (context.Context, context.CancelFunc) {
+func cleanupStepContext(ctx context.Context, remaining int) (context.Context, context.CancelFunc) {
 	if deadline, ok := ctx.Deadline(); ok {
 		return context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
 	}

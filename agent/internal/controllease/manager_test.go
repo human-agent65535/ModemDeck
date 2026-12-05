@@ -41,6 +41,11 @@ func (stub *controllerStub) Snapshot(context.Context) (domain.Snapshot, error) {
 	return domain.Snapshot{Calls: append([]domain.Call(nil), stub.calls...)}, nil
 }
 
+func (stub *controllerStub) CallsForLeaseCleanup(ctx context.Context) ([]domain.Call, error) {
+	snapshot, err := stub.Snapshot(ctx)
+	return snapshot.Calls, err
+}
+
 func (stub *controllerStub) HangupCall(
 	_ context.Context,
 	request domain.CallCommandRequest,
@@ -266,9 +271,9 @@ func TestManagerRetriesExpiredCleanupAfterSnapshotFailure(t *testing.T) {
 	}
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
-	if controller.snapshots != 2 || controller.hangupCount != 1 {
+	if controller.snapshots != 3 || controller.hangupCount != 1 {
 		t.Fatalf(
-			"snapshots = %d, hangups = %d; want 2, 1",
+			"snapshots = %d, hangups = %d; want 3, 1",
 			controller.snapshots,
 			controller.hangupCount,
 		)

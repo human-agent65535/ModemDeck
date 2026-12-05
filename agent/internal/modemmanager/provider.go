@@ -1010,12 +1010,18 @@ func (p *Provider) controlCall(
 	p.callMu.Lock()
 	defer p.callMu.Unlock()
 
-	parsed, err := p.snapshotContent(ctx, operation)
-	if err != nil {
-		return domain.CommandReceipt{}, err
+	var parsed ParsedObjects
+	var err error
+	if operation == "hangup_call" || operation == "reject_call" {
+		parsed, err = p.terminationSnapshot(ctx, operation, request.CallID)
+	} else {
+		parsed, err = p.snapshotContent(ctx, operation)
+		if err == nil {
+			p.projectVoiceCapabilities(ctx, operation, &parsed)
+			err = p.refreshAuthoritativeATCalls(ctx, operation, &parsed)
+		}
 	}
-	p.projectVoiceCapabilities(ctx, operation, &parsed)
-	if err := p.refreshAuthoritativeATCalls(ctx, operation, &parsed); err != nil {
+	if err != nil {
 		return domain.CommandReceipt{}, err
 	}
 	call, found := findCall(parsed.Calls, request.CallID)
