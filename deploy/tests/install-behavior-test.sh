@@ -855,6 +855,7 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
 
     # Only a stopped container outside the active Git profile remains, with no .env.
     rm "${test_root}/services/hardware" "${test_root}/services/api" "${test_root}/services/modemdeck" "${fixture}/.env"
+    rm "${test_root}/updater-state/installed-version"
     printf '%s\n' false >"${test_root}/services/updater"
     : >"${test_root}/commands.log"
     if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail "${fixture}/install.sh" --git --rebuild-all \
@@ -862,6 +863,7 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
         fail "rebuild accepted unhealthy Hardware"
     fi
     grep -q '^  updater: stopped' "${test_root}/stopped.log" || fail "report missed stopped Updater"
+    grep -Fxq '  Updater installed-version: missing' "${test_root}/stopped.log" || fail 'report missed absent version record'
     grep -Fq '.env: missing' "${test_root}/stopped.log" || fail "report missed absent .env"
     grep -qx false "${test_root}/services/updater" || fail "rebuild touched the stopped Updater"
     if grep -Eq '^docker\|compose .* down( |$)' "${test_root}/commands.log"; then fail "repair ran down"; fi
@@ -875,6 +877,15 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
         grep -q "^  $service: unknown (status unavailable)" "${test_root}/unknown.log" ||
             fail "report guessed $service after a failed status read"
     done
+
+    mkdir "${test_root}/updater-state/installed-version"
+    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail "${fixture}/install.sh" --git --rebuild-all \
+        >"${test_root}/unreadable-version.log" 2>&1; then
+        fail 'rebuild accepted unhealthy Hardware with an unreadable version record'
+    fi
+    grep -Fxq '  Updater installed-version: unknown' "${test_root}/unreadable-version.log" ||
+        fail 'report did not distinguish an unreadable version record from an absent record'
+    rmdir "${test_root}/updater-state/installed-version"
 
     # A late failure must report the files actually committed.
     if common_env MODEMDECK_TEST_DIGEST_OFFSET=4 MODEMDECK_INSTALL_STATE_DIR="${test_root}/new-state" \

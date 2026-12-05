@@ -219,8 +219,11 @@ report_deployment() {
         find_updater_installed_version || exit 1
         if [ -f "$updater_installed_version_file" ]; then
             tr -d '\r\n' <"$updater_installed_version_file"
-        else
+        elif version_record=$(find -H "$updater_state_mountpoint" -mindepth 1 -maxdepth 1 -name installed-version) &&
+            [ -z "$version_record" ]; then
             printf missing
+        else
+            exit 1
         fi
     ) || disk_version=unknown
     printf '  Updater installed-version: %s\n' "${disk_version:-unknown}" >&2
