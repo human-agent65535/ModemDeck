@@ -57,8 +57,9 @@ type Provider struct {
 	qdc507Voice   QDC507VoiceRuntime
 	qdc507USB     QDC507USBProvisioner
 
-	callMu   sync.Mutex
-	configMu sync.Mutex
+	callMu             sync.Mutex
+	pendingLeaseModems map[dbus.ObjectPath]struct{} // protected by callMu
+	configMu           sync.Mutex
 
 	networkOperationMu sync.Mutex
 	networkOperations  map[string]struct{}
@@ -213,6 +214,7 @@ func newProviderWithOptions(
 		voiceProbes:        make(map[string]voiceProbeResult),
 		atCalls:            make(map[string]map[int]atCallLifecycle),
 		atPendingCalls:     make(map[string]atCallLifecycle),
+		pendingLeaseModems: make(map[dbus.ObjectPath]struct{}),
 		messageProperties:  newMessagePropertyCache(defaultMessagePropertyCacheLimit),
 		callLifecycle:      newCallLifecycle(),
 		changes:            newChangeHub(),

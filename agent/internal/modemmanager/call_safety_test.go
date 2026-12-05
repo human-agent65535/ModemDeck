@@ -355,3 +355,55 @@ func TestDuplicateATLineIDsCannotAuthorizeCleanup(t *testing.T) {
 		})
 	}
 }
+
+func TestLeaseRetryRequiresEvidenceFromMissingPhysicalModem(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		objects := twoModemCallObjects()
+		aCall := dbus.ObjectPath("/org/freedesktop/ModemManager1/Call/2")
+		objects[aCall] = Interfaces{callInterface: Properties{"State": dbus.MakeVariant(int32(4))}}
+		caller := newFakeCaller(objects)
+		caller.callLists[unreadableModemPath] = []dbus.ObjectPath{aCall}
+		caller.errors[voiceInterface+".ListCalls"] = errors.New("temporarily unreadable")
+		caller.terminateOnHangup = true
+		manager, err := controllease.New(newTestProvider(caller), controllease.Options{CheckInterval: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manager.Renew("first"); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.Release(context.Background(), "first"); err == nil {
+			t.Fatal("first scan accepted unreadable modem")
+		}
+		if countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
+			t.Fatal("healthy call was not ended")
+		}
+		missing := objects[unreadableModemPath]
+		delete(objects, unreadableModemPath)
+		delete(caller.errors, voiceInterface+".ListCalls")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go manager.Run(ctx)
+		synctest.Wait()
+		tick := func() { time.Sleep(time.Second); synctest.Wait() }
+		tick()
+		if _, err := manager.Renew("second"); err == nil {
+			t.Fatal("missing physical path was accepted as idle")
+		}
+		// A modem can reappear before it exports its voice interface.
+		objects[unreadableModemPath] = Interfaces{modemInterface: missing[modemInterface]}
+		tick()
+		if _, err := manager.Renew("second"); err == nil {
+			t.Fatal("missing voice interface was accepted as idle")
+		}
+		objects[unreadableModemPath] = missing
+		tick()
+		if countInvocations(caller.invocations(), aCall, callInterface+".Hangup") != 1 {
+			t.Fatal("original call survived the returning modem")
+		}
+		if _, err := manager.Renew("second"); err != nil {
+			t.Fatalf("lease after confirming the original call ended: %v", err)
+		}
+	})
+}

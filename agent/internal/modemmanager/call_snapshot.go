@@ -292,10 +292,10 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 		return ParsedObjects{}, err
 	}
 
-	_, routeErr := retainRoutableCallModems(objects)
+	physical, routeErr := retainRoutableCallModems(objects)
 	var partialErr error
 	if targetID == "" {
-		partialErr = errors.Join(routeErr, p.retainReadableCallModems(ctx, operation, objects))
+		partialErr = errors.Join(routeErr, p.trackLeaseModems(physical), p.retainReadableCallModems(ctx, operation, objects))
 	} else {
 		if err := p.selectCallModem(ctx, operation, objects, identity, targetID); err != nil {
 			return ParsedObjects{}, err
@@ -312,6 +312,7 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 		return ParsedObjects{}, domain.Unavailable(operation, "ModemManager changed during the snapshot", nil)
 	}
 	p.projectVoiceCapabilities(ctx, operation, &parsed)
+	verified := make(map[dbus.ObjectPath]bool)
 	for i := range parsed.Lines {
 		line := &parsed.Lines[i]
 		lineCtx, cancel := cleanupStepContext(ctx, len(parsed.Lines)-i+1)
@@ -320,13 +321,40 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 		if err != nil {
 			// A cached AT lifecycle cannot authorize a hangup after CLCC failed.
 			removeProjectedATCalls(&parsed, line)
-			partialErr = errors.Join(partialErr, fmt.Errorf("enumerate calls on line %s: %w", line.ID, err))
+			partialErr = errors.Join(partialErr, fmt.Errorf("enumerate calls on modem %s: %w", parsed.LinePaths[line.ID], err))
+		} else if targetID == "" {
+			verified[parsed.LinePaths[line.ID]] = true
 		}
 	}
 	if identity.providerEpoch() != p.ids.providerEpoch() || !p.callLifecycle.validWatermark(watermark) {
 		return ParsedObjects{}, domain.Unavailable(operation, "ModemManager changed during the snapshot", nil)
 	}
+	if targetID == "" {
+		for _, call := range parsed.Calls {
+			if call.StateCode != callStateTerminated {
+				delete(verified, parsed.LinePaths[call.LineID])
+			}
+		}
+		for path := range verified {
+			delete(p.pendingLeaseModems, path)
+		}
+	}
 	return parsed, partialErr
+}
+
+// Absence from a later inventory supplies no evidence about a modem whose
+// previous read failed or whose calls were still active.
+func (p *Provider) trackLeaseModems(physical map[dbus.ObjectPath]string) error {
+	var err error
+	for path := range p.pendingLeaseModems {
+		if _, present := physical[path]; !present {
+			err = errors.Join(err, fmt.Errorf("awaiting call state from missing modem %s", path))
+		}
+	}
+	for path := range physical {
+		p.pendingLeaseModems[path] = struct{}{}
+	}
+	return err
 }
 
 func (p *Provider) retainReadableCallModems(ctx context.Context, operation string, objects ManagedObjects) error {
