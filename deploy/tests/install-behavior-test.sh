@@ -281,6 +281,11 @@ case "${1:-}" in
                 printf '%s\n' "$created_from"
                 exit 0
                 ;;
+            *'{{.Config.Image}}'*)
+                awk -v id="$container_id" '$1 == id { ref = $3 } END { if (!ref) exit 1; print ref }' \
+                    "$container_state"
+                exit
+                ;;
             *'{{.State.Running}}'*)
                 state_file=$(service_state_file "$container_id") || exit 1
                 cat "$state_file"
@@ -927,6 +932,7 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
         MODEMDECK_TEST_MISSING_IMAGE=ghcr.io/human-agent65535/modemdeck-updater:v1.9.3
         export MODEMDECK_TEST_MISSING_IMAGE
         updater_before=$(awk '$1 == "updater-id"' "${test_root}/containers")
+        old_updater_ref=$(sed -n 's/^MODEMDECK_UPDATER_IMAGE_REF=//p' "${fixture}/.env")
         common_env "${fixture}/install.sh" --git --rebuild-all --mode simple \
             >"${test_root}/switch-to-git.log" 2>&1 || {
             cat "${test_root}/switch-to-git.log" >&2
@@ -941,7 +947,66 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
             fail "the Release updater did not remain running"
         [ "$(awk '$1 == "updater-id"' "${test_root}/containers")" = "$updater_before" ] ||
             fail "a Git installation recreated the Release updater"
-        printf '%s\n' 'release-to-git: repeated Git installation retained the digest-only updater'
+        if [ "${2:-}" = legacy ]; then
+            # Older Git installs cleared both fields while retaining the Release container.
+            sed -e 's/^MODEMDECK_UPDATER_IMAGE_REF=.*/MODEMDECK_UPDATER_IMAGE_REF=/' \
+                -e 's/^MODEMDECK_UPDATER_SELF_IMAGE=.*/MODEMDECK_UPDATER_SELF_IMAGE=/' \
+                "${fixture}/.env" >"${test_root}/git.env"
+            cp "${test_root}/git.env" "${fixture}/.env"
+            # A recovered reference still has to resolve to the container's image ID.
+            cp "${test_root}/images" "${test_root}/valid.images"
+            printf '%s %s\n' "${old_updater_ref#*@}" sha256:wrong >>"${test_root}/images"
+            : >"${test_root}/commands.log"
+            if common_env MODEMDECK_TEST_DIGEST_OFFSET=4 "${fixture}/install.sh" --version v1.9.4 \
+                >"${test_root}/mismatch.log" 2>&1
+            then
+                fail "switch accepted a digest resolving to a different Updater image ID"
+            fi
+            grep -Fq "$old_updater_ref does not resolve to container image" "${test_root}/mismatch.log" ||
+                fail "switch did not check the recovered digest against the Updater image ID"
+            if grep -Eq '^docker\|(start |stop |compose .* (up|start|stop|rm|down) )' "${test_root}/commands.log"; then
+                fail "switch modified containers before verifying the recovered digest"
+            fi
+            mv "${test_root}/valid.images" "${test_root}/images"
+        else
+            grep -Fxq "MODEMDECK_UPDATER_IMAGE_REF=$old_updater_ref" "${fixture}/.env" ||
+                fail "Git installation discarded the retained Updater digest"
+            cp "${fixture}/.env" "${test_root}/git.env"
+        fi
+        running_images >"${test_root}/git.images"
+        if common_env MODEMDECK_TEST_DIGEST_OFFSET=4 \
+            MODEMDECK_INSTALL_STATE_DIR="${test_root}/new-state" \
+            MODEMDECK_TEST_FAIL_COMMIT_ENV="${fixture}/.env" \
+            "${fixture}/install.sh" --version v1.9.4 >"${test_root}/switch-failed.log" 2>&1
+        then
+            fail "expected switch back to Release to fail at the host state write"
+        fi
+        grep -qx 'MODEMDECK_HARDWARE_VERSION=v1.9.4' "${test_root}/switch-failed.log" || {
+            cat "${test_root}/switch-failed.log" >&2
+            fail "switch back to Release did not reach the host state write"
+        }
+        running_images >"${test_root}/after.images"
+        cmp "${test_root}/git.images" "${test_root}/after.images" || fail "rollback lost the Git deployment"
+        cmp "${test_root}/git.env" "${fixture}/.env" || fail "rollback changed the installed Git environment"
+        grep -Fq 'replaced services were restored' "${test_root}/switch-failed.log" ||
+            fail "installer did not confirm recovery of the Git deployment"
+        common_env MODEMDECK_TEST_DIGEST_OFFSET=4 \
+            "${fixture}/install.sh" --version v1.9.4 >"${test_root}/switch-ok.log" 2>&1 || {
+            cat "${test_root}/switch-ok.log" >&2
+            fail "could not switch back to Release"
+        }
+        number=4
+        for component in api web hardware updater; do
+            number=$((number + 1))
+            repo=ghcr.io/human-agent65535/modemdeck
+            [ "$component" = api ] || repo="${repo}-$component"
+            common_env docker image inspect --format '{{.Id}}' "$repo@sha256:$(printf '%064d' "$number")"
+        done >"${test_root}/release.images"
+        running_images >"${test_root}/after.images"
+        cmp "${test_root}/release.images" "${test_root}/after.images" || fail "switch left old images"
+        grep -qx 'MODEMDECK_DEPLOYMENT_SOURCE=release' "${fixture}/.env" || fail "switch left Git mode enabled"
+        grep -qx 'v1.9.4' "${test_root}/updater-state/installed-version" || fail "switch left the old version"
+        printf 'release-to-git (%s): switched back to Release and restored all four images on failure\n' "${2:-pinned}"
         exit 0
     fi
 

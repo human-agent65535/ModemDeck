@@ -45,6 +45,7 @@ installation_complete=false
 legacy_cloudflared_id=
 previous_container_ids=
 previous_running_services=
+previous_updater_digest=
 replaced_services=
 created_services=
 
@@ -150,6 +151,10 @@ previous_compose() (
     for installed_key in $installed_keys; do
         unset "$installed_key"
     done
+    if [ -n "$previous_updater_digest" ]; then
+        export MODEMDECK_UPDATER_IMAGE_REF="$previous_updater_digest"
+        export MODEMDECK_UPDATER_SELF_IMAGE="$previous_updater_digest"
+    fi
     compose_with "$previous_env" "$previous_source" \
         "$installed_cloudflare_enabled" "$previous_mode" "$@"
 )
@@ -195,6 +200,11 @@ image_has_id() {
     resolved_id=$(docker image inspect --format '{{.Id}}' "$1") && [ "$resolved_id" = "$2" ]
 }
 
+container_digest_ref() {
+    created_ref=$(docker inspect --format '{{.Config.Image}}' "$1") || return 1
+    case "$created_ref" in *@sha256:*) printf '%s\n' "$created_ref" ;; esac
+}
+
 # One row per project container. The first three fields must match after rollback.
 container_inventory() {
     for inventory_id in $1; do
@@ -223,6 +233,12 @@ snapshot_service_image() {
     [ -n "$2" ] || return 0
     [ -f "$previous_env" ] || fail "cannot restore $1: missing previous Compose environment $env_file"
     snapshot_id=$(docker inspect --format '{{.Image}}' "$2")
+    if [ "$1" = updater ] && [ "$previous_source" = git ] &&
+        [ -z "$(env_or_default MODEMDECK_UPDATER_IMAGE_REF "")" ]; then
+        # Older Git installs kept the Release container but cleared its pin.
+        # Use its creation reference for both the ID check below and rollback.
+        previous_updater_digest=$(container_digest_ref "$2")
+    fi
     previous_compose config "$1" >"${work_dir}/previous-config.yml" ||
         fail "cannot resolve $1 in the previous Compose environment"
     snapshot_ref=$(awk -v service="$1" '
@@ -1192,6 +1208,11 @@ upsert_env() {
     mv "$next_env" "$env_work"
 }
 
+set_updater_image() {
+    upsert_env MODEMDECK_UPDATER_IMAGE_REF "$1"
+    upsert_env MODEMDECK_UPDATER_SELF_IMAGE "$1"
+}
+
 remove_env() {
     remove_key=$1
     next_env="${work_dir}/compose.env.next"
@@ -1212,8 +1233,7 @@ upsert_env MODEMDECK_UPDATER_IMAGE "$updater_image"
 upsert_env MODEMDECK_API_IMAGE_REF "$api_image_ref"
 upsert_env MODEMDECK_WEB_IMAGE_REF "$web_image_ref"
 upsert_env MODEMDECK_HARDWARE_IMAGE_REF "$hardware_image_ref"
-upsert_env MODEMDECK_UPDATER_IMAGE_REF "$updater_image_ref"
-upsert_env MODEMDECK_UPDATER_SELF_IMAGE "$updater_image_ref"
+set_updater_image "$updater_image_ref"
 upsert_env MODEMDECK_VERSION "$version"
 upsert_env MODEMDECK_API_VERSION "$api_version"
 upsert_env MODEMDECK_WEB_VERSION "$web_version"
@@ -1326,6 +1346,11 @@ while read -r service _ running container_id project oneoff; do
         previous_running_services="${previous_running_services} ${service}"
     fi
 done <"${work_dir}/containers.before"
+
+if [ "$git_deployment" = true ] && [ -n "$existing_updater_id" ]; then
+    retained_ref=$(container_digest_ref "$existing_updater_id")
+    [ -z "$retained_ref" ] || set_updater_image "$retained_ref"
+fi
 
 service_needs_update() {
     update_service=$1

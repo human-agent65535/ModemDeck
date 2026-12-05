@@ -35,6 +35,7 @@ docker run --rm --network none --read-only --user 65534:65534 \
 "${tests_dir}/install-behavior-test.sh" --release-rollback
 "${tests_dir}/install-behavior-test.sh" --extra-service
 "${tests_dir}/install-behavior-test.sh" --release-to-git
+"${tests_dir}/install-behavior-test.sh" --release-to-git legacy
 "${tests_dir}/install-behavior-test.sh"
 
 printf '%s\n' "deployment-tests: ok"
