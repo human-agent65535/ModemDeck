@@ -530,7 +530,7 @@ func TestHealthAdvertisesImplementedCapabilitiesOnlyWithOwner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Health: %v", err)
 	}
-	if !health.Available || health.BootEpoch != "boot-test" {
+	if !health.Available || health.BootEpoch != "bus-1/:1.41" {
 		t.Fatalf("unexpected health: %+v", health)
 	}
 	if health.RuntimeVersion != "1.24.2" {
@@ -1999,7 +1999,7 @@ var (
 func newTestProvider(caller Caller) *Provider {
 	return newProvider(
 		caller,
-		newInstanceIDsForTest("boot-test"),
+		newInstanceIDsForTest("bus-1/:1.41"),
 	)
 }
 

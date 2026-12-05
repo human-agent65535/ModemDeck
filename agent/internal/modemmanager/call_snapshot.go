@@ -210,23 +210,48 @@ func (p *Provider) hydrateCleanupCalls(ctx context.Context, operation string, ob
 	return failed, partialErr
 }
 
+type callOwnerKey struct{}
+
+type callOwner struct {
+	identity    *instanceIDs
+	destination string
+	watermark   uint64
+}
+
+// Sample the lifecycle before the first epoch query. Addressing the unique
+// destination also closes the gap between our last check and bus delivery.
+func (p *Provider) bindCallOwner(ctx context.Context, operation string) (context.Context, callOwner, error) {
+	watermark := p.callLifecycle.watermark()
+	identity, err := p.resolveProviderIdentity(ctx, operation)
+	if err != nil {
+		return ctx, callOwner{}, err
+	}
+	_, destination, found := strings.Cut(identity.providerEpoch(), "/")
+	if !found || !strings.HasPrefix(destination, ":") || !p.callLifecycle.validWatermark(watermark) {
+		return ctx, callOwner{}, domain.Unavailable(operation, "ModemManager unique owner could not be confirmed", nil)
+	}
+	owner := callOwner{identity, destination, watermark}
+	return context.WithValue(ctx, callOwnerKey{}, owner), owner, nil
+}
+
 // CallsForLeaseCleanup returns confirmed calls even when some lines cannot be
 // inspected. Any error keeps the lease pending until a later complete read.
 func (p *Provider) CallsForLeaseCleanup(ctx context.Context) ([]domain.Call, error) {
 	p.callMu.Lock()
 	defer p.callMu.Unlock()
-	parsed, err := p.terminationSnapshot(ctx, "lease_call_cleanup", "")
+	const operation = "lease_call_cleanup"
+	ctx, owner, err := p.bindCallOwner(ctx, operation)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := p.terminationSnapshot(ctx, owner, operation, "")
 	return parsed.Calls, err
 }
 
 // terminationSnapshot requires a fresh call list on the target line. With
 // no target, return every confirmed call together with any inspection errors.
-func (p *Provider) terminationSnapshot(ctx context.Context, operation, targetID string) (ParsedObjects, error) {
-	identity, err := p.resolveProviderIdentity(ctx, operation)
-	if err != nil {
-		return ParsedObjects{}, err
-	}
-	watermark := p.callLifecycle.watermark()
+func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, operation, targetID string) (ParsedObjects, error) {
+	identity, watermark := owner.identity, owner.watermark
 	objects, err := p.managedObjects(ctx, operation)
 	if err != nil {
 		return ParsedObjects{}, err

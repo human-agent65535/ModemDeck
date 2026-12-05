@@ -223,3 +223,52 @@ func TestLeaseCleanupEndsMMCallBesideUnroutableATModem(t *testing.T) {
 		t.Fatal("new lease acquired with an unroutable AT modem")
 	}
 }
+
+func TestTerminationCannotFollowReplacementBusOwner(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []string{busInterface + ".GetId", callInterface + ".Hangup", propertiesInterface + ".GetAll", modemInterface + ".Reset"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				caller := newFakeCaller(oneLineObjects(healthyCallPath, 4))
+				caller.owner = true
+				caller.terminateOnHangup = stage != modemInterface+".Reset"
+				if stage == modemInterface+".Reset" {
+					caller.errors[callInterface+".Hangup"] = errors.New("hangup rejected")
+				}
+				var provider *Provider
+				var switched bool
+				bus := cleanupTestBus{caller, func(ctx context.Context, dest string, path dbus.ObjectPath, method string, args []any) error {
+					if !switched && method == stage && (stage != propertiesInterface+".GetAll" || path == healthyCallPath) {
+						switched = true
+						caller.ownerName = ":1.42"
+						caller.objects = oneLineObjects(healthyCallPath, 4)
+						caller.objects[healthyCallPath][callInterface]["Number"] = dbus.MakeVariant("+1234567")
+						provider.recordCallSignal(&dbus.Signal{Name: busInterface + ".NameOwnerChanged", Body: []any{serviceName, ":1.41", ":1.42"}})
+					}
+					if dest == ":1.41" && switched {
+						return dbus.NewError(dbusErrorPrefix+"NameHasNoOwner", nil)
+					}
+					if switched && (method == callInterface+".Hangup" || method == modemInterface+".Reset") {
+						t.Errorf("%s reached the replacement provider via %s", method, dest)
+					}
+					return nil
+				}}
+				var err error
+				provider, err = New(bus)
+				if err != nil {
+					t.Fatal(err)
+				}
+				oldID := newInstanceIDsForTest("bus-1/:1.41").callID(healthyCallPath)
+				_, err = provider.HangupCall(context.Background(), domain.CallCommandRequest{RequestID: "old-owner", CallID: oldID})
+				if !switched || err == nil {
+					t.Fatalf("owner switched=%t, hangup error=%v", switched, err)
+				}
+				for _, inv := range caller.invocations() {
+					if inv.Destination != busServiceName && inv.Destination != ":1.41" {
+						t.Errorf("%s addressed to %s", inv.Method, inv.Destination)
+					}
+				}
+			})
+		})
+	}
+}

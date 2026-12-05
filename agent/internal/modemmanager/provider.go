@@ -587,7 +587,7 @@ func (p *Provider) StartCall(ctx context.Context, request domain.StartCallReques
 
 func (p *Provider) AnswerCall(ctx context.Context, request domain.CallCommandRequest) (domain.CommandReceipt, error) {
 	const operation = "answer_call"
-	return p.controlCall(ctx, operation, request, func(call domain.Call, parsed ParsedObjects) error {
+	return p.controlCall(ctx, operation, request, func(ctx context.Context, call domain.Call, parsed ParsedObjects) error {
 		if call.StateCode != 3 {
 			return domain.Conflict(operation, "call is not ringing")
 		}
@@ -642,7 +642,7 @@ func (p *Provider) RejectCall(ctx context.Context, request domain.CallCommandReq
 		callTerminationCommandTimeout,
 	)
 	defer cancelTermination()
-	return p.controlCall(terminationContext, operation, request, func(call domain.Call, parsed ParsedObjects) error {
+	return p.controlCall(terminationContext, operation, request, func(ctx context.Context, call domain.Call, parsed ParsedObjects) error {
 		if call.StateCode != 3 && call.StateCode != 6 {
 			return domain.Conflict(operation, "call is not an incoming ringing or waiting call")
 		}
@@ -653,7 +653,7 @@ func (p *Provider) RejectCall(ctx context.Context, request domain.CallCommandReq
 		if !line.Capabilities.RejectCall {
 			return domain.NotSupported(operation, "rejecting calls is not verified for the line")
 		}
-		return p.terminateCall(terminationContext, operation, call, parsed)
+		return p.terminateCall(ctx, operation, call, parsed)
 	})
 }
 
@@ -664,11 +664,11 @@ func (p *Provider) HangupCall(ctx context.Context, request domain.CallCommandReq
 		callTerminationCommandTimeout,
 	)
 	defer cancelTermination()
-	return p.controlCall(terminationContext, operation, request, func(call domain.Call, parsed ParsedObjects) error {
+	return p.controlCall(terminationContext, operation, request, func(ctx context.Context, call domain.Call, parsed ParsedObjects) error {
 		if call.StateCode == callStateTerminated {
 			return domain.Conflict(operation, "call is already terminated")
 		}
-		return p.terminateCall(terminationContext, operation, call, parsed)
+		return p.terminateCall(ctx, operation, call, parsed)
 	})
 }
 
@@ -1026,7 +1026,7 @@ func (p *Provider) controlCall(
 	ctx context.Context,
 	operation string,
 	request domain.CallCommandRequest,
-	run func(domain.Call, ParsedObjects) error,
+	run func(context.Context, domain.Call, ParsedObjects) error,
 ) (domain.CommandReceipt, error) {
 	request.RequestID = strings.TrimSpace(request.RequestID)
 	request.CallID = strings.TrimSpace(request.CallID)
@@ -1043,7 +1043,11 @@ func (p *Provider) controlCall(
 	var parsed ParsedObjects
 	var err error
 	if operation == "hangup_call" || operation == "reject_call" {
-		parsed, err = p.terminationSnapshot(ctx, operation, request.CallID)
+		var owner callOwner
+		ctx, owner, err = p.bindCallOwner(ctx, operation)
+		if err == nil {
+			parsed, err = p.terminationSnapshot(ctx, owner, operation, request.CallID)
+		}
 	} else {
 		parsed, err = p.snapshotContent(ctx, operation)
 		if err == nil {
@@ -1058,7 +1062,7 @@ func (p *Provider) controlCall(
 	if !found {
 		return domain.CommandReceipt{}, domain.NotFound(operation, "active call was not found")
 	}
-	if err := run(call, parsed); err != nil {
+	if err := run(ctx, call, parsed); err != nil {
 		return domain.CommandReceipt{}, err
 	}
 	return domain.CommandReceipt{RequestID: request.RequestID, ResourceID: call.ID}, nil
@@ -1498,30 +1502,21 @@ func (p *Provider) call(
 	message string,
 	args ...any,
 ) ([]any, error) {
-	return p.callDestination(
-		ctx,
-		serviceName,
-		path,
-		method,
-		operation,
-		message,
-		args...,
-	)
-}
-
-func (p *Provider) callDestination(
-	ctx context.Context,
-	destination string,
-	path dbus.ObjectPath,
-	method string,
-	operation string,
-	message string,
-	args ...any,
-) ([]any, error) {
 	if err := p.requireCaller(ctx, operation); err != nil {
 		return nil, err
 	}
+	destination := serviceName
+	owner, bound := ctx.Value(callOwnerKey{}).(callOwner)
+	if bound {
+		if !p.callLifecycle.validWatermark(owner.watermark) {
+			return nil, domain.Unavailable(operation, "ModemManager owner changed during call control", nil)
+		}
+		destination = owner.destination
+	}
 	body, err := p.caller.Call(ctx, destination, path, method, dbus.FlagNoAutoStart, args...)
+	if bound && !p.callLifecycle.validWatermark(owner.watermark) {
+		return nil, domain.Unavailable(operation, "ModemManager owner changed during call control", err)
+	}
 	if err != nil {
 		return nil, mapCallError(operation, message, err)
 	}
