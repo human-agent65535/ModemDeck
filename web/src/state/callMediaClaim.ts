@@ -22,8 +22,9 @@ export type CallMediaClaims = {
   readonly tabID: string
   /** Makes this tab the one that plays the scope's audio and tells the other tabs. */
   claim(scope: string): void
-  /** Claims the line immediately. A reply can arrive before or after the line lock. */
-  takeOver(scope: string, callID: string, signal: AbortSignal, onMute: (muted: boolean) => void): void
+  /** Claims the line immediately and asks for the call's mute choice. */
+  takeOver(scope: string, callID: string, onMute: (muted: boolean) => void): void
+  cancelMuteRequest(): void
   claimedHere(scope: string): boolean
   claimedElsewhere(scope: string): boolean
   /** Resolves once the tab holding the claim has closed, clearing its claim. */
@@ -59,7 +60,7 @@ export function createCallMediaClaims(options: {
 }): CallMediaClaims {
   const { tabID, locks, channel } = options
   const claims = new Map<string, string>()
-  const handoffs = new Map<string, (reply: MuteReply) => void>()
+  let handoff: (MuteRequest & { onMute: (muted: boolean) => void }) | undefined
 
   function claim(scope: string, muteRequest?: MuteRequest): void {
     remember(scope, tabID)
@@ -92,7 +93,11 @@ export function createCallMediaClaims(options: {
       const message = claimMessage(data)
       if (!message) return
       if (message.type === 'mute') {
-        handoffs.get(message.requestID)?.(message)
+        if (handoff?.requestID === message.requestID && handoff.callID === message.callID) {
+          const { onMute } = handoff
+          handoff = undefined
+          onMute(message.muted)
+        }
         return
       }
       if (message.type === 'query') {
@@ -117,22 +122,17 @@ export function createCallMediaClaims(options: {
   return {
     tabID,
     claim,
-    takeOver(scope, callID, signal, onMute) {
-      signal.throwIfAborted()
+    takeOver(scope, callID, onMute) {
       if (!channel) {
         claim(scope)
         return
       }
-      const requestID = crypto.randomUUID()
-      const forget = () => handoffs.delete(requestID)
-      signal.addEventListener('abort', forget, { once: true })
-      handoffs.set(requestID, reply => {
-        if (reply.callID !== callID) return
-        signal.removeEventListener('abort', forget)
-        forget()
-        onMute(reply.muted)
-      })
-      claim(scope, { callID, requestID })
+      const request = { callID, requestID: crypto.randomUUID() }
+      handoff = { ...request, onMute }
+      claim(scope, request)
+    },
+    cancelMuteRequest() {
+      handoff = undefined
     },
     claimedHere(scope) {
       return claims.get(scope) === tabID
@@ -149,7 +149,7 @@ export function createCallMediaClaims(options: {
     },
     close() {
       closed = true
-      handoffs.clear()
+      handoff = undefined
       if (channel) {
         channel.onmessage = null
         channel.close()

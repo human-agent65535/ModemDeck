@@ -109,7 +109,6 @@ let queuedInputDeviceID: string | undefined
 let inputSwitchPromise: Promise<void> | undefined
 let recoveryTimeoutID: number | undefined
 let mediaLockAbort: AbortController | undefined
-let manualMuteRevision = 0
 // The diagnostic that owns browser media, if any. Keyed by test ID so ending
 // that test releases it even after media state was already cleared.
 let testMediaCallID = ''
@@ -232,6 +231,7 @@ function stopResources(): void {
   queuedInputDeviceID = undefined
   currentCallID = ''
   clearRecoveryWindow()
+  mediaClaims?.cancelMuteRequest()
   mediaLockAbort?.abort()
   mediaLockAbort = undefined
   mediaOwnership?.release()
@@ -590,6 +590,7 @@ async function connect(callID: string, token: number, ownership: MediaOwnership)
       for (const track of capture.getTracks()) track.stop()
       return
     }
+    mediaClaims?.cancelMuteRequest()
     localStream = capture
     setCallMute(callMediaState.muted)
     pendingContext = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })
@@ -640,7 +641,6 @@ async function connect(callID: string, token: number, ownership: MediaOwnership)
       updateAudioRuntime(runtime)
     }
     pendingContext = undefined
-    setCallMute(callMediaState.muted)
     const pipeline = await createMicrophonePipeline(capture)
     if (!isCurrent(callID, token) || audioRuntime !== runtime) {
       stopMicrophonePipeline(pipeline)
@@ -760,10 +760,8 @@ async function ownAndConnect(
     const claims = callMediaClaims()
     if (!claims) throw new LocalizedError(translate('runtime.callAudioFailed'))
     if (takeOver) {
-      const revision = manualMuteRevision
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(MEDIA_CONNECT_TIMEOUT_MS)])
-      claims.takeOver(scope, callID, signal, muted => {
-        if (isCurrent(callID, token) && claims.claimedHere(scope) && manualMuteRevision === revision) setCallMute(muted)
+      claims.takeOver(scope, callID, muted => {
+        if (isCurrent(callID, token) && claims.claimedHere(scope)) callMediaState.muted = muted
       })
     }
     for (;;) {
@@ -962,7 +960,6 @@ export function toggleCallMute(): void {
     return
   }
   if (!localStream) return
-  manualMuteRevision += 1
   setCallMute(!callMediaState.muted)
 }
 

@@ -104,7 +104,7 @@ const callScript = moduleScript(new URL('../src/state/call.ts', import.meta.url)
 
 // Run the full media module per tab. Tests can advance the worklet and socket
 // handshake after the capture graph is connected.
-function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () => {} } = {}) {
+function captureTab(t, tabID, locks, hub, { beforeCapture, addModule = async () => {} } = {}) {
   const atConnection = []
   const connected = Promise.withResolvers()
   const tracks = []
@@ -112,6 +112,7 @@ function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () =
   let epoch
   const socketCreated = Promise.withResolvers()
   async function getUserMedia() {
+    if (beforeCapture) await beforeCapture()
     const track = { enabled: true, stops: 0, stop() { this.stops++ } }
     tracks.push(track)
     return { getAudioTracks: () => [track], getTracks: () => [track] }
@@ -134,7 +135,7 @@ function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () =
     crypto: { randomUUID: () => tabID },
     navigator: { locks, mediaDevices: { getUserMedia } },
     BroadcastChannel: class { constructor() { return channel } },
-    AbortController, AbortSignal: replyTimeout ? { any: AbortSignal.any, timeout: () => replyTimeout } : AbortSignal,
+    AbortController, AbortSignal,
     DOMException, performance, URL,
     window: { setTimeout, clearTimeout, setInterval, clearInterval, location: { href: 'https://calls.example.test/' } },
     document: { createElement: () => audio, body: { append() {} } },
@@ -255,56 +256,49 @@ async function tabsWithAnsweredCall(t, hub, receiverOptions) {
   return { a, b, session }
 }
 
-test('moving audio takes the free line before the mute query expires if the owner exits', async t => {
-  const timeout = new AbortController()
-  const { a, b, session } = await tabsWithAnsweredCall(t, broadcastHub(), { replyTimeout: timeout.signal })
+test('moving audio takes the free line muted if the owner exits without replying', async t => {
+  const { a, b, session } = await tabsWithAnsweredCall(t, broadcastHub())
   b.media.moveCallAudioHere(session)
   a.crash(session.line_id)
-  await tick()
+  await b.connected
   assert.deepEqual(b.atConnection, [false])
   assert.equal(b.media.callMediaState.muted, true)
   b.media.toggleCallMute()
-  timeout.abort()
-  await tick()
   assert.equal(b.track.enabled, true)
   assert.equal(b.media.callMediaState.muted, false)
 })
 
-for (const manualMute of [false, true]) {
-  test(`a delayed mute reply respects its call, request and manual mute (${manualMute})`, async t => {
-    const reply = Promise.withResolvers()
-    const hub = broadcastHub((data, deliver) => {
-      if (data.type === 'mute') reply.resolve({ data, deliver })
-      else setTimeout(deliver, 0)
-    })
-    const { b, session } = await tabsWithAnsweredCall(t, hub, { replyTimeout: new AbortController().signal })
-    b.media.moveCallAudioHere(session)
-    const { data, deliver } = await reply.promise
-    await tick()
-    assert.deepEqual(b.atConnection, [false])
-    deliver({ ...data, callID: 'other-call' })
-    deliver({ ...data, requestID: 'other-request' })
-    await tick()
-    assert.equal(b.track.enabled, false)
-    assert.equal(b.media.callMediaState.muted, true)
-    if (manualMute) {
-      b.media.toggleCallMute()
-      b.media.toggleCallMute()
-    }
-    deliver()
-    await tick()
-    assert.equal(b.track.enabled, !manualMute)
-    assert.equal(b.media.callMediaState.muted, manualMute)
+test('only a matching call and request can set mute before capture', async t => {
+  const capture = Promise.withResolvers()
+  const reply = Promise.withResolvers()
+  const hub = broadcastHub((data, deliver) => {
+    if (data.type === 'mute') reply.resolve({ data, deliver })
+    else setTimeout(deliver, 0)
   })
-}
+  const { b, session } = await tabsWithAnsweredCall(t, hub, { beforeCapture: () => capture.promise })
+  b.media.moveCallAudioHere(session)
+  const { data, deliver } = await reply.promise
+  deliver({ ...data, callID: 'other-call' })
+  deliver({ ...data, requestID: 'other-request' })
+  assert.equal(b.media.callMediaState.muted, true)
+  deliver()
+  capture.resolve()
+  await b.connected
+  assert.deepEqual(b.atConnection, [true])
+  assert.equal(b.media.callMediaState.muted, false)
+})
 
 test('a reply from a previous move of the same call cannot unmute a later takeover', async t => {
+  const capture = Promise.withResolvers()
+  let captures = 0
   const replies = []
   const hub = broadcastHub((data, deliver) => {
     if (data.type === 'mute') replies.push(deliver)
     else setTimeout(deliver, 0)
   })
-  const { a, b, session } = await tabsWithAnsweredCall(t, hub, { replyTimeout: new AbortController().signal })
+  const { a, b, session } = await tabsWithAnsweredCall(t, hub, {
+    beforeCapture: () => ++captures === 2 ? capture.promise : undefined
+  })
   b.media.moveCallAudioHere(session)
   await b.connected
   a.media.moveCallAudioHere(session)
@@ -312,10 +306,13 @@ test('a reply from a previous move of the same call cannot unmute a later takeov
   assert.equal(b.media.callMediaState.status, 'elsewhere')
   b.media.moveCallAudioHere(session)
   await tick()
-  assert.deepEqual(b.atConnection, [false, false])
+  assert.deepEqual(b.atConnection, [false])
   assert.equal(replies.length, 3)
   replies[0]()
+  assert.equal(b.media.callMediaState.muted, true)
+  capture.resolve()
   await tick()
+  assert.deepEqual(b.atConnection, [false, false])
   assert.equal(b.track.enabled, false)
   assert.equal(b.media.callMediaState.muted, true)
 })
@@ -324,14 +321,18 @@ for (const ownerExits of [false, true]) {
   test(`worklet loading keeps the microphone muted and hangup stops it immediately (owner exits: ${ownerExits})`, async t => {
     const loading = Promise.withResolvers()
     const loaded = Promise.withResolvers()
-    const hub = broadcastHub((data, deliver) => data.type === 'mute' ? queueMicrotask(deliver) : setTimeout(deliver, 0))
+    const reply = Promise.withResolvers()
+    const hub = broadcastHub((data, deliver) => data.type === 'mute' ? reply.resolve(deliver) : setTimeout(deliver, 0))
     const { a, b, session } = await tabsWithAnsweredCall(t, hub, {
       addModule() { loading.resolve(); return loaded.promise }
     })
-    a.media.toggleCallMute()
     b.media.moveCallAudioHere(session)
     if (ownerExits) a.crash(session.line_id)
     await loading.promise
+    if (!ownerExits) {
+      const deliver = await reply.promise
+      deliver()
+    }
     const track = b.track
     const whileLoading = { muted: b.media.callMediaState.muted, enabled: track.enabled, stops: track.stops }
     b.media.syncCallMedia(null)
@@ -345,29 +346,6 @@ for (const ownerExits of [false, true]) {
     )
   })
 }
-
-test('a mute reply during worklet loading updates the acquired track before it connects', async t => {
-  const loading = Promise.withResolvers()
-  const loaded = Promise.withResolvers()
-  const reply = Promise.withResolvers()
-  const hub = broadcastHub((data, deliver) => {
-    if (data.type === 'mute') reply.resolve(deliver)
-    else setTimeout(deliver, 0)
-  })
-  const { b, session } = await tabsWithAnsweredCall(t, hub, {
-    addModule() { loading.resolve(); return loaded.promise }
-  })
-  b.media.moveCallAudioHere(session)
-  await loading.promise
-  assert.equal(b.track.enabled, false)
-  const deliver = await reply.promise
-  deliver()
-  assert.equal(b.media.callMediaState.muted, false)
-  assert.equal(b.track.enabled, true)
-  loaded.resolve()
-  await b.connected
-  assert.deepEqual(b.atConnection, [true])
-})
 
 for (const muted of [false, true]) {
   test(`retrying in the only tab keeps the local mute choice (${muted}) after automatic acquisition`, async t => {
@@ -438,22 +416,20 @@ test('losing the line while media is unavailable discards the former owner\'s un
 
 for (const interruption of ['error', 'unavailable']) {
   test(`an explicit move gets the live owner's mute reply after media becomes ${interruption}`, async t => {
-    const replies = []
-    const timeout = new AbortController()
-    const hub = broadcastHub((data, deliver) => {
-      if (data.type === 'mute') replies.push(deliver)
-      else setTimeout(deliver, 0)
-    })
-    const { a, b, session } = await tabsWithAnsweredCall(t, hub, { replyTimeout: timeout.signal })
+    const capture = Promise.withResolvers()
+    const reply = Promise.withResolvers()
+    const hub = broadcastHub((data, deliver) => data.type === 'mute' ? reply.resolve(deliver) : setTimeout(deliver, 0))
+    const { a, b, session } = await tabsWithAnsweredCall(t, hub, { beforeCapture: () => capture.promise })
     if (interruption === 'error') a.failProcessor()
     else a.media.syncCallMedia({ ...session, media_available: false })
     assert.equal(a.media.callMediaState.status, interruption)
     assert.equal(a.media.callMediaState.muted, false)
     b.media.moveCallAudioHere(session)
-    await tick()
-    assert.deepEqual(b.atConnection, [false], 'the free line connects while the reply is held')
-    assert.equal(replies.length, 1)
-    replies[0]()
+    const deliver = await reply.promise
+    deliver()
+    capture.resolve()
+    await b.connected
+    assert.deepEqual(b.atConnection, [true])
     assert.equal(b.media.callMediaState.muted, false)
     assert.equal(b.track.enabled, true)
   })
@@ -502,7 +478,7 @@ function callRuntime(t, media, gateway) {
 for (const choice of ['unmuted', 'muted', 'another tab muted']) {
   test(`a rejected hangup restores the surviving call's microphone (${choice})`, async t => {
     const locks = browserLocks()
-    const hub = broadcastHub()
+    const hub = broadcastHub((_data, deliver) => queueMicrotask(deliver))
     const a = captureTab(t, 'tab-a', locks, hub)
     const hangup = Promise.withResolvers()
     let session = { id: 'call-1', line_id: '1', direction: 'incoming', phase: 'ringing', control_state: 'available', media_available: false }
@@ -535,8 +511,6 @@ for (const choice of ['unmuted', 'muted', 'another tab muted']) {
       await tick()
       b.media.moveCallAudioHere(session)
       await b.connected
-      await tick()
-      await tick()
       assert.equal(b.track.enabled, true, 'the former owner can answer until the call ends')
       b.media.toggleCallMute()
       assert.equal(b.track.enabled, false)
@@ -576,9 +550,6 @@ function mediaTab(claims, locks, callID, lineID = '1') {
     generation: 1,
     currentCallID: callID,
     mediaLockAbort: undefined,
-    manualMuteRevision: 0,
-    AbortSignal, MEDIA_CONNECT_TIMEOUT_MS: 5000,
-    setCallMute: muted => { context.callMediaState.muted = muted },
     callMediaState: { status: 'requesting' },
     navigator: { locks },
     MEDIA_LOCK_PREFIX,
@@ -638,14 +609,12 @@ test('the answering tab gets the audio even when another tab sees the owned call
   assert.equal(backgroundMedia.status, 'active')
 })
 
-for (const arrival of ['before the answer response', 'while waiting for the line', 'after connecting']) {
-  test(`the answering tab keeps its microphone when a previous acquisition arrives ${arrival}`, { timeout: 2000 }, async t => {
+for (const stage of ['before the answer response', 'while waiting for the line', 'after connecting']) {
+  test(`the answering tab keeps its microphone when the background tab has connected (${stage})`, { timeout: 2000 }, async t => {
     const locks = browserLocks()
     const claim = Promise.withResolvers()
-    const acquisitions = []
     const hub = broadcastHub((message, deliver) => {
       if (message.type === 'claim' && message.tabID === 'tab-a') claim.resolve(deliver)
-      else if (message.type === 'acquire' && message.tabID === 'tab-b') acquisitions.push(deliver)
       else queueMicrotask(deliver)
     })
     const a = captureTab(t, 'tab-a', locks, hub)
@@ -668,13 +637,12 @@ for (const arrival of ['before the answer response', 'while waiting for the line
     await b.connected
     await b.connectSocket()
 
-    if (arrival === 'before the answer response') {
+    if (stage === 'before the answer response') {
       deliverClaim()
       await tick()
       assert.equal(b.track.stops, 1)
       assert.equal(b.media.callMediaState.status, 'elsewhere')
       assert.equal(locks.isHeld(lineLock('1')), false)
-      for (const deliver of acquisitions) deliver()
       answer.resolve()
       await answering
     } else {
@@ -682,18 +650,14 @@ for (const arrival of ['before the answer response', 'while waiting for the line
       await answering
       assert.equal(a.track, undefined)
       assert.equal(b.track.stops, 0)
-      if (arrival === 'while waiting for the line') {
-        for (const deliver of acquisitions) deliver()
-      }
       deliverClaim()
     }
     await a.connected
     const original = a.track
-    if (arrival === 'after connecting') {
+    if (stage === 'after connecting') {
       assert.equal(original.enabled, true)
       assert.equal(b.track.stops, 1)
       assert.equal(b.media.callMediaState.status, 'elsewhere')
-      for (const deliver of acquisitions) deliver()
     }
     await tick()
     assert.deepEqual(a.atConnection, [true])
@@ -707,13 +671,11 @@ for (const arrival of ['before the answer response', 'while waiting for the line
   })
 }
 
-test('moving an open microphone keeps it enabled when a previous acquisition arrives before the line lock', { timeout: 2000 }, async t => {
+test('moving an open microphone keeps it enabled when the other tab still holds the line lock', { timeout: 2000 }, async t => {
   const locks = browserLocks()
   const claim = Promise.withResolvers()
-  const acquisitions = []
   const hub = broadcastHub((message, deliver) => {
     if (message.type === 'claim' && message.tabID === 'tab-b') claim.resolve(deliver)
-    else if (message.type === 'acquire' && message.tabID === 'tab-a') acquisitions.push(deliver)
     else queueMicrotask(deliver)
   })
   const a = captureTab(t, 'tab-a', locks, hub)
@@ -731,7 +693,6 @@ test('moving an open microphone keeps it enabled when a previous acquisition arr
   const deliverClaim = await claim.promise
   assert.equal(a.track.stops, 0)
   assert.equal(b.track, undefined)
-  for (const deliver of acquisitions) deliver()
   deliverClaim()
   await b.connected
   assert.deepEqual(b.atConnection, [true])
