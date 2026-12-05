@@ -270,7 +270,7 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 		return ParsedObjects{}, err
 	}
 	parsed := ParseManagedObjects(objects, identity)
-	if !p.projectCallLifecycleForLines(&parsed, watermark, p.now().UTC(), false) {
+	if !p.projectCallLifecycleForInventory(&parsed, watermark, p.now().UTC(), false, targetID) {
 		return ParsedObjects{}, domain.Unavailable(operation, "ModemManager changed during the snapshot", nil)
 	}
 	p.projectVoiceCapabilities(ctx, operation, &parsed)

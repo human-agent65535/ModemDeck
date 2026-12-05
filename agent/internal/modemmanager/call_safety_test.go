@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
@@ -161,6 +162,51 @@ func TestTerminationWhileAnotherCallOnTheSameModemCannotBeRead(t *testing.T) {
 				t.Fatalf("target hangups = %d, unrelated property reads = %d, want 1 and 0", count, siblingReads)
 			}
 		})
+	}
+}
+
+func TestHangupPreservesAnotherCallOnTheSameModem(t *testing.T) {
+	t.Parallel()
+	siblingPath := dbus.ObjectPath("/org/freedesktop/ModemManager1/Call/2")
+	objects := oneLineObjects(healthyCallPath, 4)
+	addCall(objects, siblingPath, 4)
+	caller := newFakeCaller(objects)
+	caller.externalCalls[siblingPath] = objects[siblingPath][callInterface]
+	delete(objects, siblingPath)
+	caller.terminateOnHangup = true
+	provider := newTestProvider(caller)
+	now := time.Unix(1_000, 0).UTC()
+	provider.now = func() time.Time { return now }
+	siblingID := provider.ids.callID(siblingPath)
+	ctx := context.Background()
+	first, err := provider.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, found := findCall(first.Calls, siblingID)
+	if !found || sibling.State != "active" || !sibling.ConnectedAt.Equal(now) {
+		t.Fatalf("initial sibling call = %+v, want an active call connected at %v", sibling, now)
+	}
+
+	now = now.Add(terminalCallRetention + time.Second)
+	caller.resetInvocations()
+	if _, err := provider.HangupCall(ctx, domain.CallCommandRequest{
+		RequestID: "hangup-beside-connected-call",
+		CallID:    provider.ids.callID(healthyCallPath),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reads := countInvocations(caller.invocations(), siblingPath, propertiesInterface+".GetAll"); reads != 0 {
+		t.Errorf("sibling call property reads during hangup = %d, want 0", reads)
+	}
+
+	second, err := provider.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, found := findCall(second.Calls, siblingID)
+	if !found || current.State != "active" || !current.ConnectedAt.Equal(sibling.ConnectedAt) {
+		t.Fatalf("sibling call after hangup = %+v, want an active call still connected at %v", current, sibling.ConnectedAt)
 	}
 }
 

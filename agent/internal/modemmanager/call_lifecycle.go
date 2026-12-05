@@ -311,6 +311,10 @@ func (p *Provider) projectCallLifecycle(parsed *ParsedObjects, watermark uint64,
 }
 
 func (p *Provider) projectCallLifecycleForLines(parsed *ParsedObjects, watermark uint64, at time.Time, complete bool) bool {
+	return p.projectCallLifecycleForInventory(parsed, watermark, at, complete, "")
+}
+
+func (p *Provider) projectCallLifecycleForInventory(parsed *ParsedObjects, watermark uint64, at time.Time, complete bool, targetID string) bool {
 	l := p.callLifecycle
 	if l == nil {
 		return true
@@ -320,7 +324,10 @@ func (p *Provider) projectCallLifecycleForLines(parsed *ParsedObjects, watermark
 	if watermark < l.clearedAt {
 		return false
 	}
-	for _, c := range l.calls {
+	for id, c := range l.calls {
+		if targetID != "" && id != targetID {
+			continue
+		}
 		if c.linePath == "" || c.associationConflict {
 			continue
 		}
@@ -338,6 +345,9 @@ func (p *Provider) projectCallLifecycleForLines(parsed *ParsedObjects, watermark
 	present := make(map[string]bool, len(parsed.Calls))
 	for index := range parsed.Calls {
 		call := &parsed.Calls[index]
+		if targetID != "" && call.ID != targetID {
+			continue
+		}
 		present[call.ID] = true
 		c := l.observe(call.ID, call.StateCode, call.StateReasonCode, "snapshot", at, watermark)
 		if call.Number == "" {
@@ -356,11 +366,10 @@ func (p *Provider) projectCallLifecycleForLines(parsed *ParsedObjects, watermark
 		c.projection = *call
 	}
 	for id, c := range l.calls {
-		if present[id] {
+		if present[id] || (targetID != "" && id != targetID) {
 			continue
 		}
-		// A target-only or partial inventory carries no evidence about
-		// calls on lines omitted from this read.
+		// A partial inventory carries no evidence about calls on lines omitted from this read.
 		if _, included := parsed.LinePaths[c.projection.LineID]; !complete && !included {
 			continue
 		}
