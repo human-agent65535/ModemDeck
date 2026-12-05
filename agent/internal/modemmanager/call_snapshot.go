@@ -310,16 +310,12 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 	var partialErr error
 	if targetID == "" {
 		partialErr = errors.Join(routeErr, p.trackLeaseModems(physical), p.retainReadableCallModems(ctx, operation, objects))
-	} else {
-		if err := p.selectCallModem(ctx, operation, objects, identity, targetID); err != nil {
-			return ParsedObjects{}, err
-		}
-		if _, err := p.hydrateCleanupCalls(ctx, operation, objects); err != nil {
-			return ParsedObjects{}, err
-		}
-		if _, err := p.hydrateReferencedSIMs(ctx, operation, objects); err != nil {
-			return ParsedObjects{}, err
-		}
+	} else if err := p.selectCallModem(ctx, operation, objects, physical, identity, targetID); err != nil {
+		return ParsedObjects{}, err
+	} else if _, err := p.hydrateCleanupCalls(ctx, operation, objects); err != nil {
+		return ParsedObjects{}, err
+	} else if _, err := p.hydrateReferencedSIMs(ctx, operation, objects); err != nil {
+		return ParsedObjects{}, err
 	}
 	parsed := ParseManagedObjects(objects, identity)
 	if !p.projectCallLifecycleForLines(&parsed, watermark, p.now().UTC(), false) {
@@ -329,7 +325,10 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 	verified := make(map[dbus.ObjectPath]bool)
 	for i := range parsed.Lines {
 		line := &parsed.Lines[i]
-		lineCtx, cancel := cleanupStepContext(ctx, len(parsed.Lines)-i+1)
+		lineCtx, cancel := ctx, func() {}
+		if targetID == "" {
+			lineCtx, cancel = cleanupStepContext(ctx, len(parsed.Lines)-i+1)
+		}
 		err := p.refreshAuthoritativeATLineCalls(lineCtx, operation, &parsed, line)
 		cancel()
 		if err != nil {
@@ -382,16 +381,18 @@ func (p *Provider) retainReadableCallModems(ctx context.Context, operation strin
 	return err
 }
 
-func (p *Provider) selectCallModem(ctx context.Context, operation string, objects ManagedObjects, identity *instanceIDs, callID string) error {
+func (p *Provider) selectCallModem(ctx context.Context, operation string, objects ManagedObjects, physical map[dbus.ObjectPath]string, identity *instanceIDs, callID string) error {
 	owner, err := modemListingCall(objects, identity, operation, callID)
 	if err != nil {
 		return err
 	}
 	if owner == "" {
-		// A cached AT lifecycle only locates the modem. The command still
-		// requires the same ID in a fresh CLCC read on that line.
-		if lineID := p.lineForATCall(callID); lineID != "" {
-			owner = ParseManagedObjects(objects, identity).LinePaths[lineID]
+		// The cached ID only locates the modem. A fresh CLCC confirms the call.
+		lineID := p.lineForATCall(callID)
+		for path, id := range physical {
+			if id == lineID && objects[path] != nil {
+				owner = path
+			}
 		}
 	}
 	if owner == "" {

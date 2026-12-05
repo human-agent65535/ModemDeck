@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -355,14 +356,21 @@ func TestQuectelATIncomingCallCommands(t *testing.T) {
 		assertATInvocation(t, caller.invocations(), command)
 	}
 
-	caller.terminateATOnHangup = true
-	if _, err := provider.HangupCall(
-		context.Background(),
-		domain.CallCommandRequest{RequestID: "request-at-hangup", CallID: callID},
-	); err != nil {
-		t.Fatalf("HangupCall() error = %v", err)
-	}
-	assertATInvocation(t, caller.invocations(), quectelHangupCall)
+	synctest.Test(t, func(t *testing.T) {
+		caller.terminateATOnHangup = true
+		provider.caller = cleanupTestBus{caller, func(ctx context.Context, _ string, _ dbus.ObjectPath, method string, args []any) error {
+			if method == modemInterface+".Command" && args[0] == quectelCallListQuery && caller.atResponses[quectelCallListQuery] != "" {
+				return watchdogReplyAfter(ctx, 3*time.Second)
+			}
+			return nil
+		}}
+		if _, err := provider.HangupCall(context.Background(), domain.CallCommandRequest{
+			RequestID: "request-at-hangup", CallID: callID,
+		}); err != nil {
+			t.Fatalf("HangupCall() error = %v", err)
+		}
+		assertATInvocationCount(t, caller.invocations(), quectelHangupCall, 1)
+	})
 }
 
 func TestQuectelATRejectWaitingCallPreservesActiveCall(t *testing.T) {
