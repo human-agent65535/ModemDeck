@@ -198,3 +198,28 @@ func TestEmergencyHangupDoesNotResetHealthyModemWhileAnotherCannotBeEnumerated(t
 		t.Fatalf("Reset calls = %d, want 0", count)
 	}
 }
+
+func TestLeaseCleanupEndsMMCallBesideUnroutableATModem(t *testing.T) {
+	t.Parallel()
+	objects := twoModemCallObjects()
+	objects[unreadableModemPath] = Interfaces{modemInterface: Properties{
+		"Revision": dbus.MakeVariant("QDC507"),
+		"State":    dbus.MakeVariant(int32(8)),
+	}}
+	caller := newFakeCaller(objects)
+	caller.terminateOnHangup = true
+	manager, err := controllease.New(newTestProvider(caller), controllease.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Renew("app-a"); err != nil {
+		t.Fatal(err)
+	}
+	err = manager.Release(context.Background(), "app-a")
+	if err == nil || countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
+		t.Fatalf("release error=%v healthy hangups=%d", err, countMethod(caller.invocations(), callInterface+".Hangup"))
+	}
+	if _, err := manager.Renew("app-b"); err == nil {
+		t.Fatal("new lease acquired with an unroutable AT modem")
+	}
+}

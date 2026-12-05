@@ -296,7 +296,7 @@ func removeProjectedATCalls(parsed *ParsedObjects, line *domain.Line) {
 	removed := make(map[string]struct{})
 	calls := parsed.Calls[:0]
 	for _, call := range parsed.Calls {
-		if parsed.ATCallLines[call.ID] == line.ID {
+		if owner, isAT := parsed.ATCallLines[call.ID]; isAT && owner == line.ID {
 			removed[call.ID] = struct{}{}
 			delete(parsed.ATCallLines, call.ID)
 			continue
