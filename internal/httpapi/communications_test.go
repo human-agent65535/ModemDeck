@@ -1058,6 +1058,12 @@ func TestCommunicationErrorsHaveStableHTTPMapping(t *testing.T) {
 		wantCode   string
 	}{
 		{
+			name:       "SMS still pending",
+			err:        &communication.Error{Code: communication.CodeRequestPending, Message: "SMS pending"},
+			wantStatus: http.StatusConflict,
+			wantCode:   "request_pending",
+		},
+		{
 			name:       "unsupported",
 			err:        &communication.Error{Code: communication.CodeNotSupported, Message: "unsupported"},
 			wantStatus: http.StatusNotImplemented,

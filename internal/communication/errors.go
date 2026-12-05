@@ -10,16 +10,19 @@ import (
 type ErrorCode string
 
 const (
-	CodeInvalidArgument    ErrorCode = "invalid_argument"
-	CodeNotFound           ErrorCode = "not_found"
-	CodeConflict           ErrorCode = "conflict"
-	CodeNotSupported       ErrorCode = "not_supported"
-	CodeFailedPrecondition ErrorCode = "failed_precondition"
-	CodePermissionDenied   ErrorCode = "permission_denied"
-	CodeNetworkRejected    ErrorCode = "network_rejected"
-	CodeUnavailable        ErrorCode = "unavailable"
-	CodeVerification       ErrorCode = "verification_failed"
-	CodeInternal           ErrorCode = "internal"
+	CodeInvalidArgument      ErrorCode = "invalid_argument"
+	CodeNotFound             ErrorCode = "not_found"
+	CodeConflict             ErrorCode = "conflict"
+	CodeRequestPending       ErrorCode = "request_pending"
+	CodeRequestIndeterminate ErrorCode = "request_indeterminate"
+	CodeRequestFailed        ErrorCode = "request_failed"
+	CodeNotSupported         ErrorCode = "not_supported"
+	CodeFailedPrecondition   ErrorCode = "failed_precondition"
+	CodePermissionDenied     ErrorCode = "permission_denied"
+	CodeNetworkRejected      ErrorCode = "network_rejected"
+	CodeUnavailable          ErrorCode = "unavailable"
+	CodeVerification         ErrorCode = "verification_failed"
+	CodeInternal             ErrorCode = "internal"
 )
 
 type Error struct {
@@ -52,16 +55,19 @@ func (e *Error) Is(target error) bool {
 }
 
 var (
-	ErrInvalidArgument    = &Error{Code: CodeInvalidArgument}
-	ErrNotFound           = &Error{Code: CodeNotFound}
-	ErrConflict           = &Error{Code: CodeConflict}
-	ErrNotSupported       = &Error{Code: CodeNotSupported}
-	ErrFailedPrecondition = &Error{Code: CodeFailedPrecondition}
-	ErrPermissionDenied   = &Error{Code: CodePermissionDenied}
-	ErrNetworkRejected    = &Error{Code: CodeNetworkRejected}
-	ErrUnavailable        = &Error{Code: CodeUnavailable}
-	ErrVerification       = &Error{Code: CodeVerification}
-	ErrInternal           = &Error{Code: CodeInternal}
+	ErrInvalidArgument      = &Error{Code: CodeInvalidArgument}
+	ErrNotFound             = &Error{Code: CodeNotFound}
+	ErrConflict             = &Error{Code: CodeConflict}
+	ErrRequestPending       = &Error{Code: CodeRequestPending}
+	ErrRequestIndeterminate = &Error{Code: CodeRequestIndeterminate}
+	ErrRequestFailed        = &Error{Code: CodeRequestFailed}
+	ErrNotSupported         = &Error{Code: CodeNotSupported}
+	ErrFailedPrecondition   = &Error{Code: CodeFailedPrecondition}
+	ErrPermissionDenied     = &Error{Code: CodePermissionDenied}
+	ErrNetworkRejected      = &Error{Code: CodeNetworkRejected}
+	ErrUnavailable          = &Error{Code: CodeUnavailable}
+	ErrVerification         = &Error{Code: CodeVerification}
+	ErrInternal             = &Error{Code: CodeInternal}
 	// ErrStartCallOutcomeIndeterminate marks a dial attempt that could not be
 	// followed by a complete authoritative snapshot. The HTTP ownership layer
 	// must retain its single outgoing record until a later snapshot resolves it.

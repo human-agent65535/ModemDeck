@@ -45,10 +45,11 @@ type errorBody struct {
 }
 
 type apiError struct {
-	Code      domain.ErrorCode `json:"code"`
-	Operation string           `json:"operation,omitempty"`
-	RequestID string           `json:"request_id,omitempty"`
-	Message   string           `json:"message"`
+	Code      domain.ErrorCode          `json:"code"`
+	Operation string                    `json:"operation,omitempty"`
+	RequestID string                    `json:"request_id,omitempty"`
+	Message   string                    `json:"message"`
+	Outcome   domain.MessageSendOutcome `json:"outcome,omitempty"`
 }
 
 func New(provider domain.Provider, agentVersion string) http.Handler {
@@ -302,20 +303,26 @@ func (h *handler) sendDTMF(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request) {
+	const operation = "send_message"
 	var request domain.SendMessageRequest
 	if err := decodeJSON(w, r, &request); err != nil {
-		h.writeAPIError(w, http.StatusBadRequest, domain.ErrorInvalidArgument, "send_message", "", "invalid JSON request")
+		h.writeOperationError(w, domain.InvalidArgument(operation, "invalid JSON request"), "", domain.MessageNotSent)
 		return
 	}
 	if requestID, ok := normalizeRequestID(request.RequestID); ok {
 		request.RequestID = requestID
 	} else {
-		h.writeAPIError(w, http.StatusBadRequest, domain.ErrorInvalidArgument, "send_message", "", "request_id is required and must be valid")
+		h.writeOperationError(w, domain.InvalidArgument(operation, "request_id is required and must be valid"), "", domain.MessageNotSent)
 		return
 	}
 	receipt, err := h.provider.SendMessage(r.Context(), request)
 	if err != nil {
-		h.writeError(w, err, strings.TrimSpace(request.RequestID))
+		outcome := domain.MessageSendUnknown
+		var sendError *domain.MessageSendError
+		if errors.As(err, &sendError) && sendError.Outcome == domain.MessageNotSent {
+			outcome = domain.MessageNotSent
+		}
+		h.writeOperationError(w, err, request.RequestID, outcome)
 		return
 	}
 	h.writeJSON(w, http.StatusCreated, receipt)
@@ -348,10 +355,13 @@ func (h *handler) notFound(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *handler) writeError(w http.ResponseWriter, err error, requestID string) {
+	h.writeOperationError(w, err, requestID, "")
+}
+
+func (h *handler) writeOperationError(w http.ResponseWriter, err error, requestID string, outcome domain.MessageSendOutcome) {
 	operationError, ok := domain.AsOperationError(err)
 	if !ok {
-		h.writeAPIError(w, http.StatusInternalServerError, domain.ErrorInternal, "", requestID, "internal error")
-		return
+		operationError = &domain.OperationError{Code: domain.ErrorInternal, Message: "internal error"}
 	}
 
 	status := http.StatusInternalServerError
@@ -377,7 +387,13 @@ func (h *handler) writeError(w http.ResponseWriter, err error, requestID string)
 	case domain.ErrorInternal:
 		status = http.StatusInternalServerError
 	}
-	h.writeAPIError(w, status, operationError.Code, operationError.Operation, requestID, operationError.Message)
+	h.writeJSON(w, status, errorBody{Error: apiError{
+		Code:      operationError.Code,
+		Operation: operationError.Operation,
+		RequestID: requestID,
+		Message:   operationError.Message,
+		Outcome:   outcome,
+	}})
 }
 
 func (h *handler) writeAPIError(

@@ -415,8 +415,36 @@ func TestTypedProviderErrorsMapToHTTPAndEchoRequestID(t *testing.T) {
 			var response errorBody
 			decodeResponse(t, recorder, &response)
 			if response.Error.Code != test.code || response.Error.Operation != "start_call" ||
-				response.Error.RequestID != "request-error" {
+				response.Error.RequestID != "request-error" || response.Error.Outcome != "" {
 				t.Fatalf("unexpected error response: %+v", response)
+			}
+		})
+	}
+}
+
+func TestSendMessageErrorSerializesItsOutcome(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		outcome domain.MessageSendOutcome
+		err     error
+	}{
+		{"before send", domain.MessageNotSent, &domain.MessageSendError{
+			Outcome: domain.MessageNotSent, Cause: domain.Unavailable("send_message", "modem unavailable", nil),
+		}},
+		{"after send", domain.MessageSendUnknown, &domain.MessageSendError{
+			Outcome: domain.MessageSendUnknown, Cause: domain.Unavailable("send_message", "send timed out", nil),
+		}},
+		{"without outcome", domain.MessageSendUnknown, domain.Unavailable("send_message", "unclassified failure", nil)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			handler := New(&fakeProvider{operationError: test.err}, "test")
+			response := performRequest(handler, http.MethodPost, "/v1/messages", []byte(`{
+				"request_id":"request-error","line_id":"line_x","number":"+818012345678","text":"hello"
+			}`))
+			var body errorBody
+			decodeResponse(t, response, &body)
+			if response.Code != http.StatusServiceUnavailable || body.Error.Code != domain.ErrorUnavailable || body.Error.Outcome != test.outcome {
+				t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 			}
 		})
 	}
@@ -453,6 +481,9 @@ func TestStrictJSONAndContentTypeRejectBeforeProvider(t *testing.T) {
 			New(provider, "test").ServeHTTP(recorder, request)
 			if recorder.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+			}
+			if !bytes.Contains(recorder.Body.Bytes(), []byte(`"outcome":"not_sent"`)) {
+				t.Fatalf("outcome is missing from the rejection: %s", recorder.Body.String())
 			}
 			if len(provider.messageRequests) != 0 {
 				t.Fatalf("provider was called with invalid request: %#v", provider.messageRequests)

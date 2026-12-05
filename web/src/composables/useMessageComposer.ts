@@ -1,4 +1,5 @@
 import { computed, reactive, shallowRef } from 'vue'
+import { communicationContracts } from '../api/contract'
 import { ApiError, type SendMessageInput } from '../api/types'
 import { randomRequestID } from '../utils/id'
 
@@ -17,27 +18,16 @@ type Draft = {
   requestPayload: string
 }
 
-/**
- * Whether a failed send may still have been accepted. Only a client error that
- * rejects the request itself (validation, permission, missing resource) is a
- * final answer. No response, a timeout, a 409 for a reused request ID, and every
- * 5xx (the server answers an Agent transport failure whose SMS may already have
- * gone out with 503) leave the outcome unknown.
- */
-export function sendOutcomeUnknown(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) return true
-  return error.status === 408 || error.status === 409
-}
-
-/**
- * The server refused a retry whose request ID it already holds: the earlier send
- * is still in progress, its outcome is unknown, or it already failed. Retrying
- * the unchanged draft repeats the refusal; changing the text makes a new message.
- * A 409 for a first send (fresh request ID) is a line or SIM conflict instead,
- * and that message was not sent.
- */
-export function sendRequestAlreadyUsed(send: MessageSend, error: unknown): boolean {
-  return send.requestIDReused && error instanceof ApiError && error.status === 409
+export function messageSendFailure(error: unknown): 'failed' | 'submitted' | 'uncertain' | 'rejected' {
+  if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) return 'uncertain'
+  const replay = communicationContracts.sendMessage.replayConflict
+  if (error.status === replay.status) {
+    if (error.code === replay.failed) return 'failed'
+    if (error.code === replay.pending || error.code === replay.indeterminate) return 'submitted'
+    // A line conflict can precede the journal lookup on a retry. Keep its ID.
+    return 'uncertain'
+  }
+  return error.status === 408 ? 'uncertain' : 'rejected'
 }
 
 export type MessageComposerPresentation = Readonly<{
@@ -48,8 +38,6 @@ export type MessageComposerPresentation = Readonly<{
 
 export type MessageSend = MessageComposerPresentation & Readonly<{
   input: Readonly<SendMessageInput>
-  // The request ID was already sent at least once: this is a retry of the same message.
-  requestIDReused: boolean
 }>
 
 /**
@@ -143,21 +131,29 @@ export function useMessageComposer() {
     if (disposed || pending.value || !draft || !snapshot || !content) return null
     // The server identifies a send by its line, recipient and text.
     const payload = JSON.stringify([target.line_id.trim(), target.to.trim(), content])
-    // A request ID is only ever assigned here, right before it is sent, so a
-    // kept one has already been sent at least once.
-    const requestIDReused = Boolean(draft.requestID) && draft.requestPayload === payload
-    if (!requestIDReused) {
+    if (!draft.requestID || draft.requestPayload !== payload) {
       draft.requestID = randomRequestID()
       draft.requestPayload = payload
     }
     const send = Object.freeze({
       ...snapshot,
-      input: Object.freeze({ ...target, content, request_id: draft.requestID }),
-      requestIDReused
+      input: Object.freeze({ ...target, content, request_id: draft.requestID })
     })
     draft.error = ''
     pending.value = send
     return send
+  }
+
+  function retrySend(send: MessageSend): MessageSend | null {
+    const draft = drafts.get(send.draftID)
+    if (!draft || pending.value !== send) return null
+    draft.requestID = randomRequestID()
+    const retry = Object.freeze({
+      ...send,
+      input: Object.freeze({ ...send.input, request_id: draft.requestID })
+    })
+    pending.value = retry
+    return retry
   }
 
   /** Clear the accepted version once; return whether its UI effects still belong here. */
@@ -206,6 +202,6 @@ export function useMessageComposer() {
     sending: computed(() => pending.value !== null),
     error: computed(() => active.value?.error || ''),
     openThread, openCompose, close, forgetThread,
-    presentation, isCurrent, beginSend, succeed, fail, dispose
+    presentation, isCurrent, beginSend, retrySend, succeed, fail, dispose
   }
 }

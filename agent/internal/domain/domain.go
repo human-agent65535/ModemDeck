@@ -367,6 +367,21 @@ type OperationError struct {
 	Cause     error
 }
 
+type MessageSendOutcome string
+
+const (
+	MessageNotSent     MessageSendOutcome = "not_sent"
+	MessageSendUnknown MessageSendOutcome = "unknown"
+)
+
+type MessageSendError struct {
+	Outcome MessageSendOutcome
+	Cause   error
+}
+
+func (e *MessageSendError) Error() string { return e.Cause.Error() }
+func (e *MessageSendError) Unwrap() error { return e.Cause }
+
 func (e *OperationError) Error() string {
 	if e.Operation == "" {
 		return e.Message

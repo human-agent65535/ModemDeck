@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { nextTick } from 'vue'
+import { ApiError } from '../src/api/types.ts'
+import { translate } from '../src/i18n/index.ts'
 import { messageComposeRoute, messageThreadRoute } from '../src/router/messageRoute.ts'
 import { messagesFor, refreshThreads, refreshMessages } from '../src/state/workspace.ts'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
@@ -18,6 +20,59 @@ test('a normal send clears and positions its message even if refreshing threads 
   assert.equal(c.state.sendError, '')
   assert.equal(messagesFor('A').data.at(-1).content, 'accepted SMS')
   assert.equal(c.viewport.scrollTop, c.viewport.scrollHeight)
+})
+
+test('a replay confirmed as not sent automatically resends the same draft once under a new ID', async t => {
+  const c = await mountMessagesView(t)
+  c.state.draft = 'resend this SMS'
+  const first = c.state.submit()
+  c.sends[0].reject(new ApiError('agent unavailable', 503, 'communications_unavailable'))
+  await first
+
+  const replay = c.state.submit()
+  assert.equal(c.sends[1].input.request_id, c.sends[0].input.request_id)
+  c.sends[1].reject(new ApiError('not sent', 409, 'request_failed'))
+  await flushView()
+  assert.equal(c.sends.length, 3)
+  assert.notEqual(c.sends[2].input.request_id, c.sends[1].input.request_id)
+  assert.deepEqual(c.sends[2].input, { ...c.sends[1].input, request_id: c.sends[2].input.request_id })
+  c.sends[2].complete()
+  await replay
+  assert.equal(c.state.draft, '')
+})
+
+test('an automatic resend stops after one attempt and releases a second confirmed failure', async t => {
+  const c = await mountMessagesView(t)
+  c.state.draft = 'one automatic resend'
+  const first = c.state.submit()
+  const failure = new ApiError('not sent', 409, 'request_failed')
+  c.sends[0].reject(failure)
+  await flushView()
+  assert.equal(c.sends.length, 2)
+  c.sends[1].reject(failure)
+  await first
+  assert.equal(c.sends.length, 2)
+  assert.equal(c.state.draft, 'one automatic resend')
+  assert.equal(c.state.sendError, translate('messages.sendFailed'))
+
+  const manual = c.state.submit()
+  assert.notEqual(c.sends[2].input.request_id, c.sends[1].input.request_id)
+  c.sends[2].complete()
+  await manual
+})
+
+test('only pending or indeterminate SMS conflicts show that the message was already submitted', async t => {
+  const c = await mountMessagesView(t)
+  c.state.draft = 'keep this draft'
+  const alreadySubmitted = translate('messages.sendAlreadySubmitted')
+  for (const [index, code] of ['request_pending', 'request_indeterminate', 'conflict'].entries()) {
+    const pending = c.state.submit()
+    assert.equal(c.sends[index].input.request_id, c.sends[0].input.request_id)
+    c.sends[index].reject(new ApiError('conflict', 409, code))
+    await pending
+    assert.equal(c.sends.length, index + 1)
+    assert.equal(c.state.sendError, code === 'conflict' ? translate('errors.operation_conflict') : alreadySubmitted)
+  }
 })
 
 test('a thread refresh preserves its reading position and does not reopen the conversation', async t => {

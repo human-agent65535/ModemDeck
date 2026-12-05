@@ -46,6 +46,9 @@ const (
 	controlLeaseRenewInterval  = time.Second
 	controlLeaseRequestTimeout = 5 * time.Second
 	deviceMessageDeleteTimeout = 5 * time.Second
+	sendMessageCommand         = "send_message"
+	// This journal code is written only for Agent-confirmed pre-send rejections.
+	messageNotSentJournalCode = "sms_not_sent"
 )
 
 type Agent interface {
@@ -1842,8 +1845,8 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 	command, replay, err := s.beginCommand(
 		ctx,
 		requestID,
-		"send_message",
-		commandDigest("send_message", line.ID, number, text),
+		sendMessageCommand,
+		commandDigest(sendMessageCommand, line.ID, number, text),
 	)
 	if err != nil {
 		return store.Message{}, err
@@ -1862,13 +1865,10 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 	}
 	deliveryPolicy, err := s.MessageDeliveryPolicy(ctx, line.ID)
 	if err != nil {
-		return store.Message{}, s.failLocalCommand(
-			ctx,
-			command,
-			operation,
-			"message delivery policy could not be loaded",
-			err,
-		)
+		if finishErr := s.recordCommandFailure(ctx, command, store.HardwareCommandIndeterminate, string(CodeInternal)); finishErr != nil {
+			return store.Message{}, finishErr
+		}
+		return store.Message{}, operationError(CodeInternal, operation, "message delivery policy could not be loaded", err)
 	}
 
 	commandContext, cancel := context.WithTimeout(normalizeContext(ctx), commandTimeout)
@@ -1882,10 +1882,7 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 		ExpectedSIMIdentifier:   line.ICCID,
 	})
 	if err != nil {
-		if finishErr := s.finishFailedCommand(ctx, command, err); finishErr != nil {
-			return store.Message{}, finishErr
-		}
-		return store.Message{}, translateAgentError(operation, err)
+		return store.Message{}, s.finishMessageSendError(ctx, command, err)
 	}
 	if err := validateReceipt(receipt, requestID); err != nil {
 		if finishErr := s.finishIndeterminateCommand(ctx, command, err); finishErr != nil {
@@ -2480,6 +2477,9 @@ func (s *Service) beginCommand(
 	if created {
 		return command, false, nil
 	}
+	if operation == sendMessageCommand && command.Status != store.HardwareCommandCompleted {
+		return store.HardwareCommand{}, false, messageCommandReplayError(command)
+	}
 	switch command.Status {
 	case store.HardwareCommandCompleted:
 		return command, true, nil
@@ -2504,6 +2504,17 @@ func (s *Service) beginCommand(
 			"the same request id already completed with a failure",
 			nil,
 		)
+	}
+}
+
+func messageCommandReplayError(command store.HardwareCommand) error {
+	switch {
+	case command.Status == store.HardwareCommandPending:
+		return operationError(CodeRequestPending, command.Operation, "the same message command is already in progress", nil)
+	case command.Status == store.HardwareCommandFailed && command.ErrorCode == messageNotSentJournalCode:
+		return operationError(CodeRequestFailed, command.Operation, "the previous message was not sent", nil)
+	default:
+		return operationError(CodeRequestIndeterminate, command.Operation, "the previous message outcome is unknown", nil)
 	}
 }
 
@@ -2597,6 +2608,33 @@ func (s *Service) finishFailedCommand(
 		status = store.HardwareCommandFailed
 		errorCode = code
 	}
+	return s.recordCommandFailure(ctx, command, status, errorCode)
+}
+
+func (s *Service) finishMessageSendError(ctx context.Context, command store.HardwareCommand, cause error) error {
+	const operation = "send message"
+	var agentError *agentclient.OperationError
+	if errors.As(cause, &agentError) && agentError.Outcome == agentclient.MessageNotSent {
+		if err := s.recordCommandFailure(ctx, command, store.HardwareCommandFailed, messageNotSentJournalCode); err != nil {
+			return err
+		}
+		return translateAgentError(operation, cause)
+	}
+
+	errorCode := agentErrorCode(cause)
+	switch {
+	case errors.Is(cause, agentclient.ErrProtocol):
+		errorCode = "protocol"
+	case errorCode == "":
+		errorCode = "transport"
+	}
+	if err := s.recordCommandFailure(ctx, command, store.HardwareCommandIndeterminate, errorCode); err != nil {
+		return err
+	}
+	return operationError(CodeUnavailable, operation, "host agent could not confirm whether the message was sent", cause)
+}
+
+func (s *Service) recordCommandFailure(ctx context.Context, command store.HardwareCommand, status, errorCode string) error {
 	outcomeContext, cancel := durableContext(ctx)
 	defer cancel()
 	if err := s.repository.FinishHardwareCommand(

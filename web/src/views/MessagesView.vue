@@ -44,8 +44,7 @@ import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import {
-  sendOutcomeUnknown,
-  sendRequestAlreadyUsed,
+  messageSendFailure,
   useMessageComposer,
   type MessageComposerPresentation
 } from '../composables/useMessageComposer'
@@ -836,24 +835,35 @@ async function submit(): Promise<void> {
   syncComposeLine()
   if (sendDisabledReason.value || sending.value) return
   const replyKey = replyThreadKey.value
-  const send = composer.beginSend({
+  let send = composer.beginSend({
     thread_key: replyKey,
     line_id: activeLineID.value,
     to: activeRecipient.value
   })
   if (!send) return
   let result: Awaited<ReturnType<typeof sendMessage>>
-  try {
-    result = await sendMessage(send.input)
-  } catch (error) {
-    composer.fail(
-      send,
-      sendRequestAlreadyUsed(send, error)
-        ? t('messages.sendAlreadySubmitted')
-        : userErrorMessage(error, t('messages.sendFailed')),
-      sendOutcomeUnknown(error)
-    )
-    return
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      result = await sendMessage(send.input)
+      break
+    } catch (error) {
+      const failure = messageSendFailure(error)
+      if (failure === 'failed' && attempt === 0) {
+        const retry = composer.retrySend(send)
+        if (retry) {
+          send = retry
+          continue
+        }
+      }
+      composer.fail(
+        send,
+        failure === 'submitted'
+          ? t('messages.sendAlreadySubmitted')
+          : userErrorMessage(error, t('messages.sendFailed')),
+        failure === 'submitted' || failure === 'uncertain'
+      )
+      return
+    }
   }
   if (!composer.succeed(send)) return
   const sentThread = result.thread

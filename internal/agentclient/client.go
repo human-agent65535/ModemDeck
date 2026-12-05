@@ -294,7 +294,12 @@ type OperationError struct {
 	Code      string
 	Operation string
 	Message   string
+	Outcome   MessageSendOutcome
 }
+
+type MessageSendOutcome string
+
+const MessageNotSent MessageSendOutcome = "not_sent"
 
 func (e *OperationError) Error() string {
 	if e == nil {
@@ -742,9 +747,10 @@ func resetTimer(timer *time.Timer, duration time.Duration) {
 func decodeOperationError(status int, body []byte) error {
 	var response struct {
 		Error struct {
-			Code      string `json:"code"`
-			Operation string `json:"operation"`
-			Message   string `json:"message"`
+			Code      string             `json:"code"`
+			Operation string             `json:"operation"`
+			Message   string             `json:"message"`
+			Outcome   MessageSendOutcome `json:"outcome"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &response); err != nil || strings.TrimSpace(response.Error.Code) == "" {
@@ -755,6 +761,7 @@ func decodeOperationError(status int, body []byte) error {
 		Code:      response.Error.Code,
 		Operation: response.Error.Operation,
 		Message:   response.Error.Message,
+		Outcome:   response.Error.Outcome,
 	}
 }
 

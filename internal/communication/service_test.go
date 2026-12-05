@@ -1040,7 +1040,7 @@ func TestSendMessageFinalizesCommandWhenDeliveryPolicyCannotBeRead(t *testing.T)
 		t.Fatalf("agent message requests = %+v", agent.messageRequests)
 	}
 	command := repository.commands["request-message-policy-error"]
-	if command.Status != store.HardwareCommandFailed ||
+	if command.Status != store.HardwareCommandIndeterminate ||
 		command.ErrorCode != string(CodeInternal) {
 		t.Fatalf("hardware command = %+v", command)
 	}
@@ -2580,6 +2580,42 @@ func TestRepeatedSendMessageRequestReachesTheModemOnce(t *testing.T) {
 	}
 	if len(agent.messageRequests) != 1 {
 		t.Fatalf("the conflicting request reached the modem: %d sends", len(agent.messageRequests))
+	}
+}
+
+func TestCommandReplayErrorsAreSpecificToSendingMessages(t *testing.T) {
+	ctx := context.Background()
+	const requestID = "request-command-replay"
+	for _, operation := range []string{
+		"send_message", "start_call", "call_hangup", "device_configuration_apply",
+		"sim_enable", "save_connection_profile", "delete_connection_profile", "ussd_cancel",
+	} {
+		for _, test := range []struct {
+			status, journalError string
+			messageError         error
+		}{
+			{store.HardwareCommandPending, "", ErrRequestPending},
+			{store.HardwareCommandIndeterminate, "transport", ErrRequestIndeterminate},
+			{store.HardwareCommandFailed, "unavailable", ErrRequestIndeterminate},
+		} {
+			t.Run(operation+"/"+test.status, func(t *testing.T) {
+				digest := commandDigest(operation, "example")
+				repository := &fakeRepository{commands: map[string]store.HardwareCommand{
+					requestID: {
+						RequestID: requestID, Operation: operation, PayloadDigest: digest,
+						Status: test.status, ErrorCode: test.journalError,
+					},
+				}}
+				service := &Service{repository: repository}
+				want := error(ErrConflict)
+				if operation == "send_message" {
+					want = test.messageError
+				}
+				if _, replay, err := service.beginCommand(ctx, requestID, operation, digest); replay || !errors.Is(err, want) {
+					t.Fatalf("command replay = %v, error = %v, want %v", replay, err, want)
+				}
+			})
+		}
 	}
 }
 

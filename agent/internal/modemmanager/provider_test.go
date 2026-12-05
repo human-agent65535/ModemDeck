@@ -1777,6 +1777,10 @@ func TestSendMessageDoesNotRetryAmbiguousDeliveryReportFailure(t *testing.T) {
 		DeliveryReportRequested: true,
 	})
 	assertOperationError(t, err, domain.ErrorUnavailable, "send_message")
+	var sendError *domain.MessageSendError
+	if !errors.As(err, &sendError) || sendError.Outcome != domain.MessageSendUnknown {
+		t.Fatalf("SendMessage() error = %#v, want unknown outcome", err)
+	}
 	assertMethods(t, caller.invocations(),
 		objectManagerInterface+".GetManagedObjects",
 		messagingInterface+".Create",
@@ -2148,6 +2152,10 @@ func TestDialAndMessageAreRefusedBeforeTheModemWhenTheSIMChanged(t *testing.T) {
 			if !ok || operationError.Code != domain.ErrorConflict {
 				t.Fatalf("expected SIM %q: %s error = %v, want a conflict", expected, name, err)
 			}
+		}
+		var sendError *domain.MessageSendError
+		if !errors.As(messageErr, &sendError) || sendError.Outcome != domain.MessageNotSent {
+			t.Fatalf("SendMessage() error = %#v, want not_sent outcome", messageErr)
 		}
 		for _, invocation := range caller.invocations() {
 			switch invocation.Method {

@@ -464,7 +464,13 @@ export const communicationContracts = {
   sendMessage: {
     method: 'POST',
     path: communicationPaths.messages,
-    successStatus: 201
+    successStatus: 201,
+    replayConflict: {
+      status: 409,
+      pending: 'request_pending',
+      indeterminate: 'request_indeterminate',
+      failed: 'request_failed'
+    }
   },
   markMessageRead: {
     method: 'PATCH',

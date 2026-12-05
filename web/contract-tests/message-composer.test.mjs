@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { ApiError } from '../src/api/types.ts'
 import {
-  sendOutcomeUnknown,
-  sendRequestAlreadyUsed,
+  messageSendFailure,
   useMessageComposer
 } from '../src/composables/useMessageComposer.ts'
 
@@ -131,17 +129,17 @@ test('retrying a message whose send outcome is unknown reuses its request ID', (
   assert.match(send.input.request_id, /^[0-9a-f-]{36}$/)
 
   // A timeout may hide an accepted send, so the retry must be replayable.
-  c.fail(send, 'timed out', sendOutcomeUnknown(new ApiError('timeout', 0, 'request_timeout')))
+  c.fail(send, 'timed out', true)
   const retry = c.beginSend(target)
   assert.equal(retry.input.request_id, send.input.request_id)
 
   // Editing and restoring the text is still the same message.
-  c.fail(retry, 'gateway timeout', sendOutcomeUnknown(new ApiError('bad gateway', 504)))
+  c.fail(retry, 'gateway timeout', true)
   c.text.value = 'firs'
   c.text.value = 'first'
   const restored = c.beginSend(target)
   assert.equal(restored.input.request_id, send.input.request_id)
-  c.fail(restored, 'dropped', sendOutcomeUnknown(new TypeError('network')))
+  c.fail(restored, 'dropped', true)
 
   // A different text or recipient is a different message.
   c.text.value = 'second'
@@ -167,8 +165,8 @@ test('a send the server finally rejected retries under a new request ID', () => 
     new ApiError('network rejected', 422, 'network_rejected')
   ]) {
     const { composer: c, send } = sendingComposer()
-    assert.equal(sendOutcomeUnknown(error), false)
-    c.fail(send, 'failed', sendOutcomeUnknown(error))
+    assert.equal(messageSendFailure(error), 'rejected')
+    c.fail(send, 'failed', false)
     const retry = c.beginSend(target)
     assert.notEqual(retry.input.request_id, send.input.request_id)
   }
@@ -187,45 +185,21 @@ test('a server or transport failure keeps the request ID because the SMS may hav
     new ApiError('gateway timeout', 504)
   ]) {
     const { composer: c, send } = sendingComposer()
-    assert.equal(sendOutcomeUnknown(error), true)
-    c.fail(send, 'failed', sendOutcomeUnknown(error))
+    assert.equal(messageSendFailure(error), 'uncertain')
+    c.fail(send, 'failed', true)
     const retry = c.beginSend(target)
     assert.equal(retry.input.request_id, send.input.request_id)
   }
 })
 
-test('only a 409 for a retried request ID says the message was already submitted', async () => {
-  const conflict = new ApiError('conflict', 409, 'conflict')
-
-  // A first send with a fresh request ID can get 409 for a line or SIM
-  // conflict; that message was not sent, so it is not "already submitted".
+test('an automatic resend keeps its original payload and preserves later edits', () => {
   const { composer: c, send } = sendingComposer()
-  assert.equal(send.requestIDReused, false)
-  assert.equal(sendRequestAlreadyUsed(send, conflict), false)
-
-  // The unchanged draft keeps its ID after a 409; that retry is a reused ID.
-  c.fail(send, 'conflict', sendOutcomeUnknown(conflict))
-  const retry = c.beginSend(target)
-  assert.equal(retry.input.request_id, send.input.request_id)
-  assert.equal(retry.requestIDReused, true)
-  assert.equal(sendRequestAlreadyUsed(retry, conflict), true)
-  for (const error of [
-    new ApiError('unavailable', 503, 'unavailable'),
-    new ApiError('invalid', 400, 'invalid_argument'),
-    new TypeError('network')
-  ]) assert.equal(sendRequestAlreadyUsed(retry, error), false)
-
-  // Changing the text makes a new message with a fresh, unsent ID.
-  c.fail(retry, 'already used', true)
-  c.text.value = 'first, again'
-  const edited = c.beginSend(target)
-  assert.notEqual(edited.input.request_id, send.input.request_id)
-  assert.equal(edited.requestIDReused, false)
-  assert.equal(sendRequestAlreadyUsed(edited, conflict), false)
-
-  const view = await readFile(new URL('../src/views/MessagesView.vue', import.meta.url), 'utf8')
-  assert.match(
-    view,
-    /sendRequestAlreadyUsed\(send, error\)\s*\?\s*t\('messages\.sendAlreadySubmitted'\)/
-  )
+  c.text.value = 'different message'
+  c.openThread('B')
+  const retry = c.retrySend(send)
+  assert.notEqual(retry.input.request_id, send.input.request_id)
+  assert.equal(retry.input.content, 'first')
+  assert.equal(c.succeed(retry), false)
+  c.openThread('A')
+  assert.equal(c.text.value, 'different message')
 })

@@ -757,8 +757,14 @@ func (p *Provider) SendDTMF(ctx context.Context, request domain.DTMFRequest) (do
 	return domain.CommandReceipt{RequestID: request.RequestID, ResourceID: call.ID}, nil
 }
 
-func (p *Provider) SendMessage(ctx context.Context, request domain.SendMessageRequest) (domain.CommandReceipt, error) {
+func (p *Provider) SendMessage(ctx context.Context, request domain.SendMessageRequest) (_ domain.CommandReceipt, sendErr error) {
 	const operation = "send_message"
+	outcome := domain.MessageNotSent
+	defer func() {
+		if sendErr != nil {
+			sendErr = &domain.MessageSendError{Outcome: outcome, Cause: sendErr}
+		}
+	}()
 	request.RequestID = strings.TrimSpace(request.RequestID)
 	request.LineID = strings.TrimSpace(request.LineID)
 	request.Number = strings.TrimSpace(request.Number)
@@ -810,6 +816,8 @@ func (p *Provider) SendMessage(ctx context.Context, request domain.SendMessageRe
 		deliveryReportUnsupported = true
 	}
 
+	// Once Sms.Send is invoked, cleanup and any delivery-report fallback cannot prove non-delivery.
+	outcome = domain.MessageSendUnknown
 	if err := p.sendSMS(ctx, messagePath); err != nil {
 		if deleteErr := p.deleteUnsentSMS(ctx, linePath, messagePath); deleteErr != nil {
 			return domain.CommandReceipt{}, errors.Join(err, deleteErr)
