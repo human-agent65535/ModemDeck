@@ -996,7 +996,7 @@ else
         pin_digest=$(awk -v component="$1" -v image="$pin_image" '
             $1 == component {
                 found = 1
-                if ($2 != image || $3 !~ /^sha256:[0-9a-f]{64}$/) exit 2
+                if ($2 != image || length($3) != 71 || $3 !~ /^sha256:[0-9a-f]+$/) exit 2
                 print $3
                 exit
             }

@@ -19,6 +19,16 @@ docker run --rm \
     "$(sed -n 's/^ARG NODE_IMAGE=//p' "${repo_dir}/Dockerfile")" \
     /workspace/deploy/tests/release-manifest-verifier-test.mjs
 "${tests_dir}/install-check-test.sh"
+# Exercise the release installer with Debian 12's default awk.
+docker run --rm --network none --read-only --user 65534:65534 \
+    --tmpfs /tmp:exec,mode=1777 \
+    --mount type=bind,source="$repo_dir",target=/workspace,readonly \
+    "$(sed -n 's/^ARG GO_IMAGE=//p' "${repo_dir}/Dockerfile")" \
+    sh -ec '
+        awk -W version 2>/dev/null | head -n 1
+        awk "BEGIN { exit (\"aa\" ~ /a{2}/) }"
+        exec /workspace/deploy/tests/install-behavior-test.sh --release-digests
+    '
 "${tests_dir}/install-behavior-test.sh"
 
 printf '%s\n' "deployment-tests: ok"

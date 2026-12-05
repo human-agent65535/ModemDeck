@@ -587,6 +587,30 @@ common_env() {
         "$@"
 }
 
+assert_release_pulls() {
+    for release_image in \
+        "ghcr.io/human-agent65535/modemdeck@sha256:$(printf '%064d' 1)" \
+        "ghcr.io/human-agent65535/modemdeck-web@sha256:$(printf '%064d' 2)" \
+        "ghcr.io/human-agent65535/modemdeck-hardware@sha256:$(printf '%064d' 3)" \
+        "ghcr.io/human-agent65535/modemdeck-updater@sha256:$(printf '%064d' 4)"
+    do
+        grep -qx "docker|pull ${release_image}" "${test_root}/commands.log" ||
+            fail "default release deployment did not pull the signed ${release_image}"
+    done
+}
+
+if [ "${1:-}" = --release-digests ]; then
+    if ! common_env "${fixture}/install.sh" --mode simple --version v1.9.3 \
+        >"${test_root}/release-output.log" 2>&1
+    then
+        cat "${test_root}/release-output.log" >&2
+        fail "release installation failed"
+    fi
+    assert_release_pulls
+    printf '%s\n' 'release-digests: pulled all four images by verified digest'
+    exit 0
+fi
+
 # Reject invalid and overflowing ports before changing services or containers.
 for invalid_port in 0 65536 184467440737095516160; do
     : >"${test_root}/commands.log"
@@ -1284,15 +1308,7 @@ grep -F "docker|run --rm -i " "${test_root}/commands.log" |
 grep -Fq 'https://github.com/human-agent65535/ModemDeck/releases/download/%s/release-manifest.json' \
     "${test_root}/commands.log" ||
     fail "release deployment did not verify the published release manifest"
-for release_image in \
-    "ghcr.io/human-agent65535/modemdeck@sha256:$(printf '%064d' 1)" \
-    "ghcr.io/human-agent65535/modemdeck-web@sha256:$(printf '%064d' 2)" \
-    "ghcr.io/human-agent65535/modemdeck-hardware@sha256:$(printf '%064d' 3)" \
-    "ghcr.io/human-agent65535/modemdeck-updater@sha256:$(printf '%064d' 4)"
-do
-    grep -qx "docker|pull ${release_image}" "${test_root}/commands.log" ||
-        fail "default release deployment did not pull the signed ${release_image}"
-done
+assert_release_pulls
 if grep -Eq '^docker\|pull [^@]+:v1\.9\.3$' "${test_root}/commands.log"; then
     fail "release deployment pulled a mutable release tag"
 fi

@@ -106,7 +106,7 @@ awk '
         ref = $0
         sub(/^.*@/, "", ref)
         sub(/[[:space:]]+#.*$/, "", ref)
-        if (ref !~ /^[0-9a-f]{40}$/) {
+        if (length(ref) != 40 || ref !~ /^[0-9a-f]+$/) {
             print "unpinned action: " $0 > "/dev/stderr"
             invalid = 1
         }
