@@ -347,6 +347,7 @@ hash_service=
 env_file=
 compose_files=
 base_compose_file=
+project_name=
 services=
 previous_argument=
 for argument in "$@"; do
@@ -361,12 +362,15 @@ for argument in "$@"; do
     if [ "$previous_argument" = --env-file ]; then
         env_file=$argument
     fi
+    if [ "$previous_argument" = --project-name ]; then
+        project_name=$argument
+    fi
     if [ "$previous_argument" = -f ]; then
         compose_files="${compose_files} ${argument}"
         [ -n "$base_compose_file" ] || base_compose_file=$argument
     fi
     case "$argument" in
-        version|config|ps|build|run|up|down|rm|start|stop|logs)
+        version|config|ps|build|run|up|down|start|stop|logs)
             [ -n "$action" ] || action=$argument
             ;;
     esac
@@ -381,6 +385,18 @@ env_value() {
     fi
     printf '%s' "$interpolated"
 }
+
+# Model the project name precedence for the Compose files used by the fixture.
+project_name=${project_name:-$(env_value COMPOSE_PROJECT_NAME)}
+# shellcheck disable=SC2086
+project_name=${project_name:-$(sed -n 's/^name: //p' $compose_files /dev/null | tail -n 1)}
+if [ "${project_name:-modemdeck}" != "${MODEMDECK_TEST_PROJECT_NAME:-modemdeck}" ]; then
+    services_dir="${services_dir}-${project_name:-modemdeck}"
+fi
+port=$(env_value MODEMDECK_PORT)
+case "$port" in
+    *[!0-9]*) printf 'invalid hostPort: %s\n' "$port" >&2; exit 1 ;;
+esac
 
 # service_image SERVICE prints the image reference the Compose files name.
 service_image() {
@@ -462,8 +478,11 @@ case "$action" in
                 *) printf '%s\n' "$id" ;;
             esac
         done
+        if [ -n "${MODEMDECK_TEST_EXTRA_PS_ROW:-}" ]; then
+            case " $* " in *' --format '*) printf '%s\n' "$MODEMDECK_TEST_EXTRA_PS_ROW" ;; esac
+        fi
         ;;
-    rm|start|stop)
+    start|stop)
         for service in $services; do
             if [ "$service" = cloudflared ]; then
                 case "$compose_files" in *docker-compose.cloudflare.yml*) ;; *) exit 1 ;; esac
@@ -473,13 +492,13 @@ case "$action" in
                 printf '%s\n' true >"${services_dir}/hardware"
             fi
             case "$action" in
-                rm) rm -f -- "${services_dir}/${service}" ;;
                 start) printf '%s\n' true >"${services_dir}/${service}" ;;
                 stop) printf '%s\n' false >"${services_dir}/${service}" ;;
             esac
         done
         ;;
     up)
+        mkdir -p -- "$services_dir"
         if [ -n "${MODEMDECK_TEST_FAIL_STATUS_AFTER_UP:-}" ]; then
             touch "$MODEMDECK_TEST_FAIL_STATUS_AFTER_UP"
         fi
@@ -678,6 +697,35 @@ running_images() {
     done
 }
 
+if [ "${1:-}" = --compose-project ]; then
+    sed 's/^name: modemdeck$/name: review6-base/' "${fixture}/docker-compose.yml" >"${test_root}/base.yml"
+    mv "${test_root}/base.yml" "${fixture}/docker-compose.yml"
+    {
+        printf '%s\n' 'name: review6-actual'
+        cat "${fixture}/docker-compose.ota.yml"
+    } >"${test_root}/ota.yml"
+    mv "${test_root}/ota.yml" "${fixture}/docker-compose.ota.yml"
+    git -C "$fixture" -c user.name=test -c user.email=test@example.invalid commit --quiet -am 'Name the projects'
+    export MODEMDECK_TEST_PROJECT_NAME=review6-actual
+    common_env "${fixture}/install.sh" --git >"${test_root}/install.log" 2>&1
+    : >"${test_root}/commands.log"
+    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail "${fixture}/install.sh" --git --rebuild-all \
+        >"${test_root}/rebuild.log" 2>&1; then
+        fail 'rebuild accepted unhealthy Hardware'
+    fi
+    grep -Fq 'hardware did not become healthy' "${test_root}/rebuild.log" || fail 'wrong rebuild failure'
+    if grep -Eq '^docker\|compose .* down( |$)' "${test_root}/commands.log"; then
+        fail 'an override named an existing project but the installer ran down'
+    fi
+    for service in api modemdeck; do
+        grep -qx true "${test_root}/services/${service}" || fail "rebuild stopped $service"
+        grep -q "^  $service: running previous container" "${test_root}/rebuild.log" ||
+            fail "rebuild replaced $service or reported the wrong project"
+    done
+    printf '%s\n' 'compose-project: an override named the existing project and its failed update preserved other services'
+    exit 0
+fi
+
 if [ "${1:-}" = --extra-service ]; then
     cat >"${test_root}/extra.yml" <<'EOF'
 services:
@@ -732,6 +780,18 @@ fi
 if [ "${1:-}" = --prepare-data ]; then
     mkdir -p "${test_root}/systemctl"
     common_env "${fixture}/install.sh" --git --version original >"${test_root}/install.log" 2>&1
+    : >"${test_root}/commands.log"
+    if common_env MODEMDECK_TEST_EXTRA_PS_ROW='api interrupted-api exited modemdeck:original False' \
+        "${fixture}/install.sh" --git --rebuild-all >"${test_root}/duplicate.log" 2>&1; then
+        fail 'rebuild accepted two API containers'
+    fi
+    grep -Fq 'multiple containers listed for Compose services: api' "${test_root}/duplicate.log" ||
+        fail 'initial inventory did not explain the ambiguous API state'
+    if grep -Eq '^docker\|(start|stop|pull|run|rm|compose .* (build|up|down|run))( |$)|^chown\|' \
+        "${test_root}/commands.log"; then
+        fail 'rebuild changed deployment before resolving the ambiguous API state'
+    fi
+    grep -qx true "${test_root}/services/api" || fail 'ambiguous inventory stopped the original API'
     write_unit_state ModemManager.service enabled 1
     for hardware_state in stopped missing; do
         if [ "$hardware_state" = stopped ]; then
@@ -917,6 +977,14 @@ for invalid_port in 0 65536 184467440737095516160; do
     fi
     [ ! -e "${test_root}/data" ] || fail "invalid port created application data"
 done
+
+printf '%s\n' 'MODEMDECK_PORT=typo' >"${fixture}/.env"
+if ! common_env "${fixture}/install.sh" --check --git --port 7577 >"${test_root}/port-override.log" 2>&1; then
+    cat "${test_root}/port-override.log" >&2
+    fail 'the overridden .env port blocked inventory'
+fi
+grep -Fxq 'MODEMDECK_PORT=typo' "${fixture}/.env" || fail 'the read-only check wrote .env'
+rm "${fixture}/.env"
 
 mkdir -p \
     "${test_root}/data/recordings/call_existing" \
