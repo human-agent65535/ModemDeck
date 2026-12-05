@@ -45,7 +45,6 @@ previous_container_ids=
 previous_running_services=
 replaced_services=
 created_services=
-previous_container_images=
 
 usage() {
     cat <<'EOF'
@@ -142,10 +141,16 @@ compose() {
 }
 
 # The deployment as installed before this invocation, from the unchanged .env.
-previous_compose() {
+previous_compose() (
+    # Compose gives the invoking shell precedence over --env-file. Use the
+    # installed values when this invocation supplies new deployment settings.
+    installed_keys=$(sed -n 's/^\(MODEMDECK_[A-Z0-9_]*\)=.*/\1/p' "$env_file") || return 1
+    for installed_key in $installed_keys; do
+        unset "$installed_key"
+    done
     compose_with "$env_file" "$previous_source" \
         "$installed_cloudflare_enabled" "$previous_mode" "$@"
-}
+)
 
 # container_health_wait ID ATTEMPTS succeeds once the container is healthy and
 # leaves its last status in health_status.
@@ -179,41 +184,64 @@ service_was_running() {
     esac
 }
 
-# previous_image_restorable SERVICE succeeds when the image the previous
-# Compose environment names for SERVICE is still the image its replaced
-# container ran. A build that retagged that reference, or a removed image,
-# makes the previous container unrecoverable.
-previous_image_restorable() {
-    restorable_service=$1
-    restorable_recorded=
-    for restorable_entry in $previous_container_images; do
-        case "$restorable_entry" in
-            "${restorable_service}="*) restorable_recorded=${restorable_entry#*=} ;;
-        esac
-    done
-    [ -n "$restorable_recorded" ] || return 1
-    # The canonical configuration of SERVICE also lists its dependencies;
-    # take the image of SERVICE itself.
-    restorable_ref=$(previous_compose config "$restorable_service" 2>/dev/null |
-        awk -v service="$restorable_service" '
-            /^[^ ]/ { in_services = ($0 == "services:"); in_service = 0; next }
-            in_services && /^  [^ ]/ { in_service = ($0 == "  " service ":"); next }
-            in_service && /^    image: / {
-                sub(/^    image: /, "")
-                gsub(/^["\047]|["\047]$/, "")
-                print
-                exit
-            }
-        ') || return 1
-    [ -n "$restorable_ref" ] || return 1
-    restorable_id=$(docker image inspect --format '{{.Id}}' "$restorable_ref" \
-        2>/dev/null) || return 1
-    [ "$restorable_id" = "$restorable_recorded" ]
+image_has_id() {
+    resolved_id=$(docker image inspect --format '{{.Id}}' "$1") && [ "$resolved_id" = "$2" ]
 }
 
-# Put every container this invocation replaced back on the previous Compose
-# environment, and remove services it newly created. A service whose previous
-# image is no longer the one its container ran cannot be restored.
+# Canonical Compose config also lists dependencies. Read this service's own
+# image, then check the installed reference against the container snapshot.
+snapshot_service_image() {
+    [ -f "$env_file" ] || fail "cannot restore $1: missing previous Compose environment $env_file"
+    previous_compose config "$1" >"${work_dir}/previous-config.yml" ||
+        fail "cannot resolve $1 in the previous Compose environment"
+    snapshot_ref=$(awk -v service="$1" '
+        /^[^ ]/ { in_services = ($0 == "services:"); in_service = 0; next }
+        in_services && /^  [^ ]/ { in_service = ($0 == "  " service ":"); next }
+        in_service && /^    image: / {
+            sub(/^    image: /, "")
+            gsub(/^["\047]|["\047]$/, "")
+            print
+            exit
+        }
+    ' "${work_dir}/previous-config.yml")
+    [ -n "$snapshot_ref" ] || fail "previous Compose environment has no image for $1"
+    image_has_id "$snapshot_ref" "$2" ||
+        fail "cannot restore $1: previous Compose image $snapshot_ref does not resolve to container image $2"
+    printf '%s %s\n' "$snapshot_ref" "$2" >"${work_dir}/previous-image.$1"
+}
+
+# A Git build can move an installed tag, even when more than one service
+# names that image. Hold each tagged image by ID until the transaction ends.
+hold_previous_images() {
+    for snapshot in "${work_dir}"/previous-image.*; do
+        [ -f "$snapshot" ] || continue
+        read -r original_ref original_id <"$snapshot"
+        case "$original_ref" in *@*) continue ;; esac
+        [ "$original_ref" != "$original_id" ] || continue
+        hold=modemdeck-installer-rollback:${work_dir##*/}-${snapshot##*.}
+        if docker image inspect "$hold" >/dev/null 2>&1; then
+            fail "rollback tag already exists: $hold"
+        fi
+        docker image tag "$original_id" "$hold" ||
+            fail "cannot retain rollback image $original_id for $original_ref"
+        printf '%s %s %s\n' "$original_ref" "$original_id" "$hold" >>"${work_dir}/held-images"
+    done
+}
+
+finish_build_images() {
+    while read -r original_ref original_id hold; do
+        if [ "$finish_status" -ne 0 ] && [ "$installation_complete" != true ] &&
+            ! image_has_id "$original_ref" "$original_id" &&
+            ! docker image tag "$original_id" "$original_ref"
+        then
+            warn "ROLLBACK FAILED: cannot restore $original_ref to $original_id; retained $hold"
+            continue
+        fi
+        docker image rm --no-prune "$hold" >/dev/null || warn "could not remove rollback tag $hold"
+    done <"${work_dir}/held-images"
+}
+
+# Restore the installed configuration and each service's previous run state.
 rollback_selective_update() {
     rollback_ok=true
     if [ -n "$created_services" ]; then
@@ -224,11 +252,15 @@ rollback_selective_update() {
     fi
     rollback_services=
     for rollback_service in $replaced_services; do
-        if previous_image_restorable "$rollback_service"; then
+        read -r rollback_ref rollback_image <"${work_dir}/previous-image.${rollback_service}"
+        if ! service_was_running "$rollback_service"; then
+            previous_compose stop "$rollback_service" >/dev/null || rollback_ok=false
+        fi
+        if image_has_id "$rollback_ref" "$rollback_image"; then
             if service_was_running "$rollback_service"; then
                 rollback_services="${rollback_services:+${rollback_services} }${rollback_service}"
             else
-                previous_compose up --no-start --no-build --no-deps --force-recreate \
+                previous_compose up --no-start --no-build --pull never --no-deps --force-recreate \
                     "$rollback_service" >/dev/null || rollback_ok=false
             fi
         else
@@ -240,6 +272,7 @@ rollback_selective_update() {
     if [ -n "$rollback_services" ]; then
         # shellcheck disable=SC2086
         if previous_compose up \
+            --pull never \
             --detach \
             --no-build \
             --no-deps \
@@ -319,6 +352,9 @@ finish() {
     finish_status=$1
     trap - 0 HUP INT TERM
 
+    if [ -n "$work_dir" ] && [ -f "${work_dir}/held-images" ]; then
+        finish_build_images
+    fi
     if [ "$finish_status" -ne 0 ] && [ "$installation_complete" != true ]; then
         if [ "$api_quiesced" = true ] && [ "$compose_ready" = true ]; then
             warn "data preparation failed; restarting the previous application"
@@ -354,8 +390,7 @@ finish() {
                 warn "host service rollback was incomplete; recovery state was retained at $rollback_state_file"
             fi
         fi
-        if [ "$rollback_succeeded" = true ] &&
-            [ -n "${rollback_state_file:-}" ]
+        if [ "$rollback_succeeded" = true ] && [ -f "$transaction_state" ]
         then
             rm -f -- "$rollback_state_file"
         fi
@@ -1222,7 +1257,7 @@ EOF
         cloudflared) existing_cloudflared_id=$container_id ;;
         *) continue ;;
     esac
-    previous_container_images="${previous_container_images} ${service}=${image_id}"
+    snapshot_service_image "$service" "$image_id"
     if [ "$running" = true ]; then
         previous_running_services="${previous_running_services} ${service}"
     fi
@@ -1480,6 +1515,7 @@ if [ "$git_deployment" = true ]; then
     if [ "$#" -gt 0 ]; then
         log "Building selected component images in Docker"
         printf 'Build images:  %s\n' "$*"
+        hold_previous_images
         compose build "$@"
     else
         log "No component image rebuild is required"
