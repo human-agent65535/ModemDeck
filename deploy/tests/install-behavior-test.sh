@@ -205,6 +205,16 @@ container_for() {
 }
 services_dir=${MODEMDECK_TEST_SERVICES_DIR}
 
+service_state_file() {
+    for state_file in "$services_dir"/*; do
+        [ -f "$state_file" ] || continue
+        [ "$(container_for "${state_file##*/}")" = "$1" ] || continue
+        printf '%s\n' "$state_file"
+        return
+    done
+    return 1
+}
+
 case "${1:-}" in
     info)
         exit 0
@@ -265,8 +275,9 @@ case "${1:-}" in
                 exit 0
                 ;;
             *'{{.State.Running}}'*)
-                printf '%s\n' true
-                exit 0
+                state_file=$(service_state_file "$container_id") || exit 1
+                cat "$state_file"
+                exit
                 ;;
             *com.docker.compose.config-hash*)
                 awk -v id="$container_id" '$1 == id { hash = $3 } END { print hash }' \
@@ -299,6 +310,16 @@ case "${1:-}" in
         # The updater state volume exists once a release deployment ran.
         [ -d "${MODEMDECK_TEST_UPDATER_STATE_DIR}" ] || exit 1
         printf '%s\n' "${MODEMDECK_TEST_UPDATER_STATE_DIR}"
+        exit 0
+        ;;
+    start|stop)
+        for container_id in "$@"; do :; done
+        state_file=$(service_state_file "$container_id") || exit 1
+        running=false
+        if [ "$1" = start ] && [ "${MODEMDECK_TEST_EXIT_ON_START:-}" != "$container_id" ]; then
+            running=true
+        fi
+        printf '%s\n' "$running" >"$state_file"
         exit 0
         ;;
     ps)
@@ -466,6 +487,10 @@ case "$action" in
         ;;
     rm|start|stop)
         for service in $services; do
+            if [ "$action" = start ] && [ "$service" = api ]; then
+                [ -f "${services_dir}/hardware" ] || exit 1
+                printf '%s\n' true >"${services_dir}/hardware"
+            fi
             case "$action" in
                 rm) rm -f -- "${services_dir}/${service}" ;;
                 start) printf '%s\n' true >"${services_dir}/${service}" ;;
@@ -646,6 +671,53 @@ assert_release_pulls() {
             fail "default release deployment did not pull the signed ${release_image}"
     done
 }
+
+if [ "${1:-}" = --prepare-data ]; then
+    mkdir -p "${test_root}/systemctl"
+    common_env "${fixture}/install.sh" --git --version original >"${test_root}/install.log" 2>&1
+    write_unit_state ModemManager.service enabled 1
+    for hardware_state in stopped missing; do
+        if [ "$hardware_state" = stopped ]; then
+            printf '%s\n' false >"${test_root}/services/hardware"
+        else
+            rm "${test_root}/services/hardware"
+        fi
+        if common_env MODEMDECK_TEST_MASK_FAILURE_UNIT=ModemManager.service \
+            "${fixture}/install.sh" --git --rebuild-all --version next >"${test_root}/repair.log" 2>&1
+        then
+            fail "expected host handover to fail before replacement"
+        fi
+        grep -Fq 'could not mask ModemManager.service' "${test_root}/repair.log" || {
+            cat "${test_root}/repair.log" >&2
+            fail "repair did not finish data preparation with Hardware $hardware_state"
+        }
+        grep -qx true "${test_root}/services/api" || fail "data preparation left API stopped"
+        if [ "$hardware_state" = stopped ]; then
+            grep -qx false "${test_root}/services/hardware" || fail "data preparation started Hardware"
+        else
+            [ ! -e "${test_root}/services/hardware" ] || fail "data preparation created Hardware"
+        fi
+    done
+    ln -s "${test_root}/outside" "${test_root}/data/escape"
+    for exits_on_start in '' app-id; do
+        if common_env MODEMDECK_TEST_EXIT_ON_START="$exits_on_start" \
+            "${fixture}/install.sh" --git --rebuild-all --version next >"${test_root}/prepare.log" 2>&1
+        then
+            fail "installer accepted a symlink in application data"
+        fi
+        grep -Fq 'application data must not contain symbolic links' "${test_root}/prepare.log" ||
+            fail "repair did not reach the injected data preparation failure"
+        if [ -z "$exits_on_start" ]; then
+            grep -qx true "${test_root}/services/api" || fail "exit handler left API stopped"
+        else
+            grep -Fq 'ROLLBACK FAILED' "${test_root}/prepare.log" ||
+                fail "exit handler did not report that the previous API exited after startup"
+        fi
+        [ ! -e "${test_root}/services/hardware" ] || fail "exit handler created Hardware"
+    done
+    printf '%s\n' 'prepare-data: preserved API and Hardware states and detected an unsuccessful restart'
+    exit 0
+fi
 
 if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
     [ "${1:-}" = --partial-repair ]; then

@@ -184,6 +184,11 @@ service_was_running() {
     esac
 }
 
+restart_quiesced_api() {
+    docker start "$existing_api_id" >/dev/null &&
+        [ "$(docker inspect --format '{{.State.Running}}' "$existing_api_id")" = true ]
+}
+
 image_has_id() {
     resolved_id=$(docker image inspect --format '{{.Id}}' "$1") && [ "$resolved_id" = "$2" ]
 }
@@ -360,7 +365,8 @@ finish() {
     if [ "$finish_status" -ne 0 ] && [ "$installation_complete" != true ]; then
         if [ "$api_quiesced" = true ] && [ "$compose_ready" = true ]; then
             warn "data preparation failed; restarting the previous application"
-            compose start api >/dev/null 2>&1 || true
+            restart_quiesced_api ||
+                warn "ROLLBACK FAILED: previous API container $existing_api_id is not running"
             api_quiesced=false
         fi
         if [ "$compose_started" = true ] && [ "$compose_ready" = true ]; then
@@ -1548,14 +1554,14 @@ fi
 if [ "$update_api" = true ]; then
     if service_was_running api; then
         log "Quiescing the application before preparing persistent data"
-        compose stop api
         api_quiesced=true
+        docker stop "$existing_api_id" >/dev/null
     fi
     log "Preparing persistent application data"
     env MODEMDECK_UID="$app_uid" MODEMDECK_GID="$app_gid" \
         "${repo_dir}/scripts/prepare-modemdeck-data.sh" "$data_dir"
     if [ "$api_quiesced" = true ]; then
-        compose start api
+        restart_quiesced_api || fail "could not restart previous API container $existing_api_id"
         api_quiesced=false
     fi
 else
