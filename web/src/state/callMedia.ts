@@ -115,7 +115,7 @@ let manualMuteRevision = 0
 let testMediaCallID = ''
 
 type MediaOwnership = {
-  scope: string
+  generation: number
   target: CallMediaTarget
   ownerToken: string
   releaseCallID?: string
@@ -676,8 +676,9 @@ function callMediaClaims(): CallMediaClaims | undefined {
     tabID: globalThis.crypto.randomUUID(),
     locks: navigator.locks,
     channel: typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(CALL_MEDIA_CHANNEL),
-    holdsMediaLock: scope => mediaOwnership?.scope === scope,
-    muteForCall: (scope, callID) => {
+    muteForCall: (scope, callID, claimedHere) => {
+      // An explicit claimant keeps its choice even while its capture is interrupted.
+      if (!claimedHere && mediaOwnership?.generation !== generation) return undefined
       if (currentScope !== scope || (preparationMedia?.callID || callMediaState.callID) !== callID) return undefined
       return callMediaState.muted
     },
@@ -714,7 +715,7 @@ export function claimCallMedia(lineID: string, answeredID?: string): void {
   callMediaClaims()?.claim(lineMediaScope(lineID))
 }
 
-async function holdMedia(callID: string, scope: string, token: number): Promise<void> {
+async function holdMedia(callID: string, token: number): Promise<void> {
   let releaseLock: () => void = () => undefined
   const released = new Promise<void>(resolve => {
     releaseLock = resolve
@@ -724,7 +725,7 @@ async function holdMedia(callID: string, scope: string, token: number): Promise<
     completeCleanup = resolve
   })
   const ownership: MediaOwnership = {
-    scope,
+    generation: token,
     target: testMediaCallID === callID ? 'call-tests' : 'calls',
     ownerToken: globalThis.crypto.randomUUID(),
     claimed: false,
@@ -758,21 +759,13 @@ async function ownAndConnect(
   try {
     const claims = callMediaClaims()
     if (!claims) throw new LocalizedError(translate('runtime.callAudioFailed'))
-    const requestMute = (type: 'claim' | 'acquire') => {
+    if (takeOver) {
       const revision = manualMuteRevision
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(MEDIA_CONNECT_TIMEOUT_MS)])
-      claims.takeOver(type, scope, callID, signal, muted => {
+      claims.takeOver(scope, callID, signal, muted => {
         if (isCurrent(callID, token) && claims.claimedHere(scope) && manualMuteRevision === revision) setCallMute(muted)
       })
     }
-    const connectWithLock = () => {
-      if (callID !== testMediaCallID && !claims.claimedHere(scope)) {
-        setCallMute(true)
-        requestMute('acquire')
-      }
-      return holdMedia(callID, scope, token)
-    }
-    if (takeOver) requestMute('claim')
     for (;;) {
       if (!isCurrent(callID, token)) return
       if (claims.claimedElsewhere(scope)) {
@@ -785,7 +778,7 @@ async function ownAndConnect(
       if (!claims.claimedHere(scope)) {
         // Unclaimed (for example after a reload): take the audio only if no tab plays it.
         const held = await navigator.locks.request(lockName, { ifAvailable: true }, lock =>
-          lock && isCurrent(callID, token) && !claims.claimedElsewhere(scope) ? connectWithLock().then(() => true) : false
+          lock && isCurrent(callID, token) && !claims.claimedElsewhere(scope) ? holdMedia(callID, token).then(() => true) : false
         )
         if (held || !isCurrent(callID, token)) return
         callMediaState.muted = true
@@ -799,7 +792,7 @@ async function ownAndConnect(
           if (!lock || !isCurrent(callID, token)) return false
           if (claims.claimedElsewhere(scope)) return true
           callMediaState.status = 'requesting'
-          await connectWithLock()
+          await holdMedia(callID, token)
           return false
         }
       )
@@ -941,7 +934,7 @@ function startCallMedia(callID: string, scope: string, mute: boolean | 'takeover
 export function retryCallMedia(session: CallSession | null): void {
   if (!session || !['active', 'dialing', 'ringing-out', 'connecting'].includes(session.phase) || !session.media_available) return
   const scope = lineMediaScope(session.line_id)
-  if (!fixtureMode && !callMediaClaims()?.claimedHere(scope)) {
+  if (!fixtureMode && callMediaClaims()?.claimedElsewhere(scope)) {
     startCallMedia(session.id, scope, 'takeover')
     return
   }

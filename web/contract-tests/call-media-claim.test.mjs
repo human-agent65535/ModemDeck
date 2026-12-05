@@ -370,6 +370,23 @@ test('a mute reply during worklet loading updates the acquired track before it c
 })
 
 for (const muted of [false, true]) {
+  test(`retrying in the only tab keeps the local mute choice (${muted}) after automatic acquisition`, async t => {
+    const a = captureTab(t, 'tab-a', browserLocks(), broadcastHub())
+    const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
+    a.media.syncCallMedia(session)
+    await a.connected
+    await a.connectSocket()
+    if (!muted) a.media.toggleCallMute()
+    assert.equal(a.track.enabled, !muted)
+    a.failProcessor()
+    assert.equal(a.media.callMediaState.status, 'error')
+    a.media.retryCallMedia(session)
+    await tick()
+    assert.deepEqual(a.atConnection, [false, !muted])
+    assert.equal(a.media.callMediaState.muted, muted)
+    assert.equal(a.track.enabled, !muted)
+  })
+
   test(`the same call resumes with its last mute choice (${muted}) after media is unavailable`, async t => {
     const a = captureTab(t, 'tab-a', browserLocks(), broadcastHub())
     const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
@@ -418,51 +435,6 @@ test('losing the line while media is unavailable discards the former owner\'s un
   assert.deepEqual(a.atConnection, [true, false])
   assert.equal(a.media.callMediaState.muted, true)
 })
-
-for (const ownerExits of [false, true]) {
-  test(`automatic holder's mute survives the former tab's return (owner exits: ${ownerExits})`, async t => {
-    const locks = browserLocks()
-    const hub = broadcastHub((data, deliver) => data.type === 'mute' ? queueMicrotask(deliver) : setTimeout(deliver, 0))
-    const a = captureTab(t, 'tab-a', locks, hub)
-    const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
-    const unavailable = { ...session, media_available: false }
-    a.media.syncCallMedia(session)
-    await a.connected
-    if (a.media.callMediaState.muted) a.media.toggleCallMute()
-    assert.equal(a.track.enabled, true)
-    const b = captureTab(t, 'tab-b', locks, hub)
-    await tick()
-    await tick()
-    if (ownerExits) {
-      a.media.syncCallMedia(unavailable)
-      b.media.syncCallMedia(unavailable)
-    } else {
-      a.failProcessor()
-      assert.equal(a.media.callMediaState.status, 'error')
-    }
-    b.media.syncCallMedia(session)
-    await tick()
-    await tick()
-    assert.equal(b.atConnection.length, 1, 'the released line can be acquired automatically')
-    const inheritedUnmute = b.track.enabled
-    if (b.media.callMediaState.muted) b.media.toggleCallMute()
-    b.media.toggleCallMute()
-    assert.equal(b.track.enabled, false)
-    if (ownerExits) {
-      b.crash(session.line_id)
-      a.media.syncCallMedia(session)
-    } else {
-      a.media.retryCallMedia(session)
-    }
-    await tick()
-    await tick()
-    assert.equal(a.atConnection.length, 2)
-    assert.equal(a.atConnection[1], false)
-    assert.equal(a.track.enabled, false)
-    assert.equal(a.media.callMediaState.muted, true)
-    assert.equal(inheritedUnmute, true, 'automatic acquisition can obtain the former owner\'s choice')
-  })
-}
 
 for (const interruption of ['error', 'unavailable']) {
   test(`an explicit move gets the live owner's mute reply after media becomes ${interruption}`, async t => {
@@ -584,7 +556,7 @@ for (const choice of ['unmuted', 'muted', 'another tab muted']) {
 
 function tab(tabID, locks, hub, onClaimedElsewhere = () => undefined) {
   return createCallMediaClaims({
-    tabID, locks, channel: hub.join(), holdsMediaLock: () => false, muteForCall: () => undefined, onClaimedElsewhere
+    tabID, locks, channel: hub.join(), muteForCall: () => undefined, onClaimedElsewhere
   })
 }
 
@@ -604,7 +576,6 @@ function mediaTab(claims, locks, callID, lineID = '1') {
     generation: 1,
     currentCallID: callID,
     mediaLockAbort: undefined,
-    testMediaCallID: '',
     manualMuteRevision: 0,
     AbortSignal, MEDIA_CONNECT_TIMEOUT_MS: 5000,
     setCallMute: muted => { context.callMediaState.muted = muted },
@@ -667,56 +638,118 @@ test('the answering tab gets the audio even when another tab sees the owned call
   assert.equal(backgroundMedia.status, 'active')
 })
 
-test('the answering tab keeps its microphone when the previous holder announces its acquisition late', async t => {
+for (const arrival of ['before the answer response', 'while waiting for the line', 'after connecting']) {
+  test(`the answering tab keeps its microphone when a previous acquisition arrives ${arrival}`, { timeout: 2000 }, async t => {
+    const locks = browserLocks()
+    const claim = Promise.withResolvers()
+    const acquisitions = []
+    const hub = broadcastHub((message, deliver) => {
+      if (message.type === 'claim' && message.tabID === 'tab-a') claim.resolve(deliver)
+      else if (message.type === 'acquire' && message.tabID === 'tab-b') acquisitions.push(deliver)
+      else queueMicrotask(deliver)
+    })
+    const a = captureTab(t, 'tab-a', locks, hub)
+    const b = captureTab(t, 'tab-b', locks, hub)
+    const answer = Promise.withResolvers()
+    let session = { id: 'call-1', line_id: '1', direction: 'incoming', phase: 'ringing', control_state: 'available', media_available: false }
+    const call = callRuntime(t, a.media, {
+      getActiveCallSnapshot: async () => ({ calls: [session], reservations: [] }),
+      renewCallLease: async () => {},
+      callAction: (_id, action) => {
+        assert.equal(action, 'answer')
+        return answer.promise
+      }
+    })
+    await call.requestActiveCallRefresh()
+    const answering = call.answerCall()
+    const deliverClaim = await claim.promise
+    session = { ...session, phase: 'active', control_state: 'owned', media_available: true }
+    b.media.syncCallMedia(session)
+    await b.connected
+    await b.connectSocket()
+
+    if (arrival === 'before the answer response') {
+      deliverClaim()
+      await tick()
+      assert.equal(b.track.stops, 1)
+      assert.equal(b.media.callMediaState.status, 'elsewhere')
+      assert.equal(locks.isHeld(lineLock('1')), false)
+      for (const deliver of acquisitions) deliver()
+      answer.resolve()
+      await answering
+    } else {
+      answer.resolve()
+      await answering
+      assert.equal(a.track, undefined)
+      assert.equal(b.track.stops, 0)
+      if (arrival === 'while waiting for the line') {
+        for (const deliver of acquisitions) deliver()
+      }
+      deliverClaim()
+    }
+    await a.connected
+    const original = a.track
+    if (arrival === 'after connecting') {
+      assert.equal(original.enabled, true)
+      assert.equal(b.track.stops, 1)
+      assert.equal(b.media.callMediaState.status, 'elsewhere')
+      for (const deliver of acquisitions) deliver()
+    }
+    await tick()
+    assert.deepEqual(a.atConnection, [true])
+    await a.connectSocket()
+    assert.equal(original.stops, 0)
+    assert.equal(original.enabled, true)
+    assert.equal(a.media.callMediaState.status, 'active')
+    assert.equal(a.media.callMediaState.muted, false)
+    assert.equal(b.track.stops, 1)
+    assert.equal(b.media.callMediaState.status, 'elsewhere')
+  })
+}
+
+test('moving an open microphone keeps it enabled when a previous acquisition arrives before the line lock', { timeout: 2000 }, async t => {
   const locks = browserLocks()
   const claim = Promise.withResolvers()
   const acquisitions = []
   const hub = broadcastHub((message, deliver) => {
-    if (message.type === 'claim' && message.tabID === 'tab-a') claim.resolve(deliver)
-    else if (message.type === 'acquire' && message.tabID === 'tab-b') acquisitions.push(deliver)
+    if (message.type === 'claim' && message.tabID === 'tab-b') claim.resolve(deliver)
+    else if (message.type === 'acquire' && message.tabID === 'tab-a') acquisitions.push(deliver)
     else queueMicrotask(deliver)
   })
   const a = captureTab(t, 'tab-a', locks, hub)
   const b = captureTab(t, 'tab-b', locks, hub)
-  const answer = Promise.withResolvers()
-  let session = { id: 'call-1', line_id: '1', direction: 'incoming', phase: 'ringing', control_state: 'available', media_available: false }
-  const call = callRuntime(t, a.media, {
-    getActiveCallSnapshot: async () => ({ calls: [session], reservations: [] }),
-    renewCallLease: async () => {},
-    callAction: (_id, action) => {
-      assert.equal(action, 'answer')
-      return answer.promise
-    }
-  })
-  await call.requestActiveCallRefresh()
-  const answering = call.answerCall()
-  const deliverClaim = await claim.promise
-  session = { ...session, phase: 'active', control_state: 'owned', media_available: true }
-  b.media.syncCallMedia(session)
-  await b.connected
-  answer.resolve()
-  await answering
-  deliverClaim()
+  const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
+  a.media.syncCallMedia(session)
   await a.connected
-  assert.equal(b.track.stops, 1)
-  assert.equal(b.media.callMediaState.status, 'elsewhere')
-  const original = a.track
-  assert.equal(original.enabled, true)
-
-  for (const deliver of acquisitions) deliver()
-  await tick()
-  assert.deepEqual(a.atConnection, [true], 'the late announcement must not restart capture')
   await a.connectSocket()
-  assert.equal(original.stops, 0)
-  assert.equal(original.enabled, true)
-  assert.equal(a.media.callMediaState.status, 'active')
-  assert.equal(a.media.callMediaState.muted, false)
+  if (a.media.callMediaState.muted) a.media.toggleCallMute()
+  assert.equal(a.track.enabled, true)
+  b.media.syncCallMedia(session)
+  await tick()
   assert.equal(b.media.callMediaState.status, 'elsewhere')
+  b.media.moveCallAudioHere(session)
+  const deliverClaim = await claim.promise
+  assert.equal(a.track.stops, 0)
+  assert.equal(b.track, undefined)
+  for (const deliver of acquisitions) deliver()
+  deliverClaim()
+  await b.connected
+  assert.deepEqual(b.atConnection, [true])
+  await b.connectSocket()
+  assert.equal(b.track.enabled, true)
+  assert.equal(b.media.callMediaState.muted, false)
+  assert.equal(b.media.callMediaState.status, 'active')
+  assert.equal(a.track.stops, 1)
+  assert.equal(a.media.callMediaState.status, 'elsewhere')
 })
 
 test('an unclaimed call waits behind the tab that already plays its audio', async () => {
   const locks = browserLocks()
-  const hub = broadcastHub()
+  const messages = []
+  const hub = broadcastHub((message, deliver) => {
+    messages.push(message.type)
+    setTimeout(deliver, 0)
+  })
   const playing = mediaTab(tab('tab-a', locks, hub), locks, 'call-2')
   const reloaded = mediaTab(tab('tab-b', locks, hub), locks, 'call-2')
   await tick()
@@ -733,6 +766,7 @@ test('an unclaimed call waits behind the tab that already plays its audio', asyn
   await tick()
   await tick()
   assert.deepEqual(reloaded.held, ['call-2'])
+  assert.deepEqual(messages, ['query'], 'automatic lock transfers do not announce a claim or request mute')
 })
 
 test('moving the audio tells the playing tab to step aside and reaches tabs opened later', async () => {
