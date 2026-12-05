@@ -160,6 +160,78 @@ func TestEmergencyHangupAllResetsUnverifiableATLine(t *testing.T) {
 	}
 }
 
+func TestEmergencyHangupWaitsForHealthyModemBesideSlowEnumeration(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name             string
+		enumerationDelay time.Duration
+		hangupDelay      time.Duration
+	}{
+		{"fast enumeration", 0, 2 * time.Second},
+		{"slow enumeration", 4 * time.Second, 2 * time.Second},
+		{"completion during verification", 4 * time.Second, 3 * time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				objects := twoModemCallObjects()
+				objects["/org/freedesktop/ModemManager1/Modem/2"] = Interfaces{modemInterface: Properties{
+					"EquipmentIdentifier": dbus.MakeVariant("867530900000002"),
+					"Revision":            dbus.MakeVariant("QDC507"),
+					"State":               dbus.MakeVariant(int32(8)),
+				}}
+				caller := newFakeCaller(objects)
+				caller.terminateATOnHangup = true
+				caller.atResponses[quectelCallListQuery] = `+CLCC: 1,0,0,0,0,"123",129`
+				var endsAt time.Time
+				var hangups int
+				bus := cleanupTestBus{caller, func(ctx context.Context, _ string, path dbus.ObjectPath, method string, _ []any) error {
+					switch {
+					case path == unreadableModemPath && method == voiceInterface+".ListCalls":
+						select {
+						case <-time.After(test.enumerationDelay):
+							return errors.New("modem A unavailable")
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					case path == healthyCallPath && method == callInterface+".Hangup":
+						// Once delivered, the modem ends the call even if the
+						// caller's deadline expires while waiting for its reply.
+						hangups++
+						endsAt = time.Now().Add(test.hangupDelay)
+						select {
+						case <-time.After(time.Until(endsAt)):
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					case path == healthyCallPath && method == propertiesInterface+".GetAll":
+						if !endsAt.IsZero() && !time.Now().Before(endsAt) {
+							terminateTestCall(objects[path])
+						}
+					}
+					return nil
+				}}
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				err := newTestProvider(bus).EmergencyHangupAll(ctx, "test")
+				if err == nil || !strings.Contains(err.Error(), string(unreadableModemPath)) {
+					t.Fatalf("missing enumeration error for modem A: %v", err)
+				}
+				state, _ := int32Property(objects[healthyCallPath][callInterface], "State")
+				invocations := caller.invocations()
+				resets := countMethod(invocations, modemInterface+".Reset")
+				if hangups != 1 || state != callStateTerminated || resets != 0 {
+					t.Fatalf("healthy modem: hangups=%d state=%d resets=%d", hangups, state, resets)
+				}
+				if test.hangupDelay == 2*time.Second && countInvocations(invocations, healthyCallPath, callInterface+".Hangup") != 1 {
+					t.Fatal("enumeration on another modem cut off the normal two-second hangup reply")
+				}
+				assertATInvocation(t, invocations, quectelCallListQuery)
+				assertATInvocation(t, invocations, quectelHangupCall)
+			})
+		})
+	}
+}
+
 func TestEmergencyHangupReservesTimeForVerificationAndReset(t *testing.T) {
 	t.Parallel()
 	for _, timeout := range []time.Duration{15 * time.Second, time.Second} {

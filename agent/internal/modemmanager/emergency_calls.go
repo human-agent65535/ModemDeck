@@ -12,25 +12,31 @@ import (
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
 )
 
-const emergencyCallCleanupTimeout = 2 * time.Second
+const (
+	emergencyHangupOperation    = "emergency_hangup_all"
+	emergencyCallCleanupTimeout = 2 * time.Second
+)
 
 // EmergencyHangupAll is the watchdog's narrow fail-safe. It bypasses the
-// application control lease, ends every observable call, and resets only a
-// modem whose AT-only call state cannot be terminated or verified.
+// application control lease, ends observable calls and can reset a modem
+// when its hangup fails or termination cannot be verified.
 func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error {
-	const operation = "emergency_hangup_all"
 	ctx = normalizeEmergencyContext(ctx)
 	p.callMu.Lock()
 	defer p.callMu.Unlock()
 
-	ctx, owner, err := p.bindCallOwner(ctx, operation)
+	ctx, owner, err := p.bindCallOwner(ctx, emergencyHangupOperation)
 	if err != nil {
 		return err
 	}
-	parsed, result, err := p.emergencySnapshot(ctx, owner, operation)
+	objects, err := p.managedObjects(ctx, emergencyHangupOperation)
 	if err != nil {
 		return err
 	}
+	enumerationStart := time.Now()
+	enumerationCtx, cancelEnumeration := cleanupStepContext(ctx, 2)
+	parsed, result := p.emergencySnapshot(enumerationCtx, owner, objects)
+	cancelEnumeration()
 
 	lineIndexes := make([]int, 0, len(parsed.Lines))
 	for index := range parsed.Lines {
@@ -44,13 +50,25 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 		return parsed.Lines[lineIndexes[i]].ID < parsed.Lines[lineIndexes[j]].ID
 	})
 	calls := activeCallsForEmergency(parsed.Calls)
+	workItems := len(calls) + len(lineIndexes)
+	var reservedCommandTime time.Duration
+	if deadline, ok := ctx.Deadline(); ok && len(calls) > 0 {
+		// Enumeration can spend half the round. Size each normal hangup's
+		// share from the time available before any modem was enumerated.
+		reservedCommandTime = deadline.Sub(enumerationStart) / time.Duration(workItems) / 3
+	}
 	for i, call := range calls {
 		if _, isATCall := parsed.ATCallLines[call.ID]; isATCall {
 			continue
 		}
-		lineCtx, cancel := cleanupStepContext(ctx, len(calls)-i+len(lineIndexes))
-		commandCtx, cancelCommand := cleanupStepContext(lineCtx, 3)
-		err := p.terminateCallWithCleanup(commandCtx, lineCtx, operation, call, parsed)
+		lineCtx, cancel := cleanupStepContext(ctx, workItems-i)
+		lineDeadline, _ := lineCtx.Deadline()
+		lineTime := time.Until(lineDeadline)
+		commandTime := max(reservedCommandTime, lineTime/3)
+		// Even a late start must leave room to verify and, if necessary, reset.
+		commandTime = min(commandTime, lineTime-lineTime/3)
+		commandCtx, cancelCommand := context.WithTimeout(lineCtx, commandTime)
+		err := p.terminateCallWithCleanup(commandCtx, lineCtx, emergencyHangupOperation, call, parsed)
 		cancelCommand()
 		cancel()
 		if err != nil && !errors.Is(err, domain.ErrForcedCallTermination) {
@@ -71,35 +89,24 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 	return result
 }
 
-// emergencySnapshot enumerates calls best-effort for the fail-safe. Only
-// failures that leave nothing to enumerate (provider identity, the object
-// list) are fatal. A modem whose calls cannot be hydrated, or a lifecycle
-// change during the read, is reported in partialErr while every other modem
-// and the AT-only lines are still cleaned up. SIM properties are not read:
-// call cleanup does not depend on them.
+// emergencySnapshot keeps the calls of readable modems alongside enumeration
+// errors so the watchdog can still clean up those calls and the AT-only lines.
 func (p *Provider) emergencySnapshot(
 	ctx context.Context,
 	owner callOwner,
-	operation string,
-) (parsed ParsedObjects, partialErr error, err error) {
-	objects, err := p.managedObjects(ctx, operation)
-	if err != nil {
-		return ParsedObjects{}, nil, err
-	}
-	// Reserve half of the remaining round for hangups and AT-only lines.
-	enumerationCtx, cancelEnumeration := cleanupStepContext(ctx, 2)
-	defer cancelEnumeration()
+	objects ManagedObjects,
+) (ParsedObjects, error) {
 	_, routeErr := retainRoutableCallModems(objects)
-	_, hydrateErr := p.hydrateCleanupCalls(enumerationCtx, operation, objects)
-	partialErr = errors.Join(routeErr, hydrateErr)
-	parsed = ParseManagedObjects(objects, owner.identity)
+	_, hydrateErr := p.hydrateCleanupCalls(ctx, emergencyHangupOperation, objects)
+	partialErr := errors.Join(routeErr, hydrateErr)
+	parsed := ParseManagedObjects(objects, owner.identity)
 	if !p.projectCallLifecycleForLines(&parsed, owner.watermark, p.now().UTC(), false) {
 		partialErr = errors.Join(
 			partialErr,
-			domain.Unavailable(operation, "ModemManager changed during the snapshot", nil),
+			domain.Unavailable(emergencyHangupOperation, "ModemManager changed during the snapshot", nil),
 		)
 	}
-	return parsed, partialErr, nil
+	return parsed, partialErr
 }
 
 func (p *Provider) emergencyHangupATLine(
@@ -112,7 +119,7 @@ func (p *Provider) emergencyHangupATLine(
 	response, queryErr := p.commandATPath(
 		queryCtx,
 		path,
-		"emergency_hangup_all",
+		emergencyHangupOperation,
 		quectelCallListQuery,
 	)
 	cancelQuery()
@@ -129,7 +136,7 @@ func (p *Provider) emergencyHangupATLine(
 	_, hangupErr := p.commandATPath(
 		commandCtx,
 		path,
-		"emergency_hangup_all",
+		emergencyHangupOperation,
 		quectelHangupCall,
 	)
 	cancelCommand()
@@ -160,7 +167,7 @@ func (p *Provider) emergencyHangupATLine(
 		ctx,
 		path,
 		modemInterface+".Reset",
-		"emergency_hangup_all",
+		emergencyHangupOperation,
 		"ModemManager failed to reset a modem after emergency call cleanup",
 	)
 	if resetErr != nil {
@@ -187,7 +194,7 @@ func (p *Provider) waitForATCallsToEnd(
 		response, err := p.commandATPath(
 			verifyContext,
 			path,
-			"emergency_hangup_all",
+			emergencyHangupOperation,
 			quectelCallListQuery,
 		)
 		if err == nil {

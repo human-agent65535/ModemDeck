@@ -136,36 +136,39 @@ func (p *Provider) terminateCallWithCleanup(
 	call domain.Call,
 	parsed ParsedObjects,
 ) error {
-	lineID := call.LineID
-	if atLineID, isATCall := parsed.ATCallLines[call.ID]; isATCall {
-		lineID = atLineID
+	var commandErr error
+	if lineID, isATCall := parsed.ATCallLines[call.ID]; isATCall {
 		command := quectelHangupCall
 		if call.StateCode == 6 {
 			command = quectelRejectWaitingCall
 		}
-		if _, err := p.commandATPath(
+		_, commandErr = p.commandATPath(
 			ctx,
 			parsed.LinePaths[lineID],
 			operation,
 			command,
-		); err != nil {
-			return p.terminationCommandFailed(cleanupCtx, operation, call, parsed, err)
-		}
-	} else if _, err := p.call(
-		ctx,
-		parsed.CallPaths[call.ID],
-		callInterface+".Hangup",
-		operation,
-		"ModemManager failed to terminate the call",
-	); err != nil {
-		return p.terminationCommandFailed(cleanupCtx, operation, call, parsed, err)
+		)
+	} else {
+		_, commandErr = p.call(
+			ctx,
+			parsed.CallPaths[call.ID],
+			callInterface+".Hangup",
+			operation,
+			"ModemManager failed to terminate the call",
+		)
+	}
+	// A watchdog command deadline can expire after D-Bus delivered the
+	// hangup. Give the modem its verification window to finish the command.
+	watchdogReplyTimedOut := operation == emergencyHangupOperation && errors.Is(commandErr, context.DeadlineExceeded)
+	if commandErr != nil && !watchdogReplyTimedOut {
+		return p.terminationCommandFailed(cleanupCtx, operation, call, parsed, commandErr)
 	}
 
 	verifyCtx, cancelVerify := cleanupStepContext(cleanupCtx, 2)
 	err := p.verifyCallTerminated(verifyCtx, operation, call, parsed)
 	cancelVerify()
 	if err != nil {
-		return p.forceTerminateCall(cleanupCtx, operation, call, parsed, err)
+		return p.forceTerminateCall(cleanupCtx, operation, call, parsed, errors.Join(commandErr, err))
 	}
 
 	p.publishChange()
