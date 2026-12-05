@@ -166,10 +166,13 @@ func TestEmergencyHangupWaitsForHealthyModemBesideSlowEnumeration(t *testing.T) 
 		name             string
 		enumerationDelay time.Duration
 		hangupDelay      time.Duration
+		stateReplyDelay  time.Duration
 	}{
-		{"fast enumeration", 0, 2 * time.Second},
-		{"slow enumeration", 4 * time.Second, 2 * time.Second},
-		{"completion during verification", 4 * time.Second, 3 * time.Second},
+		{"fast enumeration", 0, 2 * time.Second, 0},
+		{"slow enumeration", 4 * time.Second, 2 * time.Second, 0},
+		{"fast enumeration with delayed state reply", 0, 2 * time.Second, 1850 * time.Millisecond},
+		{"slow enumeration with delayed state reply", 4 * time.Second, 2 * time.Second, 1850 * time.Millisecond},
+		{"completion during verification", 4 * time.Second, 3 * time.Second, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -206,6 +209,11 @@ func TestEmergencyHangupWaitsForHealthyModemBesideSlowEnumeration(t *testing.T) 
 					case path == healthyCallPath && method == propertiesInterface+".GetAll":
 						if !endsAt.IsZero() && !time.Now().Before(endsAt) {
 							terminateTestCall(objects[path])
+						}
+						select {
+						case <-time.After(test.stateReplyDelay):
+						case <-ctx.Done():
+							return ctx.Err()
 						}
 					}
 					return nil

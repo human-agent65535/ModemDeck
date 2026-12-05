@@ -34,10 +34,14 @@ func (p *Provider) verifyCallTerminated(
 	call domain.Call,
 	parsed ParsedObjects,
 ) error {
-	verifyContext, cancelVerify := context.WithTimeout(
-		ctx,
-		callTerminationVerificationTimeout,
-	)
+	timeout := callTerminationVerificationTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		// The watchdog may need to reset this modem. Leave at least a third
+		// of its remaining time for reset while waiting for the state reply.
+		remaining := time.Until(deadline)
+		timeout = min(timeout, remaining-remaining/3)
+	}
+	verifyContext, cancelVerify := context.WithTimeout(ctx, timeout)
 	defer cancelVerify()
 
 	var lastObservationErr error
@@ -164,10 +168,7 @@ func (p *Provider) terminateCallWithCleanup(
 		return p.terminationCommandFailed(cleanupCtx, operation, call, parsed, commandErr)
 	}
 
-	verifyCtx, cancelVerify := cleanupStepContext(cleanupCtx, 2)
-	err := p.verifyCallTerminated(verifyCtx, operation, call, parsed)
-	cancelVerify()
-	if err != nil {
+	if err := p.verifyCallTerminated(cleanupCtx, operation, call, parsed); err != nil {
 		return p.forceTerminateCall(cleanupCtx, operation, call, parsed, errors.Join(commandErr, err))
 	}
 
