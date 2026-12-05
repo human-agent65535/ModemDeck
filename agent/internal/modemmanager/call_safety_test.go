@@ -162,7 +162,9 @@ func TestLeaseReleaseEndsReadableCallsAndBlocksUntilAllLinesAreReadable(t *testi
 		if _, err := manager.Renew("app-b"); err == nil {
 			t.Fatal("new controller acquired after another incomplete cleanup")
 		}
+		caller.mu.Lock()
 		delete(caller.errors, voiceInterface+".ListCalls")
+		caller.mu.Unlock()
 		time.Sleep(time.Second)
 		synctest.Wait()
 		if _, err := manager.Renew("app-b"); err != nil {
@@ -379,8 +381,7 @@ func TestLeaseRetryRequiresEvidenceFromMissingPhysicalModem(t *testing.T) {
 		if countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
 			t.Fatal("healthy call was not ended")
 		}
-		missing := objects[unreadableModemPath]
-		delete(objects, unreadableModemPath)
+		missing := caller.replaceModem(unreadableModemPath, nil)
 		delete(caller.errors, voiceInterface+".ListCalls")
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -392,12 +393,12 @@ func TestLeaseRetryRequiresEvidenceFromMissingPhysicalModem(t *testing.T) {
 			t.Fatal("missing physical path was accepted as idle")
 		}
 		// A modem can reappear before it exports its voice interface.
-		objects[unreadableModemPath] = Interfaces{modemInterface: missing[modemInterface]}
+		caller.replaceModem(unreadableModemPath, Interfaces{modemInterface: missing[modemInterface]})
 		tick()
 		if _, err := manager.Renew("second"); err == nil {
 			t.Fatal("missing voice interface was accepted as idle")
 		}
-		objects[unreadableModemPath] = missing
+		caller.replaceModem(unreadableModemPath, missing)
 		tick()
 		if countInvocations(caller.invocations(), aCall, callInterface+".Hangup") != 1 {
 			t.Fatal("original call survived the returning modem")
@@ -406,4 +407,68 @@ func TestLeaseRetryRequiresEvidenceFromMissingPhysicalModem(t *testing.T) {
 			t.Fatalf("lease after confirming the original call ended: %v", err)
 		}
 	})
+}
+
+func TestLeaseRejectsIdleReadInvalidatedByCallSignal(t *testing.T) {
+	t.Parallel()
+	for _, event := range []string{"added and active", "added only", "state only"} {
+		t.Run(event, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				objects := twoModemCallObjects()
+				objects[healthyModemPath][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{})
+				call := objects[healthyCallPath]
+				delete(objects, healthyCallPath)
+				delete(objects[unreadableModemPath], voiceInterface)
+				objects[unreadableModemPath][modemInterface]["Revision"] = dbus.MakeVariant("QDC507")
+				caller := newFakeCaller(objects)
+				caller.terminateOnHangup = true
+				var provider *Provider
+				added := false
+				provider = newTestProvider(cleanupTestBus{caller, func(_ context.Context, _ string, path dbus.ObjectPath, method string, args []any) error {
+					if added || method != modemInterface+".Command" || args[0] != quectelCallListQuery {
+						return nil
+					}
+					added = true
+					objects[healthyCallPath] = call
+					objects[healthyModemPath][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{healthyCallPath})
+					if event != "state only" {
+						provider.recordCallSignal(&dbus.Signal{Name: voiceInterface + ".CallAdded", Sender: ":1.41", Path: healthyModemPath, Body: []any{healthyCallPath}})
+					}
+					if event != "added only" {
+						provider.recordCallSignal(&dbus.Signal{Name: callInterface + ".StateChanged", Sender: ":1.41", Path: healthyCallPath, Body: []any{int32(3), int32(4), uint32(0)}})
+					}
+					return nil
+				}})
+				manager, err := controllease.New(provider, controllease.Options{CheckInterval: time.Second})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := manager.Renew("first"); err != nil {
+					t.Fatal(err)
+				}
+				if err := manager.Release(context.Background(), "first"); !added || err == nil {
+					t.Fatalf("release accepted stale idle inventory: added=%t error=%v", added, err)
+				}
+				if _, err := manager.Renew("second"); err == nil {
+					t.Fatal("new controller acquired during active call")
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				go manager.Run(ctx)
+				synctest.Wait()
+				missing := caller.replaceModem(healthyModemPath, nil)
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if _, err := manager.Renew("second"); err == nil {
+					t.Fatal("lost pending modem after the signal")
+				}
+				caller.replaceModem(healthyModemPath, missing)
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if _, err := manager.Renew("second"); err != nil || countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
+					t.Fatalf("handover after confirmed hangup: %v", err)
+				}
+			})
+		})
+	}
 }

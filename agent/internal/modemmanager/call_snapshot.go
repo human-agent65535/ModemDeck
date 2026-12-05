@@ -279,7 +279,21 @@ func (p *Provider) CallsForLeaseCleanup(ctx context.Context) ([]domain.Call, err
 	if err != nil {
 		return nil, err
 	}
+	p.callLifecycle.beginLeaseRead()
 	parsed, err := p.terminationSnapshot(ctx, owner, operation, "")
+	changed, invalidated := p.callLifecycle.finishLeaseRead(owner, parsed)
+	if invalidated != nil {
+		// Without a reliable association all readable lines must be checked
+		// again. Unreadable and absent paths are already pending.
+		for _, path := range parsed.LinePaths {
+			changed[path] = struct{}{}
+		}
+		err = errors.Join(err, invalidated)
+	}
+	for path := range changed {
+		p.pendingLeaseModems[path] = struct{}{}
+		err = errors.Join(err, fmt.Errorf("call inventory changed on modem %s during lease cleanup", path))
+	}
 	return parsed.Calls, err
 }
 
