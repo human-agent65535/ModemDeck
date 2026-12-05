@@ -32,27 +32,6 @@ func TestEmergencyHangupAllEndsModemManagerCalls(t *testing.T) {
 	)
 }
 
-func TestEmergencyHangupAllEndsQuectelATCalls(t *testing.T) {
-	t.Parallel()
-	objects := emptyLineObjects(false, true)
-	properties := objects[testModemPath][modemInterface]
-	properties["Revision"] = dbus.MakeVariant("QDC507GLEFM21")
-	caller := newFakeCaller(objects)
-	caller.atResponses[quectelCallListQuery] =
-		`+CLCC: 1,0,0,0,0,"+818012345678",145`
-	caller.terminateATOnHangup = true
-	provider := newTestProvider(caller)
-
-	if err := provider.EmergencyHangupAll(context.Background(), "test"); err != nil {
-		t.Fatalf("EmergencyHangupAll() error = %v", err)
-	}
-	assertATInvocation(t, caller.invocations(), quectelCallListQuery)
-	assertATInvocation(t, caller.invocations(), quectelHangupCall)
-	if countMethod(caller.invocations(), modemInterface+".Reset") != 0 {
-		t.Fatal("successful AT hangup reset the modem")
-	}
-}
-
 // A blocked modem waits for the D-Bus call deadline. Like the real transport,
 // the fake delivers no commands submitted with an already expired context.
 type blockedEnumerationCaller struct {
@@ -103,24 +82,30 @@ func TestEmergencyHangupAllCleansOtherLinesWhenOneModemCannotBeEnumerated(t *tes
 	}
 }
 
-func TestEmergencyHangupAllResetsUnverifiableATLine(t *testing.T) {
+func TestEmergencyHangupAllVerifiesRejectedATHangup(t *testing.T) {
 	t.Parallel()
-	objects := emptyLineObjects(false, true)
-	properties := objects[testModemPath][modemInterface]
-	properties["Revision"] = dbus.MakeVariant("QDC507GLEFM21")
-	caller := newFakeCaller(objects)
-	caller.atCommandErrors[quectelCallListQuery] = errors.New("AT relay failed")
-	caller.atCommandErrors[quectelHangupCall] = errors.New("AT hangup failed")
-	provider := newTestProvider(caller)
-
-	if err := provider.EmergencyHangupAll(context.Background(), "test"); err != nil {
-		t.Fatalf("EmergencyHangupAll() error = %v", err)
-	}
-	if countMethod(caller.invocations(), modemInterface+".Reset") != 1 {
-		t.Fatalf(
-			"modem reset count = %d, want 1",
-			countMethod(caller.invocations(), modemInterface+".Reset"),
-		)
+	for _, result := range []string{"empty", "unreadable"} {
+		t.Run(result, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				caller := newWatchdogTestCaller()
+				caller.terminateOnHangup = true
+				rejected := errors.New("AT hangup rejected")
+				if result == "empty" {
+					caller.atHangupRaceErr = rejected
+				} else {
+					caller.atCommandErrors[quectelCallListQuery] = errors.New("AT relay failed")
+					caller.atCommandErrors[quectelHangupCall] = rejected
+				}
+				if err := newTestProvider(caller).EmergencyHangupAll(context.Background(), "test"); err != nil {
+					t.Fatal(err)
+				}
+				if result == "empty" {
+					assertWatchdogATLineCleared(t, caller)
+				} else if got := countInvocations(caller.invocations(), watchdogATModem, modemInterface+".Reset"); got != 1 {
+					t.Fatalf("modem reset count = %d, want 1", got)
+				}
+			})
+		})
 	}
 }
 
@@ -326,7 +311,8 @@ func TestEmergencyHangupFaultyModemDeadlines(t *testing.T) {
 
 func TestEmergencyHangupATDeadlineReportsInterruptedStep(t *testing.T) {
 	t.Parallel()
-	for _, step := range []string{"enumerate", "hangup", "verify", "reset"} {
+	stages := []string{"enumerate", "hangup", "verify", "reset"}
+	for index, step := range stages {
 		t.Run(step, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				caller := newWatchdogTestCaller()
@@ -337,7 +323,7 @@ func TestEmergencyHangupATDeadlineReportsInterruptedStep(t *testing.T) {
 					if path != watchdogATModem {
 						return nil
 					}
-					var stage string
+					stage := "verify"
 					switch {
 					case method == modemInterface+".Reset":
 						stage = "reset"
@@ -345,11 +331,9 @@ func TestEmergencyHangupATDeadlineReportsInterruptedStep(t *testing.T) {
 						stage = "hangup"
 					case len(steps) == 0:
 						stage = "enumerate"
-					default:
-						stage = "verify"
 					}
 					steps = append(steps, stage)
-					if stage == step {
+					if stage == step || (stage == "verify" && step == "reset") {
 						<-ctx.Done()
 						return ctx.Err()
 					}
@@ -359,11 +343,15 @@ func TestEmergencyHangupATDeadlineReportsInterruptedStep(t *testing.T) {
 					return nil
 				}})
 				start := time.Now()
-				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				round := time.Second
+				if step == "reset" {
+					round += callTerminationVerificationTimeout
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), round)
 				defer cancel()
 				err := provider.EmergencyHangupAll(ctx, "test")
 				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), string(watchdogATModem)) ||
-					!strings.Contains(err.Error(), step) || time.Since(start) != time.Second || steps[len(steps)-1] != step {
+					!strings.Contains(err.Error(), step) || time.Since(start) != round || !slices.Equal(steps, stages[:index+1]) {
 					t.Fatalf("AT steps %v, returned at %v with %v, want deadline during %s", steps, time.Since(start), err, step)
 				}
 				if countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {

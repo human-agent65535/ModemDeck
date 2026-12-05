@@ -151,13 +151,11 @@ func (p *Provider) emergencyHangupATLine(
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("AT hangup: %w", err)
 	}
-	if hangupErr == nil || errors.Is(hangupErr, context.DeadlineExceeded) {
-		hangupErr = p.waitForATCallsToEnd(ctx, path)
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("verify AT hangup: %w", err)
-		}
+	verifyErr := p.waitForATCallsToEnd(ctx, path)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("verify AT hangup: %w", err)
 	}
-	if hangupErr == nil {
+	if verifyErr == nil {
 		slog.Warn(
 			"AT calls ended by hardware watchdog",
 			"component", "call_watchdog",
@@ -167,7 +165,7 @@ func (p *Provider) emergencyHangupATLine(
 		return nil
 	}
 
-	cause := errors.Join(queryErr, hangupErr)
+	cause := errors.Join(queryErr, hangupErr, verifyErr)
 	slog.Error(
 		"AT call cleanup failed; resetting modem",
 		"component", "call_watchdog",
