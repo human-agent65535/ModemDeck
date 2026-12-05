@@ -103,6 +103,7 @@ function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () =
   const atConnection = []
   const connected = Promise.withResolvers()
   const tracks = []
+  let worklet
   async function getUserMedia() {
     const track = { enabled: true, stops: 0, stop() { this.stops++ } }
     tracks.push(track)
@@ -129,7 +130,10 @@ function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () =
     DOMException, performance,
     window: { setTimeout, clearTimeout },
     document: { createElement: () => audio, body: { append() {} } },
-    AudioWorkletNode: class extends AudioNode { port = { postMessage() {} } },
+    AudioWorkletNode: class extends AudioNode {
+      constructor() { super(); worklet = this }
+      port = { postMessage() {} }
+    },
     AudioContext: class {
       state = 'running'
       audioWorklet = { addModule }
@@ -151,6 +155,7 @@ function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () =
   t.after(() => { media.shutdownCallMedia(); media.stopCallMediaCoordination() })
   return {
     media, get track() { return tracks.at(-1) }, atConnection, connected: connected.promise,
+    failProcessor() { worklet.onprocessorerror() },
     crash(lineID) {
       channel.close()
       locks.close(CALL_MEDIA_TAB_LOCK_PREFIX + tabID)
@@ -385,6 +390,74 @@ test('losing the line while media is unavailable discards the former owner\'s un
   assert.equal(a.media.callMediaState.muted, true)
 })
 
+for (const ownerExits of [false, true]) {
+  test(`automatic holder's mute survives the former tab's return (owner exits: ${ownerExits})`, async t => {
+    const locks = browserLocks()
+    const hub = broadcastHub((data, deliver) => data.type === 'mute' ? queueMicrotask(deliver) : setTimeout(deliver, 0))
+    const a = captureTab(t, 'tab-a', locks, hub)
+    const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
+    const unavailable = { ...session, media_available: false }
+    a.media.syncCallMedia(session)
+    await a.connected
+    if (a.media.callMediaState.muted) a.media.toggleCallMute()
+    assert.equal(a.track.enabled, true)
+    const b = captureTab(t, 'tab-b', locks, hub)
+    await tick()
+    await tick()
+    if (ownerExits) {
+      a.media.syncCallMedia(unavailable)
+      b.media.syncCallMedia(unavailable)
+    } else {
+      a.failProcessor()
+      assert.equal(a.media.callMediaState.status, 'error')
+    }
+    b.media.syncCallMedia(session)
+    await tick()
+    await tick()
+    assert.equal(b.atConnection.length, 1, 'the released line can be acquired automatically')
+    const inheritedUnmute = b.track.enabled
+    if (b.media.callMediaState.muted) b.media.toggleCallMute()
+    b.media.toggleCallMute()
+    assert.equal(b.track.enabled, false)
+    if (ownerExits) {
+      b.crash(session.line_id)
+      a.media.syncCallMedia(session)
+    } else {
+      a.media.retryCallMedia(session)
+    }
+    await tick()
+    await tick()
+    assert.equal(a.atConnection.length, 2)
+    assert.equal(a.atConnection[1], false)
+    assert.equal(a.track.enabled, false)
+    assert.equal(a.media.callMediaState.muted, true)
+    assert.equal(inheritedUnmute, true, 'automatic acquisition can obtain the former owner\'s choice')
+  })
+}
+
+for (const interruption of ['error', 'unavailable']) {
+  test(`an explicit move gets the live owner's mute reply after media becomes ${interruption}`, async t => {
+    const replies = []
+    const timeout = new AbortController()
+    const hub = broadcastHub((data, deliver) => {
+      if (data.type === 'mute') replies.push(deliver)
+      else setTimeout(deliver, 0)
+    })
+    const { a, b, session } = await tabsWithAnsweredCall(t, hub, { replyTimeout: timeout.signal })
+    if (interruption === 'error') a.failProcessor()
+    else a.media.syncCallMedia({ ...session, media_available: false })
+    assert.equal(a.media.callMediaState.status, interruption)
+    assert.equal(a.media.callMediaState.muted, false)
+    b.media.moveCallAudioHere(session)
+    await tick()
+    assert.deepEqual(b.atConnection, [false], 'the free line connects while the reply is held')
+    assert.equal(replies.length, 1)
+    replies[0]()
+    assert.equal(b.media.callMediaState.muted, false)
+    assert.equal(b.track.enabled, true)
+  })
+}
+
 function tab(tabID, locks, hub, onClaimedElsewhere = () => undefined) {
   return createCallMediaClaims({ tabID, locks, channel: hub.join(), muteForCall: () => undefined, onClaimedElsewhere })
 }
@@ -405,6 +478,10 @@ function mediaTab(claims, locks, callID, lineID = '1') {
     generation: 1,
     currentCallID: callID,
     mediaLockAbort: undefined,
+    testMediaCallID: '',
+    manualMuteRevision: 0,
+    AbortSignal, MEDIA_CONNECT_TIMEOUT_MS: 5000,
+    setCallMute: muted => { context.callMediaState.muted = muted },
     callMediaState: { status: 'requesting' },
     navigator: { locks },
     MEDIA_LOCK_PREFIX,

@@ -9,8 +9,9 @@ const CLAIM_HISTORY_LIMIT = 32
 
 type MuteRequest = { callID: string; requestID: string }
 type MuteReply = MuteRequest & { type: 'mute'; muted: boolean }
+type LineOwner = { type: 'claim' | 'acquire'; scope: string; tabID: string }
 type ClaimMessage =
-  | { type: 'claim'; scope: string; tabID: string; muteRequest?: MuteRequest }
+  | (LineOwner & { muteRequest?: MuteRequest })
   | MuteReply
   | { type: 'query' }
 
@@ -22,9 +23,10 @@ export type CallMediaClaims = {
   readonly tabID: string
   /** Makes this tab the one that plays the scope's audio and tells the other tabs. */
   claim(scope: string): void
-  /** Claims the line immediately. A reply can arrive before or after the line lock. */
-  takeOver(scope: string, callID: string, signal: AbortSignal, onMute: (muted: boolean) => void): void
+  /** Announce an explicit move or an acquired line lock and request the previous owner's mute choice. */
+  takeOver(type: LineOwner['type'], scope: string, callID: string, signal: AbortSignal, onMute: (muted: boolean) => void): void
   claimedHere(scope: string): boolean
+  /** Only an explicit claim reserves the line while its media lock is free. */
   claimedElsewhere(scope: string): boolean
   /** Resolves once the tab holding the claim has closed, clearing its claim. */
   waitForClaimantExit(scope: string, signal: AbortSignal): Promise<void>
@@ -40,13 +42,13 @@ function claimMessage(value: unknown): ClaimMessage | undefined {
       typeof message.requestID === 'string' && typeof message.muted === 'boolean') {
     return { type: 'mute', callID: message.callID, requestID: message.requestID, muted: message.muted }
   }
-  const { scope, tabID, muteRequest } = message
-  if (message.type !== 'claim' || typeof scope !== 'string' || !scope || typeof tabID !== 'string' || !tabID) return undefined
-  if (muteRequest === undefined) return { type: 'claim', scope, tabID }
+  const { type, scope, tabID, muteRequest } = message
+  if ((type !== 'claim' && type !== 'acquire') || typeof scope !== 'string' || !scope || typeof tabID !== 'string' || !tabID) return undefined
+  if (muteRequest === undefined) return { type, scope, tabID }
   if (!muteRequest || typeof muteRequest !== 'object') return undefined
   const { callID, requestID } = muteRequest as Record<string, unknown>
   if (typeof callID !== 'string' || !callID || typeof requestID !== 'string' || !requestID) return undefined
-  return { type: 'claim', scope, tabID, muteRequest: { callID, requestID } }
+  return { type, scope, tabID, muteRequest: { callID, requestID } }
 }
 
 export function createCallMediaClaims(options: {
@@ -58,17 +60,19 @@ export function createCallMediaClaims(options: {
   onClaimedElsewhere: (scope: string) => void
 }): CallMediaClaims {
   const { tabID, locks, channel } = options
-  const claims = new Map<string, string>()
+  const claims = new Map<string, LineOwner>()
   const handoffs = new Map<string, (reply: MuteReply) => void>()
 
-  function claim(scope: string, muteRequest?: MuteRequest): void {
-    remember(scope, tabID)
-    channel?.postMessage({ type: 'claim', scope, tabID, muteRequest })
+  function announce(type: LineOwner['type'], scope: string, muteRequest?: MuteRequest): void {
+    const owner = { type, scope, tabID }
+    remember(owner)
+    channel?.postMessage({ ...owner, muteRequest })
   }
 
-  function remember(scope: string, claimant: string): void {
+  function remember(owner: LineOwner): void {
+    const { scope } = owner
     claims.delete(scope)
-    claims.set(scope, claimant)
+    claims.set(scope, owner)
     while (claims.size > CLAIM_HISTORY_LIMIT) {
       const oldest = claims.keys().next().value
       if (oldest === undefined) break
@@ -96,18 +100,18 @@ export function createCallMediaClaims(options: {
         return
       }
       if (message.type === 'query') {
-        for (const [scope, claimant] of claims) {
-          if (claimant === tabID) channel.postMessage({ type: 'claim', scope, tabID })
+        for (const owner of claims.values()) {
+          if (owner.tabID === tabID && owner.type === 'claim') channel.postMessage(owner)
         }
         return
       }
       if (message.tabID === tabID) return
-      if (message.muteRequest) {
+      if (message.muteRequest && claims.get(message.scope)?.tabID === tabID) {
         const { callID, requestID } = message.muteRequest
         const muted = options.muteForCall(message.scope, callID)
         if (muted !== undefined) channel.postMessage({ type: 'mute', callID, requestID, muted })
       }
-      remember(message.scope, message.tabID)
+      remember(message)
       options.onClaimedElsewhere(message.scope)
     }
     channel.postMessage({ type: 'query' })
@@ -115,11 +119,11 @@ export function createCallMediaClaims(options: {
 
   return {
     tabID,
-    claim,
-    takeOver(scope, callID, signal, onMute) {
+    claim(scope) { announce('claim', scope) },
+    takeOver(type, scope, callID, signal, onMute) {
       signal.throwIfAborted()
       if (!channel) {
-        claim(scope)
+        announce(type, scope)
         return
       }
       const requestID = crypto.randomUUID()
@@ -131,20 +135,20 @@ export function createCallMediaClaims(options: {
         forget()
         onMute(reply.muted)
       })
-      claim(scope, { callID, requestID })
+      announce(type, scope, { callID, requestID })
     },
     claimedHere(scope) {
-      return claims.get(scope) === tabID
+      return claims.get(scope)?.tabID === tabID
     },
     claimedElsewhere(scope) {
       const claimant = claims.get(scope)
-      return claimant !== undefined && claimant !== tabID
+      return claimant?.type === 'claim' && claimant.tabID !== tabID
     },
     async waitForClaimantExit(scope, signal) {
-      const claimant = claims.get(scope)
+      const claimant = claims.get(scope)?.tabID
       if (claimant === undefined || claimant === tabID) return
       await locks.request(`${CALL_MEDIA_TAB_LOCK_PREFIX}${claimant}`, { signal }, () => undefined)
-      if (claims.get(scope) === claimant) claims.delete(scope)
+      if (claims.get(scope)?.tabID === claimant) claims.delete(scope)
     },
     close() {
       closed = true

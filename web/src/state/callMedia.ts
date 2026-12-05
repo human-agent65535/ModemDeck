@@ -94,6 +94,7 @@ let generation = 0
 let attemptedCallID = ''
 let answeredCallID = ''
 let currentCallID = ''
+// The presented call keeps its line and mute choice across transport interruptions.
 let currentScope = ''
 let socket: WebSocket | undefined
 let audioRuntime: AudioRuntime | undefined
@@ -114,7 +115,6 @@ let manualMuteRevision = 0
 let testMediaCallID = ''
 
 type MediaOwnership = {
-  generation: number
   target: CallMediaTarget
   ownerToken: string
   releaseCallID?: string
@@ -230,7 +230,6 @@ function stopResources(): void {
   inputReplaceGeneration += 1
   queuedInputDeviceID = undefined
   currentCallID = ''
-  currentScope = ''
   clearRecoveryWindow()
   mediaLockAbort?.abort()
   mediaLockAbort = undefined
@@ -266,8 +265,9 @@ function stopResources(): void {
   markAudioOutputInactive()
 }
 
-function setIdle(status: 'idle' | 'unavailable', callID = '', muted = false): void {
+function setIdle(status: 'idle' | 'unavailable', callID = '', muted = false, scope = ''): void {
   stopResources()
+  currentScope = scope
   callMediaState.callID = callID
   callMediaState.status = status
   callMediaState.error = ''
@@ -676,14 +676,18 @@ function callMediaClaims(): CallMediaClaims | undefined {
     locks: navigator.locks,
     channel: typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(CALL_MEDIA_CHANNEL),
     muteForCall: (scope, callID) => {
-      if (currentScope !== scope || mediaOwnership?.generation !== generation) return undefined
-      return (preparationMedia?.callID || currentCallID) === callID ? callMediaState.muted : undefined
+      if (currentScope !== scope || (preparationMedia?.callID || callMediaState.callID) !== callID) return undefined
+      return callMediaState.muted
     },
     onClaimedElsewhere: scope => {
       // Step aside, so the claiming tab can take the microphone and speaker.
       // A tab already waiting keeps waiting; its wait follows the new claim.
-      if (currentScope !== scope || callMediaState.status === 'elsewhere') return
-      startCallMedia(preparationMedia?.callID || currentCallID, scope, true)
+      if (currentScope !== scope) return
+      if (answeredCallID === callMediaState.callID) answeredCallID = ''
+      setCallMute(true)
+      if (currentCallID && callMediaState.status !== 'elsewhere') {
+        startCallMedia(preparationMedia?.callID || currentCallID, scope, true)
+      }
     }
   })
   return mediaClaims
@@ -718,7 +722,6 @@ async function holdMedia(callID: string, token: number): Promise<void> {
     completeCleanup = resolve
   })
   const ownership: MediaOwnership = {
-    generation: token,
     target: testMediaCallID === callID ? 'call-tests' : 'calls',
     ownerToken: globalThis.crypto.randomUUID(),
     claimed: false,
@@ -752,13 +755,21 @@ async function ownAndConnect(
   try {
     const claims = callMediaClaims()
     if (!claims) throw new LocalizedError(translate('runtime.callAudioFailed'))
-    if (takeOver) {
+    const requestMute = (type: 'claim' | 'acquire') => {
       const revision = manualMuteRevision
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(MEDIA_CONNECT_TIMEOUT_MS)])
-      claims.takeOver(scope, callID, signal, muted => {
+      claims.takeOver(type, scope, callID, signal, muted => {
         if (isCurrent(callID, token) && claims.claimedHere(scope) && manualMuteRevision === revision) setCallMute(muted)
       })
     }
+    const connectWithLock = () => {
+      if (callID !== testMediaCallID && !claims.claimedHere(scope)) {
+        setCallMute(true)
+        requestMute('acquire')
+      }
+      return holdMedia(callID, token)
+    }
+    if (takeOver) requestMute('claim')
     for (;;) {
       if (!isCurrent(callID, token)) return
       if (claims.claimedElsewhere(scope)) {
@@ -771,7 +782,7 @@ async function ownAndConnect(
       if (!claims.claimedHere(scope)) {
         // Unclaimed (for example after a reload): take the audio only if no tab plays it.
         const held = await navigator.locks.request(lockName, { ifAvailable: true }, lock =>
-          lock && isCurrent(callID, token) ? holdMedia(callID, token).then(() => true) : Boolean(lock)
+          lock && isCurrent(callID, token) && !claims.claimedElsewhere(scope) ? connectWithLock().then(() => true) : false
         )
         if (held || !isCurrent(callID, token)) return
         callMediaState.muted = true
@@ -785,7 +796,7 @@ async function ownAndConnect(
           if (!lock || !isCurrent(callID, token)) return false
           if (claims.claimedElsewhere(scope)) return true
           callMediaState.status = 'requesting'
-          await holdMedia(callID, token)
+          await connectWithLock()
           return false
         }
       )
@@ -894,7 +905,7 @@ export function syncCallMedia(session: (Pick<CallSession, 'id' | 'phase' | 'medi
   const muted = target === 'calls' && !freshAnswer && (!sameCall || callMediaState.muted)
   if (!session.media_available) {
     attemptedCallID = ''
-    setIdle('unavailable', session.id, muted)
+    setIdle('unavailable', session.id, muted, session.line_id ? lineMediaScope(session.line_id) : '')
     return
   }
   if (currentCallID === session.id || attemptedCallID === session.id) return
@@ -927,7 +938,7 @@ function startCallMedia(callID: string, scope: string, mute: boolean | 'takeover
 export function retryCallMedia(session: CallSession | null): void {
   if (!session || !['active', 'dialing', 'ringing-out', 'connecting'].includes(session.phase) || !session.media_available) return
   const scope = lineMediaScope(session.line_id)
-  if (!fixtureMode && callMediaClaims()?.claimedElsewhere(scope)) {
+  if (!fixtureMode && !callMediaClaims()?.claimedHere(scope)) {
     startCallMedia(session.id, scope, 'takeover')
     return
   }
