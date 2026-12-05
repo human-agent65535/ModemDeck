@@ -158,19 +158,24 @@ const composingNew = composer.composingNew
 const newRecipient = composer.recipient
 const newRecipientName = ref(props.initialRecipientName)
 const selectedLineKey = composer.lineID
-const selectedRecipientContactID = ref('')
+const selectedRecipientContactID = composer.recipientContactID
 const selectedRecipientPreferredLineID = computed(() =>
   contactIndexEntry(selectedRecipientContactID.value)?.preferred_line_id
 )
 const composeContextLineKey = ref(props.contextLineKey)
 const recipientSourceLineID = ref('')
 const lineSelectionOverridden = ref(false)
-const resolvedComposeTarget = computed(() => resolveCommunicationTarget('message', {
-  contextKey: composeContextLineKey.value,
-  preferredLineID: selectedRecipientPreferredLineID.value,
-  sourceLineID: recipientSourceLineID.value,
-  number: newRecipient.value
-}))
+const resolvedComposeTarget = computed(() => {
+  const retained = composer.retainedInput.value
+  if (retained) return { lineID: retained.line_id, number: retained.to }
+  const { line, number } = resolveCommunicationTarget('message', {
+    contextKey: composeContextLineKey.value,
+    preferredLineID: selectedRecipientPreferredLineID.value,
+    sourceLineID: recipientSourceLineID.value,
+    number: newRecipient.value
+  })
+  return { lineID: line ? lineKey(line) : '', number }
+})
 const composeRecipient = computed(() =>
   (lineSelectionOverridden.value ? newRecipient.value : resolvedComposeTarget.value.number).trim()
 )
@@ -252,6 +257,7 @@ const existingRecipientThread = computed(() =>
     : undefined
 )
 const replyThreadKey = computed(() => {
+  if (composer.retainedInput.value) return composer.retainedInput.value.thread_key
   const line = activeLine.value
   const thread = composingNew.value ? existingRecipientThread.value : selectedThread.value
   if (!thread || !line) return undefined
@@ -394,8 +400,7 @@ function syncComposeLine(force = false): void {
   const selectedStillExists = lines.value.some(line => lineKey(line) === selectedLineKey.value)
   if (!selectedStillExists) lineSelectionOverridden.value = false
   if (!force && lineSelectionOverridden.value) return
-  const resolved = resolvedComposeTarget.value.line
-  selectedLineKey.value = resolved ? lineKey(resolved) : ''
+  selectedLineKey.value = resolvedComposeTarget.value.lineID
 }
 
 watch(
@@ -408,14 +413,13 @@ watch(
 )
 
 watch(
-  [lines, () => resolvedComposeTarget.value.line, composingNew],
+  [lines, () => resolvedComposeTarget.value.lineID, composingNew],
   () => syncComposeLine()
 )
 
 function openCompose(contextKey: string, context: MessageComposeContext, restart = false): void {
   if (!composer.openCompose(contextKey, context.recipient, restart)) return
   newRecipientName.value = context.name
-  selectedRecipientContactID.value = ''
   composeContextLineKey.value = context.lineKey
   recipientSourceLineID.value = ''
   lineSelectionOverridden.value = false

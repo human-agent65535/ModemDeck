@@ -4,8 +4,7 @@ import { ApiError, type SendMessageInput } from '../api/types'
 import { randomRequestID } from '../utils/id'
 
 type DraftRequest = {
-  id: string
-  payload: string
+  input: Readonly<SendMessageInput & { request_id: string }>
   mayHaveBeenSubmitted: boolean
 }
 
@@ -15,6 +14,7 @@ type Draft = {
   composeKey: string | null
   text: string
   recipient: string
+  recipientContactID: string
   lineID: string
   revision: number
   error: string
@@ -36,8 +36,8 @@ export function messageSendFailure(error: unknown): MessageSendFailure {
   return error.status === 408 ? 'uncertain' : 'rejected'
 }
 
-function newDraftRequest(payload: string): DraftRequest {
-  return { id: randomRequestID(), payload, mayHaveBeenSubmitted: false }
+function newDraftRequest(input: SendMessageInput): DraftRequest {
+  return { input: Object.freeze({ ...input, request_id: randomRequestID() }), mayHaveBeenSubmitted: false }
 }
 
 export type MessageComposerPresentation = Readonly<{
@@ -68,7 +68,7 @@ export function useMessageComposer() {
   function create(threadKey: string, composeKey: string | null, recipient = ''): Draft {
     const draft = reactive<Draft>({
       id: ++nextID, threadKey, composeKey, recipient,
-      text: '', lineID: '', revision: 0, error: '', request: null
+      text: '', recipientContactID: '', lineID: '', revision: 0, error: '', request: null
     })
     drafts.set(draft.id, draft)
     return draft
@@ -109,15 +109,17 @@ export function useMessageComposer() {
     threads.delete(key)
   }
 
-  function edit(field: 'text' | 'recipient' | 'lineID', value: string): void {
+  type DraftField = 'text' | 'recipient' | 'recipientContactID' | 'lineID'
+  function edit(field: DraftField, value: string): void {
     const draft = active.value
     if (!draft || draft[field] === value) return
     draft[field] = value
+    draft.request = null
     draft.revision += 1
     draft.error = ''
   }
 
-  function field(name: 'text' | 'recipient' | 'lineID') {
+  function field(name: DraftField) {
     return computed({
       get: () => active.value?.[name] || '',
       set: (value: string) => edit(name, value)
@@ -139,13 +141,8 @@ export function useMessageComposer() {
     const snapshot = presentation()
     const content = draft?.text.trim()
     if (disposed || pending.value || !draft || !snapshot || !content) return null
-    // The server identifies a send by its line, recipient and text.
-    const payload = JSON.stringify([target.line_id.trim(), target.to.trim(), content])
-    if (draft.request?.payload !== payload) draft.request = newDraftRequest(payload)
-    const send = Object.freeze({
-      ...snapshot,
-      input: Object.freeze({ ...target, content, request_id: draft.request.id })
-    })
+    draft.request ??= newDraftRequest({ ...target, content })
+    const send = Object.freeze({ ...snapshot, input: draft.request.input })
     draft.error = ''
     pending.value = send
     return send
@@ -153,12 +150,10 @@ export function useMessageComposer() {
 
   function retrySend(send: MessageSend): MessageSend | null {
     const draft = drafts.get(send.draftID)
-    if (!draft?.request || pending.value !== send) return null
-    draft.request = newDraftRequest(draft.request.payload)
-    const retry = Object.freeze({
-      ...send,
-      input: Object.freeze({ ...send.input, request_id: draft.request.id })
-    })
+    if (!draft || pending.value !== send) return null
+    const request = newDraftRequest(send.input)
+    if (draft.revision === send.revision) draft.request = request
+    const retry = Object.freeze({ ...send, input: request.input })
     pending.value = retry
     return retry
   }
@@ -170,7 +165,7 @@ export function useMessageComposer() {
     const draft = drafts.get(send.draftID)
     pending.value = null
     if (!draft) return present
-    if (draft.request?.id === send.input.request_id) draft.request = null
+    if (draft.request?.input === send.input) draft.request = null
     if (draft.revision === send.revision) {
       draft.text = ''
       draft.error = ''
@@ -184,7 +179,7 @@ export function useMessageComposer() {
     const draft = drafts.get(send.draftID)
     if (!draft) return
     const request = draft.request
-    if (request && request.id === send.input.request_id) {
+    if (request && request.input === send.input) {
       if (failure === 'submitted' || failure === 'uncertain') request.mayHaveBeenSubmitted = true
       // A rejection of this attempt can occur before the server reads the earlier outcome.
       if (failure === 'failed' || (failure === 'rejected' && !request.mayHaveBeenSubmitted)) {
@@ -205,7 +200,9 @@ export function useMessageComposer() {
   return {
     text: field('text'),
     recipient: field('recipient'),
+    recipientContactID: field('recipientContactID'),
     lineID: field('lineID'),
+    retainedInput: computed(() => active.value?.request?.input),
     threadKey: computed(() => active.value?.threadKey || ''),
     composingNew: computed(() => Boolean(active.value && active.value.composeKey !== null)),
     sending: computed(() => pending.value !== null),

@@ -133,20 +133,21 @@ test('retrying a message whose send outcome is unknown reuses its request ID', (
   const retry = c.beginSend(target)
   assert.equal(retry.input.request_id, send.input.request_id)
 
-  // Editing and restoring the text is still the same message.
+  // An explicit edit starts a new request even if the final text matches.
   c.fail(retry, 'gateway timeout', 'uncertain')
   c.text.value = 'firs'
   c.text.value = 'first'
   const restored = c.beginSend(target)
-  assert.equal(restored.input.request_id, send.input.request_id)
+  assert.notEqual(restored.input.request_id, send.input.request_id)
   c.fail(restored, 'dropped', 'uncertain')
 
   // A different text or recipient is a different message.
   c.text.value = 'second'
   const edited = c.beginSend(target)
-  assert.notEqual(edited.input.request_id, send.input.request_id)
+  assert.notEqual(edited.input.request_id, restored.input.request_id)
   c.fail(edited, 'dropped', 'uncertain')
-  const redirected = c.beginSend({ ...target, to: '+12025550102' })
+  c.recipient.value = '+12025550102'
+  const redirected = c.beginSend({ ...target, to: c.recipient.value })
   assert.notEqual(redirected.input.request_id, edited.input.request_id)
 
   // After the send is confirmed the same text is a new message.

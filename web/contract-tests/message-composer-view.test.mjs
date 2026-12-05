@@ -4,8 +4,46 @@ import { nextTick } from 'vue'
 import { ApiError } from '../src/api/types.ts'
 import { translate } from '../src/i18n/index.ts'
 import { messageComposeRoute, messageThreadRoute } from '../src/router/messageRoute.ts'
-import { messagesFor, refreshThreads, refreshMessages } from '../src/state/workspace.ts'
+import { gateway } from '../src/api/client.ts'
+import { bootstrapResource, messagesFor, refreshContactIndex, refreshThreads, refreshMessages } from '../src/state/workspace.ts'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
+
+for (const preferred of ['original SIM', 'second SIM']) {
+  test(`an unedited retry replays the entire SMS after the contact index selects the ${preferred}`, async t => {
+    const c = await mountMessagesView(t, { embeddedCompose: true })
+    const [original, second] = bootstrapResource.data.lines
+    original.home_country_iso = 'US'
+    const preferredLine = preferred === 'original SIM' ? original : second
+    c.state.editRecipient('2025550189')
+    c.state.draft = 'keep this SMS'
+    const first = c.state.submit()
+    const input = c.sends[0].input
+    assert.equal(input.to, '2025550189')
+    assert.equal(input.line_id, original.id)
+    assert.ok(input.request_id)
+    c.sends[0].reject(new ApiError('unavailable', 503))
+    await first
+
+    gateway.listContactIndex = async () => [{
+      id: 'contact', display_name: 'Recipient', revision: 1, preferred_line_id: preferredLine.id,
+      phones: [{ number: '2025550189', normalized_number: '+12025550189' }]
+    }]
+    await refreshContactIndex()
+    await flushView()
+    const replay = c.state.submit()
+    assert.deepEqual(c.sends[1].input, input)
+    c.sends[1].reject(new ApiError('unavailable', 503))
+    await replay
+
+    c.state.draft = 'edited SMS'
+    const edited = c.state.submit()
+    assert.equal(c.sends[2].input.line_id, preferredLine.id)
+    assert.equal(c.sends[2].input.to, '+12025550189')
+    assert.notEqual(c.sends[2].input.request_id, input.request_id)
+    c.sends[2].complete()
+    await edited
+  })
+}
 
 test('a normal send clears and positions its message even if refreshing threads fails', async t => {
   const c = await mountMessagesView(t)
