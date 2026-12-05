@@ -55,6 +55,7 @@ export function createCallMediaClaims(options: {
   tabID: string
   locks: CallMediaClaimLocks
   channel?: CallMediaClaimChannel
+  holdsMediaLock: (scope: string) => boolean
   muteForCall: (scope: string, callID: string) => boolean | undefined
   /** Called when another tab claims a scope, so the media owner can step aside. */
   onClaimedElsewhere: (scope: string) => void
@@ -106,6 +107,8 @@ export function createCallMediaClaims(options: {
         return
       }
       if (message.tabID === tabID) return
+      // An acquisition predates our own lock on this line. An explicit claim still requests a handoff.
+      if (message.type === 'acquire' && options.holdsMediaLock(message.scope)) return
       if (message.muteRequest && claims.get(message.scope)?.tabID === tabID) {
         const { callID, requestID } = message.muteRequest
         const muted = options.muteForCall(message.scope, callID)

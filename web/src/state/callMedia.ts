@@ -115,6 +115,7 @@ let manualMuteRevision = 0
 let testMediaCallID = ''
 
 type MediaOwnership = {
+  scope: string
   target: CallMediaTarget
   ownerToken: string
   releaseCallID?: string
@@ -675,6 +676,7 @@ function callMediaClaims(): CallMediaClaims | undefined {
     tabID: globalThis.crypto.randomUUID(),
     locks: navigator.locks,
     channel: typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(CALL_MEDIA_CHANNEL),
+    holdsMediaLock: scope => mediaOwnership?.scope === scope,
     muteForCall: (scope, callID) => {
       if (currentScope !== scope || (preparationMedia?.callID || callMediaState.callID) !== callID) return undefined
       return callMediaState.muted
@@ -712,7 +714,7 @@ export function claimCallMedia(lineID: string, answeredID?: string): void {
   callMediaClaims()?.claim(lineMediaScope(lineID))
 }
 
-async function holdMedia(callID: string, token: number): Promise<void> {
+async function holdMedia(callID: string, scope: string, token: number): Promise<void> {
   let releaseLock: () => void = () => undefined
   const released = new Promise<void>(resolve => {
     releaseLock = resolve
@@ -722,6 +724,7 @@ async function holdMedia(callID: string, token: number): Promise<void> {
     completeCleanup = resolve
   })
   const ownership: MediaOwnership = {
+    scope,
     target: testMediaCallID === callID ? 'call-tests' : 'calls',
     ownerToken: globalThis.crypto.randomUUID(),
     claimed: false,
@@ -767,7 +770,7 @@ async function ownAndConnect(
         setCallMute(true)
         requestMute('acquire')
       }
-      return holdMedia(callID, token)
+      return holdMedia(callID, scope, token)
     }
     if (takeOver) requestMute('claim')
     for (;;) {

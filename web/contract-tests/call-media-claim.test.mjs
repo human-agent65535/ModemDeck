@@ -169,14 +169,19 @@ function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () =
   })
   media.startCallMediaCoordination()
   t.after(() => { media.shutdownCallMedia(); media.stopCallMediaCoordination() })
+  async function connectSocket() {
+    worklet.port.onmessage({ data: { type: 'ready', ingressCapacity: 8, sendCapacity: 8 } })
+    const socket = await socketCreated.promise
+    socket.onopen()
+    socket.onmessage({ data: JSON.stringify({ type: 'ready', ...CALL_AUDIO_FORMAT }) })
+    return socket
+  }
   return {
     media, get track() { return tracks.at(-1) }, atConnection, connected: connected.promise,
     failProcessor() { worklet.onprocessorerror() },
+    connectSocket,
     async readyOutgoingMedia() {
-      worklet.port.onmessage({ data: { type: 'ready', ingressCapacity: 8, sendCapacity: 8 } })
-      const socket = await socketCreated.promise
-      socket.onopen()
-      socket.onmessage({ data: JSON.stringify({ type: 'ready', ...CALL_AUDIO_FORMAT }) })
+      const socket = await connectSocket()
       worklet.port.onmessage({ data: { type: 'encoded', epoch, sequence: 0, payload: new Uint8Array([0xf8]) } })
       socket.onmessage({ data: JSON.stringify({ type: 'uplink_ready' }) })
     },
@@ -506,12 +511,27 @@ for (const muted of [false, true]) {
   })
 }
 
+function callRuntime(t, media, gateway) {
+  const call = {}
+  callScript.runInNewContext({
+    exports: call, setTimeout, clearTimeout,
+    require(name) {
+      if (name === './callMedia') return media
+      if (name === '../api/client') return { gateway }
+      if (name === './recording') return { syncCallRecording() {}, preferredCallRecording() {} }
+      return imports.get(name)
+    }
+  })
+  call.initializeCallRuntime()
+  t.after(() => call.shutdownCallRuntime())
+  return call
+}
+
 for (const choice of ['unmuted', 'muted', 'another tab muted']) {
   test(`a rejected hangup restores the surviving call's microphone (${choice})`, async t => {
     const locks = browserLocks()
     const hub = broadcastHub()
     const a = captureTab(t, 'tab-a', locks, hub)
-    const call = {}
     const hangup = Promise.withResolvers()
     let session = { id: 'call-1', line_id: '1', direction: 'incoming', phase: 'ringing', control_state: 'available', media_available: false }
     const snapshot = () => ({ calls: [session], reservations: [] })
@@ -524,17 +544,7 @@ for (const choice of ['unmuted', 'muted', 'another tab muted']) {
         session = { ...session, phase: 'active', control_state: 'owned', media_available: true }
       }
     }
-    callScript.runInNewContext({
-      exports: call, setTimeout, clearTimeout,
-      require(name) {
-        if (name === './callMedia') return a.media
-        if (name === '../api/client') return { gateway }
-        if (name === './recording') return { syncCallRecording() {}, preferredCallRecording() {} }
-        return imports.get(name)
-      }
-    })
-    call.initializeCallRuntime()
-    t.after(() => call.shutdownCallRuntime())
+    const call = callRuntime(t, a.media, gateway)
     await call.requestActiveCallRefresh()
     await call.answerCall()
     await a.connected
@@ -573,7 +583,9 @@ for (const choice of ['unmuted', 'muted', 'another tab muted']) {
 }
 
 function tab(tabID, locks, hub, onClaimedElsewhere = () => undefined) {
-  return createCallMediaClaims({ tabID, locks, channel: hub.join(), muteForCall: () => undefined, onClaimedElsewhere })
+  return createCallMediaClaims({
+    tabID, locks, channel: hub.join(), holdsMediaLock: () => false, muteForCall: () => undefined, onClaimedElsewhere
+  })
 }
 
 // Runs the real ownAndConnect of one tab against the shared locks and its
@@ -653,6 +665,53 @@ test('the answering tab gets the audio even when another tab sees the owned call
   await tick()
   assert.deepEqual(backgroundMedia.held, ['call-1'])
   assert.equal(backgroundMedia.status, 'active')
+})
+
+test('the answering tab keeps its microphone when the previous holder announces its acquisition late', async t => {
+  const locks = browserLocks()
+  const claim = Promise.withResolvers()
+  const acquisitions = []
+  const hub = broadcastHub((message, deliver) => {
+    if (message.type === 'claim' && message.tabID === 'tab-a') claim.resolve(deliver)
+    else if (message.type === 'acquire' && message.tabID === 'tab-b') acquisitions.push(deliver)
+    else queueMicrotask(deliver)
+  })
+  const a = captureTab(t, 'tab-a', locks, hub)
+  const b = captureTab(t, 'tab-b', locks, hub)
+  const answer = Promise.withResolvers()
+  let session = { id: 'call-1', line_id: '1', direction: 'incoming', phase: 'ringing', control_state: 'available', media_available: false }
+  const call = callRuntime(t, a.media, {
+    getActiveCallSnapshot: async () => ({ calls: [session], reservations: [] }),
+    renewCallLease: async () => {},
+    callAction: (_id, action) => {
+      assert.equal(action, 'answer')
+      return answer.promise
+    }
+  })
+  await call.requestActiveCallRefresh()
+  const answering = call.answerCall()
+  const deliverClaim = await claim.promise
+  session = { ...session, phase: 'active', control_state: 'owned', media_available: true }
+  b.media.syncCallMedia(session)
+  await b.connected
+  answer.resolve()
+  await answering
+  deliverClaim()
+  await a.connected
+  assert.equal(b.track.stops, 1)
+  assert.equal(b.media.callMediaState.status, 'elsewhere')
+  const original = a.track
+  assert.equal(original.enabled, true)
+
+  for (const deliver of acquisitions) deliver()
+  await tick()
+  assert.deepEqual(a.atConnection, [true], 'the late announcement must not restart capture')
+  await a.connectSocket()
+  assert.equal(original.stops, 0)
+  assert.equal(original.enabled, true)
+  assert.equal(a.media.callMediaState.status, 'active')
+  assert.equal(a.media.callMediaState.muted, false)
+  assert.equal(b.media.callMediaState.status, 'elsewhere')
 })
 
 test('an unclaimed call waits behind the tab that already plays its audio', async () => {
