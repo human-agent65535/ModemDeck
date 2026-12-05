@@ -1036,6 +1036,12 @@ export function shutdownCallMedia(): void {
   setIdle('idle')
 }
 
+export function suspendCallMedia(callID: string): void {
+  if (callMediaState.callID !== callID) return
+  attemptedCallID = ''
+  setIdle('idle', callID, callMediaState.muted, currentScope)
+}
+
 export function stopCallTestMedia(callID: string): void {
   if (callID && testMediaCallID === callID) shutdownCallMedia()
 }

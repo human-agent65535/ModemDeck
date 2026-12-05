@@ -30,6 +30,7 @@ import {
   adoptPreparedCallMedia,
   preparedCallMediaIsReady,
   shutdownCallMedia,
+  suspendCallMedia,
   syncCallMedia
 } from './callMedia'
 import { preferredCallRecording, syncCallRecording } from './recording'
@@ -305,7 +306,8 @@ function applyForegroundSession(session: CallSession): void {
   if (newCall && (owned || incomingAvailable)) showCallSurface()
   const ending = endingIntent?.callID === session.id
   syncCallSounds(!ending && ((owned && !claimedIncomingRinging) || incomingAvailable) ? session : null)
-  syncCallMedia(owned && !ending ? session : null)
+  // Capture is already suspended while an owned call waits for hangup confirmation.
+  if (!owned || !ending) syncCallMedia(owned ? session : null)
   syncCallRecording(owned || incomingAvailable ? session : null)
   if (owned) void renewActiveCallLease()
 }
@@ -680,7 +682,7 @@ async function act(action: CallAction): Promise<void> {
   callState.error = ''
   callState.errorStatus = 0
   syncCallSounds(null)
-  if (endingIntent?.callID === id) syncCallMedia(null)
+  if (endingIntent?.callID === id) suspendCallMedia(id)
   // Other tabs of this session see the answered call too; the audio belongs here.
   if (action === 'answer') claimCallMedia(session.line_id, session.id)
   try {

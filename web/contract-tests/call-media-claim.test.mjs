@@ -92,11 +92,15 @@ const mediaURL = new URL('../src/state/callMedia.ts', import.meta.url)
 const mediaRequire = createRequire(mediaURL)
 const imports = new Map(await Promise.all([
   'vue', '../api/client', '../i18n', '../utils/errorMessage', './browserSounds',
-  './callMediaClaim', './callAudioProtocol', './audio'
+  './callMediaClaim', './callAudioProtocol', './audio', '../api/types', './ui', './workspace', './browserNotifications'
 ].map(async name => [name, await import(mediaRequire.resolve(name))])))
-const mediaScript = new vm.Script(ts.transpileModule(readFileSync(mediaURL, 'utf8'), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
-}).outputText)
+function moduleScript(url) {
+  return new vm.Script(ts.transpileModule(readFileSync(url, 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+  }).outputText)
+}
+const mediaScript = moduleScript(mediaURL)
+const callScript = moduleScript(new URL('../src/state/call.ts', import.meta.url))
 
 // Run the full media module per tab. Tests can advance the worklet and socket
 // handshake after the capture graph is connected.
@@ -499,6 +503,72 @@ for (const muted of [false, true]) {
     assert.equal(a.track.enabled, !muted)
     assert.equal(a.media.callMediaState.muted, muted)
     assert.equal(failedID, session.id)
+  })
+}
+
+for (const choice of ['unmuted', 'muted', 'another tab muted']) {
+  test(`a rejected hangup restores the surviving call's microphone (${choice})`, async t => {
+    const locks = browserLocks()
+    const hub = broadcastHub()
+    const a = captureTab(t, 'tab-a', locks, hub)
+    const call = {}
+    const hangup = Promise.withResolvers()
+    let session = { id: 'call-1', line_id: '1', direction: 'incoming', phase: 'ringing', control_state: 'available', media_available: false }
+    const snapshot = () => ({ calls: [session], reservations: [] })
+    const gateway = {
+      getActiveCallSnapshot: async () => snapshot(),
+      renewCallLease: async () => {},
+      async callAction(_id, action) {
+        if (action === 'hangup') return hangup.promise
+        assert.equal(action, 'answer')
+        session = { ...session, phase: 'active', control_state: 'owned', media_available: true }
+      }
+    }
+    callScript.runInNewContext({
+      exports: call, setTimeout, clearTimeout,
+      require(name) {
+        if (name === './callMedia') return a.media
+        if (name === '../api/client') return { gateway }
+        if (name === './recording') return { syncCallRecording() {}, preferredCallRecording() {} }
+        return imports.get(name)
+      }
+    })
+    call.initializeCallRuntime()
+    t.after(() => call.shutdownCallRuntime())
+    await call.requestActiveCallRefresh()
+    await call.answerCall()
+    await a.connected
+    if (choice === 'muted') a.media.toggleCallMute()
+    const original = a.track
+    const pending = call.hangupCall()
+    assert.equal(original.stops, 1, 'submitting hangup stops capture immediately')
+    call.acceptRuntimeActiveCalls(snapshot())
+    await tick()
+    assert.equal(a.atConnection.length, 1, 'an active snapshot cannot restart capture while hangup is pending')
+    if (choice === 'another tab muted') {
+      const b = captureTab(t, 'tab-b', locks, hub)
+      await tick()
+      await tick()
+      b.media.syncCallMedia(session)
+      await tick()
+      b.media.moveCallAudioHere(session)
+      await b.connected
+      await tick()
+      await tick()
+      assert.equal(b.track.enabled, true, 'the former owner can answer until the call ends')
+      b.media.toggleCallMute()
+      assert.equal(b.track.enabled, false)
+      b.crash(session.line_id)
+    }
+    hangup.reject(new Error('Gateway rejected hangup'))
+    await pending
+    await tick()
+    assert.equal(call.callState.session?.phase, 'active')
+    assert.ok(call.callState.error)
+    const enabled = choice === 'unmuted'
+    assert.deepEqual(a.atConnection, [true, enabled])
+    assert.equal(a.track.enabled, enabled)
+    assert.equal(a.media.callMediaState.muted, !enabled)
   })
 }
 
