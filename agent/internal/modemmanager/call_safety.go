@@ -34,7 +34,7 @@ func (p *Provider) verifyCallTerminated(
 	call domain.Call,
 	parsed ParsedObjects,
 ) error {
-	verifyContext, cancelVerify := detachedTimeoutContext(
+	verifyContext, cancelVerify := context.WithTimeout(
 		ctx,
 		callTerminationVerificationTimeout,
 	)
@@ -125,6 +125,17 @@ func (p *Provider) terminateCall(
 	call domain.Call,
 	parsed ParsedObjects,
 ) error {
+	return p.terminateCallWithCleanup(ctx, context.WithoutCancel(ctx), operation, call, parsed)
+}
+
+// User commands finish verification and recovery even after their command
+// timeout. The watchdog bounds both phases by the same cleanup deadline.
+func (p *Provider) terminateCallWithCleanup(
+	ctx, cleanupCtx context.Context,
+	operation string,
+	call domain.Call,
+	parsed ParsedObjects,
+) error {
 	lineID := call.LineID
 	if atLineID, isATCall := parsed.ATCallLines[call.ID]; isATCall {
 		lineID = atLineID
@@ -138,7 +149,7 @@ func (p *Provider) terminateCall(
 			operation,
 			command,
 		); err != nil {
-			return p.terminationCommandFailed(ctx, operation, call, parsed, err)
+			return p.terminationCommandFailed(cleanupCtx, operation, call, parsed, err)
 		}
 	} else if _, err := p.call(
 		ctx,
@@ -147,11 +158,11 @@ func (p *Provider) terminateCall(
 		operation,
 		"ModemManager failed to terminate the call",
 	); err != nil {
-		return p.terminationCommandFailed(ctx, operation, call, parsed, err)
+		return p.terminationCommandFailed(cleanupCtx, operation, call, parsed, err)
 	}
 
-	if err := p.verifyCallTerminated(ctx, operation, call, parsed); err != nil {
-		return p.forceTerminateCall(ctx, operation, call, parsed, err)
+	if err := p.verifyCallTerminated(cleanupCtx, operation, call, parsed); err != nil {
+		return p.forceTerminateCall(cleanupCtx, operation, call, parsed, err)
 	}
 
 	p.publishChange()
@@ -169,7 +180,7 @@ func (p *Provider) terminationCommandFailed(
 	parsed ParsedObjects,
 	commandErr error,
 ) error {
-	observeContext, cancelObserve := detachedTimeoutContext(
+	observeContext, cancelObserve := context.WithTimeout(
 		ctx,
 		callTerminationVerificationTimeout,
 	)
@@ -225,7 +236,7 @@ func (p *Provider) forceTerminateCall(
 		"line_id", call.LineID,
 		"hangup_error", hangupErr,
 	)
-	resetContext, cancelReset := detachedTimeoutContext(
+	resetContext, cancelReset := context.WithTimeout(
 		ctx,
 		forcedModemResetTimeout,
 	)

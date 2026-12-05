@@ -28,21 +28,6 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 		return err
 	}
 
-	for _, call := range activeCallsForEmergency(parsed.Calls) {
-		if _, isATCall := parsed.ATCallLines[call.ID]; isATCall {
-			continue
-		}
-		if err := p.terminateCall(ctx, operation, call, parsed); err != nil {
-			if errors.Is(err, domain.ErrForcedCallTermination) {
-				continue
-			}
-			result = errors.Join(
-				result,
-				fmt.Errorf("end ModemManager call %s: %w", call.ID, err),
-			)
-		}
-	}
-
 	lineIndexes := make([]int, 0, len(parsed.Lines))
 	for index := range parsed.Lines {
 		line := parsed.Lines[index]
@@ -54,13 +39,29 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 	sort.Slice(lineIndexes, func(i, j int) bool {
 		return parsed.Lines[lineIndexes[i]].ID < parsed.Lines[lineIndexes[j]].ID
 	})
-	for _, index := range lineIndexes {
+	calls := activeCallsForEmergency(parsed.Calls)
+	for i, call := range calls {
+		if _, isATCall := parsed.ATCallLines[call.ID]; isATCall {
+			continue
+		}
+		callCtx, cancel := emergencyStepContext(ctx, len(calls)-i+len(lineIndexes))
+		err := p.terminateCallWithCleanup(callCtx, callCtx, operation, call, parsed)
+		cancel()
+		if err != nil && !errors.Is(err, domain.ErrForcedCallTermination) {
+			result = errors.Join(result, fmt.Errorf("end ModemManager call %s: %w", call.ID, err))
+		}
+	}
+
+	for i, index := range lineIndexes {
 		line := parsed.Lines[index]
 		path := parsed.LinePaths[line.ID]
 		if !path.IsValid() {
 			continue
 		}
-		if err := p.emergencyHangupATLine(ctx, line, path, reason); err != nil {
+		lineCtx, cancel := emergencyStepContext(ctx, len(lineIndexes)-i)
+		err := p.emergencyHangupATLine(lineCtx, line, path, reason)
+		cancel()
+		if err != nil {
 			result = errors.Join(result, err)
 		}
 	}
@@ -86,8 +87,15 @@ func (p *Provider) emergencySnapshot(
 	if err != nil {
 		return ParsedObjects{}, nil, err
 	}
-	for _, modemPath := range voiceModemPaths(objects) {
-		if hydrateErr := p.hydrateModemCalls(ctx, operation, objects, modemPath); hydrateErr != nil {
+	// Reserve half of the remaining round for hangups and AT-only lines.
+	enumerationCtx, cancelEnumeration := emergencyStepContext(ctx, 2)
+	defer cancelEnumeration()
+	paths := voiceModemPaths(objects)
+	for i, modemPath := range paths {
+		lineCtx, cancel := emergencyStepContext(enumerationCtx, len(paths)-i)
+		hydrateErr := p.hydrateModemCalls(lineCtx, operation, objects, modemPath)
+		cancel()
+		if hydrateErr != nil {
 			partialErr = errors.Join(
 				partialErr,
 				fmt.Errorf("enumerate calls on modem %s: %w", modemPath, hydrateErr),
@@ -174,7 +182,7 @@ func (p *Provider) waitForATCallsToEnd(
 	path dbus.ObjectPath,
 ) error {
 	verifyContext, cancel := context.WithTimeout(
-		context.WithoutCancel(normalizeEmergencyContext(ctx)),
+		ctx,
 		emergencyCallCleanupTimeout,
 	)
 	defer cancel()
@@ -220,6 +228,15 @@ func activeCallsForEmergency(calls []domain.Call) []domain.Call {
 		return active[i].ID < active[j].ID
 	})
 	return active
+}
+
+// Divide the remaining time between pending steps. A quick step leaves its
+// unused budget available to the following ones.
+func emergencyStepContext(ctx context.Context, remaining int) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok {
+		return context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
+	}
+	return context.WithTimeout(ctx, callTerminationCommandTimeout)
 }
 
 func normalizeEmergencyContext(ctx context.Context) context.Context {

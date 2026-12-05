@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -50,6 +51,24 @@ func TestEmergencyHangupAllEndsQuectelATCalls(t *testing.T) {
 	}
 }
 
+// A blocked modem waits for the D-Bus call deadline. Like the real transport,
+// the fake delivers no commands submitted with an already expired context.
+type blockedEnumerationCaller struct {
+	*fakeCaller
+	modem dbus.ObjectPath
+}
+
+func (b blockedEnumerationCaller) Call(ctx context.Context, destination string, path dbus.ObjectPath, method string, flags dbus.Flags, args ...any) ([]any, error) {
+	if path == b.modem && method == voiceInterface+".ListCalls" {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return b.fakeCaller.Call(ctx, destination, path, method, flags, args...)
+}
+
 func TestEmergencyHangupAllCleansOtherLinesWhenOneModemCannotBeEnumerated(t *testing.T) {
 	t.Parallel()
 	failingModem := dbus.ObjectPath("/org/freedesktop/ModemManager1/Modem/0")
@@ -88,18 +107,15 @@ func TestEmergencyHangupAllCleansOtherLinesWhenOneModemCannotBeEnumerated(t *tes
 		},
 	}
 	caller := newFakeCaller(objects)
-	caller.errorSequences = map[string][]error{
-		voiceInterface + ".ListCalls": {
-			dbus.NewError(modemManagerCoreErrorPrefix+"WrongState", nil),
-		},
-	}
 	caller.terminateOnHangup = true
 	caller.atResponses[quectelCallListQuery] =
 		`+CLCC: 1,0,0,0,0,"+818011111111",145`
 	caller.terminateATOnHangup = true
-	provider := newTestProvider(caller)
+	provider := newTestProvider(blockedEnumerationCaller{caller, failingModem})
 
-	err := provider.EmergencyHangupAll(context.Background(), "test")
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	err := provider.EmergencyHangupAll(ctx, "test")
 	if err == nil || !strings.Contains(err.Error(), string(failingModem)) {
 		t.Fatalf("EmergencyHangupAll() error = %v, want the failing modem reported", err)
 	}
@@ -113,6 +129,7 @@ func TestEmergencyHangupAllCleansOtherLinesWhenOneModemCannotBeEnumerated(t *tes
 	if !hungUp {
 		t.Fatalf("call on the healthy modem was not hung up: %+v", invocations)
 	}
+	assertATInvocation(t, invocations, quectelCallListQuery)
 	assertATInvocation(t, invocations, quectelHangupCall)
 	if count := countMethod(invocations, modemInterface+".Reset"); count != 0 {
 		t.Fatalf("Reset calls = %d, want 0", count)
