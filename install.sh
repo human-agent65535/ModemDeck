@@ -32,6 +32,7 @@ cloudflare_enabled=false
 
 work_dir=
 env_work=
+env_write_started=false
 transaction_state=
 rollback_state_file=
 compose_ready=false
@@ -140,15 +141,15 @@ compose() {
     compose_with "$env_work" "$deployment_source" "$cloudflare_enabled" "$mode" "$@"
 }
 
-# The deployment as installed before this invocation, from the unchanged .env.
+# Render the deployment as it was before this invocation.
 previous_compose() (
     # Compose gives the invoking shell precedence over --env-file. Use the
     # installed values when this invocation supplies new deployment settings.
-    installed_keys=$(sed -n 's/^\(MODEMDECK_[A-Z0-9_]*\)=.*/\1/p' "$env_file") || return 1
+    installed_keys=$(sed -n 's/^\(MODEMDECK_[A-Z0-9_]*\)=.*/\1/p' "$previous_env") || return 1
     for installed_key in $installed_keys; do
         unset "$installed_key"
     done
-    compose_with "$env_file" "$previous_source" \
+    compose_with "$previous_env" "$previous_source" \
         "$installed_cloudflare_enabled" "$previous_mode" "$@"
 )
 
@@ -193,11 +194,33 @@ image_has_id() {
     resolved_id=$(docker image inspect --format '{{.Id}}' "$1") && [ "$resolved_id" = "$2" ]
 }
 
+# One row per project container. The first three fields must match after rollback.
+container_inventory() {
+    for inventory_id in $1; do
+        docker inspect --format \
+            '{{index .Config.Labels "com.docker.compose.service"}} {{.Image}} {{.State.Running}} {{.Id}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.oneoff"}}' \
+            "$inventory_id" || return 1
+    done
+}
+
+verify_rollback_containers() {
+    current_ids=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$snapshot_project") || return 1
+    container_inventory "$current_ids" >"${work_dir}/containers.after" || return 1
+    for phase in before after; do
+        cut -d ' ' -f 1-3 "${work_dir}/containers.$phase" >"${work_dir}/states" || return 1
+        LC_ALL=C sort "${work_dir}/states" >"${work_dir}/states.$phase" || return 1
+    done
+    if ! diff -u "${work_dir}/states.before" "${work_dir}/states.after" >&2; then
+        warn "ROLLBACK FAILED: project containers differ from the snapshot (service, image ID, running)"
+        return 1
+    fi
+}
+
 # Canonical Compose config also lists dependencies. Read this service's own
 # image, then check the installed reference against the container snapshot.
 snapshot_service_image() {
     [ -n "$2" ] || return 0
-    [ -f "$env_file" ] || fail "cannot restore $1: missing previous Compose environment $env_file"
+    [ -f "$previous_env" ] || fail "cannot restore $1: missing previous Compose environment $env_file"
     snapshot_id=$(docker inspect --format '{{.Image}}' "$2")
     previous_compose config "$1" >"${work_dir}/previous-config.yml" ||
         fail "cannot resolve $1 in the previous Compose environment"
@@ -251,12 +274,23 @@ finish_build_images() {
 # Restore the installed configuration and each service's previous run state.
 rollback_selective_update() {
     rollback_ok=true
-    if [ -n "$created_services" ]; then
-        # The services are listed unquoted to pass one argument per name.
-        # shellcheck disable=SC2086
-        compose rm --stop --force $created_services >/dev/null 2>&1 ||
+    # Newly enabled services may have no definition in the old Compose model.
+    for created_service in $created_services; do
+        if created_ids=$(docker ps --all --quiet \
+            --filter "label=com.docker.compose.project=$snapshot_project" \
+            --filter "label=com.docker.compose.service=$created_service" \
+            --filter 'label=com.docker.compose.oneoff=False'); then
+            for created_id in $created_ids; do
+                if docker stop "$created_id" >/dev/null; then
+                    docker rm "$created_id" >/dev/null || rollback_ok=false
+                else
+                    rollback_ok=false
+                fi
+            done
+        else
             rollback_ok=false
-    fi
+        fi
+    done
     rollback_services=
     for rollback_service in $replaced_services; do
         read -r rollback_ref rollback_image <"${work_dir}/previous-image.${rollback_service}"
@@ -300,6 +334,7 @@ rollback_selective_update() {
             rollback_ok=false
         fi
     fi
+    verify_rollback_containers || rollback_ok=false
     [ "$rollback_ok" = true ]
 }
 
@@ -363,6 +398,15 @@ finish() {
         finish_build_images
     fi
     if [ "$finish_status" -ne 0 ] && [ "$installation_complete" != true ]; then
+        env_restored=true
+        if [ "$env_write_started" = true ]; then
+            if [ -f "$previous_env" ]; then
+                cp -p -- "$previous_env" "$env_file" && cmp -s "$previous_env" "$env_file" || env_restored=false
+            else
+                rm -f -- "$env_file" || env_restored=false
+            fi
+            [ "$env_restored" = true ] || warn "ROLLBACK FAILED: could not restore $env_file"
+        fi
         if [ "$api_quiesced" = true ] && [ "$compose_ready" = true ]; then
             warn "data preparation failed; restarting the previous application"
             restart_quiesced_api ||
@@ -377,11 +421,10 @@ finish() {
                 if [ -n "$created_services" ]; then
                     warn "removing newly created services: $created_services"
                 fi
-                if rollback_selective_update; then
-                    warn "replaced services were restored; the previous Compose environment is unchanged"
+                if rollback_selective_update && [ "$env_restored" = true ]; then
+                    warn "replaced services were restored with the previous Compose environment"
                 else
-                    printf '%s\n' \
-                        "install.sh: ROLLBACK FAILED: services ${replaced_services:-none} may still run the failed update while $env_file describes the previous deployment; inspect them with docker compose ps and docker compose logs" >&2
+                    warn "ROLLBACK FAILED: could not confirm recovery of the previous deployment"
                 fi
             elif [ -n "$previous_container_ids" ]; then
                 warn "Docker update failed before any container was replaced; retaining the existing deployment and previous Compose environment"
@@ -873,6 +916,7 @@ fi
 build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/modemdeck-install.XXXXXX")
 env_work="${work_dir}/compose.env"
+previous_env="${work_dir}/previous.env"
 transaction_state="${work_dir}/host-services.before"
 changed_paths_file="${work_dir}/changed-paths"
 
@@ -1108,7 +1152,8 @@ else
 fi
 
 if [ -f "$env_file" ]; then
-    cp "$env_file" "$env_work"
+    cp -p -- "$env_file" "$previous_env"
+    cp "$previous_env" "$env_work"
 else
     printf '%s\n' \
         '# Generated by install.sh; contains local deployment paths, not secrets.' \
@@ -1249,13 +1294,9 @@ existing_api_id=
 existing_web_id=
 existing_updater_id=
 existing_cloudflared_id=
-for container_id in $previous_container_ids; do
-    container_info=$(docker inspect --format \
-        '{{index .Config.Labels "com.docker.compose.service"}} {{.State.Running}} {{index .Config.Labels "com.docker.compose.oneoff"}}' \
-        "$container_id")
-    read -r service running oneoff <<EOF
-$container_info
-EOF
+container_inventory "$previous_container_ids" >"${work_dir}/containers.before"
+while read -r service _ running container_id project oneoff; do
+    snapshot_project=$project
     case "$oneoff" in True|true) continue ;; esac
     case "$service" in
         hardware) existing_hardware_id=$container_id ;;
@@ -1268,7 +1309,7 @@ EOF
     if [ "$running" = true ]; then
         previous_running_services="${previous_running_services} ${service}"
     fi
-done
+done <"${work_dir}/containers.before"
 
 service_needs_update() {
     update_service=$1
@@ -1841,6 +1882,7 @@ fi
 
 repo_uid=$(stat -c %u "$repo_dir")
 repo_gid=$(stat -c %g "$repo_dir")
+env_write_started=true
 install -o "$repo_uid" -g "$repo_gid" -m 0600 "$env_work" "$env_file"
 
 if [ "$mode" = simple ] && [ "$baseline_created" = true ]; then

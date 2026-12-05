@@ -31,6 +31,7 @@ docker run --rm --network none --read-only --user 65534:65534 \
     '
 "${tests_dir}/install-behavior-test.sh" --partial-repair
 "${tests_dir}/install-behavior-test.sh" --prepare-data
+"${tests_dir}/install-behavior-test.sh" --late-rollback
 "${tests_dir}/install-behavior-test.sh" --release-to-git
 "${tests_dir}/install-behavior-test.sh"
 
