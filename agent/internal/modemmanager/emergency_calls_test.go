@@ -202,3 +202,32 @@ func TestEmergencyHangupReservesTimeForVerificationAndReset(t *testing.T) {
 		})
 	}
 }
+
+func TestWatchdogReportsUnroutablePhysicalModemAndEndsHealthyCall(t *testing.T) {
+	t.Parallel()
+	for _, backend := range []string{"AT", "MM"} {
+		t.Run(backend, func(t *testing.T) {
+			objects := twoModemCallObjects()
+			missingID := objects[unreadableModemPath][modemInterface]
+			delete(missingID, "EquipmentIdentifier")
+			delete(missingID, "Physdev")
+			other := dbus.ObjectPath("/org/freedesktop/ModemManager1/Call/2")
+			objects[other] = Interfaces{callInterface: Properties{"State": dbus.MakeVariant(int32(4))}}
+			objects[unreadableModemPath][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{other})
+			if backend == "AT" {
+				delete(objects[unreadableModemPath], voiceInterface)
+				missingID["Revision"] = dbus.MakeVariant("QDC507")
+			}
+			caller := newFakeCaller(objects)
+			caller.terminateOnHangup = true
+			caller.atResponses[quectelCallListQuery] = `+CLCC: 1,0,0,0,0,"123",129`
+			err := newTestProvider(caller).EmergencyHangupAll(context.Background(), "test")
+			if err == nil || !strings.Contains(err.Error(), string(unreadableModemPath)) {
+				t.Errorf("unroutable %s modem not reported: %v", backend, err)
+			}
+			if countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
+				t.Fatal("healthy modem did not receive its hangup")
+			}
+		})
+	}
+}

@@ -305,3 +305,53 @@ func TestUnknownModemStateCannotHideCallsDuringCleanup(t *testing.T) {
 		})
 	}
 }
+
+func TestDuplicateATLineIDsCannotAuthorizeCleanup(t *testing.T) {
+	t.Parallel()
+	for _, watchdog := range []bool{false, true} {
+		t.Run(fmt.Sprintf("watchdog=%t", watchdog), func(t *testing.T) {
+			objects := twoModemCallObjects()
+			for _, path := range []dbus.ObjectPath{unreadableModemPath, healthyModemPath} {
+				objects[path] = Interfaces{modemInterface: Properties{
+					"DeviceIdentifier": dbus.MakeVariant("same-device"),
+					"Revision":         dbus.MakeVariant("QDC507"),
+					"State":            dbus.MakeVariant(int32(8)),
+				}}
+			}
+			caller := newFakeCaller(objects)
+			active := true
+			bus := cleanupTestBus{caller, func(_ context.Context, _ string, path dbus.ObjectPath, method string, args []any) error {
+				if method == modemInterface+".Command" {
+					if path == healthyModemPath && args[0] == quectelHangupCall {
+						active = false
+					}
+					caller.atResponses[quectelCallListQuery] = ""
+					if path == healthyModemPath && active {
+						caller.atResponses[quectelCallListQuery] = `+CLCC: 1,0,0,0,0,"123",129`
+					}
+				}
+				return nil
+			}}
+			provider := newTestProvider(bus)
+			var err error
+			if watchdog {
+				err = provider.EmergencyHangupAll(context.Background(), "test")
+			} else {
+				manager, createErr := controllease.New(provider, controllease.Options{})
+				if createErr != nil {
+					t.Fatal(createErr)
+				}
+				if _, err := manager.Renew("first"); err != nil {
+					t.Fatal(err)
+				}
+				err = manager.Release(context.Background(), "first")
+				if _, renewErr := manager.Renew("second"); renewErr == nil {
+					t.Error("handed over duplicate physical routes")
+				}
+			}
+			if err == nil || !strings.Contains(err.Error(), string(healthyModemPath)) || !strings.Contains(err.Error(), string(unreadableModemPath)) {
+				t.Fatalf("ambiguous modem paths not reported: %v", err)
+			}
+		})
+	}
+}

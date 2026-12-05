@@ -87,10 +87,7 @@ func ParseManagedObjects(objects ManagedObjects, ids *instanceIDs) ParsedObjects
 		line.Model, _ = stringProperty(modemProperties, "Model")
 		line.Revision, _ = stringProperty(modemProperties, "Revision")
 		line.HardwareRevision, _ = stringProperty(modemProperties, "HardwareRevision")
-		line.DeviceIdentifier, _ = stringProperty(modemProperties, "DeviceIdentifier")
-		line.EquipmentIdentifier, _ = stringProperty(modemProperties, "EquipmentIdentifier")
 		line.Device, _ = stringProperty(modemProperties, "Device")
-		line.PhysicalDevice, _ = stringProperty(modemProperties, "Physdev")
 		line.Drivers, _ = stringsProperty(modemProperties, "Drivers")
 		line.Plugin, _ = stringProperty(modemProperties, "Plugin")
 		line.PrimaryPort, _ = stringProperty(modemProperties, "PrimaryPort")
@@ -162,12 +159,7 @@ func ParseManagedObjects(objects ManagedObjects, ids *instanceIDs) ParsedObjects
 			}
 		}
 
-		identity := stableLineIdentity(line)
-		line.ID = identity.id
-		line.IdentityPersistent = identity.persistent
-		line.IdentitySource = identity.source
-		line.SavedPolicySupported = identity.savedPolicySupported
-		line.UnsupportedPolicyReason = identity.unsupportedPolicyReason
+		identifyModemLine(&line, modemProperties)
 		routable := line.ID != ""
 		if routable {
 			parsed.LinePaths[line.ID] = path
@@ -279,6 +271,18 @@ func ParseManagedObjects(objects ManagedObjects, ids *instanceIDs) ParsedObjects
 		return parsed.DeliveryReports[i].ID < parsed.DeliveryReports[j].ID
 	})
 	return parsed
+}
+
+func identifyModemLine(line *domain.Line, modemProperties Properties) {
+	line.DeviceIdentifier, _ = stringProperty(modemProperties, "DeviceIdentifier")
+	line.EquipmentIdentifier, _ = stringProperty(modemProperties, "EquipmentIdentifier")
+	line.PhysicalDevice, _ = stringProperty(modemProperties, "Physdev")
+	identity := stableLineIdentity(*line)
+	line.ID = identity.id
+	line.IdentityPersistent = identity.persistent
+	line.IdentitySource = identity.source
+	line.SavedPolicySupported = identity.savedPolicySupported
+	line.UnsupportedPolicyReason = identity.unsupportedPolicyReason
 }
 
 func cellularVoiceBearer(state, existingBearer string, accessTechnologies uint32) string {

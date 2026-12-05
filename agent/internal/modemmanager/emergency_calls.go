@@ -23,7 +23,11 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 	p.callMu.Lock()
 	defer p.callMu.Unlock()
 
-	parsed, result, err := p.emergencySnapshot(ctx, operation)
+	ctx, owner, err := p.bindCallOwner(ctx, operation)
+	if err != nil {
+		return err
+	}
+	parsed, result, err := p.emergencySnapshot(ctx, owner, operation)
 	if err != nil {
 		return err
 	}
@@ -57,9 +61,6 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 	for i, index := range lineIndexes {
 		line := parsed.Lines[index]
 		path := parsed.LinePaths[line.ID]
-		if !path.IsValid() {
-			continue
-		}
 		lineCtx, cancel := cleanupStepContext(ctx, len(lineIndexes)-i)
 		err := p.emergencyHangupATLine(lineCtx, line, path, reason)
 		cancel()
@@ -78,13 +79,9 @@ func (p *Provider) EmergencyHangupAll(ctx context.Context, reason string) error 
 // call cleanup does not depend on them.
 func (p *Provider) emergencySnapshot(
 	ctx context.Context,
+	owner callOwner,
 	operation string,
 ) (parsed ParsedObjects, partialErr error, err error) {
-	identity, err := p.resolveProviderIdentity(ctx, operation)
-	if err != nil {
-		return ParsedObjects{}, nil, err
-	}
-	callWatermark := p.callLifecycle.watermark()
 	objects, err := p.managedObjects(ctx, operation)
 	if err != nil {
 		return ParsedObjects{}, nil, err
@@ -92,9 +89,11 @@ func (p *Provider) emergencySnapshot(
 	// Reserve half of the remaining round for hangups and AT-only lines.
 	enumerationCtx, cancelEnumeration := cleanupStepContext(ctx, 2)
 	defer cancelEnumeration()
-	_, partialErr = p.hydrateCleanupCalls(enumerationCtx, operation, objects)
-	parsed = ParseManagedObjects(objects, identity)
-	if !p.projectCallLifecycle(&parsed, callWatermark, p.now().UTC()) {
+	_, routeErr := retainRoutableCallModems(objects)
+	_, hydrateErr := p.hydrateCleanupCalls(enumerationCtx, operation, objects)
+	partialErr = errors.Join(routeErr, hydrateErr)
+	parsed = ParseManagedObjects(objects, owner.identity)
+	if !p.projectCallLifecycleForLines(&parsed, owner.watermark, p.now().UTC(), false) {
 		partialErr = errors.Join(
 			partialErr,
 			domain.Unavailable(operation, "ModemManager changed during the snapshot", nil),

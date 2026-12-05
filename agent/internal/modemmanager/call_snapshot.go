@@ -196,6 +196,36 @@ func validCallPaths(
 	return result, nil
 }
 
+// Validate routes while the inventory still contains every physical modem.
+// Once projected by line ID, ambiguous routes would be indistinguishable.
+func retainRoutableCallModems(objects ManagedObjects) (map[dbus.ObjectPath]string, error) {
+	physical := make(map[dbus.ObjectPath]string)
+	counts := make(map[string]int)
+	for path, interfaces := range objects {
+		properties, modem := interfaces[modemInterface]
+		if !modem {
+			continue
+		}
+		var line domain.Line
+		identifyModemLine(&line, properties)
+		counts[line.ID]++
+		line.Revision, _ = stringProperty(properties, "Revision")
+		if _, voice := interfaces[voiceInterface]; !voice && !requiresQuectelPCMProbe(line) {
+			delete(objects, path)
+			continue
+		}
+		physical[path] = line.ID
+	}
+	var err error
+	for path, id := range physical {
+		if !path.IsValid() || id == "" || counts[id] != 1 {
+			err = errors.Join(err, fmt.Errorf("cannot uniquely route calls on modem %s (line %q)", path, id))
+			delete(objects, path)
+		}
+	}
+	return physical, err
+}
+
 // hydrateCleanupCalls records which call lists could not be verified while
 // leaving time for every subsequent modem in the same cleanup round.
 func (p *Provider) hydrateCleanupCalls(ctx context.Context, operation string, objects ManagedObjects) (failed []dbus.ObjectPath, partialErr error) {
@@ -262,9 +292,10 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 		return ParsedObjects{}, err
 	}
 
+	_, routeErr := retainRoutableCallModems(objects)
 	var partialErr error
 	if targetID == "" {
-		partialErr = p.retainReadableCallModems(ctx, operation, objects)
+		partialErr = errors.Join(routeErr, p.retainReadableCallModems(ctx, operation, objects))
 	} else {
 		if err := p.selectCallModem(ctx, operation, objects, identity, targetID); err != nil {
 			return ParsedObjects{}, err
@@ -277,21 +308,6 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 		}
 	}
 	parsed := ParseManagedObjects(objects, identity)
-	// Parsing exposes actionable calls only for routable lines. A live call
-	// without a stable line ID must still keep lease cleanup pending.
-	if targetID == "" {
-		for _, modem := range voiceModemPaths(objects) {
-			paths, _ := objectPathValuesProperty(objects[modem][voiceInterface], "Calls")
-			for _, path := range paths {
-				if _, routed := parsed.CallPaths[identity.callID(path)]; routed {
-					continue
-				}
-				if state, known := int32Property(objects[path][callInterface], "State"); !known || state != callStateTerminated {
-					partialErr = errors.Join(partialErr, fmt.Errorf("cannot route call %s on modem %s", path, modem))
-				}
-			}
-		}
-	}
 	if !p.projectCallLifecycleForLines(&parsed, watermark, p.now().UTC(), false) {
 		return ParsedObjects{}, domain.Unavailable(operation, "ModemManager changed during the snapshot", nil)
 	}
