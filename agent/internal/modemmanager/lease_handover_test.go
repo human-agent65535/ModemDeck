@@ -84,6 +84,72 @@ func TestLeaseHandoverHardwareReadback(t *testing.T) {
 	}
 }
 
+func TestLeaseHandoverRetiresATCallIDBeforeNextIncomingCall(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name string
+		idle bool
+	}{
+		{name: "already idle", idle: true},
+		{name: "idle after hangup"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const incoming = idleCLCC + "\r\n+CLCC: 3,1,4,0,0,\"+818012345678\",145"
+			objects := emptyLineObjects(false, false)
+			objects[testModemPath][modemInterface]["Revision"] = dbus.MakeVariant("QDC507GLEFM21")
+			caller := newFakeCaller(objects)
+			caller.owner = true
+			caller.atResponses[quectelCallListQuery] = incoming
+			caller.atResponsesAfter[quectelHangupCall] = idleCLCC
+			provider := newTestProvider(caller)
+			manager, err := controllease.New(provider, controllease.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := manager.Renew("first"); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			first, err := provider.Snapshot(ctx)
+			if err != nil || len(first.Calls) != 1 || first.Calls[0].ID == "" || first.Calls[0].State != "ringing-in" {
+				t.Fatalf("first incoming call = %+v, error = %v", first.Calls, err)
+			}
+			if test.idle {
+				caller.atResponses[quectelCallListQuery] = idleCLCC
+			}
+			caller.resetInvocations()
+			if err := manager.Release(ctx, "first"); err != nil {
+				t.Fatal(err)
+			}
+			if test.idle {
+				assertHandoverCommands(t, caller, quectelCallListQuery)
+			} else {
+				assertHandoverCommands(t, caller, quectelCallListQuery, quectelHangupCall, quectelCallListQuery)
+			}
+			if _, err := manager.Renew("second"); err != nil {
+				t.Fatal(err)
+			}
+			caller.atResponses[quectelCallListQuery] = incoming
+			second, err := provider.Snapshot(ctx)
+			if err != nil || len(second.Calls) != 1 || second.Calls[0].ID == "" || second.Calls[0].State != "ringing-in" {
+				t.Fatalf("next incoming call = %+v, error = %v", second.Calls, err)
+			}
+			oldID := first.Calls[0].ID
+			if second.Calls[0].ID == oldID {
+				t.Errorf("next incoming call reused the old call ID %s", oldID)
+			}
+			caller.resetInvocations()
+			_, err = provider.HangupCall(ctx, domain.CallCommandRequest{RequestID: "hangup-old-at-call", CallID: oldID})
+			if operationErr, ok := domain.AsOperationError(err); !ok || operationErr.Code != domain.ErrorNotFound {
+				t.Errorf("hangup with the old call ID returned %v, want not found", err)
+			}
+			if commands := countMethod(caller.invocations(), modemInterface+".Command"); commands != 0 {
+				t.Errorf("modem commands for the old call ID = %d, want 0", commands)
+			}
+		})
+	}
+}
+
 func TestLeaseHandoverTreatsModesThreeThroughNineAsCalls(t *testing.T) {
 	t.Parallel()
 	for mode := 3; mode <= 9; mode++ {

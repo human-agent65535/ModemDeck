@@ -50,7 +50,7 @@ func (p *Provider) ClearCallsForHandover(ctx context.Context, commandTimeout tim
 			continue
 		}
 		workers.Go(func() {
-			if err := p.clearModemCallsForHandover(ctx, path, backend, commandTimeout); err != nil {
+			if err := p.clearModemCallsForHandover(ctx, path, interfaces[modemInterface], backend, commandTimeout); err != nil {
 				resultMu.Lock()
 				result = errors.Join(result, fmt.Errorf("modem %s: %w", path, err))
 				resultMu.Unlock()
@@ -64,32 +64,36 @@ func (p *Provider) ClearCallsForHandover(ctx context.Context, commandTimeout tim
 	return nil
 }
 
-func (p *Provider) clearModemCallsForHandover(ctx context.Context, path dbus.ObjectPath, backend callControlBackend, commandTimeout time.Duration) error {
+func (p *Provider) clearModemCallsForHandover(ctx context.Context, path dbus.ObjectPath, modem Properties, backend callControlBackend, commandTimeout time.Duration) error {
 	active, err := p.readHandoverCalls(ctx, path, commandTimeout)
 	if err != nil {
 		return fmt.Errorf("read calls: %w", err)
 	}
-	if !active {
-		return nil
-	}
-
-	hangupCtx, cancel := context.WithTimeout(ctx, commandTimeout)
-	if backend == callControlModemManager {
-		_, err = p.call(hangupCtx, path, voiceInterface+".HangupAll", leaseHandoverOperation, "ModemManager failed to hang up all calls")
-	} else {
-		_, err = p.commandATPath(hangupCtx, path, leaseHandoverOperation, quectelHangupCall)
-	}
-	cancel()
-	if err != nil {
-		return fmt.Errorf("hang up calls: %w", err)
-	}
-
-	active, err = p.readHandoverCalls(ctx, path, commandTimeout)
-	if err != nil {
-		return fmt.Errorf("verify hangup: %w", err)
-	}
 	if active {
-		return errors.New("calls remain after hangup")
+		hangupCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+		if backend == callControlModemManager {
+			_, err = p.call(hangupCtx, path, voiceInterface+".HangupAll", leaseHandoverOperation, "ModemManager failed to hang up all calls")
+		} else {
+			_, err = p.commandATPath(hangupCtx, path, leaseHandoverOperation, quectelHangupCall)
+		}
+		cancel()
+		if err != nil {
+			return fmt.Errorf("hang up calls: %w", err)
+		}
+
+		active, err = p.readHandoverCalls(ctx, path, commandTimeout)
+		if err != nil {
+			return fmt.Errorf("verify hangup: %w", err)
+		}
+		if active {
+			return errors.New("calls remain after hangup")
+		}
+	}
+
+	if backend == callControlQuectelAT {
+		var line domain.Line
+		identifyModemLine(&line, modem)
+		p.clearLineCallRuntime(line.ID)
 	}
 	return nil
 }
