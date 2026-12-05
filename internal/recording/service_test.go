@@ -12,11 +12,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/callmedia"
 	platformdb "github.com/human-agent65535/modemdeck/internal/platform/database"
 	"github.com/human-agent65535/modemdeck/internal/store"
+	"golang.org/x/sys/unix"
 )
 
 const recordingTestTimeout = 5 * time.Second
@@ -880,7 +882,7 @@ func TestServiceRequestCleanupUsesBoundedBatches(t *testing.T) {
 	}
 }
 
-func TestRecoverRemovesUnreadablePublishedFileForInterruptedSegment(t *testing.T) {
+func TestRecoverRemovesTruncatedPublishedFileForInterruptedSegment(t *testing.T) {
 	fixture := newServiceFixture(t, nil)
 	ctx := context.Background()
 	applyServiceTestCall(t, fixture.repository, "call-recover-file", "", "incoming", true)
@@ -903,7 +905,11 @@ func TestRecoverRemovesUnreadablePublishedFileForInterruptedSegment(t *testing.T
 		t.Fatal(err)
 	}
 	final := filepath.Join(callDirectory, segment.ID+".ogg")
-	if err := os.WriteFile(final, []byte("published-before-crash"), 0o600); err != nil {
+	pages := createPagesForSerial(
+		generateChecksumTable(), []byte{0x08, 0x00}, pageHeaderTypeEndOfStream, 960, 1, 0,
+	)
+	page := pages[0].data
+	if err := os.WriteFile(final, page[:len(page)-1], 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1056,6 +1062,21 @@ func TestRecoverCompletesPublishedSegmentAfterCompletionWriteFailed(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = restarted.Close(context.Background()) })
+	restarted.durationOf = func(io.Reader) (time.Duration, error) {
+		return oggOpusDuration(iotest.ErrReader(unix.EIO))
+	}
+	if err := restarted.Recover(ctx); !errors.Is(err, unix.EIO) {
+		t.Errorf("first recovery error = %v, want EIO", err)
+	}
+	kept, err := os.Stat(published)
+	if err != nil || !os.SameFile(info, kept) {
+		t.Fatalf("published file after read failure = %v, %v", kept, err)
+	}
+	pending, err := fixture.repository.RecordingSegment(ctx, segments[0].CallID, segments[0].ID)
+	if err != nil || pending.Status != segments[0].Status || pending.FailureCode != "database_write" {
+		t.Fatalf("segment after read failure = %+v, %v", pending, err)
+	}
+	restarted.durationOf = oggOpusDuration
 	if err := restarted.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1074,6 +1095,69 @@ func TestRecoverCompletesPublishedSegmentAfterCompletionWriteFailed(t *testing.T
 		t.Fatal(err)
 	}
 	_ = download.File.Close()
+}
+
+func TestServiceKeepsPublishedRecordingAfterDirectorySyncFailure(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	codecs := useOggWriter(fixture, 0)
+	fixture.service.writers = unsyncableDirectoryWriterFactory{}
+	ctx := context.Background()
+	const callID = "call-directory-sync"
+	applyServiceTestCall(t, fixture.repository, callID, "", "incoming", true)
+	if err := fixture.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SetEnabled(ctx, callID, true); err != nil {
+		t.Fatal(err)
+	}
+	waitForRecordingStatus(t, fixture, callID, store.RecordingStateRecording)
+	fixture.endpoint.capture <- make([]byte, fixture.endpoint.format.FrameBytes())
+	eventuallyRecording(t, func() bool { return codecs.encodes.Load() == 1 })
+	_, err := fixture.service.SetEnabled(ctx, callID, false)
+	if !errors.Is(err, unix.EBADF) || !errors.Is(err, ErrStorage) {
+		t.Fatalf("finalization error = %v, want storage error from directory fsync", err)
+	}
+	segments, err := fixture.repository.RecordingSegments(ctx, callID)
+	if err != nil || len(segments) != 1 ||
+		segments[0].Status != store.RecordingSegmentFailed || segments[0].FailureCode != "storage_io" {
+		t.Fatalf("segments after sync failure = %+v, %v", segments, err)
+	}
+	file, err := fixture.service.files.open(segments[0].RelativePath)
+	if err != nil {
+		t.Fatalf("published recording after sync failure: %v", err)
+	}
+	defer file.Close()
+	if duration, err := oggOpusDuration(file); err != nil || duration != 20*time.Millisecond {
+		t.Fatalf("published duration = %v, %v", duration, err)
+	}
+}
+
+// An O_PATH directory descriptor supports renameat2 but fsync returns EBADF.
+type unsyncableDirectoryWriterFactory struct{}
+
+func (unsyncableDirectoryWriterFactory) New(
+	files *fileStore,
+	callID, segmentID string,
+	format callmedia.PCMFormat,
+	codecs callmedia.OpusCodecFactory,
+) (segmentWriter, string, error) {
+	writer, relative, err := (productionWriterFactory{}).New(files, callID, segmentID, format, codecs)
+	if err != nil {
+		return nil, "", err
+	}
+	segment := writer.(*oggSegmentWriter).segment
+	directory := segment.directory
+	fd, err := unix.Openat(int(directory.Fd()), ".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		_ = writer.Abort()
+		return nil, "", err
+	}
+	segment.directory = os.NewFile(uintptr(fd), directory.Name())
+	if err := directory.Close(); err != nil {
+		_ = writer.Abort()
+		return nil, "", err
+	}
+	return writer, relative, nil
 }
 
 // useOggWriter makes the fixture record real Ogg Opus files. The codec fails

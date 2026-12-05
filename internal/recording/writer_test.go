@@ -1,13 +1,16 @@
 package recording
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/callmedia"
@@ -33,6 +36,26 @@ func TestMixMonoS16LESaturatesBothDirections(t *testing.T) {
 		if got != expected {
 			t.Fatalf("mixed sample %d = %d, want %d", index, got, expected)
 		}
+	}
+}
+
+func TestOggOpusDurationPropagatesReadFailures(t *testing.T) {
+	pages := createPagesForSerial(
+		generateChecksumTable(), []byte{0x08, 0x00}, pageHeaderTypeEndOfStream, 960, 1, 0,
+	)
+	page := pages[0].data
+	for name, offset := range map[string]int{
+		"partial header": 1,
+		"lacing":         oggPageHeaderSize,
+		"partial audio":  len(page) - 1,
+		"after EOS":      len(page),
+	} {
+		t.Run(name, func(t *testing.T) {
+			stream := io.MultiReader(bytes.NewReader(page[:offset]), iotest.ErrReader(syscall.EIO))
+			if _, err := oggOpusDuration(stream); !errors.Is(err, syscall.EIO) {
+				t.Fatalf("read error at byte %d = %v, want EIO", offset, err)
+			}
+		})
 	}
 }
 

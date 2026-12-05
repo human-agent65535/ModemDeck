@@ -16,6 +16,8 @@ import (
 
 const oggPageHeaderSize = 27
 
+var errInvalidPublishedOgg = fmt.Errorf("invalid published Ogg recording: %w", ErrStorage)
+
 type segmentWriter interface {
 	Write(callmedia.DuplexFrame) error
 	Finalize() (duration time.Duration, size int64, err error)
@@ -244,7 +246,6 @@ func markOggPageEndOfStream(file *os.File, offset int64) error {
 // audio from the granule position of the end-of-stream page. Every page must
 // be intact and the stream must end with that page.
 func oggOpusDuration(stream io.Reader) (time.Duration, error) {
-	invalid := fmt.Errorf("validate published Ogg recording: %w", ErrStorage)
 	reader := bufio.NewReader(stream)
 	ended := false
 	var granule uint64
@@ -254,15 +255,15 @@ func oggOpusDuration(stream io.Reader) (time.Duration, error) {
 			if errors.Is(err, io.EOF) && ended {
 				break
 			}
-			return 0, invalid
+			return 0, oggReadError(err)
 		}
 		if ended || !bytes.Equal(header[:4], []byte("OggS")) || header[4] != 0 {
-			return 0, invalid
+			return 0, errInvalidPublishedOgg
 		}
 		segments := int(header[26])
 		page := append(header, make([]byte, segments)...)
 		if _, err := io.ReadFull(reader, page[oggPageHeaderSize:]); err != nil {
-			return 0, invalid
+			return 0, oggReadError(err)
 		}
 		payloadSize := 0
 		for _, size := range page[oggPageHeaderSize:] {
@@ -271,12 +272,12 @@ func oggOpusDuration(stream io.Reader) (time.Duration, error) {
 		lacingEnd := len(page)
 		page = append(page, make([]byte, payloadSize)...)
 		if _, err := io.ReadFull(reader, page[lacingEnd:]); err != nil {
-			return 0, invalid
+			return 0, oggReadError(err)
 		}
 		stored := binary.LittleEndian.Uint32(page[22:26])
 		clear(page[22:26])
 		if oggChecksum(page) != stored {
-			return 0, invalid
+			return 0, errInvalidPublishedOgg
 		}
 		if page[5]&pageHeaderTypeEndOfStream != 0 {
 			ended = true
@@ -284,9 +285,16 @@ func oggOpusDuration(stream io.Reader) (time.Duration, error) {
 		}
 	}
 	if granule == 0 || granule == noGranulePosition {
-		return 0, invalid
+		return 0, errInvalidPublishedOgg
 	}
 	return time.Duration(granule*1000/opusGranuleSampleRate) * time.Millisecond, nil
+}
+
+func oggReadError(err error) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return errInvalidPublishedOgg
+	}
+	return fmt.Errorf("read published Ogg recording: %w: %w", ErrStorage, err)
 }
 
 func oggChecksum(page []byte) uint32 {

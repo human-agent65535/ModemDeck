@@ -14,6 +14,8 @@ import (
 
 const maxCrashCleanupEntries = 10_000
 
+var errSegmentPublished = fmt.Errorf("recording already published: %w", ErrStorage)
+
 type fileStore struct {
 	root    string
 	rootDir *os.File
@@ -236,10 +238,12 @@ func (s *fileStore) recoverableReadyFiles() ([]string, error) {
 	if s == nil || s.rootDir == nil {
 		return nil, ErrStorage
 	}
-	root, err := duplicateFile(s.rootDir)
+	// A new open file description starts each recovery scan at offset zero.
+	fd, err := unix.Openat(int(s.rootDir.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open recording root for recovery: %w: %w", ErrStorage, err)
 	}
+	root := os.NewFile(uintptr(fd), s.rootDir.Name())
 	defer root.Close()
 	callEntries, err := root.ReadDir(-1)
 	if err != nil {
@@ -410,16 +414,16 @@ func (s *segmentFile) publish() (int64, error) {
 	}
 	if err := s.directory.Sync(); err != nil {
 		_ = s.closeDescriptors()
-		return 0, fmt.Errorf("sync published recording directory: %w", ErrStorage)
+		return 0, fmt.Errorf("sync published recording directory: %w: %w", errSegmentPublished, err)
 	}
 	info, err := s.file.Stat()
 	if err != nil {
 		_ = s.closeDescriptors()
-		return 0, fmt.Errorf("inspect published recording: %w", ErrStorage)
+		return 0, fmt.Errorf("inspect published recording: %w: %w", errSegmentPublished, err)
 	}
 	size := info.Size()
 	if err := s.closeDescriptors(); err != nil {
-		return 0, err
+		return 0, errors.Join(errSegmentPublished, err)
 	}
 	return size, nil
 }
@@ -521,21 +525,4 @@ func validateRegularFile(file *os.File, mode fs.FileMode) error {
 		return fmt.Errorf("inspect recording file: %w", ErrStorage)
 	}
 	return nil
-}
-
-func duplicateFile(file *os.File) (*os.File, error) {
-	if file == nil {
-		return nil, ErrStorage
-	}
-	fd, err := unix.Dup(int(file.Fd()))
-	if err != nil {
-		return nil, fmt.Errorf("duplicate recording directory: %w", ErrStorage)
-	}
-	unix.CloseOnExec(fd)
-	duplicate := os.NewFile(uintptr(fd), file.Name())
-	if duplicate == nil {
-		_ = unix.Close(fd)
-		return nil, fmt.Errorf("own duplicated recording directory: %w", ErrStorage)
-	}
-	return duplicate, nil
 }

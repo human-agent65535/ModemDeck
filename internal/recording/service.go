@@ -30,6 +30,7 @@ type Service struct {
 	files      *fileStore
 	codecs     callmedia.OpusCodecFactory
 	writers    segmentWriterFactory
+	durationOf func(io.Reader) (time.Duration, error)
 	now        func() time.Time
 	random     io.Reader
 	report     func(error)
@@ -92,6 +93,7 @@ func New(repository Repository, media Media, options Options) (*Service, error) 
 		files:      files,
 		codecs:     codecs,
 		writers:    writers,
+		durationOf: oggOpusDuration,
 		now:        now,
 		random:     randomSource,
 		report:     options.Report,
@@ -431,10 +433,13 @@ func (s *Service) completePublishedSegment(
 	if err != nil {
 		return false, fmt.Errorf("inspect published recording: %w", ErrStorage)
 	}
-	duration, err := oggOpusDuration(file)
+	duration, err := s.durationOf(file)
 	if err != nil {
+		if !errors.Is(err, errInvalidPublishedOgg) {
+			return false, fmt.Errorf("recover call %s segment %s: %w", segment.CallID, segment.ID, err)
+		}
 		s.reportWorkerError(fmt.Errorf(
-			"discard unreadable recording %s segment %s: %w",
+			"discard invalid recording %s segment %s: %w",
 			segment.CallID,
 			segment.ID,
 			err,
@@ -708,7 +713,9 @@ func (s *Service) recordSegment(ctx context.Context, worker *recordingWorker) er
 	}
 	duration, size, err := writer.Finalize()
 	if err != nil {
-		_ = s.files.remove(worker.relativePath)
+		if !errors.Is(err, errSegmentPublished) {
+			_ = s.files.remove(worker.relativePath)
+		}
 		if runErr != nil {
 			return s.failSegment(worker, failureCode, errors.Join(runErr, err))
 		}
