@@ -1,7 +1,6 @@
 package modemmanager
 
 import (
-	"errors"
 	"log/slog"
 	"sort"
 	"strings"
@@ -47,11 +46,10 @@ func (h *callSignalHandler) Terminate() {
 // ordered D-Bus state payload before publishing a wakeup, rather than fetching
 // that state later. Call IDs include the ModemManager owner epoch.
 type callLifecycle struct {
-	mu           sync.Mutex
-	revision     uint64
-	clearedAt    uint64
-	calls        map[string]*observedCall
-	leaseChanges map[dbus.ObjectPath]struct{} // receive-order changes during the current lease inventory
+	mu        sync.Mutex
+	revision  uint64
+	clearedAt uint64
+	calls     map[string]*observedCall
 }
 
 type observedCall struct {
@@ -81,55 +79,6 @@ func (l *callLifecycle) validWatermark(watermark uint64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return watermark >= l.clearedAt
-}
-
-// Lease inventories are serialized by Provider.callMu. Record only signals
-// arriving during the read; the snapshot's own observations are not changes.
-func (l *callLifecycle) beginLeaseRead() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.leaseChanges = make(map[dbus.ObjectPath]struct{})
-}
-
-func (l *callLifecycle) noteLeaseChange(path dbus.ObjectPath) {
-	if l.leaseChanges != nil {
-		l.leaseChanges[path] = struct{}{}
-	}
-}
-
-func (l *callLifecycle) finishLeaseRead(owner callOwner, parsed ParsedObjects) (map[dbus.ObjectPath]struct{}, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	modems := make(map[dbus.ObjectPath]struct{})
-	var unknown bool
-	for path := range l.leaseChanges {
-		if validModemObject(path) {
-			modems[path] = struct{}{}
-			continue
-		}
-		c := l.calls[owner.identity.callID(path)]
-		if c == nil || c.associationConflict {
-			unknown = true
-			continue
-		}
-		modem := c.linePath
-		if modem == "" {
-			modem = parsed.LinePaths[c.projection.LineID]
-		}
-		if modem == "" {
-			unknown = true
-		} else {
-			modems[modem] = struct{}{}
-		}
-	}
-	l.leaseChanges = nil
-	if owner.watermark < l.clearedAt {
-		return modems, errors.New("ModemManager changed during lease cleanup")
-	}
-	if unknown {
-		return modems, errors.New("unlocated call changed during lease cleanup")
-	}
-	return modems, nil
 }
 
 func (l *callLifecycle) clear() {
@@ -232,7 +181,6 @@ func (l *callLifecycle) associate(identity *instanceIDs, callPath, modemPath dbu
 	if !validCallObject(callPath) || !validModemObject(modemPath) {
 		return
 	}
-	l.noteLeaseChange(modemPath)
 	c := l.entry(identity.callID(callPath), at)
 	if c.linePath != "" && c.linePath != modemPath {
 		c.associationConflict = true
@@ -288,7 +236,6 @@ func (p *Provider) recordCallSignal(signal *dbus.Signal) {
 		if !found || !validCallObject(path) {
 			return
 		}
-		l.noteLeaseChange(path)
 		id := identity.callID(path)
 		c := l.entry(id, at)
 		metadata := parseCall(path, c.projection.LineID, properties, identity)
@@ -312,22 +259,11 @@ func (p *Provider) recordCallSignal(signal *dbus.Signal) {
 			}
 		}
 	case propertiesInterface + ".PropertiesChanged":
-		if len(signal.Body) != 3 {
+		if len(signal.Body) != 3 || signal.Body[0] != voiceInterface {
 			return
 		}
 		properties, _ := signal.Body[1].(map[string]dbus.Variant)
-		invalidated, _ := signal.Body[2].([]string)
-		switch signal.Body[0] {
-		case voiceInterface:
-			if _, changed := properties["Calls"]; changed || containsString(invalidated, "Calls") {
-				l.noteLeaseChange(signal.Path)
-				l.associateVoiceProperties(identity, signal.Path, properties, at)
-			}
-		case callInterface:
-			if _, changed := properties["State"]; changed || containsString(invalidated, "State") {
-				l.noteLeaseChange(signal.Path)
-			}
-		}
+		l.associateVoiceProperties(identity, signal.Path, properties, at)
 	case callInterface + ".StateChanged":
 		if len(signal.Body) != 3 || !validCallObject(signal.Path) {
 			return
@@ -338,7 +274,6 @@ func (p *Provider) recordCallSignal(signal *dbus.Signal) {
 		if !oldOK || !stateOK || !reasonOK || state < 0 || state > callStateTerminated {
 			return
 		}
-		l.noteLeaseChange(signal.Path)
 		id := identity.callID(signal.Path)
 		if callStateEstablished(old) {
 			if c := l.calls[id]; c == nil || c.connected.IsZero() {

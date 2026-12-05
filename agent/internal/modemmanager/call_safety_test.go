@@ -7,10 +7,8 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/human-agent65535/modemdeck/agent/internal/controllease"
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
 )
 
@@ -118,61 +116,6 @@ func TestHangupDiscoversTargetThroughListCalls(t *testing.T) {
 	}
 }
 
-func TestLeaseCleanupCannotConfirmEmptyWhenActiveCallHasNoRoutableLine(t *testing.T) {
-	t.Parallel()
-	objects := twoModemCallObjects()
-	delete(objects, unreadableModemPath)
-	delete(objects[healthyModemPath][modemInterface], "Physdev")
-	delete(objects[healthyModemPath][modemInterface], "EquipmentIdentifier")
-	provider := newTestProvider(newFakeCaller(objects))
-	if calls, err := provider.CallsForLeaseCleanup(context.Background()); err == nil || len(calls) != 0 {
-		t.Fatalf("cleanup of an unroutable active call = %+v, %v", calls, err)
-	}
-}
-
-func TestLeaseReleaseEndsReadableCallsAndBlocksUntilAllLinesAreReadable(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		caller := newFakeCaller(twoModemCallObjects())
-		caller.errors[voiceInterface+".ListCalls"] = errors.New("modem A unavailable")
-		caller.terminateOnHangup = true
-		provider := newTestProvider(caller)
-		manager, err := controllease.New(provider, controllease.Options{CheckInterval: time.Second})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := manager.Renew("app-a"); err != nil {
-			t.Fatal(err)
-		}
-		if err := manager.Release(context.Background(), "app-a"); err == nil {
-			t.Fatal("release accepted an unreadable line")
-		}
-		if count := countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup"); count != 1 {
-			t.Fatalf("healthy call hangups = %d, want 1", count)
-		}
-		if _, err := manager.Renew("app-b"); err == nil {
-			t.Fatal("new controller acquired while line A is unreadable")
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		go manager.Run(ctx)
-		synctest.Wait()
-		time.Sleep(time.Second)
-		synctest.Wait()
-		if _, err := manager.Renew("app-b"); err == nil {
-			t.Fatal("new controller acquired after another incomplete cleanup")
-		}
-		caller.mu.Lock()
-		delete(caller.errors, voiceInterface+".ListCalls")
-		caller.mu.Unlock()
-		time.Sleep(time.Second)
-		synctest.Wait()
-		if _, err := manager.Renew("app-b"); err != nil {
-			t.Fatalf("lease after both lines are confirmed empty: %v", err)
-		}
-	})
-}
-
 func TestEmergencyHangupDoesNotResetHealthyModemWhileAnotherCannotBeEnumerated(t *testing.T) {
 	t.Parallel()
 	caller := newFakeCaller(twoModemCallObjects())
@@ -198,31 +141,6 @@ func TestEmergencyHangupDoesNotResetHealthyModemWhileAnotherCannotBeEnumerated(t
 	}
 	if count := countMethod(invocations, modemInterface+".Reset"); count != 0 {
 		t.Fatalf("Reset calls = %d, want 0", count)
-	}
-}
-
-func TestLeaseCleanupEndsMMCallBesideUnroutableATModem(t *testing.T) {
-	t.Parallel()
-	objects := twoModemCallObjects()
-	objects[unreadableModemPath] = Interfaces{modemInterface: Properties{
-		"Revision": dbus.MakeVariant("QDC507"),
-		"State":    dbus.MakeVariant(int32(8)),
-	}}
-	caller := newFakeCaller(objects)
-	caller.terminateOnHangup = true
-	manager, err := controllease.New(newTestProvider(caller), controllease.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := manager.Renew("app-a"); err != nil {
-		t.Fatal(err)
-	}
-	err = manager.Release(context.Background(), "app-a")
-	if err == nil || countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
-		t.Fatalf("release error=%v healthy hangups=%d", err, countMethod(caller.invocations(), callInterface+".Hangup"))
-	}
-	if _, err := manager.Renew("app-b"); err == nil {
-		t.Fatal("new lease acquired with an unroutable AT modem")
 	}
 }
 
@@ -275,200 +193,22 @@ func TestTerminationCannotFollowReplacementBusOwner(t *testing.T) {
 	}
 }
 
-func TestUnknownModemStateCannotHideCallsDuringCleanup(t *testing.T) {
+func TestDuplicateATLineIDsCannotAuthorizeEmergencyCleanup(t *testing.T) {
 	t.Parallel()
-	for _, state := range []string{"active", "unknown inventory"} {
-		t.Run(state, func(t *testing.T) {
-			objects := oneLineObjects(healthyCallPath, 4)
-			objects[testModemPath][modemInterface]["State"] = dbus.MakeVariant(int32(0))
-			if state == "unknown inventory" {
-				objects[testModemPath][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{})
-			}
-			caller := newFakeCaller(objects)
-			caller.terminateOnHangup = true
-			manager, err := controllease.New(newTestProvider(caller), controllease.Options{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := manager.Renew("app-a"); err != nil {
-				t.Fatal(err)
-			}
-			err = manager.Release(context.Background(), "app-a")
-			if state == "active" {
-				if countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
-					t.Fatalf("exported active call survived release: %v", err)
-				}
-			} else if err == nil {
-				t.Fatal("UNKNOWN modem with an empty projection was accepted as idle")
-			}
-			if _, renewErr := manager.Renew("app-b"); err != nil && renewErr == nil {
-				t.Fatal("unconfirmed modem handed over")
-			}
-		})
+	objects := twoModemCallObjects()
+	for _, path := range []dbus.ObjectPath{unreadableModemPath, healthyModemPath} {
+		objects[path] = Interfaces{modemInterface: Properties{
+			"DeviceIdentifier": dbus.MakeVariant("same-device"),
+			"Revision":         dbus.MakeVariant("QDC507"),
+			"State":            dbus.MakeVariant(int32(8)),
+		}}
 	}
-}
-
-func TestDuplicateATLineIDsCannotAuthorizeCleanup(t *testing.T) {
-	t.Parallel()
-	for _, watchdog := range []bool{false, true} {
-		t.Run(fmt.Sprintf("watchdog=%t", watchdog), func(t *testing.T) {
-			objects := twoModemCallObjects()
-			for _, path := range []dbus.ObjectPath{unreadableModemPath, healthyModemPath} {
-				objects[path] = Interfaces{modemInterface: Properties{
-					"DeviceIdentifier": dbus.MakeVariant("same-device"),
-					"Revision":         dbus.MakeVariant("QDC507"),
-					"State":            dbus.MakeVariant(int32(8)),
-				}}
-			}
-			caller := newFakeCaller(objects)
-			active := true
-			bus := cleanupTestBus{caller, func(_ context.Context, _ string, path dbus.ObjectPath, method string, args []any) error {
-				if method == modemInterface+".Command" {
-					if path == healthyModemPath && args[0] == quectelHangupCall {
-						active = false
-					}
-					caller.atResponses[quectelCallListQuery] = ""
-					if path == healthyModemPath && active {
-						caller.atResponses[quectelCallListQuery] = `+CLCC: 1,0,0,0,0,"123",129`
-					}
-				}
-				return nil
-			}}
-			provider := newTestProvider(bus)
-			var err error
-			if watchdog {
-				err = provider.EmergencyHangupAll(context.Background(), "test")
-			} else {
-				manager, createErr := controllease.New(provider, controllease.Options{})
-				if createErr != nil {
-					t.Fatal(createErr)
-				}
-				if _, err := manager.Renew("first"); err != nil {
-					t.Fatal(err)
-				}
-				err = manager.Release(context.Background(), "first")
-				if _, renewErr := manager.Renew("second"); renewErr == nil {
-					t.Error("handed over duplicate physical routes")
-				}
-			}
-			if err == nil || !strings.Contains(err.Error(), string(healthyModemPath)) || !strings.Contains(err.Error(), string(unreadableModemPath)) {
-				t.Fatalf("ambiguous modem paths not reported: %v", err)
-			}
-		})
+	caller := newFakeCaller(objects)
+	err := newTestProvider(caller).EmergencyHangupAll(context.Background(), "test")
+	if err == nil || !strings.Contains(err.Error(), string(healthyModemPath)) || !strings.Contains(err.Error(), string(unreadableModemPath)) {
+		t.Fatalf("ambiguous modem paths not reported: %v", err)
 	}
-}
-
-func TestLeaseRetryRequiresEvidenceFromMissingPhysicalModem(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		objects := twoModemCallObjects()
-		aCall := dbus.ObjectPath("/org/freedesktop/ModemManager1/Call/2")
-		objects[aCall] = Interfaces{callInterface: Properties{"State": dbus.MakeVariant(int32(4))}}
-		caller := newFakeCaller(objects)
-		caller.callLists[unreadableModemPath] = []dbus.ObjectPath{aCall}
-		caller.errors[voiceInterface+".ListCalls"] = errors.New("temporarily unreadable")
-		caller.terminateOnHangup = true
-		manager, err := controllease.New(newTestProvider(caller), controllease.Options{CheckInterval: time.Second})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := manager.Renew("first"); err != nil {
-			t.Fatal(err)
-		}
-		if err := manager.Release(context.Background(), "first"); err == nil {
-			t.Fatal("first scan accepted unreadable modem")
-		}
-		if countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
-			t.Fatal("healthy call was not ended")
-		}
-		missing := caller.replaceModem(unreadableModemPath, nil)
-		delete(caller.errors, voiceInterface+".ListCalls")
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		go manager.Run(ctx)
-		synctest.Wait()
-		tick := func() { time.Sleep(time.Second); synctest.Wait() }
-		tick()
-		if _, err := manager.Renew("second"); err == nil {
-			t.Fatal("missing physical path was accepted as idle")
-		}
-		// A modem can reappear before it exports its voice interface.
-		caller.replaceModem(unreadableModemPath, Interfaces{modemInterface: missing[modemInterface]})
-		tick()
-		if _, err := manager.Renew("second"); err == nil {
-			t.Fatal("missing voice interface was accepted as idle")
-		}
-		caller.replaceModem(unreadableModemPath, missing)
-		tick()
-		if countInvocations(caller.invocations(), aCall, callInterface+".Hangup") != 1 {
-			t.Fatal("original call survived the returning modem")
-		}
-		if _, err := manager.Renew("second"); err != nil {
-			t.Fatalf("lease after confirming the original call ended: %v", err)
-		}
-	})
-}
-
-func TestLeaseRejectsIdleReadInvalidatedByCallSignal(t *testing.T) {
-	t.Parallel()
-	for _, event := range []string{"added and active", "added only", "state only"} {
-		t.Run(event, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				objects := twoModemCallObjects()
-				objects[healthyModemPath][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{})
-				call := objects[healthyCallPath]
-				delete(objects, healthyCallPath)
-				delete(objects[unreadableModemPath], voiceInterface)
-				objects[unreadableModemPath][modemInterface]["Revision"] = dbus.MakeVariant("QDC507")
-				caller := newFakeCaller(objects)
-				caller.terminateOnHangup = true
-				var provider *Provider
-				added := false
-				provider = newTestProvider(cleanupTestBus{caller, func(_ context.Context, _ string, path dbus.ObjectPath, method string, args []any) error {
-					if added || method != modemInterface+".Command" || args[0] != quectelCallListQuery {
-						return nil
-					}
-					added = true
-					objects[healthyCallPath] = call
-					objects[healthyModemPath][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{healthyCallPath})
-					if event != "state only" {
-						provider.recordCallSignal(&dbus.Signal{Name: voiceInterface + ".CallAdded", Sender: ":1.41", Path: healthyModemPath, Body: []any{healthyCallPath}})
-					}
-					if event != "added only" {
-						provider.recordCallSignal(&dbus.Signal{Name: callInterface + ".StateChanged", Sender: ":1.41", Path: healthyCallPath, Body: []any{int32(3), int32(4), uint32(0)}})
-					}
-					return nil
-				}})
-				manager, err := controllease.New(provider, controllease.Options{CheckInterval: time.Second})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := manager.Renew("first"); err != nil {
-					t.Fatal(err)
-				}
-				if err := manager.Release(context.Background(), "first"); !added || err == nil {
-					t.Fatalf("release accepted stale idle inventory: added=%t error=%v", added, err)
-				}
-				if _, err := manager.Renew("second"); err == nil {
-					t.Fatal("new controller acquired during active call")
-				}
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				go manager.Run(ctx)
-				synctest.Wait()
-				missing := caller.replaceModem(healthyModemPath, nil)
-				time.Sleep(time.Second)
-				synctest.Wait()
-				if _, err := manager.Renew("second"); err == nil {
-					t.Fatal("lost pending modem after the signal")
-				}
-				caller.replaceModem(healthyModemPath, missing)
-				time.Sleep(time.Second)
-				synctest.Wait()
-				if _, err := manager.Renew("second"); err != nil || countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
-					t.Fatalf("handover after confirmed hangup: %v", err)
-				}
-			})
-		})
+	if count := countMethod(caller.invocations(), modemInterface+".Command"); count != 0 {
+		t.Fatalf("AT commands on ambiguous routes = %d, want 0", count)
 	}
 }

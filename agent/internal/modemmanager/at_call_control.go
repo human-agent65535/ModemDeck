@@ -36,6 +36,7 @@ type atCallRecord struct {
 	index      int
 	direction  string
 	stateCode  int32
+	mode       int
 	number     string
 	numberType int
 	multiparty bool
@@ -629,6 +630,10 @@ func atCallStateReason(call atCallLifecycle) string {
 }
 
 func parseQuectelCLCC(response string) ([]atCallRecord, error) {
+	return parseQuectelCLCCRecords(response, false)
+}
+
+func parseQuectelCLCCRecords(response string, allModes bool) ([]atCallRecord, error) {
 	response = strings.TrimSpace(response)
 	if response == "" {
 		return []atCallRecord{}, nil
@@ -666,11 +671,11 @@ func parseQuectelCLCC(response string) ([]atCallRecord, error) {
 		if indexErr != nil || index <= 0 ||
 			directionErr != nil || (direction != 0 && direction != 1) ||
 			statusErr != nil || status < 0 || status > 5 ||
-			modeErr != nil ||
+			modeErr != nil || (allModes && (mode < 0 || mode > 9)) ||
 			multipartyErr != nil || (multiparty != 0 && multiparty != 1) {
 			return nil, fmt.Errorf("CLCC response contains invalid fields")
 		}
-		if mode != 0 {
+		if !allModes && mode != 0 {
 			continue
 		}
 		if _, duplicate := seen[index]; duplicate {
@@ -700,6 +705,7 @@ func parseQuectelCLCC(response string) ([]atCallRecord, error) {
 			index:      index,
 			direction:  callDirection,
 			stateCode:  clccStateCode(status),
+			mode:       mode,
 			number:     number,
 			numberType: numberType,
 			multiparty: multiparty == 1,

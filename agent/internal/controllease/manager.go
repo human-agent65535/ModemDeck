@@ -2,11 +2,8 @@ package controllease
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -22,9 +19,7 @@ const (
 )
 
 type CallController interface {
-	CallsForLeaseCleanup(context.Context) ([]domain.Call, error)
-	Snapshot(context.Context) (domain.Snapshot, error)
-	HangupCall(context.Context, domain.CallCommandRequest) (domain.CommandReceipt, error)
+	ClearCallsForHandover(context.Context, time.Duration) error
 }
 
 type Options struct {
@@ -205,14 +200,13 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	m.expiring = true
 	m.mu.Unlock()
 
-	err := m.hangupAll(ctx, "agent_shutdown")
-	return err
+	return m.cleanupLease(ctx, "agent_shutdown")
 }
 
 func (m *Manager) Recover(ctx context.Context) error {
 	m.gate.Lock()
 	defer m.gate.Unlock()
-	return m.hangupAll(ctx, "agent_startup")
+	return m.cleanupLease(ctx, "agent_startup")
 }
 
 func (m *Manager) Run(ctx context.Context) {
@@ -273,130 +267,10 @@ func (m *Manager) finishExpiration(success bool) {
 }
 
 func (m *Manager) cleanupLease(ctx context.Context, reason string) error {
-	ctx = normalizeContext(ctx)
-	calls, inspectErr := m.inspectLeaseCalls(ctx, reason)
-	if len(calls) == 0 {
-		return inspectErr
-	}
-	if err := errors.Join(inspectErr, m.hangupCalls(ctx, reason, calls)); err != nil {
-		return err
-	}
-
-	// A successful command (including forced reset) covers its target. Only
-	// a complete, empty inventory authorizes the next lease owner.
-	calls, err := m.inspectLeaseCalls(ctx, reason)
-	if err != nil {
-		return err
-	}
-	if len(calls) > 0 {
-		return fmt.Errorf("active calls remain after %s", reason)
+	if err := m.controller.ClearCallsForHandover(normalizeContext(ctx), m.timeout); err != nil {
+		return fmt.Errorf("clear calls during %s: %w", reason, err)
 	}
 	return nil
-}
-
-func (m *Manager) inspectLeaseCalls(ctx context.Context, reason string) ([]domain.Call, error) {
-	ctx, cancel := context.WithTimeout(ctx, m.timeout)
-	defer cancel()
-	calls, err := m.controller.CallsForLeaseCleanup(ctx)
-	if err != nil {
-		err = fmt.Errorf("inspect calls during %s: %w", reason, err)
-	}
-	return activeCalls(calls), err
-}
-
-func (m *Manager) hangupAll(ctx context.Context, reason string) error {
-	ctx = normalizeContext(ctx)
-	snapshotContext, cancel := context.WithTimeout(ctx, m.timeout)
-	snapshot, err := m.controller.Snapshot(snapshotContext)
-	cancel()
-	if err != nil {
-		return fmt.Errorf("inspect calls during %s: %w", reason, err)
-	}
-
-	return m.hangupCalls(ctx, reason, activeCalls(snapshot.Calls))
-}
-
-func (m *Manager) hangupCalls(ctx context.Context, reason string, calls []domain.Call) error {
-	var result error
-	failedLines := make(map[string]struct{})
-	for _, call := range calls {
-		if call.LineID != "" {
-			if _, failed := failedLines[call.LineID]; failed {
-				continue
-			}
-		}
-		commandContext, commandCancel := context.WithTimeout(ctx, m.timeout)
-		_, err := m.controller.HangupCall(
-			commandContext,
-			domain.CallCommandRequest{
-				RequestID: safetyRequestID(reason, call.ID),
-				CallID:    call.ID,
-			},
-		)
-		commandCancel()
-		if err != nil {
-			if operationError, ok := domain.AsOperationError(err); ok &&
-				operationError.Code == domain.ErrorNotFound {
-				// The safety snapshot can race a remote hangup. Absence is the
-				// desired postcondition for this target and must not suppress
-				// cleanup of another still-live call on the same line.
-				continue
-			}
-			if call.LineID != "" {
-				failedLines[call.LineID] = struct{}{}
-			}
-			if errors.Is(err, domain.ErrForcedCallTermination) {
-				incident := fmt.Errorf(
-					"hang up call %s during %s required a forced modem reset: %w",
-					call.ID,
-					reason,
-					err,
-				)
-				if m.report != nil {
-					m.report(incident)
-				} else {
-					slog.Error(
-						"control lease required forced modem reset",
-						"component", "control_lease",
-						"call_id", call.ID,
-						"line_id", call.LineID,
-						"reason", reason,
-						"error", err,
-					)
-				}
-				continue
-			}
-			result = errors.Join(
-				result,
-				fmt.Errorf("hang up call %s during %s: %w", call.ID, reason, err),
-			)
-			continue
-		}
-		slog.Warn(
-			"call ended by control lease",
-			"component", "control_lease",
-			"call_id", call.ID,
-			"line_id", call.LineID,
-			"reason", reason,
-		)
-	}
-	return result
-}
-
-func activeCalls(calls []domain.Call) []domain.Call {
-	active := make([]domain.Call, 0, len(calls))
-	for _, call := range calls {
-		if strings.TrimSpace(call.ID) == "" || call.StateCode == 7 {
-			continue
-		}
-		active = append(active, call)
-	}
-	return active
-}
-
-func safetyRequestID(reason, callID string) string {
-	digest := sha256.Sum256([]byte(reason + "\x00" + callID))
-	return "safety-" + hex.EncodeToString(digest[:12])
 }
 
 func normalizeControllerID(value string) (string, error) {

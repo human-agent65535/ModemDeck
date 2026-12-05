@@ -209,8 +209,7 @@ func retainRoutableCallModems(objects ManagedObjects) (map[dbus.ObjectPath]strin
 		var line domain.Line
 		identifyModemLine(&line, properties)
 		counts[line.ID]++
-		line.Revision, _ = stringProperty(properties, "Revision")
-		if _, voice := interfaces[voiceInterface]; !voice && !requiresQuectelPCMProbe(line) {
+		if callModemBackend(interfaces) == "" {
 			delete(objects, path)
 			continue
 		}
@@ -226,31 +225,22 @@ func retainRoutableCallModems(objects ManagedObjects) (map[dbus.ObjectPath]strin
 	return physical, err
 }
 
-// hydrateCleanupCalls records which call lists could not be verified while
-// leaving time for every subsequent modem in the same cleanup round.
-func (p *Provider) hydrateCleanupCalls(ctx context.Context, operation string, objects ManagedObjects) (failed []dbus.ObjectPath, partialErr error) {
-	paths := voiceModemPaths(objects)
-	for i, modemPath := range paths {
-		lineCtx, cancel := cleanupStepContext(ctx, len(paths)-i)
-		hydrateErr := p.hydrateModemCalls(lineCtx, operation, objects, modemPath, true)
-		cancel()
-		if hydrateErr != nil {
-			failed = append(failed, modemPath)
-			partialErr = errors.Join(
-				partialErr,
-				fmt.Errorf("enumerate calls on modem %s: %w", modemPath, hydrateErr),
-			)
-		}
+func callModemBackend(interfaces Interfaces) callControlBackend {
+	if _, voice := interfaces[voiceInterface]; voice {
+		return callControlModemManager
 	}
-	return failed, partialErr
+	revision, _ := stringProperty(interfaces[modemInterface], "Revision")
+	if requiresQuectelPCMProbe(domain.Line{Revision: revision}) {
+		return callControlQuectelAT
+	}
+	return ""
 }
 
 type callOwnerKey struct{}
 
 type callOwner struct {
-	identity    *instanceIDs
-	destination string
-	watermark   uint64
+	identity  *instanceIDs
+	watermark uint64
 }
 
 // Sample the lifecycle before the first epoch query. Addressing the unique
@@ -265,40 +255,12 @@ func (p *Provider) bindCallOwner(ctx context.Context, operation string) (context
 	if !found || !strings.HasPrefix(destination, ":") || !p.callLifecycle.validWatermark(watermark) {
 		return ctx, callOwner{}, domain.Unavailable(operation, "ModemManager unique owner could not be confirmed", nil)
 	}
-	owner := callOwner{identity, destination, watermark}
+	owner := callOwner{identity, watermark}
+	ctx = context.WithValue(ctx, modemManagerDestinationKey{}, destination)
 	return context.WithValue(ctx, callOwnerKey{}, owner), owner, nil
 }
 
-// CallsForLeaseCleanup returns confirmed calls even when some lines cannot be
-// inspected. Any error keeps the lease pending until a later complete read.
-func (p *Provider) CallsForLeaseCleanup(ctx context.Context) ([]domain.Call, error) {
-	p.callMu.Lock()
-	defer p.callMu.Unlock()
-	const operation = "lease_call_cleanup"
-	ctx, owner, err := p.bindCallOwner(ctx, operation)
-	if err != nil {
-		return nil, err
-	}
-	p.callLifecycle.beginLeaseRead()
-	parsed, err := p.terminationSnapshot(ctx, owner, operation, "")
-	changed, invalidated := p.callLifecycle.finishLeaseRead(owner, parsed)
-	if invalidated != nil {
-		// Without a reliable association all readable lines must be checked
-		// again. Unreadable and absent paths are already pending.
-		for _, path := range parsed.LinePaths {
-			changed[path] = struct{}{}
-		}
-		err = errors.Join(err, invalidated)
-	}
-	for path := range changed {
-		p.pendingLeaseModems[path] = struct{}{}
-		err = errors.Join(err, fmt.Errorf("call inventory changed on modem %s during lease cleanup", path))
-	}
-	return parsed.Calls, err
-}
-
-// terminationSnapshot requires a fresh call list on the target line. With
-// no target, return every confirmed call together with any inspection errors.
+// terminationSnapshot requires a fresh call list on the target line.
 func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, operation, targetID string) (ParsedObjects, error) {
 	identity, watermark := owner.identity, owner.watermark
 	objects, err := p.managedObjects(ctx, operation)
@@ -306,15 +268,19 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 		return ParsedObjects{}, err
 	}
 
-	physical, routeErr := retainRoutableCallModems(objects)
-	var partialErr error
-	if targetID == "" {
-		partialErr = errors.Join(routeErr, p.trackLeaseModems(physical), p.retainReadableCallModems(ctx, operation, objects))
-	} else if err := p.selectCallModem(ctx, operation, objects, physical, identity, targetID); err != nil {
+	physical, _ := retainRoutableCallModems(objects)
+	if err := p.selectCallModem(ctx, operation, objects, physical, identity, targetID); err != nil {
 		return ParsedObjects{}, err
-	} else if _, err := p.hydrateCleanupCalls(ctx, operation, objects); err != nil {
-		return ParsedObjects{}, err
-	} else if _, err := p.hydrateReferencedSIMs(ctx, operation, objects); err != nil {
+	}
+	for _, path := range voiceModemPaths(objects) {
+		lineCtx, cancel := cleanupStepContext(ctx, 1)
+		err := p.hydrateModemCalls(lineCtx, operation, objects, path, true)
+		cancel()
+		if err != nil {
+			return ParsedObjects{}, fmt.Errorf("enumerate calls on modem %s: %w", path, err)
+		}
+	}
+	if _, err := p.hydrateReferencedSIMs(ctx, operation, objects); err != nil {
 		return ParsedObjects{}, err
 	}
 	parsed := ParseManagedObjects(objects, identity)
@@ -322,63 +288,36 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 		return ParsedObjects{}, domain.Unavailable(operation, "ModemManager changed during the snapshot", nil)
 	}
 	p.projectVoiceCapabilities(ctx, operation, &parsed)
-	verified := make(map[dbus.ObjectPath]bool)
+	var partialErr error
 	for i := range parsed.Lines {
 		line := &parsed.Lines[i]
-		lineCtx, cancel := ctx, func() {}
-		if targetID == "" {
-			lineCtx, cancel = cleanupStepContext(ctx, len(parsed.Lines)-i+1)
-		}
-		err := p.refreshAuthoritativeATLineCalls(lineCtx, operation, &parsed, line)
-		cancel()
-		if err != nil {
-			// A cached AT lifecycle cannot authorize a hangup after CLCC failed.
+		if err := p.refreshAuthoritativeATLineCalls(ctx, operation, &parsed, line); err != nil {
 			removeProjectedATCalls(&parsed, line)
 			partialErr = errors.Join(partialErr, fmt.Errorf("enumerate calls on modem %s: %w", parsed.LinePaths[line.ID], err))
-		} else if targetID == "" {
-			verified[parsed.LinePaths[line.ID]] = true
 		}
 	}
 	if identity.providerEpoch() != p.ids.providerEpoch() || !p.callLifecycle.validWatermark(watermark) {
 		return ParsedObjects{}, domain.Unavailable(operation, "ModemManager changed during the snapshot", nil)
 	}
-	if targetID == "" {
-		for _, call := range parsed.Calls {
-			if call.StateCode != callStateTerminated {
-				delete(verified, parsed.LinePaths[call.LineID])
-			}
-		}
-		for path := range verified {
-			delete(p.pendingLeaseModems, path)
-		}
-	}
 	return parsed, partialErr
-}
-
-// Absence from a later inventory supplies no evidence about a modem whose
-// previous read failed or whose calls were still active.
-func (p *Provider) trackLeaseModems(physical map[dbus.ObjectPath]string) error {
-	var err error
-	for path := range p.pendingLeaseModems {
-		if _, present := physical[path]; !present {
-			err = errors.Join(err, fmt.Errorf("awaiting call state from missing modem %s", path))
-		}
-	}
-	for path := range physical {
-		p.pendingLeaseModems[path] = struct{}{}
-	}
-	return err
 }
 
 func (p *Provider) retainReadableCallModems(ctx context.Context, operation string, objects ManagedObjects) error {
 	// Reserve time for AT lines and the termination command.
 	enumerationCtx, cancel := cleanupStepContext(ctx, 2)
 	defer cancel()
-	failed, err := p.hydrateCleanupCalls(enumerationCtx, operation, objects)
-	for _, modem := range failed {
-		delete(objects, modem)
+	var result error
+	paths := voiceModemPaths(objects)
+	for i, path := range paths {
+		lineCtx, cancel := cleanupStepContext(enumerationCtx, len(paths)-i)
+		err := p.hydrateModemCalls(lineCtx, operation, objects, path, true)
+		cancel()
+		if err != nil {
+			delete(objects, path)
+			result = errors.Join(result, fmt.Errorf("enumerate calls on modem %s: %w", path, err))
+		}
 	}
-	return err
+	return result
 }
 
 func (p *Provider) selectCallModem(ctx context.Context, operation string, objects ManagedObjects, physical map[dbus.ObjectPath]string, identity *instanceIDs, callID string) error {

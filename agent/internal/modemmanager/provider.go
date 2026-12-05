@@ -57,9 +57,8 @@ type Provider struct {
 	qdc507Voice   QDC507VoiceRuntime
 	qdc507USB     QDC507USBProvisioner
 
-	callMu             sync.Mutex
-	pendingLeaseModems map[dbus.ObjectPath]struct{} // protected by callMu
-	configMu           sync.Mutex
+	callMu   sync.Mutex
+	configMu sync.Mutex
 
 	networkOperationMu sync.Mutex
 	networkOperations  map[string]struct{}
@@ -100,8 +99,8 @@ type callerProviderEpochResolver struct {
 	caller Caller
 }
 
-func (r callerProviderEpochResolver) ResolveEpoch(ctx context.Context) (string, error) {
-	body, err := r.caller.Call(
+func resolveModemManagerOwner(ctx context.Context, caller Caller) (string, error) {
+	body, err := caller.Call(
 		ctx,
 		busServiceName,
 		busPath,
@@ -120,8 +119,15 @@ func (r callerProviderEpochResolver) ResolveEpoch(ctx context.Context) (string, 
 	if owner == "" {
 		return "", fmt.Errorf("ModemManager D-Bus owner is empty")
 	}
+	return owner, nil
+}
 
-	body, err = r.caller.Call(
+func (r callerProviderEpochResolver) ResolveEpoch(ctx context.Context) (string, error) {
+	owner, err := resolveModemManagerOwner(ctx, r.caller)
+	if err != nil {
+		return "", err
+	}
+	body, err := r.caller.Call(
 		ctx,
 		busServiceName,
 		busPath,
@@ -214,7 +220,6 @@ func newProviderWithOptions(
 		voiceProbes:        make(map[string]voiceProbeResult),
 		atCalls:            make(map[string]map[int]atCallLifecycle),
 		atPendingCalls:     make(map[string]atCallLifecycle),
-		pendingLeaseModems: make(map[dbus.ObjectPath]struct{}),
 		messageProperties:  newMessagePropertyCache(defaultMessagePropertyCacheLimit),
 		callLifecycle:      newCallLifecycle(),
 		changes:            newChangeHub(),
@@ -1496,6 +1501,8 @@ func (p *Provider) hydrateReferencedSIMs(
 	return objects, nil
 }
 
+type modemManagerDestinationKey struct{}
+
 func (p *Provider) call(
 	ctx context.Context,
 	path dbus.ObjectPath,
@@ -1507,13 +1514,13 @@ func (p *Provider) call(
 	if err := p.requireCaller(ctx, operation); err != nil {
 		return nil, err
 	}
-	destination := serviceName
+	destination, fixed := ctx.Value(modemManagerDestinationKey{}).(string)
+	if !fixed {
+		destination = serviceName
+	}
 	owner, bound := ctx.Value(callOwnerKey{}).(callOwner)
-	if bound {
-		if !p.callLifecycle.validWatermark(owner.watermark) {
-			return nil, domain.Unavailable(operation, "ModemManager owner changed during call control", nil)
-		}
-		destination = owner.destination
+	if bound && !p.callLifecycle.validWatermark(owner.watermark) {
+		return nil, domain.Unavailable(operation, "ModemManager owner changed during call control", nil)
 	}
 	body, err := p.caller.Call(ctx, destination, path, method, dbus.FlagNoAutoStart, args...)
 	if bound && !p.callLifecycle.validWatermark(owner.watermark) {

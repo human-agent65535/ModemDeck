@@ -22,15 +22,3 @@ func (b cleanupTestBus) Call(ctx context.Context, destination string, path dbus.
 	}
 	return b.fakeCaller.Call(ctx, destination, path, method, flags, args...)
 }
-
-func (f *fakeCaller) replaceModem(path dbus.ObjectPath, interfaces Interfaces) Interfaces {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	previous := f.objects[path]
-	if interfaces == nil {
-		delete(f.objects, path)
-	} else {
-		f.objects[path] = interfaces
-	}
-	return previous
-}
