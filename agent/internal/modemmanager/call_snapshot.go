@@ -20,7 +20,7 @@ func (p *Provider) hydrateCalls(
 	objects ManagedObjects,
 ) (ManagedObjects, error) {
 	for _, modemPath := range voiceModemPaths(objects) {
-		if err := p.hydrateModemCalls(ctx, operation, objects, modemPath); err != nil {
+		if err := p.hydrateModemCalls(ctx, operation, objects, modemPath, false); err != nil {
 			return nil, err
 		}
 	}
@@ -50,17 +50,18 @@ func (p *Provider) hydrateModemCalls(
 	operation string,
 	objects ManagedObjects,
 	modemPath dbus.ObjectPath,
+	cleanup bool,
 ) error {
 	voiceProperties := objects[modemPath][voiceInterface]
 	state, stateKnown := modemServiceHydrationState(objects[modemPath])
-	if !stateKnown {
+	if !cleanup && !stateKnown {
 		return domain.Unavailable(
 			operation,
 			"ModemManager modem state is unavailable for call enumeration",
 			nil,
 		)
 	}
-	if state < modemStateEnabled {
+	if !cleanup && state < modemStateEnabled {
 		if voiceProperties == nil {
 			voiceProperties = Properties{}
 			objects[modemPath][voiceInterface] = voiceProperties
@@ -123,6 +124,10 @@ func (p *Provider) hydrateModemCalls(
 		interfaces[callInterface] = properties
 		objects[callPath] = interfaces
 		hydratedPaths = append(hydratedPaths, callPath)
+	}
+
+	if cleanup && (!stateKnown || state <= 0) && len(hydratedPaths) == 0 {
+		return domain.Unavailable(operation, "modem state cannot confirm an empty call list", nil)
 	}
 
 	if voiceProperties == nil {
@@ -197,7 +202,7 @@ func (p *Provider) hydrateCleanupCalls(ctx context.Context, operation string, ob
 	paths := voiceModemPaths(objects)
 	for i, modemPath := range paths {
 		lineCtx, cancel := cleanupStepContext(ctx, len(paths)-i)
-		hydrateErr := p.hydrateModemCalls(lineCtx, operation, objects, modemPath)
+		hydrateErr := p.hydrateModemCalls(lineCtx, operation, objects, modemPath, true)
 		cancel()
 		if hydrateErr != nil {
 			failed = append(failed, modemPath)
@@ -264,7 +269,7 @@ func (p *Provider) terminationSnapshot(ctx context.Context, owner callOwner, ope
 		if err := p.selectCallModem(ctx, operation, objects, identity, targetID); err != nil {
 			return ParsedObjects{}, err
 		}
-		if _, err := p.hydrateCalls(ctx, operation, objects); err != nil {
+		if _, err := p.hydrateCleanupCalls(ctx, operation, objects); err != nil {
 			return ParsedObjects{}, err
 		}
 		if _, err := p.hydrateReferencedSIMs(ctx, operation, objects); err != nil {

@@ -272,3 +272,36 @@ func TestTerminationCannotFollowReplacementBusOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestUnknownModemStateCannotHideCallsDuringCleanup(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"active", "unknown inventory"} {
+		t.Run(state, func(t *testing.T) {
+			objects := oneLineObjects(healthyCallPath, 4)
+			objects[testModemPath][modemInterface]["State"] = dbus.MakeVariant(int32(0))
+			if state == "unknown inventory" {
+				objects[testModemPath][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{})
+			}
+			caller := newFakeCaller(objects)
+			caller.terminateOnHangup = true
+			manager, err := controllease.New(newTestProvider(caller), controllease.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := manager.Renew("app-a"); err != nil {
+				t.Fatal(err)
+			}
+			err = manager.Release(context.Background(), "app-a")
+			if state == "active" {
+				if countInvocations(caller.invocations(), healthyCallPath, callInterface+".Hangup") != 1 {
+					t.Fatalf("exported active call survived release: %v", err)
+				}
+			} else if err == nil {
+				t.Fatal("UNKNOWN modem with an empty projection was accepted as idle")
+			}
+			if _, renewErr := manager.Renew("app-b"); err != nil && renewErr == nil {
+				t.Fatal("unconfirmed modem handed over")
+			}
+		})
+	}
+}
