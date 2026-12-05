@@ -401,10 +401,7 @@ func (s *Service) Recover(ctx context.Context) error {
 			continue
 		}
 		segmentID := strings.TrimSuffix(entry.name, ".ogg")
-		if _, skip := deferred[segmentID]; skip {
-			continue
-		}
-		associatedID, recoverErr := s.recoverPublishedFile(ctx, entry.callID, segmentID, entry.name)
+		associatedID, recoverErr := s.recoverPublishedFile(ctx, entry.callID, segmentID, entry.name, deferred)
 		if err := handleFailure(entry.callID, associatedID, recoverErr); err != nil {
 			return err
 		}
@@ -474,14 +471,18 @@ func (s *Service) deferUnreadableEntry(
 	return handleFailure(entry.callID, "", entryErr)
 }
 
-func (s *Service) recoverPublishedFile(ctx context.Context, callID, segmentID, name string) (string, error) {
+func (s *Service) recoverPublishedFile(
+	ctx context.Context,
+	callID, segmentID, name string,
+	deferred map[string]struct{},
+) (string, error) {
 	relativePath := callID + "/" + name
 	segment, err := s.repository.RecordingSegment(ctx, callID, segmentID)
 	if err != nil && !errors.Is(err, store.ErrRecordingNotFound) {
 		return "", translateStoreError(err)
 	}
 	if err == nil && segment.RelativePath == relativePath {
-		if segment.Status == store.RecordingSegmentReady {
+		if _, skip := deferred[segment.ID]; skip || segment.Status == store.RecordingSegmentReady {
 			return segment.ID, nil
 		}
 		adopted, err := s.completePublishedSegment(ctx, segment)

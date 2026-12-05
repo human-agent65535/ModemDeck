@@ -956,6 +956,60 @@ func TestRecoverRemovesReadyFileWithoutMetadata(t *testing.T) {
 	}
 }
 
+func TestRecoverRemovesOrphanWithSameNameAsDeferredSegment(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	root := fixture.service.files.root
+	const segmentID = "sample"
+	const name = segmentID + ".ogg"
+	page := createPagesForSerial(
+		generateChecksumTable(), []byte{0x08, 0x00}, pageHeaderTypeEndOfStream, 960, 1, 0,
+	)[0].data
+	for _, callID := range []string{"call-left", "call-right"} {
+		directory := filepath.Join(root, callID)
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, name), page, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Give metadata to the first entry in filesystem order so it is deferred before the orphan is visited.
+	entries, err := fixture.service.files.recoveryEntries()
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("scan recordings = %+v, %v, want two entries", entries, err)
+	}
+	callID := entries[0].callID
+	applyServiceTestCall(t, fixture.repository, callID, "", "incoming", true)
+	segment, err := fixture.repository.CreateRecordingSegment(ctx, store.RecordingSegment{
+		ID: segmentID, CallID: callID, RelativePath: callID + "/" + name,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.durationOf = func(io.Reader) (time.Duration, error) {
+		return oggOpusDuration(iotest.ErrReader(unix.EIO))
+	}
+
+	if err := fixture.service.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(fixture.reports); got != 1 {
+		t.Fatalf("recovery reported %d failures, want 1", got)
+	}
+	if err := <-fixture.reports; !errors.Is(err, unix.EIO) || !strings.Contains(err.Error(), callID) {
+		t.Errorf("recovery report = %v, want EIO for %s", err, callID)
+	}
+	deferredPath := filepath.Join(root, segment.RelativePath)
+	if contents, err := os.ReadFile(deferredPath); err != nil || !bytes.Equal(contents, page) {
+		t.Errorf("deferred recording %s was not preserved: %v", deferredPath, err)
+	}
+	orphan := filepath.Join(root, entries[1].callID, name)
+	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("orphaned recording %s still exists: %v", orphan, err)
+	}
+}
+
 func TestRecoverDefersOnlyUnreadablePublishedSegment(t *testing.T) {
 	for _, name := range []string{
 		"open ENXIO", "open EACCES", "stat", "read", "unsafe file", "unsafe opened file", "unsafe call directory",
