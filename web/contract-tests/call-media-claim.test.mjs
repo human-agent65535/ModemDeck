@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { CALL_AUDIO_FORMAT } from '../src/state/callAudioProtocol.ts'
 import {
   CALL_MEDIA_TAB_LOCK_PREFIX,
   createCallMediaClaims
@@ -97,13 +98,15 @@ const mediaScript = new vm.Script(ts.transpileModule(readFileSync(mediaURL, 'utf
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
 }).outputText)
 
-// Run the full media module per tab. Stop at worklet initialization, after the
-// real capture graph is connected and before any socket opens.
+// Run the full media module per tab. Tests can advance the worklet and socket
+// handshake after the capture graph is connected.
 function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () => {} } = {}) {
   const atConnection = []
   const connected = Promise.withResolvers()
   const tracks = []
   let worklet
+  let epoch
+  const socketCreated = Promise.withResolvers()
   async function getUserMedia() {
     const track = { enabled: true, stops: 0, stop() { this.stops++ } }
     tracks.push(track)
@@ -121,18 +124,27 @@ function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () =
     require(name) {
       if (name === './audioCore.ts') return { loadAudioCore: async () => new ArrayBuffer(0) }
       if (name.endsWith('?worker&url')) return { default: 'test-worklet' }
+      if (name === '../api/client') return { ...imports.get(name), gateway: { releaseCallMedia: async () => {} } }
       return imports.get(name)
     },
     crypto: { randomUUID: () => tabID },
     navigator: { locks, mediaDevices: { getUserMedia } },
     BroadcastChannel: class { constructor() { return channel } },
     AbortController, AbortSignal: replyTimeout ? { any: AbortSignal.any, timeout: () => replyTimeout } : AbortSignal,
-    DOMException, performance,
-    window: { setTimeout, clearTimeout },
+    DOMException, performance, URL,
+    window: { setTimeout, clearTimeout, setInterval, clearInterval, location: { href: 'https://calls.example.test/' } },
     document: { createElement: () => audio, body: { append() {} } },
     AudioWorkletNode: class extends AudioNode {
       constructor() { super(); worklet = this }
-      port = { postMessage() {} }
+      port = { postMessage(message) { if (message.type === 'activate') epoch = message.epoch } }
+    },
+    WebSocket: class {
+      static OPEN = 1
+      readyState = 1
+      bufferedAmount = 0
+      constructor() { socketCreated.resolve(this) }
+      send() {}
+      close() {}
     },
     AudioContext: class {
       state = 'running'
@@ -156,6 +168,14 @@ function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () =
   return {
     media, get track() { return tracks.at(-1) }, atConnection, connected: connected.promise,
     failProcessor() { worklet.onprocessorerror() },
+    async readyOutgoingMedia() {
+      worklet.port.onmessage({ data: { type: 'ready', ingressCapacity: 8, sendCapacity: 8 } })
+      const socket = await socketCreated.promise
+      socket.onopen()
+      socket.onmessage({ data: JSON.stringify({ type: 'ready', ...CALL_AUDIO_FORMAT }) })
+      worklet.port.onmessage({ data: { type: 'encoded', epoch, sequence: 0, payload: new Uint8Array([0xf8]) } })
+      socket.onmessage({ data: JSON.stringify({ type: 'uplink_ready' }) })
+    },
     crash(lineID) {
       channel.close()
       locks.close(CALL_MEDIA_TAB_LOCK_PREFIX + tabID)
@@ -455,6 +475,30 @@ for (const interruption of ['error', 'unavailable']) {
     replies[0]()
     assert.equal(b.media.callMediaState.muted, false)
     assert.equal(b.track.enabled, true)
+  })
+}
+
+for (const muted of [false, true]) {
+  test(`a bound outgoing call keeps its mute choice (${muted}) when its processor fails and retries`, async t => {
+    const a = captureTab(t, 'tab-a', browserLocks(), broadcastHub())
+    const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
+    const preparing = a.media.prepareOutgoingCallMedia({ preparation_id: 'prep-1', media_socket_path: '/test' }, session.line_id)
+    await a.connected
+    await a.readyOutgoingMedia()
+    await preparing
+    assert.equal(a.media.preparedCallMediaIsReady(), true)
+    a.media.adoptPreparedCallMedia(session)
+    if (muted) a.media.toggleCallMute()
+    assert.equal(a.track.enabled, !muted)
+    a.failProcessor()
+    assert.equal(a.media.callMediaState.status, 'error')
+    const failedID = a.media.callMediaState.callID
+    a.media.retryCallMedia(session)
+    await tick()
+    assert.deepEqual(a.atConnection, [true, !muted])
+    assert.equal(a.track.enabled, !muted)
+    assert.equal(a.media.callMediaState.muted, muted)
+    assert.equal(failedID, session.id)
   })
 }
 

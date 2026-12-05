@@ -328,8 +328,8 @@ function failConnection(callID: string, token: number, error: unknown): void {
   if (generation !== token || currentCallID !== callID) return
   logPreparation('failure', error)
   preparationMedia?.reject(error instanceof Error ? error : new Error(mediaError(error)))
+  callMediaState.callID = preparationMedia?.callID || callID
   stopResources()
-  callMediaState.callID = callID
   callMediaState.status = 'error'
   callMediaState.error = mediaError(error)
   markAudioInputError(callMediaState.error)
