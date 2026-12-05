@@ -108,6 +108,7 @@ let queuedInputDeviceID: string | undefined
 let inputSwitchPromise: Promise<void> | undefined
 let recoveryTimeoutID: number | undefined
 let mediaLockAbort: AbortController | undefined
+let manualMuteRevision = 0
 // The diagnostic that owns browser media, if any. Keyed by test ID so ending
 // that test releases it even after media state was already cleared.
 let testMediaCallID = ''
@@ -679,7 +680,7 @@ function callMediaClaims(): CallMediaClaims | undefined {
     channel: typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(CALL_MEDIA_CHANNEL),
     muteForCall: (scope, callID) => {
       if (currentScope !== scope || mediaOwnership?.generation !== generation) return undefined
-      return (preparationMedia?.callID || currentCallID) === callID ? callMediaState.muted : true
+      return (preparationMedia?.callID || currentCallID) === callID ? callMediaState.muted : undefined
     },
     onClaimedElsewhere: scope => {
       // Step aside, so the claiming tab can take the microphone and speaker.
@@ -755,10 +756,11 @@ async function ownAndConnect(
     const claims = callMediaClaims()
     if (!claims) throw new LocalizedError(translate('runtime.callAudioFailed'))
     if (takeOver) {
+      const revision = manualMuteRevision
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(MEDIA_CONNECT_TIMEOUT_MS)])
-      const muted = await claims.takeOver(scope, callID, signal)
-      if (!isCurrent(callID, token)) return
-      callMediaState.muted = muted
+      claims.takeOver(scope, callID, signal, muted => {
+        if (isCurrent(callID, token) && claims.claimedHere(scope) && manualMuteRevision === revision) setCallMute(muted)
+      })
     }
     for (;;) {
       if (!isCurrent(callID, token)) return
@@ -942,6 +944,11 @@ export function moveCallAudioHere(session: CallSession | null): void {
   startCallMedia(session.id, lineMediaScope(session.line_id), 'takeover')
 }
 
+function setCallMute(muted: boolean): void {
+  for (const track of localStream?.getAudioTracks() || []) track.enabled = !muted
+  callMediaState.muted = muted
+}
+
 export function toggleCallMute(): void {
   if (fixtureCallMediaPreview) {
     if (callMediaState.status === 'active') {
@@ -950,9 +957,8 @@ export function toggleCallMute(): void {
     return
   }
   if (!localStream) return
-  const muted = !callMediaState.muted
-  for (const track of localStream.getAudioTracks()) track.enabled = !muted
-  callMediaState.muted = muted
+  manualMuteRevision += 1
+  setCallMute(!callMediaState.muted)
 }
 
 export function resumeCallAudio(): void {

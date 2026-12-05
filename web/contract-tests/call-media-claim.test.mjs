@@ -66,7 +66,7 @@ function browserLocks() {
   }
 }
 
-function broadcastHub() {
+function broadcastHub(dispatch = (_data, deliver) => setTimeout(deliver, 0)) {
   const members = new Set()
   return {
     join() {
@@ -75,7 +75,9 @@ function broadcastHub() {
         close() { members.delete(member) },
         postMessage(data) {
           for (const other of members) {
-            if (other !== member) setTimeout(() => other.onmessage?.({ data }), 0)
+            if (other !== member) dispatch(data, (message = data) => {
+              if (members.has(other)) other.onmessage?.({ data: message })
+            })
           }
         }
       }
@@ -97,7 +99,7 @@ const mediaScript = new vm.Script(ts.transpileModule(readFileSync(mediaURL, 'utf
 
 // Run the full media module per tab. Stop at worklet initialization, after the
 // real capture graph is connected and before any socket opens.
-function captureTab(t, tabID, locks, hub) {
+function captureTab(t, tabID, locks, hub, { replyTimeout } = {}) {
   const atConnection = []
   const connected = Promise.withResolvers()
   const track = { enabled: true, stop() {} }
@@ -119,7 +121,8 @@ function captureTab(t, tabID, locks, hub) {
     crypto: { randomUUID: () => tabID },
     navigator: { locks, mediaDevices: { getUserMedia: async () => capture } },
     BroadcastChannel: class { constructor() { return channel } },
-    AbortController, AbortSignal, DOMException, performance,
+    AbortController, AbortSignal: replyTimeout ? { any: AbortSignal.any, timeout: () => replyTimeout } : AbortSignal,
+    DOMException, performance,
     window: { setTimeout, clearTimeout },
     document: { createElement: () => audio, body: { append() {} } },
     AudioWorkletNode: class extends AudioNode { port = { postMessage() {} } },
@@ -155,7 +158,8 @@ function captureTab(t, tabID, locks, hub) {
 for (const takeover of ['move muted', 'move unmuted', 'owner exit', 'different call on same SIM', 'move after dial']) {
   test(`${takeover} sets the receiving tab's mute and capture track before connecting`, { timeout: 2000 }, async t => {
     const locks = browserLocks()
-    const hub = broadcastHub()
+    // In the explicit moves here the reply reaches B before its capture starts.
+    const hub = broadcastHub((data, deliver) => data.type === 'mute' ? queueMicrotask(deliver) : setTimeout(deliver, 0))
     const a = captureTab(t, 'tab-a', locks, hub)
     const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
     if (takeover === 'move after dial') {
@@ -196,6 +200,87 @@ for (const takeover of ['move muted', 'move unmuted', 'owner exit', 'different c
     assert.equal(b.media.callMediaState.muted, enabled)
   })
 }
+
+async function tabsWithAnsweredCall(t, hub, replyTimeout) {
+  const locks = browserLocks()
+  const a = captureTab(t, 'tab-a', locks, hub)
+  const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
+  a.media.claimCallMedia(session.line_id, session.id)
+  a.media.syncCallMedia(session)
+  await a.connected
+  const b = captureTab(t, 'tab-b', locks, hub, { replyTimeout })
+  await tick()
+  await tick()
+  b.media.syncCallMedia(session)
+  await tick()
+  assert.equal(b.media.callMediaState.status, 'elsewhere')
+  return { a, b, session }
+}
+
+test('moving audio takes the free line before the mute query expires if the owner exits', async t => {
+  const timeout = new AbortController()
+  const { a, b, session } = await tabsWithAnsweredCall(t, broadcastHub(), timeout.signal)
+  b.media.moveCallAudioHere(session)
+  a.crash(session.line_id)
+  await tick()
+  assert.deepEqual(b.atConnection, [false])
+  assert.equal(b.media.callMediaState.muted, true)
+  b.media.toggleCallMute()
+  timeout.abort()
+  await tick()
+  assert.equal(b.track.enabled, true)
+  assert.equal(b.media.callMediaState.muted, false)
+})
+
+for (const manualMute of [false, true]) {
+  test(`a delayed mute reply respects its call, request and manual mute (${manualMute})`, async t => {
+    const reply = Promise.withResolvers()
+    const hub = broadcastHub((data, deliver) => {
+      if (data.type === 'mute') reply.resolve({ data, deliver })
+      else setTimeout(deliver, 0)
+    })
+    const { b, session } = await tabsWithAnsweredCall(t, hub, new AbortController().signal)
+    b.media.moveCallAudioHere(session)
+    const { data, deliver } = await reply.promise
+    await tick()
+    assert.deepEqual(b.atConnection, [false])
+    deliver({ ...data, callID: 'other-call' })
+    deliver({ ...data, requestID: 'other-request' })
+    await tick()
+    assert.equal(b.track.enabled, false)
+    assert.equal(b.media.callMediaState.muted, true)
+    if (manualMute) {
+      b.media.toggleCallMute()
+      b.media.toggleCallMute()
+    }
+    deliver()
+    await tick()
+    assert.equal(b.track.enabled, !manualMute)
+    assert.equal(b.media.callMediaState.muted, manualMute)
+  })
+}
+
+test('a reply from a previous move of the same call cannot unmute a later takeover', async t => {
+  const replies = []
+  const hub = broadcastHub((data, deliver) => {
+    if (data.type === 'mute') replies.push(deliver)
+    else setTimeout(deliver, 0)
+  })
+  const { a, b, session } = await tabsWithAnsweredCall(t, hub, new AbortController().signal)
+  b.media.moveCallAudioHere(session)
+  await b.connected
+  a.media.moveCallAudioHere(session)
+  await tick()
+  assert.equal(b.media.callMediaState.status, 'elsewhere')
+  b.media.moveCallAudioHere(session)
+  await tick()
+  assert.deepEqual(b.atConnection, [false, false])
+  assert.equal(replies.length, 3)
+  replies[0]()
+  await tick()
+  assert.equal(b.track.enabled, false)
+  assert.equal(b.media.callMediaState.muted, true)
+})
 
 function tab(tabID, locks, hub, onClaimedElsewhere = () => undefined) {
   return createCallMediaClaims({ tabID, locks, channel: hub.join(), muteForCall: () => undefined, onClaimedElsewhere })
