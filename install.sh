@@ -41,7 +41,8 @@ services_changed=false
 baseline_created=false
 installation_complete=false
 legacy_cloudflared_id=
-deployment_was_running=false
+previous_container_ids=
+previous_running_services=
 replaced_services=
 created_services=
 previous_container_images=
@@ -171,6 +172,13 @@ container_health_wait() {
     return 1
 }
 
+service_was_running() {
+    case " $previous_running_services " in
+        *" $1 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # previous_image_restorable SERVICE succeeds when the image the previous
 # Compose environment names for SERVICE is still the image its replaced
 # container ran. A build that retagged that reference, or a removed image,
@@ -217,7 +225,12 @@ rollback_selective_update() {
     rollback_services=
     for rollback_service in $replaced_services; do
         if previous_image_restorable "$rollback_service"; then
-            rollback_services="${rollback_services:+${rollback_services} }${rollback_service}"
+            if service_was_running "$rollback_service"; then
+                rollback_services="${rollback_services:+${rollback_services} }${rollback_service}"
+            else
+                previous_compose up --no-start --no-build --no-deps --force-recreate \
+                    "$rollback_service" >/dev/null || rollback_ok=false
+            fi
         else
             printf 'install.sh: rollback: %s cannot be restored: the image its previous configuration names is no longer the image it ran (this update rebuilt or removed it)\n' \
                 "$rollback_service" >&2
@@ -313,9 +326,7 @@ finish() {
             api_quiesced=false
         fi
         if [ "$compose_started" = true ] && [ "$compose_ready" = true ]; then
-            if [ "$deployment_was_running" = true ] && [ "$rebuild_all" = true ]; then
-                warn "Docker update failed after --rebuild-all recreated every container; the previous containers were not restored"
-            elif [ "$deployment_was_running" = true ] &&
+            if [ -n "$previous_container_ids" ] &&
                 [ -n "${replaced_services}${created_services}" ]
             then
                 warn "Docker update failed; restoring replaced services (${replaced_services:-none}) with the previous Compose environment"
@@ -328,7 +339,7 @@ finish() {
                     printf '%s\n' \
                         "install.sh: ROLLBACK FAILED: services ${replaced_services:-none} may still run the failed update while $env_file describes the previous deployment; inspect them with docker compose ps and docker compose logs" >&2
                 fi
-            elif [ "$deployment_was_running" = true ]; then
+            elif [ -n "$previous_container_ids" ]; then
                 warn "Docker update failed before any container was replaced; retaining the existing deployment and previous Compose environment"
             else
                 warn "Docker startup failed; removing the incomplete deployment"
@@ -1187,45 +1198,40 @@ if [ "$mode" = advanced ]; then
 fi
 compose config --quiet
 
-existing_hardware_id=$(compose ps -q hardware 2>/dev/null || true)
-existing_api_id=$(compose ps -q api 2>/dev/null || true)
-existing_web_id=$(compose ps -q modemdeck 2>/dev/null || true)
+# Snapshot the whole project before changing it, including stopped services
+# and containers from a previously enabled profile or override.
+previous_container_ids=$(compose ps --all -q)
+existing_hardware_id=
+existing_api_id=
+existing_web_id=
 existing_updater_id=
-if [ "$git_deployment" != true ]; then
-    existing_updater_id=$(compose ps -q updater 2>/dev/null || true)
-fi
-existing_cloudflared_id=$(docker ps -aq \
-    --filter 'label=com.docker.compose.project=modemdeck' \
-    --filter 'label=com.docker.compose.service=cloudflared' 2>/dev/null |
-    sed -n '1p')
-# Record the image each existing container runs before any build can retag
-# it; a rollback restores a service only onto that same image.
-record_container_image() {
-    [ -n "$2" ] || return 0
-    record_image_id=$(docker inspect --format '{{.Image}}' "$2" 2>/dev/null ||
-        true)
-    previous_container_images="${previous_container_images} ${1}=${record_image_id}"
-}
-record_container_image hardware "$existing_hardware_id"
-record_container_image api "$existing_api_id"
-record_container_image modemdeck "$existing_web_id"
-record_container_image updater "$existing_updater_id"
-record_container_image cloudflared "$existing_cloudflared_id"
-if [ -n "$existing_hardware_id" ] &&
-    [ -n "$existing_api_id" ] &&
-    [ -n "$existing_web_id" ]
-then
-    deployment_was_running=true
-fi
+existing_cloudflared_id=
+for container_id in $previous_container_ids; do
+    container_info=$(docker inspect --format \
+        '{{index .Config.Labels "com.docker.compose.service"}} {{.Image}} {{.State.Running}} {{index .Config.Labels "com.docker.compose.oneoff"}}' \
+        "$container_id")
+    read -r service image_id running oneoff <<EOF
+$container_info
+EOF
+    case "$oneoff" in True|true) continue ;; esac
+    case "$service" in
+        hardware) existing_hardware_id=$container_id ;;
+        api) existing_api_id=$container_id ;;
+        modemdeck) existing_web_id=$container_id ;;
+        updater) existing_updater_id=$container_id ;;
+        cloudflared) existing_cloudflared_id=$container_id ;;
+        *) continue ;;
+    esac
+    previous_container_images="${previous_container_images} ${service}=${image_id}"
+    if [ "$running" = true ]; then
+        previous_running_services="${previous_running_services} ${service}"
+    fi
+done
 
 service_needs_update() {
     update_service=$1
     update_container_id=$2
-    [ -n "$update_container_id" ] || return 0
-
-    update_container_running=$(docker inspect --format \
-        '{{.State.Running}}' "$update_container_id" 2>/dev/null || true)
-    [ "$update_container_running" = true ] || return 0
+    service_was_running "$update_service" || return 0
 
     current_config_hash=$(docker inspect --format \
         '{{index .Config.Labels "com.docker.compose.config-hash"}}' \
@@ -1377,7 +1383,6 @@ if [ "$mode" = simple ]; then
     done
 fi
 
-managed_gateway_id=$(compose ps -q modemdeck 2>/dev/null || true)
 port_hex=$(printf '%04X' "$port")
 port_is_listening=false
 for socket_table in "${proc_root}/net/tcp" "${proc_root}/net/tcp6"; do
@@ -1394,7 +1399,7 @@ for socket_table in "${proc_root}/net/tcp" "${proc_root}/net/tcp6"; do
     fi
 done
 if [ "$port_is_listening" = true ] &&
-    [ -z "$managed_gateway_id" ]; then
+    ! service_was_running modemdeck; then
     fail "TCP port $port is already in use by another host process"
 fi
 
@@ -1491,7 +1496,7 @@ if [ -L "$data_dir" ]; then
     fail "application data directory must not be a symlink: $data_dir"
 fi
 if [ "$update_api" = true ]; then
-    if [ -n "$existing_api_id" ]; then
+    if service_was_running api; then
         log "Quiescing the application before preparing persistent data"
         compose stop api
         api_quiesced=true
@@ -1674,13 +1679,12 @@ wait_for_healthy() {
     fail "$health_service did not become healthy (status: $health_status)"
 }
 
-# selective_update SERVICE EXISTING_CONTAINER_ID
-selective_update() {
-    selective_service=$1
+# Record before Compose runs, since a failed up can leave containers behind.
+record_service_update() {
     if [ -n "$2" ]; then
-        replaced_services="${replaced_services:+${replaced_services} }${selective_service}"
+        replaced_services="${replaced_services:+${replaced_services} }${1}"
     else
-        created_services="${created_services:+${created_services} }${selective_service}"
+        created_services="${created_services:+${created_services} }${1}"
     fi
     if [ "$remove_cloudflared" = true ]; then
         # --remove-orphans removes the disabled connector with the first update.
@@ -1689,6 +1693,12 @@ selective_update() {
             *) replaced_services="${replaced_services} cloudflared" ;;
         esac
     fi
+}
+
+# selective_update SERVICE EXISTING_CONTAINER_ID
+selective_update() {
+    selective_service=$1
+    record_service_update "$@"
     compose_started=true
     compose up \
         --detach \
@@ -1702,13 +1712,15 @@ selective_update() {
 
 if [ "$rebuild_all" = true ]; then
     log "Force-recreating the all-Docker deployment"
+    record_service_update hardware "$existing_hardware_id"
+    record_service_update api "$existing_api_id"
+    record_service_update modemdeck "$existing_web_id"
+    if [ "$cloudflare_enabled" = true ]; then
+        record_service_update cloudflared "$existing_cloudflared_id"
+    fi
     compose_started=true
-    compose up \
-        --detach \
-        --no-build \
-        --force-recreate \
-        --remove-orphans
-elif [ "$deployment_was_running" != true ]; then
+    compose up --detach --no-build --force-recreate --remove-orphans
+elif [ -z "$previous_container_ids" ]; then
     log "Starting the all-Docker deployment"
     compose_started=true
     compose up --detach --no-build --remove-orphans

@@ -29,6 +29,7 @@ docker run --rm --network none --read-only --user 65534:65534 \
         awk "BEGIN { exit (\"aa\" ~ /a{2}/) }"
         exec /workspace/deploy/tests/install-behavior-test.sh --release-digests
     '
+"${tests_dir}/install-behavior-test.sh" --partial-repair
 "${tests_dir}/install-behavior-test.sh"
 
 printf '%s\n' "deployment-tests: ok"

@@ -31,6 +31,7 @@ mkdir -p \
     "${fixture}/hardware/config" \
     "${fixture}/scripts" \
     "${test_root}/bin" \
+    "${test_root}/services" \
     "${test_root}/dev" \
     "${test_root}/proc/net" \
     "${test_root}/run/systemd/system" \
@@ -186,6 +187,16 @@ image_id() {
     printf '%s\n' "$recorded_id"
 }
 
+container_for() {
+    case "$1" in
+        hardware) printf '%s\n' hardware-id ;;
+        api) printf '%s\n' app-id ;;
+        modemdeck) printf '%s\n' web-id ;;
+        *) printf '%s-id\n' "$1" ;;
+    esac
+}
+services_dir=${MODEMDECK_TEST_SERVICES_DIR}
+
 case "${1:-}" in
     info)
         exit 0
@@ -227,6 +238,18 @@ case "${1:-}" in
             container_id=$argument
         done
         case "$*" in
+            *'com.docker.compose.oneoff'*)
+                for state_file in "$services_dir"/*; do
+                    [ -f "$state_file" ] || continue
+                    service=${state_file##*/}
+                    [ "$(container_for "$service")" = "$container_id" ] || continue
+                    image=$(awk -v id="$container_id" \
+                        '$1 == id { image = $2 } END { print image }' "$container_state")
+                    printf '%s %s %s False\n' "$service" "$image" "$(cat "$state_file")"
+                    exit 0
+                done
+                exit 1
+                ;;
             *'{{.Image}}'*)
                 created_from=$(awk -v id="$container_id" \
                     '$1 == id { image = $2 } END { print image }' \
@@ -250,7 +273,7 @@ case "${1:-}" in
                 exit 0
                 ;;
         esac
-        if [ "$container_id" = hardware-id ] &&
+        if [ "$container_id" = "${MODEMDECK_TEST_UNHEALTHY_ID:-hardware-id}" ] &&
             { [ "${MODEMDECK_TEST_DOCKER_HEALTH:-healthy}" = fail ] ||
                 { [ "${MODEMDECK_TEST_DOCKER_HEALTH:-healthy}" = fail-new ] &&
                     [ "$(cat "${MODEMDECK_TEST_DOCKER_UP_MARKER}")" != \
@@ -323,7 +346,7 @@ for argument in "$@"; do
         compose_files="${compose_files} ${argument}"
     fi
     case "$argument" in
-        version|config|ps|build|run|up|down|start|stop|logs)
+        version|config|ps|build|run|up|down|rm|start|stop|logs)
             [ -n "$action" ] || action=$argument
             ;;
     esac
@@ -363,14 +386,6 @@ service_image() {
     printf '%s\n' "$service_ref"
 }
 
-container_for() {
-    case "$1" in
-        hardware) printf '%s\n' hardware-id ;;
-        api) printf '%s\n' app-id ;;
-        modemdeck) printf '%s\n' web-id ;;
-        *) printf '%s-id\n' "$1" ;;
-    esac
-}
 # Like Compose, refuse the whole project when a ${NAME:?...} variable is set
 # neither in the shell environment nor in the --env-file.
 # shellcheck disable=SC2086
@@ -388,7 +403,7 @@ do
     fi
 done
 case "$action" in
-    version|run|start|stop|logs)
+    version|run|logs)
         exit 0
         ;;
     build)
@@ -407,7 +422,7 @@ case "$action" in
             # Canonical YAML; Compose also renders the services a selected
             # service depends on.
             printf '%s\n' 'name: modemdeck' 'services:'
-            for service in api hardware modemdeck; do
+            for service in api hardware modemdeck cloudflared updater; do
                 printf '  %s:\n    image: %s\n    networks:\n      default: null\n' \
                     "$service" "$(service_image "$service")"
             done
@@ -415,19 +430,24 @@ case "$action" in
         fi
         ;;
     ps)
-        service=
-        for argument in "$@"; do
-            service=$argument
+        for state_file in "$services_dir"/*; do
+            [ -f "$state_file" ] || continue
+            service=${state_file##*/}
+            if [ -n "$services" ]; then
+                case "$services " in *" $service "*) ;; *) continue ;; esac
+            fi
+            case " $* " in *' --all '*) ;; *) [ "$(cat "$state_file")" = true ] || continue ;; esac
+            container_for "$service"
         done
-        if [ -e "${MODEMDECK_TEST_DOCKER_UP_MARKER}" ]; then
-            case "$service" in
-                hardware) printf '%s\n' hardware-id ;;
-                api) printf '%s\n' app-id ;;
-                modemdeck) printf '%s\n' web-id ;;
-                cloudflared) printf '%s\n' cloudflared-id ;;
-                updater) printf '%s\n' updater-id ;;
+        ;;
+    rm|start|stop)
+        for service in $services; do
+            case "$action" in
+                rm) rm -f -- "${services_dir}/${service}" ;;
+                start) printf '%s\n' true >"${services_dir}/${service}" ;;
+                stop) printf '%s\n' false >"${services_dir}/${service}" ;;
             esac
-        fi
+        done
         ;;
     up)
         # Record which Compose environment the running containers use, and
@@ -441,12 +461,14 @@ case "$action" in
             [ "${COMPOSE_PROFILES:-}" != ota ] || services="${services} updater"
         fi
         for service in $services; do
+            case " $* " in *' --no-start '*) running=false ;; *) running=true ;; esac
+            printf '%s\n' "$running" >"${services_dir}/${service}"
             printf '%s %s\n' "$(container_for "$service")" \
                 "$(image_id "$(service_image "$service")")" >>"$container_state"
         done
         ;;
     down)
-        rm -f -- "${MODEMDECK_TEST_DOCKER_UP_MARKER}"
+        rm -f -- "${MODEMDECK_TEST_DOCKER_UP_MARKER}" "$services_dir"/*
         ;;
 esac
 EOF
@@ -574,6 +596,7 @@ common_env() {
         MODEMDECK_TEST_SYSTEMCTL_STATE_DIR="${test_root}/systemctl" \
         MODEMDECK_TEST_UPDATER_STATE_DIR="${test_root}/updater-state" \
         MODEMDECK_TEST_IMAGE_STATE="${test_root}/images" \
+        MODEMDECK_TEST_SERVICES_DIR="${test_root}/services" \
         MODEMDECK_TEST_CONTAINER_STATE="${test_root}/containers" \
         MODEMDECK_HOST_SYS_ROOT="${test_root}/sys" \
         MODEMDECK_HOST_DEV_ROOT="${test_root}/dev" \
@@ -599,15 +622,65 @@ assert_release_pulls() {
     done
 }
 
-if [ "${1:-}" = --release-digests ]; then
+if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --partial-repair ]; then
     if ! common_env "${fixture}/install.sh" --mode simple --version v1.9.3 \
         >"${test_root}/release-output.log" 2>&1
     then
         cat "${test_root}/release-output.log" >&2
         fail "release installation failed"
     fi
-    assert_release_pulls
-    printf '%s\n' 'release-digests: pulled all four images by verified digest'
+    if [ "$1" = --release-digests ]; then
+        assert_release_pulls
+        printf '%s\n' 'release-digests: pulled all four images by verified digest'
+        exit 0
+    fi
+
+    # Repair a partial deployment. Hardware/API remain healthy, Web was
+    # stopped, and the missing updater fails its health check after creation.
+    printf '%s\n' false >"${test_root}/services/modemdeck"
+    rm -- "${test_root}/services/updater"
+    cp "${fixture}/.env" "${test_root}/before-repair.env"
+    : >"${test_root}/commands.log"
+    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail \
+        MODEMDECK_TEST_UNHEALTHY_ID=updater-id \
+        "${fixture}/install.sh" --mode simple --version v1.9.3 \
+        >"${test_root}/failed-repair.log" 2>&1
+    then
+        fail "partial deployment unexpectedly repaired the unhealthy updater"
+    fi
+    grep -Fq 'updater did not become healthy' "${test_root}/failed-repair.log" ||
+        fail "partial repair did not reach the new updater's health check"
+    for service in hardware api; do
+        grep -qx true "${test_root}/services/${service}" ||
+            fail "failed repair took down the running $service"
+    done
+    grep -qx false "${test_root}/services/modemdeck" ||
+        fail "failed repair did not preserve the previously stopped Web service"
+    [ ! -e "${test_root}/services/updater" ] ||
+        fail "failed repair left the new updater behind"
+    cmp -s "${fixture}/.env" "${test_root}/before-repair.env" ||
+        fail "failed repair changed the installed environment"
+
+    # Even a stopped updater from the release profile makes --git --rebuild-all
+    # a repair of an existing project.
+    rm -- "${test_root}/services/hardware" "${test_root}/services/api" \
+        "${test_root}/services/modemdeck"
+    printf '%s\n' false >"${test_root}/services/updater"
+    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail \
+        "${fixture}/install.sh" --git --rebuild-all --mode simple --version repair \
+        >"${test_root}/stopped-project.log" 2>&1
+    then
+        fail "stopped project unexpectedly repaired unhealthy Hardware"
+    fi
+    grep -Fq 'hardware did not become healthy' "${test_root}/stopped-project.log" ||
+        fail "stopped project did not reach Hardware's health check"
+    grep -qx false "${test_root}/services/updater" ||
+        fail "failed repair removed or started the pre-existing updater"
+    for service in hardware api modemdeck; do
+        [ ! -e "${test_root}/services/${service}" ] ||
+            fail "failed rebuild left the new $service container behind"
+    done
+    printf '%s\n' 'partial-repair: preserved prior services and removed the new updater'
     exit 0
 fi
 
