@@ -1078,6 +1078,7 @@ export default {
     "notStarted": "A gravação não começou",
     "notEnded": "A gravação não terminou",
     "incomplete": "A gravação está incompleta",
+    "endedEarly": "Terminou antes da hora",
     "fileUnavailable": "O arquivo de gravação não está disponível",
     "loading": "Carregando gravações",
     "forbidden": "Você não tem acesso às gravações de chamadas",

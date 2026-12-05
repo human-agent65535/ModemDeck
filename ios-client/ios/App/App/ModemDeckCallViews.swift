@@ -1715,6 +1715,29 @@ struct ModemDeckRecordingsView: View {
     }
 }
 
+private extension ModemDeckRecordingSegment {
+    var endedEarly: Bool {
+        status == "ready" && failureCode?.isEmpty == false
+    }
+}
+
+private struct ModemDeckRecordingEarlyEndBadge: View {
+    let segment: ModemDeckRecordingSegment
+    @ObservedObject var controller: ModemDeckSessionController
+
+    var body: some View {
+        if segment.endedEarly {
+            Text(controller.text("录音提前结束", "Ended Early"))
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.mdMuted)
+                .padding(.horizontal, ModemDeckSpacing.xs)
+                .frame(minHeight: ModemDeckLayout.badgeMinHeight)
+                .background(Color.mdSurfaceHover)
+                .clipShape(Capsule())
+        }
+    }
+}
+
 struct ModemDeckRecordingRow: View {
     let recording: ModemDeckRecording
     var contact: ModemDeckContact? = nil
@@ -1774,6 +1797,7 @@ struct ModemDeckRecordingRow: View {
                             .foregroundColor(.mdFavorite)
                     }
                 }
+                ModemDeckRecordingEarlyEndBadge(segment: recording.segment, controller: controller)
             }
         }
         .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
@@ -2043,6 +2067,7 @@ struct ModemDeckCallDetailView: View {
                                             Text(ModemDeckDateText.duration(recording.segment.durationMs / 1_000))
                                                 .font(.footnote)
                                                 .foregroundColor(.mdMuted)
+                                            ModemDeckRecordingEarlyEndBadge(segment: recording.segment, controller: controller)
                                         }
                                         Spacer()
                                     }
@@ -2380,6 +2405,7 @@ struct ModemDeckRecordingDetailView: View {
                         ModemDeckRecordingPlaybackControls(
                             player: player,
                             controller: controller,
+                            segment: recording.segment,
                             playable: recording.playable,
                             knownDuration: TimeInterval(recording.segment.durationMs) / 1_000
                         )
@@ -3577,6 +3603,7 @@ extension View {
 private struct ModemDeckRecordingPlaybackControls: View {
     @ObservedObject var player: ModemDeckRecordingPlayer
     @ObservedObject var controller: ModemDeckSessionController
+    let segment: ModemDeckRecordingSegment
     let playable: Bool
     let knownDuration: TimeInterval
     @State private var scrubbing: TimeInterval?
@@ -3587,6 +3614,7 @@ private struct ModemDeckRecordingPlaybackControls: View {
             let duration = player.isLoaded ? player.duration : knownDuration
             let elapsed = scrubbing ?? player.currentTime
             VStack(spacing: 10) {
+                ModemDeckRecordingEarlyEndBadge(segment: segment, controller: controller)
                 HStack(spacing: 14) {
                     Button { player.toggle() } label: {
                         ZStack {

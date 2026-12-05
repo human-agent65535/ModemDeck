@@ -16,6 +16,7 @@ import ListItemAvatarStatus from '../components/ListItemAvatarStatus.vue'
 import ListItemStatusRail from '../components/ListItemStatusRail.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
+import RecordingEarlyEndLabel from '../components/RecordingEarlyEndLabel.vue'
 import RecordingPlayer from '../components/RecordingPlayer.vue'
 import SearchField from '../components/SearchField.vue'
 import SelectableListRow from '../components/SelectableListRow.vue'
@@ -493,6 +494,10 @@ onBeforeUnmount(() => {
                       }}
                     </small>
                   </span>
+                  <RecordingEarlyEndLabel
+                    class="recording-list-item__status"
+                    :segment="recording"
+                  />
                 </span>
                 <ListItemStatusRail
                   :date="formatRelativeDate(recording.recorded_at)"
@@ -628,6 +633,7 @@ onBeforeUnmount(() => {
               <RecordingPlayer
                 class="recording-player__controls"
                 :src="selected.download_url"
+                :segment="selected"
                 :label="t('recordings.playback')"
               />
               <a
@@ -742,6 +748,10 @@ onBeforeUnmount(() => {
 .recording-list-item__favorite {
   flex: 0 0 auto;
   color: var(--favorite);
+}
+
+.recording-list-item__status {
+  align-self: flex-start;
 }
 
 .recording-detail {

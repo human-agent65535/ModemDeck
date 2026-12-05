@@ -1078,6 +1078,7 @@ export default {
     "notStarted": "Die Aufnahme wurde nicht gestartet",
     "notEnded": "Die Aufnahme wurde nicht beendet",
     "incomplete": "Die Aufnahme ist unvollständig",
+    "endedEarly": "Vorzeitig beendet",
     "fileUnavailable": "Die Aufnahmedatei ist nicht verfügbar",
     "loading": "Aufnahmen werden geladen",
     "forbidden": "Sie haben keinen Zugriff auf Anrufaufnahmen",

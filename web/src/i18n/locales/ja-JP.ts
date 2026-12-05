@@ -1078,6 +1078,7 @@ export default {
     "notStarted": "録音が開始されていません",
     "notEnded": "録音が終了していない",
     "incomplete": "録音が不完全です",
+    "endedEarly": "途中で終了",
     "fileUnavailable": "録音ファイルが利用できません",
     "loading": "録音をロードしています",
     "forbidden": "通話録音にアクセスできません",

@@ -1094,6 +1094,7 @@ export default {
     notStarted: '錄音尚未開始',
     notEnded: '錄音尚未結束',
     incomplete: '錄音未完成',
+    endedEarly: '錄音提前結束',
     fileUnavailable: '錄音檔案不可用',
     loading: '正在載入錄音',
     forbidden: '無權檢視通話錄音',

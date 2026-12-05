@@ -1078,6 +1078,7 @@ export default {
     "notStarted": "L'enregistrement n'a pas démarré",
     "notEnded": "L'enregistrement n'est pas terminé",
     "incomplete": "L'enregistrement est incomplet",
+    "endedEarly": "Arrêté prématurément",
     "fileUnavailable": "Le fichier d'enregistrement n'est pas disponible",
     "loading": "Chargement des enregistrements",
     "forbidden": "Vous n'avez pas accès aux enregistrements d'appels",

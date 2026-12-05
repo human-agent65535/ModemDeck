@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Pause, Play, RotateCcw, RotateCw } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
+import type { CallRecordingSegment } from '../api/types'
 import {
   applySelectedAudioOutput,
   audioState,
@@ -9,10 +10,12 @@ import {
 } from '../state/audio'
 import { userErrorMessage } from '../utils/errorMessage'
 import { formatPlaybackTime } from '../utils/format'
+import RecordingEarlyEndLabel from './RecordingEarlyEndLabel.vue'
 
 const props = withDefaults(
   defineProps<{
     src: string
+    segment: Pick<CallRecordingSegment, 'status' | 'failure_code'>
     label?: string
     compact?: boolean
   }>(),
@@ -157,6 +160,10 @@ onBeforeUnmount(() => {
     role="group"
     :aria-label="accessibleLabel"
   >
+    <RecordingEarlyEndLabel
+      class="recording-audio-player__status"
+      :segment="segment"
+    />
     <audio
       ref="audio"
       class="recording-audio-player__native"
@@ -264,6 +271,11 @@ onBeforeUnmount(() => {
 
 .recording-audio-player__native {
   display: none;
+}
+
+.recording-audio-player__status {
+  grid-column: 1 / -1;
+  justify-self: start;
 }
 
 .recording-audio-player__extras {

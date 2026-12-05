@@ -1078,6 +1078,7 @@ export default {
     "notStarted": "Quá trình ghi chưa bắt đầu",
     "notEnded": "Ghi âm chưa kết thúc",
     "incomplete": "Ghi âm không đầy đủ",
+    "endedEarly": "Kết thúc sớm",
     "fileUnavailable": "Tập tin ghi âm không có sẵn",
     "loading": "Đang tải bản ghi",
     "forbidden": "Bạn không có quyền truy cập vào bản ghi cuộc gọi",

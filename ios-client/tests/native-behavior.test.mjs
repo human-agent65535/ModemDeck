@@ -142,6 +142,39 @@ async function productSource(file) {
   return readFile(path.join(root, 'ios/App/App', file), 'utf8')
 }
 
+test('the early end badge applies only to decoded ready recording segments with a failure code', {
+  skip: process.platform !== 'darwin', timeout: 60_000
+}, async () => {
+  const [api, calls] = await Promise.all([
+    productSource('ModemDeckAPI.swift'), productSource('ModemDeckCallViews.swift')
+  ])
+  const stdout = await runSwiftHelper('recording-early-end', [
+    swiftDeclaration(api, 'struct ModemDeckRecordingSegment:'),
+    swiftDeclaration(calls, 'private extension ModemDeckRecordingSegment')
+  ], `@main struct Main { static func main() throws {
+  let decoder = JSONDecoder()
+  decoder.keyDecodingStrategy = .convertFromSnakeCase
+  let cases: [(String, String?, Bool)] = [
+    ("ready", "endpoint_io", true),
+    ("ready", nil, false),
+    ("ready", "", false),
+    ("failed", "no_audio", false)
+  ]
+  for (status, code, expected) in cases {
+    var segment: [String: Any] = [
+      "id": "segment", "call_id": "call", "segment_index": 1, "status": status,
+      "created_at": "2026-12-04T09:00:00Z", "duration_ms": 1000, "size_bytes": 200
+    ]
+    if let code { segment["failure_code"] = code }
+    let data = try JSONSerialization.data(withJSONObject: segment)
+    let decoded = try decoder.decode(ModemDeckRecordingSegment.self, from: data)
+    precondition(decoded.endedEarly == expected)
+  }
+  print("recording early end cases passed")
+} }`)
+  assert.match(stdout, /recording early end cases passed/)
+})
+
 test('shared date text accepts both timestamp forms and keeps each screen\'s duration form', {
   skip: process.platform !== 'darwin', timeout: 60_000
 }, async () => {

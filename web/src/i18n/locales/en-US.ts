@@ -1120,6 +1120,7 @@ export default {
     notStarted: 'Recording has not started',
     notEnded: 'Recording has not ended',
     incomplete: 'Recording is incomplete',
+    endedEarly: 'Ended early',
     fileUnavailable: 'Recording file is unavailable',
     loading: 'Loading recordings',
     forbidden: 'You do not have access to call recordings',
