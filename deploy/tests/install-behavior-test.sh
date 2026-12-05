@@ -251,9 +251,7 @@ case "${1:-}" in
                     [ -f "$state_file" ] || continue
                     service=${state_file##*/}
                     [ "$(container_for "$service")" = "$container_id" ] || continue
-                    image=$(awk -v id="$container_id" \
-                        '$1 == id { image = $2 } END { print image }' "$container_state")
-                    printf '%s %s %s False\n' "$service" "$image" "$(cat "$state_file")"
+                    printf '%s %s False\n' "$service" "$(cat "$state_file")"
                     exit 0
                 done
                 exit 1
@@ -649,7 +647,8 @@ assert_release_pulls() {
     done
 }
 
-if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --partial-repair ]; then
+if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
+    [ "${1:-}" = --partial-repair ]; then
     if ! common_env "${fixture}/install.sh" --mode simple --version v1.9.3 \
         >"${test_root}/release-output.log" 2>&1
     then
@@ -659,6 +658,30 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --partial-repair ]; then
     if [ "$1" = --release-digests ]; then
         assert_release_pulls
         printf '%s\n' 'release-digests: pulled all four images by verified digest'
+        exit 0
+    fi
+    if [ "$1" = --release-to-git ]; then
+        # A digest pull does not create a version tag. Both Git invocations
+        # leave the running Release updater in its disabled Compose profile.
+        assert_release_pulls
+        MODEMDECK_TEST_MISSING_IMAGE=ghcr.io/human-agent65535/modemdeck-updater:v1.9.3
+        export MODEMDECK_TEST_MISSING_IMAGE
+        updater_before=$(awk '$1 == "updater-id"' "${test_root}/containers")
+        common_env "${fixture}/install.sh" --git --rebuild-all --mode simple \
+            >"${test_root}/switch-to-git.log" 2>&1 || {
+            cat "${test_root}/switch-to-git.log" >&2
+            fail "could not switch the Release installation to Git"
+        }
+        common_env "${fixture}/install.sh" --git --mode simple \
+            >"${test_root}/rerun-git.log" 2>&1 || {
+            cat "${test_root}/rerun-git.log" >&2
+            fail "could not repeat the Git installation with a digest-only updater"
+        }
+        grep -qx true "${test_root}/services/updater" ||
+            fail "the Release updater did not remain running"
+        [ "$(awk '$1 == "updater-id"' "${test_root}/containers")" = "$updater_before" ] ||
+            fail "a Git installation recreated the Release updater"
+        printf '%s\n' 'release-to-git: repeated Git installation retained the digest-only updater'
         exit 0
     fi
 

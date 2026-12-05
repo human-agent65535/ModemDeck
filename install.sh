@@ -191,7 +191,9 @@ image_has_id() {
 # Canonical Compose config also lists dependencies. Read this service's own
 # image, then check the installed reference against the container snapshot.
 snapshot_service_image() {
+    [ -n "$2" ] || return 0
     [ -f "$env_file" ] || fail "cannot restore $1: missing previous Compose environment $env_file"
+    snapshot_id=$(docker inspect --format '{{.Image}}' "$2")
     previous_compose config "$1" >"${work_dir}/previous-config.yml" ||
         fail "cannot resolve $1 in the previous Compose environment"
     snapshot_ref=$(awk -v service="$1" '
@@ -205,9 +207,9 @@ snapshot_service_image() {
         }
     ' "${work_dir}/previous-config.yml")
     [ -n "$snapshot_ref" ] || fail "previous Compose environment has no image for $1"
-    image_has_id "$snapshot_ref" "$2" ||
-        fail "cannot restore $1: previous Compose image $snapshot_ref does not resolve to container image $2"
-    printf '%s %s\n' "$snapshot_ref" "$2" >"${work_dir}/previous-image.$1"
+    image_has_id "$snapshot_ref" "$snapshot_id" ||
+        fail "cannot restore $1: previous Compose image $snapshot_ref does not resolve to container image $snapshot_id"
+    printf '%s %s\n' "$snapshot_ref" "$snapshot_id" >"${work_dir}/previous-image.$1"
 }
 
 # A Git build can move an installed tag, even when more than one service
@@ -1243,9 +1245,9 @@ existing_updater_id=
 existing_cloudflared_id=
 for container_id in $previous_container_ids; do
     container_info=$(docker inspect --format \
-        '{{index .Config.Labels "com.docker.compose.service"}} {{.Image}} {{.State.Running}} {{index .Config.Labels "com.docker.compose.oneoff"}}' \
+        '{{index .Config.Labels "com.docker.compose.service"}} {{.State.Running}} {{index .Config.Labels "com.docker.compose.oneoff"}}' \
         "$container_id")
-    read -r service image_id running oneoff <<EOF
+    read -r service running oneoff <<EOF
 $container_info
 EOF
     case "$oneoff" in True|true) continue ;; esac
@@ -1257,7 +1259,6 @@ EOF
         cloudflared) existing_cloudflared_id=$container_id ;;
         *) continue ;;
     esac
-    snapshot_service_image "$service" "$image_id"
     if [ "$running" = true ]; then
         previous_running_services="${previous_running_services} ${service}"
     fi
@@ -1337,6 +1338,15 @@ if [ "$rebuild_all" = true ]; then
     update_api=true
     update_web=true
     [ "$cloudflare_enabled" = true ] && update_cloudflared=true
+fi
+
+# Only containers this plan can replace or remove need a rollback image.
+[ "$update_hardware" != true ] || snapshot_service_image hardware "$existing_hardware_id"
+[ "$update_api" != true ] || snapshot_service_image api "$existing_api_id"
+[ "$update_web" != true ] || snapshot_service_image modemdeck "$existing_web_id"
+[ "$update_updater" != true ] || snapshot_service_image updater "$existing_updater_id"
+if [ "$update_cloudflared" = true ] || [ "$remove_cloudflared" = true ]; then
+    snapshot_service_image cloudflared "$existing_cloudflared_id"
 fi
 
 plan_action() {
