@@ -33,21 +33,20 @@ cloudflare_enabled=false
 work_dir=
 env_work=
 env_write_started=false
-version_write_started=false
 transaction_state=
 rollback_state_file=
-compose_ready=false
-compose_started=false
-api_quiesced=false
+first_start_attempted=false
 services_changed=false
 baseline_created=false
 installation_complete=false
 legacy_cloudflared_id=
-previous_container_ids=
+existing_deployment=unexamined
 previous_running_services=
-previous_updater_digest=
-replaced_services=
-created_services=
+existing_hardware_id=
+existing_api_id=
+existing_web_id=
+existing_cloudflared_id=
+existing_updater_id=
 
 usage() {
     cat <<'EOF'
@@ -83,7 +82,7 @@ Options:
                           image tag
   --git                   Build from this Git checkout instead of pulling the
                           published release images; automatic apply is disabled
-  --rebuild-all           Rebuild every image and force-recreate every container;
+  --rebuild-all           Rebuild images and recreate the selected ModemDeck services;
                           this interrupts ModemManager and attached modems
   --allow-dirty           Allow deployment from a modified Git checkout
   --check                 Read-only validation; build or change nothing
@@ -115,49 +114,31 @@ fail() {
     exit 1
 }
 
-# compose_with ENV_FILE SOURCE CLOUDFLARE MODE ARGS...
-compose_with() {
-    compose_env=$1
-    compose_source=$2
-    compose_cloudflare=$3
-    compose_mode=$4
-    shift 4
-    if [ "$compose_source" = git ]; then
+compose() {
+    if [ "$deployment_source" = git ]; then
         unset COMPOSE_PROFILES
     else
         COMPOSE_PROFILES=ota
         export COMPOSE_PROFILES
     fi
     set -- -f "$ota_compose_file" "$@"
-    if [ "$compose_cloudflare" = true ]; then
+    if [ "$cloudflare_enabled" = true ]; then
         set -- -f "$cloudflare_compose_file" "$@"
     fi
-    if [ "$compose_mode" = advanced ]; then
+    if [ "$mode" = advanced ]; then
         set -- -f "$advanced_compose_file" "$@"
     fi
-    docker compose --project-directory "$repo_dir" --env-file "$compose_env" \
+    docker compose --project-directory "$repo_dir" --env-file "$env_work" \
         -f "$compose_file" "$@"
 }
 
-compose() {
-    compose_with "$env_work" "$deployment_source" "$cloudflare_enabled" "$mode" "$@"
+# Include stopped containers and services outside the active profiles or overrides.
+project_containers() {
+    MODEMDECK_SETTINGS_KEY_FILE="$settings_key_file" docker compose \
+        --project-directory "$repo_dir" --env-file "$env_work" -f "$compose_file" \
+        ps --all --orphans=true --no-trunc --format \
+        '{{.Service}} {{.ID}} {{.State}} {{.Image}} {{.Label "com.docker.compose.oneoff"}} {{.Health}}'
 }
-
-# Render the deployment as it was before this invocation.
-previous_compose() (
-    # Compose gives the invoking shell precedence over --env-file. Use the
-    # installed values when this invocation supplies new deployment settings.
-    installed_keys=$(sed -n 's/^\(MODEMDECK_[A-Z0-9_]*\)=.*/\1/p' "$previous_env") || return 1
-    for installed_key in $installed_keys; do
-        unset "$installed_key"
-    done
-    if [ -n "$previous_updater_digest" ]; then
-        export MODEMDECK_UPDATER_IMAGE_REF="$previous_updater_digest"
-        export MODEMDECK_UPDATER_SELF_IMAGE="$previous_updater_digest"
-    fi
-    compose_with "$previous_env" "$previous_source" \
-        "$installed_cloudflare_enabled" "$previous_mode" "$@"
-)
 
 # container_health_wait ID ATTEMPTS succeeds once the container is healthy and
 # leaves its last status in health_status.
@@ -191,168 +172,71 @@ service_was_running() {
     esac
 }
 
-restart_quiesced_api() {
-    docker start "$existing_api_id" >/dev/null &&
-        [ "$(docker inspect --format '{{.State.Running}}' "$existing_api_id")" = true ]
-}
-
-image_has_id() {
-    resolved_id=$(docker image inspect --format '{{.Id}}' "$1") && [ "$resolved_id" = "$2" ]
-}
-
 container_digest_ref() {
     created_ref=$(docker inspect --format '{{.Config.Image}}' "$1") || return 1
     case "$created_ref" in *@sha256:*) printf '%s\n' "$created_ref" ;; esac
 }
 
-# One row per project container. The first three fields must match after rollback.
-container_inventory() {
-    for inventory_id in $1; do
-        docker inspect --format \
-            '{{index .Config.Labels "com.docker.compose.service"}} {{.Image}} {{.State.Running}} {{.Id}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.oneoff"}}' \
-            "$inventory_id" || return 1
-    done
-}
-
-verify_rollback_containers() {
-    current_ids=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$snapshot_project") || return 1
-    container_inventory "$current_ids" >"${work_dir}/containers.after" || return 1
-    for phase in before after; do
-        cut -d ' ' -f 1-3 "${work_dir}/containers.$phase" >"${work_dir}/states" || return 1
-        LC_ALL=C sort "${work_dir}/states" >"${work_dir}/states.$phase" || return 1
-    done
-    if ! diff -u "${work_dir}/states.before" "${work_dir}/states.after" >&2; then
-        warn "ROLLBACK FAILED: project containers differ from the snapshot (service, image ID, running)"
-        return 1
-    fi
-}
-
-# Canonical Compose config also lists dependencies. Read this service's own
-# image, then check the installed reference against the container snapshot.
-snapshot_service_image() {
-    [ -n "$2" ] || return 0
-    [ -f "$previous_env" ] || fail "cannot restore $1: missing previous Compose environment $env_file"
-    snapshot_id=$(docker inspect --format '{{.Image}}' "$2")
-    if [ "$1" = updater ] && [ "$previous_source" = git ] &&
-        [ -z "$(env_or_default MODEMDECK_UPDATER_IMAGE_REF "")" ]; then
-        # Older Git installs kept the Release container but cleared its pin.
-        # Use its creation reference for both the ID check below and rollback.
-        previous_updater_digest=$(container_digest_ref "$2")
-    fi
-    previous_compose config "$1" >"${work_dir}/previous-config.yml" ||
-        fail "cannot resolve $1 in the previous Compose environment"
-    snapshot_ref=$(awk -v service="$1" '
-        /^[^ ]/ { in_services = ($0 == "services:"); in_service = 0; next }
-        in_services && /^  [^ ]/ { in_service = ($0 == "  " service ":"); next }
-        in_service && /^    image: / {
-            sub(/^    image: /, "")
-            gsub(/^["\047]|["\047]$/, "")
-            print
-            exit
+report_service() {
+    printf '%s\n' "$current_containers" | awk -v service="$1" -v previous="$2" -v readable="$status_readable" '
+        $1 == service && tolower($5) == "false" {
+            count++
+            id=$2
+            state=$3
+            image=$4
+            health=$6
         }
-    ' "${work_dir}/previous-config.yml")
-    [ -n "$snapshot_ref" ] || fail "previous Compose environment has no image for $1"
-    image_has_id "$snapshot_ref" "$snapshot_id" ||
-        fail "cannot restore $1: previous Compose image $snapshot_ref does not resolve to container image $snapshot_id"
-    printf '%s %s\n' "$snapshot_ref" "$snapshot_id" >"${work_dir}/previous-image.$1"
+        END {
+            if (!readable) result="unknown (status unavailable)"
+            else if (!count) result="unknown (no container listed)"
+            else if (count != 1) result="unknown (multiple containers listed)"
+            else {
+                if (state == "running")
+                    result=(id == previous ? "running previous container" : "running replacement")
+                else if (state == "exited" || state == "dead" || state == "created") result="stopped"
+                else result="unknown"
+                result=sprintf("%s (%s, %s, %s%s)", result, state, image, id, (health ? ", " health : ""))
+            }
+            printf "  %s: %s\n", service, result
+        }' >&2
 }
 
-# A Git build can move an installed tag, even when more than one service
-# names that image. Hold each tagged image by ID until the transaction ends.
-hold_previous_images() {
-    for snapshot in "${work_dir}"/previous-image.*; do
-        [ -f "$snapshot" ] || continue
-        read -r original_ref original_id <"$snapshot"
-        case "$original_ref" in *@*) continue ;; esac
-        [ "$original_ref" != "$original_id" ] || continue
-        hold=modemdeck-installer-rollback:${work_dir##*/}-${snapshot##*.}
-        if docker image inspect "$hold" >/dev/null 2>&1; then
-            fail "rollback tag already exists: $hold"
-        fi
-        docker image tag "$original_id" "$hold" ||
-            fail "cannot retain rollback image $original_id for $original_ref"
-        printf '%s %s %s\n' "$original_ref" "$original_id" "$hold" >>"${work_dir}/held-images"
-    done
-}
-
-finish_build_images() {
-    while read -r original_ref original_id hold; do
-        if [ "$finish_status" -ne 0 ] && [ "$installation_complete" != true ] &&
-            ! image_has_id "$original_ref" "$original_id" &&
-            ! docker image tag "$original_id" "$original_ref"
-        then
-            warn "ROLLBACK FAILED: cannot restore $original_ref to $original_id; retained $hold"
-            continue
-        fi
-        docker image rm --no-prune "$hold" >/dev/null || warn "could not remove rollback tag $hold"
-    done <"${work_dir}/held-images"
-}
-
-# Restore the installed configuration and each service's previous run state.
-rollback_selective_update() {
-    rollback_ok=true
-    # Newly enabled services may have no definition in the old Compose model.
-    for created_service in $created_services; do
-        if created_ids=$(docker ps --all --quiet \
-            --filter "label=com.docker.compose.project=$snapshot_project" \
-            --filter "label=com.docker.compose.service=$created_service" \
-            --filter 'label=com.docker.compose.oneoff=False'); then
-            for created_id in $created_ids; do
-                if docker stop "$created_id" >/dev/null; then
-                    docker rm "$created_id" >/dev/null || rollback_ok=false
-                else
-                    rollback_ok=false
-                fi
-            done
-        else
-            rollback_ok=false
-        fi
-    done
-    rollback_services=
-    for rollback_service in $replaced_services; do
-        read -r rollback_ref rollback_image <"${work_dir}/previous-image.${rollback_service}"
-        if ! service_was_running "$rollback_service"; then
-            previous_compose stop "$rollback_service" >/dev/null || rollback_ok=false
-        fi
-        if image_has_id "$rollback_ref" "$rollback_image"; then
-            if service_was_running "$rollback_service"; then
-                rollback_services="${rollback_services:+${rollback_services} }${rollback_service}"
-            else
-                previous_compose up --no-start --no-build --pull never --no-deps --force-recreate \
-                    "$rollback_service" >/dev/null || rollback_ok=false
-            fi
-        else
-            printf 'install.sh: rollback: %s cannot be restored: the image its previous configuration names is no longer the image it ran (this update rebuilt or removed it)\n' \
-                "$rollback_service" >&2
-            rollback_ok=false
-        fi
-    done
-    if [ -n "$rollback_services" ]; then
-        # shellcheck disable=SC2086
-        if previous_compose up \
-            --pull never \
-            --detach \
-            --no-build \
-            --no-deps \
-            --force-recreate \
-            $rollback_services >/dev/null
-        then
-            for rollback_service in $rollback_services; do
-                rollback_id=$(previous_compose ps -q "$rollback_service" 2>/dev/null || true)
-                if [ -z "$rollback_id" ] ||
-                    ! container_health_wait "$rollback_id" 60
-                then
-                    printf 'install.sh: rollback: %s did not become healthy on the previous configuration\n' \
-                        "$rollback_service" >&2
-                    rollback_ok=false
-                fi
-            done
-        else
-            rollback_ok=false
-        fi
+report_deployment() {
+    warn "installation stopped; current deployment:"
+    status_readable=0
+    current_containers=
+    if [ "$existing_deployment" = true ] && current_containers=$(project_containers); then
+        status_readable=1
     fi
-    verify_rollback_containers || rollback_ok=false
-    [ "$rollback_ok" = true ]
+    report_service hardware "$existing_hardware_id"
+    report_service api "$existing_api_id"
+    report_service modemdeck "$existing_web_id"
+    report_service updater "$existing_updater_id"
+    report_service cloudflared "$existing_cloudflared_id"
+
+    printf '  Checkout VERSION: %s\n' "$(tr -d '\r\n' <"${repo_dir}/VERSION" || printf unknown)" >&2
+    disk_version=$(
+        find_updater_installed_version || exit 1
+        if [ -f "$updater_installed_version_file" ]; then
+            tr -d '\r\n' <"$updater_installed_version_file"
+        else
+            printf missing
+        fi
+    ) || disk_version=unknown
+    printf '  Updater installed-version: %s\n' "${disk_version:-unknown}" >&2
+    if [ ! -e "$env_file" ]; then
+        printf '  .env: missing\n' >&2
+    else
+        if [ "$env_write_started" != true ]; then
+            env_status='untouched by installer'
+        elif cmp -s "$env_work" "$env_file"; then
+            env_status='matches the requested configuration'
+        else
+            env_status='write incomplete or unconfirmed'
+        fi
+        disk_version=$(read_env_value MODEMDECK_VERSION) || disk_version=unknown
+        printf '  .env: %s (MODEMDECK_VERSION=%s)\n' "$env_status" "${disk_version:-unknown}" >&2
+    fi
 }
 
 restore_service_state() {
@@ -411,80 +295,37 @@ finish() {
     finish_status=$1
     trap - 0 HUP INT TERM
 
-    if [ -n "$work_dir" ] && [ -f "${work_dir}/held-images" ]; then
-        finish_build_images
-    fi
     if [ "$finish_status" -ne 0 ] && [ "$installation_complete" != true ]; then
-        files_restored=true
-        if [ "$env_write_started" = true ]; then
-            if [ -f "$previous_env" ]; then
-                cp -p -- "$previous_env" "$env_file" && cmp -s "$previous_env" "$env_file" || files_restored=false
-            else
-                rm -f -- "$env_file" || files_restored=false
-            fi
-            [ "$files_restored" = true ] || warn "ROLLBACK FAILED: could not restore $env_file"
-        fi
-        if [ "$version_write_started" = true ]; then
-            if [ -f "$previous_version" ]; then
-                cp -p -- "$previous_version" "${updater_installed_version_file}.install" &&
-                    mv -f -- "${updater_installed_version_file}.install" "$updater_installed_version_file"
-            else
-                rm -f -- "$updater_installed_version_file"
-            fi || {
-                files_restored=false
-                warn "ROLLBACK FAILED: could not restore $updater_installed_version_file"
-            }
-        fi
-        if [ "$api_quiesced" = true ] && [ "$compose_ready" = true ]; then
-            warn "data preparation failed; restarting the previous application"
-            restart_quiesced_api ||
-                warn "ROLLBACK FAILED: previous API container $existing_api_id is not running"
-            api_quiesced=false
-        fi
-        if [ "$compose_started" = true ] && [ "$compose_ready" = true ]; then
-            if [ -n "$previous_container_ids" ] &&
-                [ -n "${replaced_services}${created_services}" ]
-            then
-                warn "Docker update failed; restoring replaced services (${replaced_services:-none}) with the previous Compose environment"
-                if [ -n "$created_services" ]; then
-                    warn "removing newly created services: $created_services"
-                fi
-                if rollback_selective_update && [ "$files_restored" = true ]; then
-                    warn "replaced services were restored with the previous Compose environment"
-                else
-                    warn "ROLLBACK FAILED: could not confirm recovery of the previous deployment"
-                fi
-            elif [ -n "$previous_container_ids" ]; then
-                warn "Docker update failed before any container was replaced; retaining the existing deployment and previous Compose environment"
-            else
-                warn "Docker startup failed; removing the incomplete deployment"
-                compose down --remove-orphans >/dev/null 2>&1 || true
-            fi
-        fi
-        rollback_succeeded=true
-        if [ "$services_changed" = true ] && [ -n "$transaction_state" ]; then
-            warn "restoring host service state from before this invocation"
-            if ! restore_service_state "$transaction_state"; then
-                rollback_succeeded=false
-                warn "host service rollback was incomplete; recovery state was retained at $rollback_state_file"
-            fi
-        fi
-        if [ "$rollback_succeeded" = true ] && [ -f "$transaction_state" ]
-        then
-            rm -f -- "$rollback_state_file"
-        fi
-        if [ "$rollback_succeeded" = true ] &&
-            [ "$baseline_created" = true ] &&
-            [ -n "${service_state_file:-}" ]
-        then
-            rm -f -- "$service_state_file"
-        fi
+        case "$existing_deployment" in
+            true|unknown) report_deployment ;;
+            false) cleanup_first_install ;;
+        esac
     fi
 
     if [ -n "$work_dir" ] && [ -d "$work_dir" ]; then
         rm -rf -- "$work_dir"
     fi
     exit "$finish_status"
+}
+
+cleanup_first_install() {
+    if [ "$first_start_attempted" = true ]; then
+        warn "Docker startup failed; removing the incomplete deployment"
+        compose down --remove-orphans >/dev/null 2>&1 || true
+    fi
+    if [ "$services_changed" = true ]; then
+        warn "restoring host service state from before this invocation"
+        if ! restore_service_state "$transaction_state"; then
+            warn "host service rollback was incomplete; recovery state was retained at $rollback_state_file"
+            return
+        fi
+    fi
+    if [ -f "$transaction_state" ]; then
+        rm -f -- "$rollback_state_file"
+    fi
+    if [ "$baseline_created" = true ]; then
+        rm -f -- "$service_state_file"
+    fi
 }
 
 trap 'finish $?' 0
@@ -942,18 +783,9 @@ else
 fi
 
 build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-work_dir=$(mktemp -d "${TMPDIR:-/tmp}/modemdeck-install.XXXXXX")
-env_work="${work_dir}/compose.env"
-previous_env="${work_dir}/previous.env"
-transaction_state="${work_dir}/host-services.before"
-changed_paths_file="${work_dir}/changed-paths"
-
-installed_version=$(env_or_default MODEMDECK_VERSION "")
 
 # The updater records the release it applied in its state volume; OTA updates
 # change that file and .env but never this checkout's VERSION.
-# find_updater_installed_version sets updater_installed_version_file, or fails
-# when the volume does not exist yet.
 find_updater_installed_version() {
     if ! updater_state_mountpoint=$(docker volume inspect \
         --format '{{.Mountpoint}}' "$updater_state_volume" 2>/dev/null)
@@ -969,6 +801,43 @@ find_updater_installed_version() {
         fail "updater state volume mountpoint is not a directory: $updater_state_mountpoint"
     updater_installed_version_file="${updater_state_mountpoint}/installed-version"
 }
+
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/modemdeck-install.XXXXXX")
+env_work="${work_dir}/compose.env"
+transaction_state="${work_dir}/host-services.before"
+changed_paths_file="${work_dir}/changed-paths"
+if [ -f "$env_file" ]; then
+    cp "$env_file" "$env_work"
+else
+    printf '%s\n' '# Generated by install.sh; contains local deployment paths, not secrets.' >"$env_work"
+fi
+
+existing_deployment=unknown
+initial_containers=$(project_containers) || fail "could not list the Compose project containers"
+if [ -z "$initial_containers" ]; then
+    existing_deployment=false
+else
+    existing_deployment=true
+    export COMPOSE_REMOVE_ORPHANS=false
+    while read -r service id state _ oneoff _; do
+        case "$oneoff" in False|false) ;; *) continue ;; esac
+        case "$service" in
+            hardware) existing_hardware_id=$id ;;
+            api) existing_api_id=$id ;;
+            modemdeck) existing_web_id=$id ;;
+            updater) existing_updater_id=$id ;;
+            cloudflared) existing_cloudflared_id=$id ;;
+            *) continue ;;
+        esac
+        if [ "$state" = running ]; then
+            previous_running_services="$previous_running_services $service"
+        fi
+    done <<EOF
+$initial_containers
+EOF
+fi
+
+installed_version=$(env_or_default MODEMDECK_VERSION "")
 
 # version_is_older A B succeeds when stable release A precedes release B.
 version_is_older() {
@@ -1000,8 +869,6 @@ if [ "$git_deployment" != true ]; then
 fi
 installed_vcs_ref=$(env_or_default MODEMDECK_VCS_REF "")
 installed_cloudflare_enabled=$(env_or_default MODEMDECK_CLOUDFLARE_ENABLED false)
-previous_source=$(env_or_default MODEMDECK_DEPLOYMENT_SOURCE "$deployment_source")
-previous_mode=$(env_or_default MODEMDECK_HARDWARE_MODE "$mode")
 # Upgrade-only migration flag; no old token is opened or validated.
 installed_turn_configured=false
 if [ -n "$(env_or_default MODEMDECK_CLOUDFLARE_TURN_KEY_ID "")" ] ||
@@ -1179,15 +1046,6 @@ else
     fi
 fi
 
-if [ -f "$env_file" ]; then
-    cp -p -- "$env_file" "$previous_env"
-    cp "$previous_env" "$env_work"
-else
-    printf '%s\n' \
-        '# Generated by install.sh; contains local deployment paths, not secrets.' \
-        >"$env_work"
-fi
-
 upsert_env() {
     upsert_key=$1
     upsert_value=$2
@@ -1206,11 +1064,6 @@ upsert_env() {
         }
     ' "$env_work" >"$next_env"
     mv "$next_env" "$env_work"
-}
-
-set_updater_image() {
-    upsert_env MODEMDECK_UPDATER_IMAGE_REF "$1"
-    upsert_env MODEMDECK_UPDATER_SELF_IMAGE "$1"
 }
 
 remove_env() {
@@ -1233,7 +1086,11 @@ upsert_env MODEMDECK_UPDATER_IMAGE "$updater_image"
 upsert_env MODEMDECK_API_IMAGE_REF "$api_image_ref"
 upsert_env MODEMDECK_WEB_IMAGE_REF "$web_image_ref"
 upsert_env MODEMDECK_HARDWARE_IMAGE_REF "$hardware_image_ref"
-set_updater_image "$updater_image_ref"
+if [ "$git_deployment" = true ] && [ -n "$existing_updater_id" ]; then
+    updater_image_ref=$(container_digest_ref "$existing_updater_id")
+fi
+upsert_env MODEMDECK_UPDATER_IMAGE_REF "$updater_image_ref"
+upsert_env MODEMDECK_UPDATER_SELF_IMAGE "$updater_image_ref"
 upsert_env MODEMDECK_VERSION "$version"
 upsert_env MODEMDECK_API_VERSION "$api_version"
 upsert_env MODEMDECK_WEB_VERSION "$web_version"
@@ -1265,8 +1122,7 @@ upsert_env MODEMDECK_CLOUDFLARE_ENABLED "$cloudflare_enabled"
 remove_env MODEMDECK_CLOUDFLARE_HOSTNAME
 remove_env MODEMDECK_CLOUDFLARE_PUBLIC_URL
 upsert_env MODEMDECK_CLOUDFLARE_TOKEN_FILE "$cloudflare_token_file"
-# Retired relay configuration is removed from the new environment; rollback
-# preserves the original environment and user-owned token files are untouched.
+# Drop retired relay settings from the generated environment.
 remove_env MODEMDECK_CLOUDFLARE_TURN_KEY_ID
 remove_env MODEMDECK_CLOUDFLARE_TURN_TOKEN_FILE
 upsert_env MODEMDECK_CLOUDFLARED_VERSION "$cloudflared_version"
@@ -1275,7 +1131,6 @@ if [ "$mode" = advanced ]; then
     upsert_env MODEMDECK_HOST_PROC_ROOT "$proc_root"
     upsert_env MODEMDECK_HOST_DBUS_SOCKET "$host_dbus_socket"
 fi
-compose_ready=true
 
 log "Validating deployment"
 printf 'Source:        %s\n' "$repo_dir"
@@ -1296,7 +1151,7 @@ if [ "$git_deployment" != true ]; then
 fi
 
 if [ "$rebuild_all" = true ]; then
-    printf '%s\n' 'Update plan:   rebuild and recreate every container'
+    printf '%s\n' 'Update plan:   rebuild images and recreate all selected ModemDeck services'
 elif [ "$selective_images" = true ]; then
     printf '%s\n' 'Update plan:   rebuild only changed component images'
 else
@@ -1318,40 +1173,6 @@ if [ "$mode" = advanced ]; then
 fi
 compose config --quiet
 
-# Snapshot the whole project before changing it, including stopped services
-# and containers from a previously enabled profile or override.
-previous_container_ids=$(compose ps --all -q)
-if [ -n "$previous_container_ids" ]; then
-    # An operator's Compose environment can also enable project-wide removal.
-    export COMPOSE_REMOVE_ORPHANS=false
-fi
-existing_hardware_id=
-existing_api_id=
-existing_web_id=
-existing_updater_id=
-existing_cloudflared_id=
-container_inventory "$previous_container_ids" >"${work_dir}/containers.before"
-while read -r service _ running container_id project oneoff; do
-    snapshot_project=$project
-    case "$oneoff" in True|true) continue ;; esac
-    case "$service" in
-        hardware) existing_hardware_id=$container_id ;;
-        api) existing_api_id=$container_id ;;
-        modemdeck) existing_web_id=$container_id ;;
-        updater) existing_updater_id=$container_id ;;
-        cloudflared) existing_cloudflared_id=$container_id ;;
-        *) continue ;;
-    esac
-    if [ "$running" = true ]; then
-        previous_running_services="${previous_running_services} ${service}"
-    fi
-done <"${work_dir}/containers.before"
-
-if [ "$git_deployment" = true ] && [ -n "$existing_updater_id" ]; then
-    retained_ref=$(container_digest_ref "$existing_updater_id")
-    [ -z "$retained_ref" ] || set_updater_image "$retained_ref"
-fi
-
 service_needs_update() {
     update_service=$1
     update_container_id=$2
@@ -1359,7 +1180,7 @@ service_needs_update() {
 
     current_config_hash=$(docker inspect --format \
         '{{index .Config.Labels "com.docker.compose.config-hash"}}' \
-        "$update_container_id" 2>/dev/null || true)
+        "$update_container_id") || fail "cannot read the $update_service container configuration hash"
     desired_hash_line=$(compose config --hash "$update_service" 2>/dev/null) ||
         fail "Docker Compose cannot calculate the $update_service configuration hash"
     desired_config_hash=$(printf '%s\n' "$desired_hash_line" |
@@ -1428,15 +1249,6 @@ if [ "$rebuild_all" = true ]; then
     [ "$cloudflare_enabled" = true ] && update_cloudflared=true
 fi
 
-# Only containers this plan can replace or remove need a rollback image.
-[ "$update_hardware" != true ] || snapshot_service_image hardware "$existing_hardware_id"
-[ "$update_api" != true ] || snapshot_service_image api "$existing_api_id"
-[ "$update_web" != true ] || snapshot_service_image modemdeck "$existing_web_id"
-[ "$update_updater" != true ] || snapshot_service_image updater "$existing_updater_id"
-if [ "$update_cloudflared" = true ] || [ "$remove_cloudflared" = true ]; then
-    snapshot_service_image cloudflared "$existing_cloudflared_id"
-fi
-
 plan_action() {
     if [ "$1" = true ]; then
         printf '%s' update
@@ -1461,23 +1273,12 @@ else
 fi
 
 if [ "$cloudflare_enabled" = true ]; then
-    legacy_cloudflared_id=$(docker ps -aq \
-        --filter 'name=^/modemdeck-cloudflared$' 2>/dev/null |
-        sed -n '1p')
+    # Only standalone connectors from the old manual setup are migration targets.
+    legacy_cloudflared_id=$(docker ps --filter 'name=^/modemdeck-cloudflared$' \
+        --format '{{if not (.Label "com.docker.compose.project")}}{{.ID}}{{end}}')
     if [ -n "$legacy_cloudflared_id" ]; then
-        existing_project=$(docker inspect --format \
-            '{{index .Config.Labels "com.docker.compose.project"}}' \
-            "$legacy_cloudflared_id" 2>/dev/null || true)
-        existing_service=$(docker inspect --format \
-            '{{index .Config.Labels "com.docker.compose.service"}}' \
-            "$legacy_cloudflared_id" 2>/dev/null || true)
-        if [ "$existing_project" = modemdeck ] &&
-            [ "$existing_service" = cloudflared ]; then
-            legacy_cloudflared_id=
-        else
-            printf '%s\n' \
-                'Tunnel migration: the existing manual connector will remain running until its Compose replacement is healthy.'
-        fi
+        printf '%s\n' \
+            'Tunnel migration: the existing manual connector will remain running until its Compose replacement is healthy.'
     fi
 fi
 
@@ -1613,7 +1414,6 @@ if [ "$git_deployment" = true ]; then
     if [ "$#" -gt 0 ]; then
         log "Building selected component images in Docker"
         printf 'Build images:  %s\n' "$*"
-        hold_previous_images
         compose build "$@"
     else
         log "No component image rebuild is required"
@@ -1636,15 +1436,15 @@ fi
 if [ "$update_api" = true ]; then
     if service_was_running api; then
         log "Quiescing the application before preparing persistent data"
-        api_quiesced=true
         docker stop "$existing_api_id" >/dev/null
     fi
     log "Preparing persistent application data"
     env MODEMDECK_UID="$app_uid" MODEMDECK_GID="$app_gid" \
         "${repo_dir}/scripts/prepare-modemdeck-data.sh" "$data_dir"
-    if [ "$api_quiesced" = true ]; then
-        restart_quiesced_api || fail "could not restart previous API container $existing_api_id"
-        api_quiesced=false
+    if service_was_running api; then
+        docker start "$existing_api_id" >/dev/null
+        [ "$(docker inspect --format '{{.State.Running}}' "$existing_api_id")" = true ] ||
+            fail "previous API container $existing_api_id did not stay running"
     fi
 else
     log "Application image and data configuration are unchanged"
@@ -1717,7 +1517,7 @@ mark_state_installed() {
 
 if [ "$mode" = simple ]; then
     create_private_directory_if_missing "$state_dir"
-    if [ -e "$rollback_state_file" ]; then
+    if [ "$existing_deployment" = false ] && [ -e "$rollback_state_file" ]; then
         validate_service_state "$rollback_state_file"
         [ "$(state_status "$rollback_state_file")" = pending ] ||
             fail "installer rollback state is not pending: $rollback_state_file"
@@ -1726,25 +1526,32 @@ if [ "$mode" = simple ]; then
             fail "could not recover host services; retained $rollback_state_file"
         rm -f -- "$rollback_state_file"
     fi
+    baseline_status=missing
     if [ -e "$service_state_file" ]; then
         validate_service_state "$service_state_file"
-        existing_status=$(state_status "$service_state_file")
-        case "$existing_status" in
+        baseline_status=$(state_status "$service_state_file")
+        case "$baseline_status" in
             installed) ;;
             pending)
-                log "Recovering host services from an interrupted installation"
-                restore_service_state "$service_state_file" ||
-                    fail "could not recover host services; retained $service_state_file"
-                rm -f -- "$service_state_file"
+                if [ "$existing_deployment" = false ]; then
+                    log "Recovering host services from an interrupted installation"
+                    restore_service_state "$service_state_file" ||
+                        fail "could not recover host services; retained $service_state_file"
+                    rm -f -- "$service_state_file"
+                fi
                 ;;
             *)
-                fail "installer service state has invalid status: $existing_status"
+                fail "installer service state has invalid status: $baseline_status"
                 ;;
         esac
     fi
 
-    capture_service_state "$transaction_state" pending
-    install -o root -g root -m 0600 "$transaction_state" "$rollback_state_file"
+    if [ "$existing_deployment" = false ] || [ ! -e "$service_state_file" ]; then
+        capture_service_state "$transaction_state" pending
+    fi
+    if [ "$existing_deployment" = false ]; then
+        install -o root -g root -m 0600 "$transaction_state" "$rollback_state_file"
+    fi
     if [ ! -e "$service_state_file" ]; then
         install -o root -g root -m 0600 "$transaction_state" "$service_state_file"
         baseline_created=true
@@ -1817,80 +1624,33 @@ wait_for_healthy() {
     fail "$health_service did not become healthy (status: $health_status)"
 }
 
-# Record before Compose runs, since a failed up can leave containers behind.
-record_service_update() {
-    if [ -n "$2" ]; then
-        replaced_services="${replaced_services:+${replaced_services} }${1}"
-    else
-        created_services="${created_services:+${created_services} }${1}"
-    fi
-}
-
-# selective_update SERVICE EXISTING_CONTAINER_ID
-selective_update() {
-    selective_service=$1
-    record_service_update "$@"
-    compose_started=true
-    compose up \
-        --detach \
-        --no-build \
-        --no-deps \
-        --force-recreate \
-        "$selective_service"
-    wait_for_healthy "$selective_service" 60
-}
-
 if [ "$remove_cloudflared" = true ]; then
     log "Removing the disabled Cloudflare Tunnel connector"
-    record_service_update cloudflared "$existing_cloudflared_id"
-    compose_started=true
-    previous_compose rm --stop --force cloudflared
+    docker stop "$existing_cloudflared_id" >/dev/null
+    docker rm "$existing_cloudflared_id" >/dev/null
 fi
 
-if [ "$rebuild_all" = true ]; then
-    log "Force-recreating the all-Docker deployment"
-    record_service_update hardware "$existing_hardware_id"
-    record_service_update api "$existing_api_id"
-    record_service_update modemdeck "$existing_web_id"
-    if [ "$cloudflare_enabled" = true ]; then
-        record_service_update cloudflared "$existing_cloudflared_id"
-    fi
-    compose_started=true
-    set -- --detach --no-build --force-recreate
-    [ -n "$previous_container_ids" ] || set -- "$@" --remove-orphans
-    compose up "$@"
-elif [ -z "$previous_container_ids" ]; then
+if [ "$existing_deployment" = false ]; then
     log "Starting the all-Docker deployment"
-    compose_started=true
-    compose up --detach --no-build --remove-orphans
+    first_start_attempted=true
+    set -- --detach --no-build --remove-orphans
+    [ "$rebuild_all" != true ] || set -- "$@" --force-recreate
+    compose up "$@"
 else
     log "Applying selected container updates"
-    selected_update=false
-    if [ "$update_hardware" = true ]; then
-        selected_update=true
-        selective_update hardware "$existing_hardware_id"
-    fi
-    if [ "$update_api" = true ]; then
-        selected_update=true
-        selective_update api "$existing_api_id"
-    fi
-    if [ "$update_web" = true ]; then
-        selected_update=true
-        selective_update modemdeck "$existing_web_id"
-    fi
-    if [ "$cloudflare_enabled" = true ] &&
-        [ "$update_cloudflared" = true ]
-    then
-        selected_update=true
-        selective_update cloudflared "$existing_cloudflared_id"
-    fi
-    if [ "$git_deployment" != true ] && [ "$update_updater" = true ]; then
-        selected_update=true
-        selective_update updater "$existing_updater_id"
-    fi
-    if [ "$selected_update" != true ]; then
+    set --
+    [ "$update_hardware" != true ] || set -- "$@" hardware
+    [ "$update_api" != true ] || set -- "$@" api
+    [ "$update_web" != true ] || set -- "$@" modemdeck
+    [ "$update_cloudflared" != true ] || set -- "$@" cloudflared
+    [ "$update_updater" != true ] || set -- "$@" updater
+    if [ "$#" -eq 0 ]; then
         printf '%s\n' 'No running container needs replacement.'
     fi
+    for service do
+        compose up --detach --no-build --no-deps --force-recreate "$service"
+        wait_for_healthy "$service" 60
+    done
 fi
 
 wait_for_healthy hardware 60
@@ -1903,12 +1663,12 @@ if [ "$git_deployment" != true ]; then
     wait_for_healthy updater 60
 fi
 
-if [ -n "$legacy_cloudflared_id" ] &&
-    [ "$(docker inspect --format '{{.State.Running}}' \
-        "$legacy_cloudflared_id" 2>/dev/null || true)" = true ]; then
+if [ -n "$legacy_cloudflared_id" ]; then
     log "Stopping the superseded manual Cloudflare Tunnel connector"
-    docker stop --time 20 "$legacy_cloudflared_id" >/dev/null ||
+    if ! docker stop --time 20 "$legacy_cloudflared_id" >/dev/null; then
+        [ "$existing_deployment" = false ] || fail "could not stop the superseded manual connector: $legacy_cloudflared_id"
         warn "the superseded manual connector is still running: $legacy_cloudflared_id"
+    fi
 fi
 
 if [ "$git_deployment" != true ]; then
@@ -1916,13 +1676,8 @@ if [ "$git_deployment" != true ]; then
     # this invocation deployed, including a deliberate downgrade.
     find_updater_installed_version ||
         fail "updater state volume is unavailable: $updater_state_volume"
-    previous_version="${work_dir}/previous.installed-version"
-    if [ -e "$updater_installed_version_file" ]; then
-        cp -p -- "$updater_installed_version_file" "$previous_version"
-    fi
     printf '%s\n' "$version" >"${updater_installed_version_file}.install"
     chmod 0600 "${updater_installed_version_file}.install"
-    version_write_started=true
     mv -f -- "${updater_installed_version_file}.install" \
         "$updater_installed_version_file"
 fi
@@ -1932,7 +1687,7 @@ repo_gid=$(stat -c %g "$repo_dir")
 env_write_started=true
 install -o "$repo_uid" -g "$repo_gid" -m 0600 "$env_work" "$env_file"
 
-if [ "$mode" = simple ] && [ "$baseline_created" = true ]; then
+if [ "$mode" = simple ] && [ "$baseline_status" != installed ]; then
     mark_state_installed "$service_state_file"
 fi
 if [ "$mode" = simple ]; then

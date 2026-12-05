@@ -104,16 +104,18 @@ using independent image tags for API, Web, and Hardware. API, Web,
 or cloudflared changes retain the running Hardware/ModemManager
 container. Agent/Hardware inputs, Hardware mode, device assignments, and media
 bindings select Hardware for replacement. `--rebuild-all` is the explicit
-escape hatch that rebuilds every image and force-recreates the complete stack.
+option to rebuild all Git images and recreate the selected ModemDeck services.
 Which changed paths select which image is defined once, in
 `deploy/component-paths.sh`, and shared with the release image planner.
 
-When a replaced service of a running deployment does not become healthy,
-`install.sh` recreates every service it replaced with the previous `.env`
-(which it leaves unchanged), removes services it newly created, and reports an
-error if those services do not become healthy again. It does not snapshot or
-roll back application data, so a database migration made by a failed API is not
-undone.
+If the Compose project already has containers, even stopped ones, `install.sh`
+updates only the services named in its plan. On failure it stops and reports
+each ModemDeck service’s container, image and state, along with the checkout
+version, the Updater’s installed version and the state of `.env`. Services may
+be stopped or running different versions. Changes already applied to containers,
+files and application data stay in place for inspection. On a first installation,
+a failed startup still removes the incomplete project and restores host service
+state in simple mode.
 
 ## Apple Push (APNs and PushKit)
 

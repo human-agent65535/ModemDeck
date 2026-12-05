@@ -81,6 +81,7 @@ cat >"${test_root}/proc/net/tcp" <<'EOF'
 EOF
 cp "${test_root}/proc/net/tcp" "${test_root}/proc/net/tcp6"
 
+: >"${test_root}/containers"
 cat >"${test_root}/bin/uname" <<'EOF'
 #!/bin/sh
 case "${1:-}" in
@@ -193,19 +194,13 @@ image_id() {
     recorded_id=$(awk -v ref="$1" '$1 == ref { id = $2 } END { print id }' \
         "$image_state" 2>/dev/null)
     if [ -z "$recorded_id" ]; then
-        case "$1" in modemdeck-installer-rollback:*) return 1 ;; esac
         recorded_id="sha256:present-$(printf '%s' "$1" | cksum | awk '{ print $1 }')"
     fi
     printf '%s\n' "$recorded_id"
 }
 
 container_for() {
-    case "$1" in
-        hardware) printf '%s\n' hardware-id ;;
-        api) printf '%s\n' app-id ;;
-        modemdeck) printf '%s\n' web-id ;;
-        *) printf '%s-id\n' "$1" ;;
-    esac
+    awk -v service="$1" '$4 == service { id=$1 } END { print id }' "$container_state"
 }
 services_dir=${MODEMDECK_TEST_SERVICES_DIR}
 
@@ -260,19 +255,6 @@ case "${1:-}" in
             container_id=$argument
         done
         case "$*" in
-            *'com.docker.compose.oneoff'*)
-                for state_file in "$services_dir"/*; do
-                    [ -f "$state_file" ] || continue
-                    service=${state_file##*/}
-                    [ "$(container_for "$service")" = "$container_id" ] || continue
-                    created_from=$(awk -v id="$container_id" '$1 == id { image = $2 } END { print image }' "$container_state")
-                    [ -n "$created_from" ] || exit 1
-                    printf '%s %s %s %s modemdeck False\n' \
-                        "$service" "$created_from" "$(cat "$state_file")" "$container_id"
-                    exit 0
-                done
-                exit 1
-                ;;
             *'{{.Image}}'*)
                 created_from=$(awk -v id="$container_id" \
                     '$1 == id { image = $2 } END { print image }' \
@@ -297,21 +279,8 @@ case "${1:-}" in
                 exit 0
                 ;;
         esac
-        if [ "$container_id" = hardware-id ] && [ -n "${MODEMDECK_TEST_HEALTHY_HARDWARE_IMAGE:-}" ]; then
-            running_image=$(awk '$1 == "hardware-id" { image = $2 } END { print image }' "$container_state")
-            if [ "$running_image" = "$MODEMDECK_TEST_HEALTHY_HARDWARE_IMAGE" ]; then
-                printf '%s\n' healthy
-            else
-                printf '%s\n' unhealthy
-            fi
-            exit 0
-        fi
-        if [ "$container_id" = "${MODEMDECK_TEST_UNHEALTHY_ID:-hardware-id}" ] &&
-            { [ "${MODEMDECK_TEST_DOCKER_HEALTH:-healthy}" = fail ] ||
-                { [ "${MODEMDECK_TEST_DOCKER_HEALTH:-healthy}" = fail-new ] &&
-                    ! cmp -s "$(cat "${MODEMDECK_TEST_DOCKER_UP_MARKER}")" \
-                        "$MODEMDECK_TEST_PREVIOUS_ENV"; }; }
-        then
+        if [ "${MODEMDECK_TEST_DOCKER_HEALTH:-healthy}" = fail ] &&
+            [ "$container_id" = "$(container_for "${MODEMDECK_TEST_UNHEALTHY_SERVICE:-hardware}")" ]; then
             printf '%s\n' unhealthy
         else
             printf '%s\n' healthy
@@ -326,29 +295,18 @@ case "${1:-}" in
         ;;
     start|stop)
         for container_id in "$@"; do :; done
+        if [ "$container_id" = manual-cloudflared-id ] && [ "$1" = stop ]; then exit 0; fi
         state_file=$(service_state_file "$container_id") || exit 1
         running=false
-        if [ "$1" = start ] && [ "${MODEMDECK_TEST_EXIT_ON_START:-}" != "$container_id" ]; then
+        if [ "$1" = start ]; then
             running=true
         fi
         printf '%s\n' "$running" >"$state_file"
         exit 0
         ;;
     ps)
-        case " $* " in *' label=com.docker.compose.project=modemdeck '*)
-            for state_file in "$services_dir"/*; do
-                [ -f "$state_file" ] || continue
-                service=${state_file##*/}
-                case " $* " in
-                    *" label=com.docker.compose.service=$service "*) ;;
-                    *' label=com.docker.compose.service='*) continue ;;
-                esac
-                container_for "$service"
-            done
-            exit 0
-        esac
         if [ "${MODEMDECK_TEST_EXISTING_CLOUDFLARED:-false}" = true ]; then
-            printf '%s\n' cloudflared-id
+            printf '%s\n' manual-cloudflared-id
         fi
         exit 0
         ;;
@@ -365,18 +323,6 @@ case "${1:-}" in
         for argument in "$@"; do
             image_name=$argument
         done
-        case "${2:-}" in
-            tag)
-                source_id=$(image_id "$3") || exit 1
-                printf '%s %s\n' "$4" "$source_id" >>"$image_state"
-                exit 0
-                ;;
-            rm)
-                awk -v ref="$image_name" '$1 != ref' "$image_state" >"$image_state.next"
-                mv "$image_state.next" "$image_state"
-                exit 0
-                ;;
-        esac
         if [ "${2:-}" = inspect ]; then
             inspected_id=$(image_id "$image_name") || exit 1
         fi
@@ -400,12 +346,13 @@ action=
 hash_service=
 env_file=
 compose_files=
+base_compose_file=
 services=
 previous_argument=
 for argument in "$@"; do
     if [ "$previous_argument" = --hash ]; then
         hash_service=$argument
-    elif [ -n "$action" ] && [ "$previous_argument" != --pull ]; then
+    elif [ -n "$action" ] && [ "$previous_argument" != --format ]; then
         case "$argument" in
             -*) ;;
             *) services="${services} ${argument}" ;;
@@ -416,6 +363,7 @@ for argument in "$@"; do
     fi
     if [ "$previous_argument" = -f ]; then
         compose_files="${compose_files} ${argument}"
+        [ -n "$base_compose_file" ] || base_compose_file=$argument
     fi
     case "$argument" in
         version|config|ps|build|run|up|down|rm|start|stop|logs)
@@ -485,25 +433,18 @@ case "$action" in
             printf '%s sha256:built-%s\n' \
                 "$(service_image "$service")" "$((built_count + 1))" \
                 >>"$image_state"
-            [ "$service" != "${MODEMDECK_TEST_FAIL_BUILD_AFTER:-}" ] || exit 1
         done
         exit 0
         ;;
     config)
         if [ -n "$hash_service" ]; then
             printf '%s %s\n' "$hash_service" "$(service_image "$hash_service")"
-        elif [ -n "$services" ]; then
-            # Canonical YAML; Compose also renders the services a selected
-            # service depends on.
-            printf '%s\n' 'name: modemdeck' 'services:'
-            for service in api hardware modemdeck cloudflared updater; do
-                printf '  %s:\n    image: %s\n    networks:\n      default: null\n' \
-                    "$service" "$(service_image "$service")"
-            done
-            printf '%s\n' 'networks:' '  default:' '    name: modemdeck_default'
         fi
         ;;
     ps)
+        case " $* " in *' --format '*)
+            [ ! -f "${MODEMDECK_TEST_FAIL_STATUS_AFTER_UP:-}" ] || exit 1 ;;
+        esac
         for state_file in "$services_dir"/*; do
             [ -f "$state_file" ] || continue
             service=${state_file##*/}
@@ -511,7 +452,15 @@ case "$action" in
                 case "$services " in *" $service "*) ;; *) continue ;; esac
             fi
             case " $* " in *' --all '*) ;; *) [ "$(cat "$state_file")" = true ] || continue ;; esac
-            container_for "$service"
+            id=$(container_for "$service")
+            case " $* " in
+                *' --format '*)
+                    state=exited
+                    [ "$(cat "$state_file")" != true ] || state=running
+                    ref=$(awk -v id="$id" '$1 == id { print $3 }' "$container_state")
+                    printf '%s %s %s %s False\n' "$service" "$id" "$state" "$ref" ;;
+                *) printf '%s\n' "$id" ;;
+            esac
         done
         ;;
     rm|start|stop)
@@ -531,15 +480,16 @@ case "$action" in
         done
         ;;
     up)
-        # Record which Compose environment the running containers use, and
-        # the image ID each created container runs.
-        printf '%s\n' "$env_file" >"${MODEMDECK_TEST_DOCKER_UP_MARKER}"
+        if [ -n "${MODEMDECK_TEST_FAIL_STATUS_AFTER_UP:-}" ]; then
+            touch "$MODEMDECK_TEST_FAIL_STATUS_AFTER_UP"
+        fi
         case " $* " in *' --remove-orphans '*) COMPOSE_REMOVE_ORPHANS=true ;; esac
         if [ "${COMPOSE_REMOVE_ORPHANS:-false}" = true ]; then
             for state_file in "$services_dir"/*; do
                 [ -f "$state_file" ] || continue
                 case "${state_file##*/}" in
                     hardware|api|modemdeck|updater) continue ;;
+                    metrics) if grep -q '^  metrics:$' "$base_compose_file"; then continue; fi ;;
                     cloudflared)
                         case "$compose_files" in *docker-compose.cloudflare.yml*) continue ;; esac
                         ;;
@@ -549,32 +499,24 @@ case "$action" in
         fi
         if [ -z "$services" ]; then
             services='hardware api modemdeck'
+            if grep -q '^  metrics:$' "$base_compose_file"; then
+                services="$services metrics"
+            fi
             case "$compose_files" in
                 *docker-compose.cloudflare.yml*) services="${services} cloudflared" ;;
             esac
             [ "${COMPOSE_PROFILES:-}" != ota ] || services="${services} updater"
         fi
         for service in $services; do
-            case " $* " in *' --no-start '*) running=false ;; *) running=true ;; esac
             ref=$(service_image "$service")
-            created_image=$(image_id "$ref")
-            case " $* " in
-                *' --pull never '*)
-                    if [ "${MODEMDECK_TEST_CORRUPT_ROLLBACK:-}" = true ]; then
-                        case "$service" in
-                            hardware) created_image=sha256:wrong ;;
-                            modemdeck) running=true ;;
-                        esac
-                    fi
-                    ;;
-            esac
-            printf '%s\n' "$running" >"${services_dir}/${service}"
-            printf '%s %s %s\n' "$(container_for "$service")" \
-                "$created_image" "$ref" >>"$container_state"
+            created_image=$(image_id "$ref") || exit 1
+            id="$service-$(awk 'END { print NR+1 }' "$container_state")"
+            printf '%s\n' true >"${services_dir}/${service}"
+            printf '%s %s %s %s\n' "$id" "$created_image" "$ref" "$service" >>"$container_state"
         done
         ;;
     down)
-        rm -f -- "${MODEMDECK_TEST_DOCKER_UP_MARKER}" "$services_dir"/*
+        rm -f -- "$services_dir"/*
         ;;
 esac
 EOF
@@ -698,7 +640,6 @@ common_env() {
         PATH="${test_root}/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
         TMPDIR="${test_root}/tmp" \
         MODEMDECK_TEST_COMMAND_LOG="${test_root}/commands.log" \
-        MODEMDECK_TEST_DOCKER_UP_MARKER="${test_root}/docker-up" \
         MODEMDECK_TEST_SYSTEMCTL_STATE_DIR="${test_root}/systemctl" \
         MODEMDECK_TEST_UPDATER_STATE_DIR="${test_root}/updater-state" \
         MODEMDECK_TEST_IMAGE_STATE="${test_root}/images" \
@@ -729,7 +670,8 @@ assert_release_pulls() {
 }
 
 running_images() {
-    for id in app-id web-id hardware-id updater-id; do
+    for service in api modemdeck hardware updater; do
+        id=$(awk -v s="$service" '$4 == s {id=$1} END {print id}' "${test_root}/containers")
         [ "$(common_env docker inspect --format '{{.State.Running}}' "$id")" = true ] ||
             fail "$id is not running"
         common_env docker inspect --format '{{.Image}}' "$id" || return 1
@@ -750,22 +692,26 @@ EOF
     [ -n "$metrics_id" ] || fail "fixture did not create the extra service"
     assert_metrics_retained() {
         [ "$(extra_compose ps -q metrics)" = "$metrics_id" ] ||
-            fail "update lost the running extra service"
-        [ "$(awk -v id="$metrics_id" '$1 == id { n++ } END { print n+0 }' "${test_root}/containers")" = 1 ] ||
-            fail "update recreated the extra service"
+            fail "update lost or recreated the running extra service"
     }
     printf '%s\n' 'eyJhbGciOiJIUzI1NiJ9X19tb2RlbWRlY2tfZGVwbG95bWVudF90ZXN0X3Rva2VuX19sb25nX2Vub3VnaF9mb3JfdmFsaWRhdGlvbg' \
         >"${test_root}/token"
     for plan in selective rebuild; do
+        if [ "$plan" = rebuild ]; then
+            # Also protect a service declared directly in the main Compose model.
+            sed '1d' "${test_root}/extra.yml" >"${test_root}/metrics.yml"
+            sed "/^services:$/r ${test_root}/metrics.yml" "${fixture}/docker-compose.yml" >"${test_root}/with-metrics.yml"
+            mv "${test_root}/with-metrics.yml" "${fixture}/docker-compose.yml"
+            git -C "$fixture" -c user.name=test -c user.email=test@example.invalid commit --quiet -am sidecar
+        fi
         common_env "${fixture}/install.sh" --git --cloudflare-token-file "${test_root}/token" \
             >"${test_root}/enable.log" 2>&1 || fail "could not enable the connector"
         assert_metrics_retained
         grep -qx true "${test_root}/services/cloudflared" || fail "fixture connector is missing"
-        cp "${fixture}/.env" "${test_root}/enabled.env"
         set -- --git --disable-cloudflare
         [ "$plan" = selective ] || set -- "$@" --rebuild-all
-        if common_env COMPOSE_REMOVE_ORPHANS=true MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
-            MODEMDECK_TEST_UNHEALTHY_ID=web-id MODEMDECK_TEST_PREVIOUS_ENV="${test_root}/enabled.env" \
+        if common_env COMPOSE_REMOVE_ORPHANS=true MODEMDECK_TEST_DOCKER_HEALTH=fail \
+            MODEMDECK_TEST_UNHEALTHY_SERVICE=modemdeck \
             "${fixture}/install.sh" "$@" >"${test_root}/failed-disable.log" 2>&1
         then
             fail "expected $plan update to fail at Web health check"
@@ -773,59 +719,13 @@ EOF
         grep -Fq 'modemdeck did not become healthy' "${test_root}/failed-disable.log" ||
             fail "$plan update did not reach the Web health check"
         assert_metrics_retained
-        grep -qx true "${test_root}/services/cloudflared" || fail "$plan rollback lost the connector"
-        grep -Fq 'replaced services were restored' "${test_root}/failed-disable.log" ||
-            fail "$plan rollback could not confirm recovery"
+        [ ! -e "${test_root}/services/cloudflared" ] || fail "$plan failure recreated the removed connector"
         common_env COMPOSE_REMOVE_ORPHANS=true "${fixture}/install.sh" "$@" \
             >"${test_root}/disable.log" 2>&1 || fail "$plan update could not disable the connector"
         assert_metrics_retained
         [ ! -e "${test_root}/services/cloudflared" ] || fail "$plan update kept the disabled connector"
     done
-    printf '%s\n' 'extra-service: selective updates and rebuilds preserved the running sidecar on success and rollback'
-    exit 0
-fi
-
-if [ "${1:-}" = --late-rollback ]; then
-    common_env "${fixture}/install.sh" --git --version old >"${test_root}/install.log" 2>&1
-    printf '%s\n' '# operator comment' >>"${fixture}/.env"
-    cp "${fixture}/.env" "${test_root}/original.env"
-    rm "${test_root}/services/api"
-    printf '%s\n' false >"${test_root}/services/modemdeck"
-    old_hardware=$(common_env docker inspect --format '{{.Image}}' hardware-id)
-    old_web=$(common_env docker inspect --format '{{.Image}}' web-id)
-    for corrupt in false true; do
-        if common_env MODEMDECK_TEST_FAIL_COMMIT_ENV="${fixture}/.env" \
-            MODEMDECK_INSTALL_STATE_DIR="${test_root}/new-state" \
-            MODEMDECK_TEST_CORRUPT_ROLLBACK="$corrupt" \
-            "${fixture}/install.sh" --git --rebuild-all --version next >"${test_root}/late.log" 2>&1
-        then
-            fail "installer accepted the failed host state write"
-        fi
-        grep -qx 'MODEMDECK_HARDWARE_VERSION=next' "${test_root}/late.log" ||
-            fail "host state write did not fail after the environment was replaced"
-        cmp -s "${test_root}/original.env" "${fixture}/.env" || fail "late failure left the new .env"
-        [ ! -e "${test_root}/services/api" ] || fail "late rollback left the newly created API"
-        if [ "$corrupt" = false ]; then
-            [ "$(common_env docker inspect --format '{{.Image}}' hardware-id)" = "$old_hardware" ] ||
-                fail "late rollback left Hardware on the wrong image"
-            [ "$(common_env docker inspect --format '{{.Image}}' web-id)" = "$old_web" ] ||
-                fail "late rollback left Web on the wrong image"
-            grep -qx true "${test_root}/services/hardware" || fail "late rollback left Hardware stopped"
-            grep -qx false "${test_root}/services/modemdeck" || fail "late rollback started Web"
-            grep -Fq 'replaced services were restored' "${test_root}/late.log" ||
-                fail "installer did not confirm successful rollback"
-        else
-            grep -Fq 'ROLLBACK FAILED' "${test_root}/late.log" || fail "undetected rollback mismatch"
-            for service in hardware modemdeck; do
-                grep -Eq "^[-+]$service " "${test_root}/late.log" ||
-                    fail "rollback mismatch did not identify $service"
-            done
-            if grep -Fq 'replaced services were restored' "${test_root}/late.log"; then
-                fail "installer claimed recovery with mismatched services"
-            fi
-        fi
-    done
-    printf '%s\n' 'late-rollback: restored the installed environment and verified actual images and run states'
+    printf '%s\n' 'extra-service: selective updates and rebuilds preserved the running sidecar on success and failure'
     exit 0
 fi
 
@@ -856,28 +756,19 @@ if [ "${1:-}" = --prepare-data ]; then
         fi
     done
     ln -s "${test_root}/outside" "${test_root}/data/escape"
-    for exits_on_start in '' app-id; do
-        if common_env MODEMDECK_TEST_EXIT_ON_START="$exits_on_start" \
-            "${fixture}/install.sh" --git --rebuild-all --version next >"${test_root}/prepare.log" 2>&1
-        then
-            fail "installer accepted a symlink in application data"
-        fi
-        grep -Fq 'application data must not contain symbolic links' "${test_root}/prepare.log" ||
-            fail "repair did not reach the injected data preparation failure"
-        if [ -z "$exits_on_start" ]; then
-            grep -qx true "${test_root}/services/api" || fail "exit handler left API stopped"
-        else
-            grep -Fq 'ROLLBACK FAILED' "${test_root}/prepare.log" ||
-                fail "exit handler did not report that the previous API exited after startup"
-        fi
-        [ ! -e "${test_root}/services/hardware" ] || fail "exit handler created Hardware"
-    done
-    printf '%s\n' 'prepare-data: preserved API and Hardware states and detected an unsuccessful restart'
+    if common_env "${fixture}/install.sh" --git --rebuild-all --version next >"${test_root}/prepare.log" 2>&1; then
+        fail "installer accepted a symlink in application data"
+    fi
+    grep -Fq 'application data must not contain symbolic links' "${test_root}/prepare.log" ||
+        fail "repair did not reach the injected data preparation failure"
+    grep -qx false "${test_root}/services/api" || fail "failure restarted the quiesced API"
+    grep -q '^  api: stopped' "${test_root}/prepare.log" || fail "report missed the stopped API"
+    [ ! -e "${test_root}/services/hardware" ] || fail "failure created Hardware"
+    printf '%s\n' 'prepare-data: successful preparation starts only API; failed preparation leaves it stopped'
     exit 0
 fi
 
 if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
-    [ "${1:-}" = --release-rollback ] ||
     [ "${1:-}" = --partial-repair ]; then
     if ! common_env "${fixture}/install.sh" --mode simple --version v1.9.3 \
         >"${test_root}/release-output.log" 2>&1
@@ -890,48 +781,13 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
         printf '%s\n' 'release-digests: pulled all four images by verified digest'
         exit 0
     fi
-    if [ "$1" = --release-rollback ]; then
-        cp "${fixture}/.env" "${test_root}/old.env"
-        running_images >"${test_root}/old.images"
-        version_file="${test_root}/updater-state/installed-version"
-        for original in present absent; do
-            if [ "$original" = present ]; then
-                # The updater also accepts CRLF. Rollback must preserve the bytes.
-                printf 'v1.9.3\r\n' >"$version_file"
-                cp "$version_file" "${test_root}/old.version"
-            else
-                rm "$version_file"
-            fi
-            if common_env MODEMDECK_TEST_DIGEST_OFFSET=4 \
-                MODEMDECK_TEST_FAIL_COMMIT_ENV="${fixture}/.env" \
-                MODEMDECK_INSTALL_STATE_DIR="${test_root}/new-state" \
-                "${fixture}/install.sh" --version v1.9.4 >"${test_root}/late.log" 2>&1
-            then
-                fail "Release installation accepted the failed host state write"
-            fi
-            grep -qx 'MODEMDECK_HARDWARE_VERSION=v1.9.4' "${test_root}/late.log" ||
-                fail "Release installation did not reach the host state write"
-            running_images >"${test_root}/after.images"
-            cmp "${test_root}/old.images" "${test_root}/after.images" || fail "Release rollback left new images"
-            cmp "${test_root}/old.env" "${fixture}/.env" || fail "Release rollback left the new .env"
-            if [ "$original" = present ]; then
-                cmp "${test_root}/old.version" "$version_file" || fail "Release rollback changed installed-version"
-            else
-                [ ! -e "$version_file" ] || fail "Release rollback created installed-version"
-            fi
-            grep -Fq 'replaced services were restored' "${test_root}/late.log" ||
-                fail "installer did not confirm Release rollback"
-        done
-        printf '%s\n' 'release-rollback: restored four images, .env and the original installed-version state'
-        exit 0
-    fi
     if [ "$1" = --release-to-git ]; then
         # A digest pull does not create a version tag. Both Git invocations
         # leave the running Release updater in its disabled Compose profile.
         assert_release_pulls
         MODEMDECK_TEST_MISSING_IMAGE=ghcr.io/human-agent65535/modemdeck-updater:v1.9.3
         export MODEMDECK_TEST_MISSING_IMAGE
-        updater_before=$(awk '$1 == "updater-id"' "${test_root}/containers")
+        updater_before=$(awk '$4 == "updater"' "${test_root}/containers")
         old_updater_ref=$(sed -n 's/^MODEMDECK_UPDATER_IMAGE_REF=//p' "${fixture}/.env")
         common_env "${fixture}/install.sh" --git --rebuild-all --mode simple \
             >"${test_root}/switch-to-git.log" 2>&1 || {
@@ -945,51 +801,10 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
         }
         grep -qx true "${test_root}/services/updater" ||
             fail "the Release updater did not remain running"
-        [ "$(awk '$1 == "updater-id"' "${test_root}/containers")" = "$updater_before" ] ||
+        [ "$(awk '$4 == "updater"' "${test_root}/containers")" = "$updater_before" ] ||
             fail "a Git installation recreated the Release updater"
-        if [ "${2:-}" = legacy ]; then
-            # Older Git installs cleared both fields while retaining the Release container.
-            sed -e 's/^MODEMDECK_UPDATER_IMAGE_REF=.*/MODEMDECK_UPDATER_IMAGE_REF=/' \
-                -e 's/^MODEMDECK_UPDATER_SELF_IMAGE=.*/MODEMDECK_UPDATER_SELF_IMAGE=/' \
-                "${fixture}/.env" >"${test_root}/git.env"
-            cp "${test_root}/git.env" "${fixture}/.env"
-            # A recovered reference still has to resolve to the container's image ID.
-            cp "${test_root}/images" "${test_root}/valid.images"
-            printf '%s %s\n' "${old_updater_ref#*@}" sha256:wrong >>"${test_root}/images"
-            : >"${test_root}/commands.log"
-            if common_env MODEMDECK_TEST_DIGEST_OFFSET=4 "${fixture}/install.sh" --version v1.9.4 \
-                >"${test_root}/mismatch.log" 2>&1
-            then
-                fail "switch accepted a digest resolving to a different Updater image ID"
-            fi
-            grep -Fq "$old_updater_ref does not resolve to container image" "${test_root}/mismatch.log" ||
-                fail "switch did not check the recovered digest against the Updater image ID"
-            if grep -Eq '^docker\|(start |stop |compose .* (up|start|stop|rm|down) )' "${test_root}/commands.log"; then
-                fail "switch modified containers before verifying the recovered digest"
-            fi
-            mv "${test_root}/valid.images" "${test_root}/images"
-        else
-            grep -Fxq "MODEMDECK_UPDATER_IMAGE_REF=$old_updater_ref" "${fixture}/.env" ||
-                fail "Git installation discarded the retained Updater digest"
-            cp "${fixture}/.env" "${test_root}/git.env"
-        fi
-        running_images >"${test_root}/git.images"
-        if common_env MODEMDECK_TEST_DIGEST_OFFSET=4 \
-            MODEMDECK_INSTALL_STATE_DIR="${test_root}/new-state" \
-            MODEMDECK_TEST_FAIL_COMMIT_ENV="${fixture}/.env" \
-            "${fixture}/install.sh" --version v1.9.4 >"${test_root}/switch-failed.log" 2>&1
-        then
-            fail "expected switch back to Release to fail at the host state write"
-        fi
-        grep -qx 'MODEMDECK_HARDWARE_VERSION=v1.9.4' "${test_root}/switch-failed.log" || {
-            cat "${test_root}/switch-failed.log" >&2
-            fail "switch back to Release did not reach the host state write"
-        }
-        running_images >"${test_root}/after.images"
-        cmp "${test_root}/git.images" "${test_root}/after.images" || fail "rollback lost the Git deployment"
-        cmp "${test_root}/git.env" "${fixture}/.env" || fail "rollback changed the installed Git environment"
-        grep -Fq 'replaced services were restored' "${test_root}/switch-failed.log" ||
-            fail "installer did not confirm recovery of the Git deployment"
+        grep -Fxq "MODEMDECK_UPDATER_IMAGE_REF=$old_updater_ref" "${fixture}/.env" ||
+            fail "Git installation discarded the retained Updater digest"
         common_env MODEMDECK_TEST_DIGEST_OFFSET=4 \
             "${fixture}/install.sh" --version v1.9.4 >"${test_root}/switch-ok.log" 2>&1 || {
             cat "${test_root}/switch-ok.log" >&2
@@ -1006,139 +821,73 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
         cmp "${test_root}/release.images" "${test_root}/after.images" || fail "switch left old images"
         grep -qx 'MODEMDECK_DEPLOYMENT_SOURCE=release' "${fixture}/.env" || fail "switch left Git mode enabled"
         grep -qx 'v1.9.4' "${test_root}/updater-state/installed-version" || fail "switch left the old version"
-        printf 'release-to-git (%s): switched back to Release and restored all four images on failure\n' "${2:-pinned}"
+        printf '%s\n' 'release-to-git: retained the Updater pin and switched all four services back to Release'
         exit 0
     fi
 
-    # Repair a partial deployment. Hardware/API remain healthy, Web was
-    # stopped, and the missing updater fails its health check after creation.
+    # A stopped Web and a missing Updater still belong to an existing deployment.
     printf '%s\n' false >"${test_root}/services/modemdeck"
-    rm -- "${test_root}/services/updater"
-    mv "${fixture}/.env" "${test_root}/before-repair.env"
-    printf '%s\n' pending >"${test_root}/state/install/host-services.rollback"
+    rm "${test_root}/services/updater"
+    cp "${fixture}/.env" "${test_root}/before.env"
     : >"${test_root}/commands.log"
-    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail MODEMDECK_TEST_UNHEALTHY_ID=updater-id \
-        "${fixture}/install.sh" --mode simple --version v1.9.3 >"${test_root}/missing-env.log" 2>&1
-    then
-        fail "repair accepted a missing previous Compose environment"
+    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail MODEMDECK_TEST_UNHEALTHY_SERVICE=modemdeck \
+        "${fixture}/install.sh" --version v1.9.4 >"${test_root}/repair.log" 2>&1; then
+        fail "repair accepted an unhealthy Web"
     fi
-    grep -qx false "${test_root}/services/modemdeck" ||
-        fail "repair started the stopped Web service without a previous Compose environment"
-    if grep -Eq '^docker\|compose .* (up|start|stop|rm|down|build)( |$)' "${test_root}/commands.log"; then
-        fail "repair modified the deployment before checking the previous environment"
+    grep -Fq 'modemdeck did not become healthy' "${test_root}/repair.log" || fail "wrong failure"
+    if grep -Eq '^docker\|(start |stop |rm |compose .* (down|up .* (hardware|api|updater))([ ]|$))|^systemctl\|unmask ' "${test_root}/commands.log"; then
+        fail "repair modified another service or continued after failure"
     fi
-    grep -Fq 'previous Compose environment' "${test_root}/missing-env.log" ||
-        fail "missing previous Compose environment was not reported"
-    grep -qx pending "${test_root}/state/install/host-services.rollback" ||
-        fail "preflight discarded a previous installation's recovery state"
-    rm "${test_root}/state/install/host-services.rollback"
-    cp "${test_root}/before-repair.env" "${fixture}/.env"
-    : >"${test_root}/commands.log"
-    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail \
-        MODEMDECK_TEST_UNHEALTHY_ID=updater-id \
-        "${fixture}/install.sh" --mode simple --version v1.9.3 \
-        >"${test_root}/failed-repair.log" 2>&1
-    then
-        fail "partial deployment unexpectedly repaired the unhealthy updater"
-    fi
-    grep -Fq 'updater did not become healthy' "${test_root}/failed-repair.log" ||
-        fail "partial repair did not reach the new updater's health check"
+    [ "$(grep -Ec '^docker\|compose .* up ' "${test_root}/commands.log")" = 1 ] ||
+        fail "repair did not stop after the first replacement"
+    [ "$(grep -Ec '^docker\|compose .* ps .*--format' "${test_root}/commands.log")" = 2 ] ||
+        fail "expected one initial inventory and one failure report"
+    grep -qx true "${test_root}/services/modemdeck" || fail "failed repair removed Web"
+    [ ! -e "${test_root}/services/updater" ] || fail "repair continued to Updater"
     for service in hardware api; do
-        grep -qx true "${test_root}/services/${service}" ||
-            fail "failed repair took down the running $service"
+        grep -q "^  $service: running previous container" "${test_root}/repair.log" || fail "report missed $service"
     done
-    grep -qx false "${test_root}/services/modemdeck" ||
-        fail "failed repair did not preserve the previously stopped Web service"
-    [ ! -e "${test_root}/services/updater" ] ||
-        fail "failed repair left the new updater behind"
-    cmp -s "${fixture}/.env" "${test_root}/before-repair.env" ||
-        fail "failed repair changed the installed environment"
+    grep -q '^  modemdeck: running replacement' "${test_root}/repair.log" || fail "report missed replaced Web"
+    grep -q '^  updater: unknown (no container listed)' "${test_root}/repair.log" || fail "report guessed Updater"
+    grep -Fq '.env: untouched by installer (MODEMDECK_VERSION=v1.9.3)' "${test_root}/repair.log" || fail "wrong .env"
+    grep -Fq 'Updater installed-version: v1.9.3' "${test_root}/repair.log" || fail "wrong disk release"
+    cmp "${fixture}/.env" "${test_root}/before.env" || fail "early failure changed .env"
 
-    # Even a stopped updater from the release profile makes --git --rebuild-all
-    # a repair of an existing project.
-    rm -- "${test_root}/services/hardware" "${test_root}/services/api" \
-        "${test_root}/services/modemdeck"
+    # Only a stopped container outside the active Git profile remains, with no .env.
+    rm "${test_root}/services/hardware" "${test_root}/services/api" "${test_root}/services/modemdeck" "${fixture}/.env"
     printf '%s\n' false >"${test_root}/services/updater"
-    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail \
-        "${fixture}/install.sh" --git --rebuild-all --mode simple --version repair \
-        >"${test_root}/stopped-project.log" 2>&1
-    then
-        fail "stopped project unexpectedly repaired unhealthy Hardware"
+    : >"${test_root}/commands.log"
+    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail "${fixture}/install.sh" --git --rebuild-all \
+        >"${test_root}/stopped.log" 2>&1; then
+        fail "rebuild accepted unhealthy Hardware"
     fi
-    grep -Fq 'hardware did not become healthy' "${test_root}/stopped-project.log" ||
-        fail "stopped project did not reach Hardware's health check"
-    grep -qx false "${test_root}/services/updater" ||
-        fail "failed repair removed or started the pre-existing updater"
-    for service in hardware api modemdeck; do
-        [ ! -e "${test_root}/services/${service}" ] ||
-            fail "failed rebuild left the new $service container behind"
+    grep -q '^  updater: stopped' "${test_root}/stopped.log" || fail "report missed stopped Updater"
+    grep -Fq '.env: missing' "${test_root}/stopped.log" || fail "report missed absent .env"
+    grep -qx false "${test_root}/services/updater" || fail "rebuild touched the stopped Updater"
+    if grep -Eq '^docker\|compose .* down( |$)' "${test_root}/commands.log"; then fail "repair ran down"; fi
+    [ ! -e "${test_root}/services/api" ] || fail "rebuild continued past the Hardware failure"
+
+    if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail MODEMDECK_TEST_FAIL_STATUS_AFTER_UP="${test_root}/ps-fail" \
+        "${fixture}/install.sh" --git --rebuild-all >"${test_root}/unknown.log" 2>&1; then
+        fail "rebuild accepted unreadable status"
+    fi
+    for service in hardware api modemdeck updater cloudflared; do
+        grep -q "^  $service: unknown (status unavailable)" "${test_root}/unknown.log" ||
+            fail "report guessed $service after a failed status read"
     done
-    # Start a Git deployment, then leave Hardware running, Web stopped and API
-    # missing. A rebuild moves the original tags and creates the missing API.
-    rm "${test_root}/services/updater" "${fixture}/.env"
-    common_env "${fixture}/install.sh" --git --mode simple --version repair \
-        >"${test_root}/git-install.log" 2>&1
-    rm "${test_root}/services/api"
-    printf '%s\n' false >"${test_root}/services/modemdeck"
-    before_hardware=$(common_env docker inspect --format '{{.Image}}' hardware-id)
-    before_web=$(common_env docker inspect --format '{{.Image}}' web-id)
-    cp "${fixture}/.env" "${test_root}/before-rebuild.env"
-    : >"${test_root}/commands.log"
-    if common_env MODEMDECK_TEST_HEALTHY_HARDWARE_IMAGE="$before_hardware" \
-        "${fixture}/install.sh" --git --rebuild-all --mode simple --version repair \
-        >"${test_root}/same-tag-repair.log" 2>&1
-    then
-        fail "same-tag rebuild accepted unhealthy Hardware"
-    fi
-    grep -Fq 'hardware did not become healthy' "${test_root}/same-tag-repair.log" ||
-        fail "same-tag rebuild did not reach Hardware's health check"
-    [ "$(common_env docker inspect --format '{{.Image}}' hardware-id)" = "$before_hardware" ] ||
-        fail "same-tag rollback did not restore the healthy Hardware image"
-    grep -qx true "${test_root}/services/hardware" ||
-        fail "same-tag rollback left Hardware stopped"
-    [ "$(common_env docker inspect --format '{{.Image}}' web-id)" = "$before_web" ] ||
-        fail "same-tag rollback did not restore the Web image"
-    grep -qx false "${test_root}/services/modemdeck" ||
-        fail "same-tag rollback started the previously stopped Web"
-    [ ! -e "${test_root}/services/api" ] || fail "same-tag rollback left the new API"
-    grep -Fq 'replaced services were restored' "${test_root}/same-tag-repair.log" ||
-        fail "same-tag rollback did not verify the restored services"
-    cmp -s "${test_root}/before-rebuild.env" "${fixture}/.env" ||
-        fail "same-tag rollback changed the installed environment"
 
-    # A build can move tags and fail before Compose replaces any container.
-    : >"${test_root}/commands.log"
-    if common_env MODEMDECK_TEST_FAIL_BUILD_AFTER=hardware MODEMDECK_WEB_IMAGE=new-web \
-        "${fixture}/install.sh" --git --rebuild-all --mode simple --version repair \
-        >"${test_root}/partial-build.log" 2>&1
-    then
-        fail "installer accepted a failed same-tag build"
+    # A late failure must report the files actually committed.
+    if common_env MODEMDECK_TEST_DIGEST_OFFSET=4 MODEMDECK_INSTALL_STATE_DIR="${test_root}/new-state" \
+        MODEMDECK_TEST_FAIL_COMMIT_ENV="${fixture}/.env" \
+        "${fixture}/install.sh" --version v1.9.4 >"${test_root}/late.log" 2>&1; then
+        fail "installation accepted a failed host-state write"
     fi
-    grep -Eq '^docker\|compose .* build hardware api modemdeck$' "${test_root}/commands.log" ||
-        fail "build failure fixture did not reach the rebuild"
-    if grep -Eq '^docker\|compose .* (up|start|stop|rm|down)( |$)' "${test_root}/commands.log"; then
-        fail "build failure touched the original containers"
-    fi
-    [ "$(common_env docker image inspect --format '{{.Id}}' modemdeck-hardware:repair)" = "$before_hardware" ] ||
-        fail "partial build left the installed Hardware tag on the new image"
-    if grep -q '^modemdeck-installer-rollback:' "${test_root}/images"; then
-        fail "rollback left temporary image tags after recovery"
-    fi
-
-    # Drift on any original service must be detected before build or up.
-    printf '%s %s\n' modemdeck-web:repair sha256:unrelated >>"${test_root}/images"
-    : >"${test_root}/commands.log"
-    if common_env "${fixture}/install.sh" --git --rebuild-all --mode simple --version repair \
-        >"${test_root}/stale-image.log" 2>&1
-    then
-        fail "rebuild accepted a drifted tag for the stopped Web service"
-    fi
-    grep -Fq 'cannot restore modemdeck: previous Compose image modemdeck-web:repair' "${test_root}/stale-image.log" ||
-        fail "drifted Web image error did not identify the service"
-    if grep -Eq '^docker\|compose .* (up|start|stop|rm|down|build)( |$)' "${test_root}/commands.log"; then
-        fail "rebuild modified the deployment before detecting the drifted tag"
-    fi
-    printf '%s\n' 'partial-repair: verified preflight and rollback of images and service states'
+    grep -Fq '.env: matches the requested configuration (MODEMDECK_VERSION=v1.9.4)' "${test_root}/late.log" ||
+        fail "late failure did not report the installed .env"
+    grep -Fq 'Updater installed-version: v1.9.4' "${test_root}/late.log" || fail "late failure reported the wrong release"
+    grep -qx 'MODEMDECK_VERSION=v1.9.4' "${fixture}/.env" || fail "late failure changed .env"
+    grep -qx 'v1.9.4' "${test_root}/updater-state/installed-version" || fail "late failure changed installed-version"
+    printf '%s\n' 'partial-repair: failure stopped at the selected service and reported live containers and disk state'
     exit 0
 fi
 
@@ -1250,7 +999,6 @@ grep -Eq "^chown\\|-h [^ ]+ ${test_root}/data( |$)" \
     fail "data ownership normalization can dereference symbolic links"
 
 # Advanced mode must never mutate host services and must preserve local state.
-rm -f -- "${test_root}/docker-up"
 : >"${test_root}/commands.log"
 rm -f -- "${test_root}/systemctl/modemdeck-agent.service"
 write_unit_state ModemManager.service enabled 1
@@ -1417,6 +1165,8 @@ grep -qx 'MODEMDECK_CLOUDFLARE_ENABLED=true' "${fixture}/.env" ||
     fail "relay cleanup disabled Tunnel"
 grep -Fq 'docker-compose.cloudflare.yml' "${test_root}/commands.log" ||
     fail "relay cleanup removed Tunnel override"
+grep -Fqx 'docker|stop --time 20 manual-cloudflared-id' "${test_root}/commands.log" ||
+    fail "installer did not retire the running manual connector"
 grep -Eq '^docker\|compose .* up .* --force-recreate api$' \
     "${test_root}/commands.log" || fail "relay cleanup did not reload API mounts"
 if grep -Eq '^docker\|compose .* up .* (hardware|cloudflared)( |$)' "${test_root}/commands.log"; then
@@ -1554,184 +1304,8 @@ grep -Eq '^docker\|compose .* up .* --force-recreate hardware$' \
     "${test_root}/commands.log" ||
     fail "external media-binding update did not replace Hardware"
 
-# A failed selective update puts the replaced container back on the previous
-# Compose environment, which stays installed unchanged.
-cp "${test_root}/media-bindings.json" "${test_root}/media-bindings.before"
-cp "${fixture}/.env" "${test_root}/before-failed-update.env"
-printf '\n' >>"${test_root}/media-bindings.json"
-: >"${test_root}/commands.log"
-if common_env \
-    MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
-    MODEMDECK_TEST_PREVIOUS_ENV="${test_root}/before-failed-update.env" \
-    "${fixture}/install.sh" \
-        --git \
-        --mode simple \
-        --version selective-v2 \
-        --media-bindings-file "${test_root}/media-bindings.json" \
-        >"${test_root}/failed-update-output.log" 2>&1
-then
-    fail "failed Hardware update was reported as successful"
-fi
-grep -E -- ' --env-file [^ ]+/previous\.env ' "${test_root}/commands.log" |
-    grep -Eq ' up --pull never --detach --no-build --no-deps --force-recreate hardware$' ||
-    fail "failed Hardware update did not recreate Hardware on the previous environment"
-if grep -Eq '^docker\|compose .* up .* (api|modemdeck)( |$)' "${test_root}/commands.log"; then
-    fail "failed Hardware update rolled back a service it did not replace"
-fi
-grep -Fq 'restoring replaced services (hardware) with the previous Compose environment' \
-    "${test_root}/failed-update-output.log" ||
-    fail "failed update did not report the rollback"
-grep -Fq 'replaced services were restored' "${test_root}/failed-update-output.log" ||
-    fail "successful rollback was not reported"
-if grep -Fq 'retaining the existing deployment' "${test_root}/failed-update-output.log"; then
-    fail "failed update claimed the replaced deployment was retained"
-fi
-cmp -s "${fixture}/.env" "${test_root}/before-failed-update.env" ||
-    fail "failed update changed the installed Compose environment"
-
-# The first upgrade to a release with a Quick Start setup code starts from a
-# .env that has no MODEMDECK_SETUP_CODE_FILE. Rolling back on that unchanged
-# .env must still load the Compose project.
-grep -v '^MODEMDECK_SETUP_CODE_FILE=' "${test_root}/before-failed-update.env" \
-    >"${fixture}/.env"
-cp "${fixture}/.env" "${test_root}/before-setup-code.env"
-printf '\n' >>"${test_root}/media-bindings.json"
-: >"${test_root}/commands.log"
-if common_env env -u MODEMDECK_SETUP_CODE_FILE \
-    MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
-    MODEMDECK_TEST_PREVIOUS_ENV="${test_root}/before-setup-code.env" \
-    "${fixture}/install.sh" \
-        --git \
-        --mode simple \
-        --version selective-v2 \
-        --media-bindings-file "${test_root}/media-bindings.json" \
-        >"${test_root}/old-env-failed-update-output.log" 2>&1
-then
-    fail "failed Hardware update from an old .env was reported as successful"
-fi
-grep -E -- ' --env-file [^ ]+/previous\.env ' "${test_root}/commands.log" |
-    grep -Eq ' up --pull never --detach --no-build --no-deps --force-recreate hardware$' ||
-    fail "failed update from an old .env did not recreate Hardware on it"
-grep -Fq 'replaced services were restored' \
-    "${test_root}/old-env-failed-update-output.log" ||
-    fail "rollback on a .env without the setup code file did not succeed"
-if grep -Fq 'ROLLBACK FAILED' "${test_root}/old-env-failed-update-output.log"; then
-    fail "rollback on a .env without the setup code file failed"
-fi
-cmp -s "${fixture}/.env" "${test_root}/before-setup-code.env" ||
-    fail "failed update changed the old Compose environment"
-cp "${test_root}/before-failed-update.env" "${fixture}/.env"
-
-# A rollback that cannot restore a healthy service is an explicit error.
-: >"${test_root}/commands.log"
-if common_env \
-    MODEMDECK_TEST_DOCKER_HEALTH=fail \
-    "${fixture}/install.sh" \
-        --git \
-        --mode simple \
-        --version selective-v2 \
-        --media-bindings-file "${test_root}/media-bindings.json" \
-        >"${test_root}/failed-rollback-output.log" 2>&1
-then
-    fail "failed Hardware update with a failed rollback was reported as successful"
-fi
-grep -Fq 'rollback: hardware did not become healthy on the previous configuration' \
-    "${test_root}/failed-rollback-output.log" ||
-    fail "failed rollback did not name the unhealthy service"
-grep -Fq 'ROLLBACK FAILED: could not confirm recovery' \
-    "${test_root}/failed-rollback-output.log" ||
-    fail "failed rollback was not reported as an error"
-cp "${test_root}/media-bindings.before" "${test_root}/media-bindings.json"
-
-# A --git rebuild under the tag the previous .env already uses replaces the
-# previous image. Rollback must recover the ID and the installed tag.
-printf '%s\n' '# same-tag rebuild' >>"${fixture}/hardware/Dockerfile"
-git -C "$fixture" \
-    -c user.name=ModemDeck \
-    -c user.email=modemdeck@example.invalid \
-    commit --quiet -am 'change Hardware input'
-same_tag=$(sed -n 's/^MODEMDECK_HARDWARE_VERSION=//p' "${fixture}/.env")
-[ -n "$same_tag" ] || fail "fixture has no installed Hardware version"
-cp "${fixture}/.env" "${test_root}/before-same-tag.env"
-same_tag_id=$(common_env docker inspect --format '{{.Image}}' hardware-id)
-: >"${test_root}/commands.log"
-if common_env \
-    MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
-    MODEMDECK_TEST_PREVIOUS_ENV="${test_root}/before-same-tag.env" \
-    "${fixture}/install.sh" \
-        --git \
-        --mode simple \
-        --version "$same_tag" \
-        --media-bindings-file "${test_root}/media-bindings.json" \
-        >"${test_root}/same-tag-output.log" 2>&1
-then
-    fail "failed same-tag Hardware rebuild was reported as successful"
-fi
-grep -Eq '^docker\|compose .* build hardware( |$)' "${test_root}/commands.log" ||
-    fail "same-tag case did not rebuild Hardware"
-[ "$(common_env docker inspect --format '{{.Image}}' hardware-id)" = "$same_tag_id" ] ||
-    fail "same-tag rollback did not restore the previous Hardware image"
-[ "$(common_env docker image inspect --format '{{.Id}}' "modemdeck-hardware:${same_tag}")" = "$same_tag_id" ] ||
-    fail "same-tag rollback did not restore the installed Hardware tag"
-grep -Fq 'replaced services were restored' "${test_root}/same-tag-output.log" ||
-    fail "same-tag rollback did not verify the restored Hardware"
-cmp -s "${fixture}/.env" "${test_root}/before-same-tag.env" ||
-    fail "failed same-tag update changed the installed Compose environment"
-git -C "$fixture" reset --quiet --hard HEAD~1
-
-# A Release install pins Hardware by digest. A later --git rebuild under the
-# same version tag leaves that digest-addressed image in place, so the
-# rollback restores Hardware onto it.
-printf '%s\n' '# same-tag rebuild after a Release install' \
-    >>"${fixture}/hardware/Dockerfile"
-git -C "$fixture" \
-    -c user.name=ModemDeck \
-    -c user.email=modemdeck@example.invalid \
-    commit --quiet -am 'change Hardware input after a Release install'
-release_hardware_ref="modemdeck-hardware@sha256:$(printf '%064d' 7)"
-grep -v '^MODEMDECK_HARDWARE_IMAGE_REF=' "${test_root}/before-same-tag.env" \
-    >"${fixture}/.env"
-printf 'MODEMDECK_HARDWARE_IMAGE_REF=%s\n' "$release_hardware_ref" \
-    >>"${fixture}/.env"
-cp "${fixture}/.env" "${test_root}/before-digest.env"
-printf '%s sha256:release-hardware\n' "${release_hardware_ref#*@}" \
-    >>"${test_root}/images"
-printf '%s\n' 'hardware-id sha256:release-hardware' >>"${test_root}/containers"
-: >"${test_root}/commands.log"
-if common_env \
-    MODEMDECK_TEST_DOCKER_HEALTH=fail-new \
-    MODEMDECK_TEST_PREVIOUS_ENV="${test_root}/before-digest.env" \
-    "${fixture}/install.sh" \
-        --git \
-        --mode simple \
-        --version "$same_tag" \
-        --media-bindings-file "${test_root}/media-bindings.json" \
-        >"${test_root}/digest-output.log" 2>&1
-then
-    fail "failed same-tag Hardware rebuild after a Release install was reported as successful"
-fi
-grep -Eq '^docker\|compose .* build hardware( |$)' "${test_root}/commands.log" ||
-    fail "digest case did not rebuild Hardware"
-grep -E -- ' --env-file [^ ]+/previous\.env ' "${test_root}/commands.log" |
-    grep -Eq ' up --pull never --detach --no-build --no-deps --force-recreate hardware$' ||
-    fail "rollback did not restore Hardware onto its digest-pinned image"
-if grep -Fq 'cannot be restored' "${test_root}/digest-output.log" ||
-    grep -Fq 'ROLLBACK FAILED' "${test_root}/digest-output.log"
-then
-    fail "rollback treated a digest-pinned Hardware image as overwritten"
-fi
-grep -Fq 'replaced services were restored' "${test_root}/digest-output.log" ||
-    fail "rollback onto the digest-pinned Hardware image was not reported"
-awk '$1 == "hardware-id" { image = $2 } END { print image }' \
-    "${test_root}/containers" | grep -qx 'sha256:release-hardware' ||
-    fail "restored Hardware does not run its previous digest-pinned image"
-cmp -s "${fixture}/.env" "${test_root}/before-digest.env" ||
-    fail "failed digest-pinned update changed the installed Compose environment"
-cp "${test_root}/before-same-tag.env" "${fixture}/.env"
-git -C "$fixture" reset --quiet --hard HEAD~1
-
 # If Hardware and its retained image are both missing, rebuild it using the
-# requested version. There is no previous Hardware container to restore.
+# requested version.
 rm "${test_root}/services/hardware"
 : >"${test_root}/commands.log"
 common_env \
@@ -1773,7 +1347,7 @@ grep -Eq '^docker\|compose .* build hardware api modemdeck( |$)' \
 grep -Eq '^docker\|compose .* up .* --force-recreate( |$)' \
     "${test_root}/commands.log" ||
     fail "--rebuild-all did not force-recreate the deployment"
-grep -Fq 'Update plan:   rebuild and recreate every container' \
+grep -Fq 'Update plan:   rebuild images and recreate all selected ModemDeck services' \
     "${test_root}/full-rebuild-output.log" ||
     fail "--rebuild-all did not report its disruptive update plan"
 for component_key in \
@@ -1784,10 +1358,6 @@ do
     grep -qx "${component_key}=full-v2" "${fixture}/.env" ||
         fail "--rebuild-all did not advance $component_key"
 done
-
-if grep -q '^modemdeck-installer-rollback:' "${test_root}/images"; then
-    fail "successful rebuild left temporary image tags"
-fi
 
 # Selective --git rebuilds use the same path-to-component map as the release
 # planner; run the shared cases through the installer.
