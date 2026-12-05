@@ -190,6 +190,7 @@ make build
 ```
 
 所有工具链都固定在 Docker 中；`make check` 运行完整检查，`make build` 输出到 `dist/`。
+直接运行 `dist/modemdeck` 时，需要与 Debian 12 Bookworm 兼容的 glibc 运行环境。
 
 ## 许可证
 
@@ -427,7 +428,8 @@ make build
 ```
 
 All toolchains are pinned in Docker. `make check` runs the complete checks, and
-`make build` writes artifacts to `dist/`.
+`make build` writes artifacts to `dist/`. Running `dist/modemdeck` directly
+requires a glibc runtime compatible with Debian 12 Bookworm.
 
 ## License
 

@@ -26,6 +26,11 @@ https://www.apache.org/licenses/LICENSE-2.0
 Source Project 目录下的 `notifications/` 与 `newwavelabs/`，并采用相同的
 Apache License 2.0。
 
+## API 镜像
+
+API 镜像使用 Debian 12 Bookworm slim 基础镜像提供的 glibc 共享库。
+其他组件及其许可证见 `THIRD_PARTY_NOTICES.md`。
+
 ---
 
 # Notices (English)
@@ -60,5 +65,8 @@ The SMS alert sounds under `web/src/assets/notifications/` likewise come from
 the `notifications/` and `newwavelabs/` directories in the Android Open Source
 Project source tree above and are licensed under the same Apache License 2.0.
 
-For a summary of other bundled components and their licenses, see
-`THIRD_PARTY_NOTICES.md`.
+## API image
+
+The API image uses the glibc shared libraries provided by its Debian 12
+Bookworm slim base image. See `THIRD_PARTY_NOTICES.md` for the licenses of
+glibc and other bundled components.

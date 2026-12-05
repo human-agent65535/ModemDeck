@@ -40,9 +40,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Go modules linked into the binaries
 
-The Go binaries are statically linked. Each published image ships the
-`LICENSE`, `NOTICE`, `PATENTS`, `COPYING` and `AUTHORS` files of every module
-linked into its binaries, and those of the Go distribution, under
+The Go modules are statically linked into the binaries. Each published image
+ships the `LICENSE`, `NOTICE`, `PATENTS`, `COPYING` and `AUTHORS` files of every
+module linked into its binaries, and those of the Go distribution, under
 `/usr/share/licenses/modemdeck/go-modules/<module>@<version>/`. The image
 build collects them with `go list -deps` and the same build settings as the
 binaries, and fails if a linked module has no license file. `go.mod` and
@@ -82,13 +82,15 @@ Hardware image (`modemdeck-hardware`: Agent, call watchdog and device owner):
 | `github.com/vishvananda/netlink`, `github.com/vishvananda/netns` | Apache License 2.0 |
 | `golang.org/x/net`, `golang.org/x/sync`, `golang.org/x/sys`, `golang.org/x/text` | BSD 3-Clause |
 
-## Static C and C++ runtime in the API binary
+## C and C++ runtimes in the API image
 
-The API binary is linked with `-extldflags=-static` on Debian 12. Besides the
-shared call audio core below, it therefore contains parts of the GNU C Library
-(LGPL-2.1-or-later, with the exceptions in its `COPYING.LIB`) and of the GCC
-runtime libraries `libstdc++` and `libgcc` (GPL-3.0 with the GCC Runtime
-Library Exception) from the Debian 12 `golang` build image.
+The API binary dynamically links the GNU C Library (glibc, LGPL-2.1-or-later
+with the exceptions listed in its license). The Debian 12 Bookworm slim base
+image provides glibc through its `libc6` package, with license information in
+`/usr/share/doc/libc6/copyright`. The API binary statically links the call audio
+core described below and the GCC runtime libraries `libstdc++` and `libgcc`
+(GPL-3.0 with the GCC Runtime Library Exception) from the Debian 12 `golang`
+build image.
 
 ## Web application
 
@@ -165,8 +167,8 @@ the image compiles. The source package is also available from
 
 ## Base images and system packages
 
-The images are built on Alpine Linux (API), the official `docker` CLI image
-(Updater), `nginx` on Alpine (Web) and Debian 13 (hardware). The system
+The images are built on Debian 12 Bookworm slim (API), the official `docker`
+CLI image (Updater), `nginx` on Alpine (Web) and Debian 13 (hardware). The system
 packages installed from those distributions keep their license and copyright
 files in the package metadata of each image (`/usr/share/doc/*/copyright` on
 Debian, the APK database on Alpine).

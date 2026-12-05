@@ -2,7 +2,7 @@
 
 ARG NODE_IMAGE=node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
 ARG GO_IMAGE=golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
-ARG RUNTIME_IMAGE=alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 ARG NGINX_IMAGE=nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900
 ARG DOCKER_CLI_IMAGE=docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
 
@@ -71,15 +71,38 @@ COPY cmd/modemdeck/ ./cmd/modemdeck/
 COPY cmd/modemdeck-updater/ ./cmd/modemdeck-updater/
 COPY internal/ ./internal/
 RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    app_version="${VERSION}" \
-    && test -n "${app_version}" \
-    && \
-    GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
+    --mount=type=cache,target=/root/.cache/go-build <<'EOF'
+set -eu
+test -n "${VERSION}"
+# Resolve cgo's -lstdc++ to the archive while leaving the glibc search unchanged.
+libstdcxx=$(gcc -print-file-name=libstdc++.a)
+test -f "$libstdcxx"
+static_libs=/tmp/modemdeck-static-libs
+mkdir "$static_libs"
+ln -s "$libstdcxx" "${static_libs}/libstdc++.a"
+GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
     go build -mod=readonly -tags=netgo,osusergo -trimpath -buildvcs=false \
-    -ldflags="-s -w -linkmode=external -extldflags=-static \
-      -X main.version=${app_version}" \
+    -ldflags="-s -w -linkmode=external -extldflags '-L${static_libs} -static-libgcc' \
+      -X main.version=${VERSION}" \
     -o /out/modemdeck ./cmd/modemdeck
+rm "${static_libs}/libstdc++.a"
+rmdir "$static_libs"
+
+dynamic_section=$(readelf -dW /out/modemdeck)
+printf '%s\n' "$dynamic_section" | awk '
+    /\(NEEDED\)/ {
+        if ($NF == "[libc.so.6]") libc = 1
+        if ($NF !~ /^\[(libc\.so\.6|libm\.so\.6|ld-linux-(aarch64\.so\.1|x86-64\.so\.2))\]$/) {
+            print "Unexpected API shared library: " $NF > "/dev/stderr"
+            unexpected = 1
+        }
+    }
+    END {
+        if (!libc) print "API must dynamically link libc.so.6" > "/dev/stderr"
+        exit (!libc || unexpected)
+    }
+'
+EOF
 
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
@@ -172,10 +195,12 @@ ARG VCS_REF=unknown
 ARG MODEMDECK_UID=10001
 ARG MODEMDECK_GID=10001
 
-RUN apk add --no-cache ca-certificates=20261020-r0 \
-    && addgroup -S -g "${MODEMDECK_GID}" modemdeck \
-    && adduser -S -D -H -h /nonexistent -s /sbin/nologin \
-        -u "${MODEMDECK_UID}" -G modemdeck modemdeck \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates wget \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid "${MODEMDECK_GID}" modemdeck \
+    && useradd --no-create-home --no-log-init --home-dir /nonexistent --shell /usr/sbin/nologin \
+        --uid "${MODEMDECK_UID}" --gid modemdeck modemdeck \
     && mkdir -p /var/lib/modemdeck /run/modemdeck /tmp \
     && ln -s /var/lib/modemdeck /data \
     && chown -R "${MODEMDECK_UID}:${MODEMDECK_GID}" /var/lib/modemdeck /tmp \
