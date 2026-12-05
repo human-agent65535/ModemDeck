@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
@@ -464,6 +465,55 @@ func TestRunRenewsControlLeaseWhileRefreshIsBlocked(t *testing.T) {
 	}
 }
 
+func TestRunStopsRenewingDisconnectedLeaseWhileRefreshIsBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		baseAgent := connectedAgent(time.Now())
+		baseAgent.health.Provider.Capabilities.Events = true
+		baseAgent.health.Provider.Capabilities.ControlLease = true
+		agent := &controlLeaseEventAgent{
+			fakeAgent:  baseAgent,
+			started:    make(chan struct{}),
+			disconnect: make(chan struct{}),
+		}
+		service, err := New(agent, &fakeRepository{}, messageevents.NewBuffer(8))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go service.Run(ctx, time.Hour, nil)
+		synctest.Wait()
+		if err := service.ensureAgentControlLease(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		blocked, resume := make(chan struct{}), make(chan struct{})
+		defer close(resume)
+		if err := service.SetCallLifecycleObserver(&fakeCallLifecycleObserver{onReconcile: func() {
+			close(blocked)
+			<-resume
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		<-blocked // The event-triggered Refresh holds coordinatorMu.
+		before := agent.renewals.Load()
+		time.Sleep(2 * controlLeaseRenewInterval)
+		synctest.Wait()
+		healthy := agent.renewals.Load()
+		if healthy <= before {
+			t.Fatal("healthy event stream stopped renewing during refresh")
+		}
+
+		close(agent.disconnect)
+		synctest.Wait()
+		time.Sleep(2 * controlLeaseRenewInterval)
+		synctest.Wait()
+		if got := agent.renewals.Load(); got != healthy {
+			t.Fatalf("renewals after disconnect during refresh = %d, want 0", got-healthy)
+		}
+	})
+}
+
 func TestFailedControlReleaseIsNotRenewed(t *testing.T) {
 	t.Parallel()
 
@@ -602,10 +652,7 @@ func waitForAgentEventsHealthy(t *testing.T, service *Service) {
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
 	for {
-		service.controlMu.RLock()
-		healthy := service.agentEventsHealthy
-		service.controlMu.RUnlock()
-		if healthy {
+		if service.agentEventStreamHealthy() {
 			return
 		}
 		select {

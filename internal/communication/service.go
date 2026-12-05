@@ -286,7 +286,7 @@ type Service struct {
 	controlMu             sync.RWMutex
 	controlLeaseSupported bool
 	agentEventsRequired   bool
-	agentEventsHealthy    bool
+	agentEventStream      agentEventStream
 	controlLeaseWanted    bool
 	controlLeaseActive    bool
 
@@ -1362,7 +1362,7 @@ func (s *Service) Run(ctx context.Context, every time.Duration, report func(erro
 	var changeTimer *time.Timer
 	var changeTimerC <-chan time.Time
 	watchFailures := make(chan error, 1)
-	watchStates := make(chan bool)
+	watchStates := make(chan agentEventStream)
 	var watchCancel context.CancelFunc
 	defer func() {
 		if changeTimer != nil {
@@ -1433,9 +1433,11 @@ func (s *Service) Run(ctx context.Context, every time.Duration, report func(erro
 			)
 			cancel()
 			return
-		case healthy := <-watchStates:
-			s.setAgentEventsHealthy(healthy)
-			if healthy {
+		case stream := <-watchStates:
+			s.controlMu.Lock()
+			s.agentEventStream = stream
+			s.controlMu.Unlock()
+			if stream != nil {
 				reportDistinct(
 					s.renewAgentControlLease(ctx),
 					&lastControlLeaseError,
@@ -1525,19 +1527,33 @@ func drainChangeEvents(events <-chan struct{}) {
 	}
 }
 
+// The watcher closes the stream on disconnect even when Run is blocked in
+// Refresh. Run processes each disconnect before accepting the next stream.
+type agentEventStream <-chan struct{}
+
+func (stream agentEventStream) healthy() bool {
+	select {
+	case <-stream:
+		return false
+	default:
+		return stream != nil
+	}
+}
+
 func watchAgentChanges(
 	ctx context.Context,
 	source AgentChangeSource,
 	changes chan<- struct{},
 	failures chan<- error,
-	states chan<- bool,
+	states chan<- agentEventStream,
 ) {
 	for {
 		connected := false
+		done := make(chan struct{})
 		notify := func() {
 			if !connected {
 				select {
-				case states <- true:
+				case states <- done:
 					connected = true
 				case <-ctx.Done():
 					return
@@ -1549,12 +1565,13 @@ func watchAgentChanges(
 			}
 		}
 		err := source.WatchChanges(ctx, notify)
+		close(done)
 		if ctx.Err() != nil {
 			return
 		}
 		if connected {
 			select {
-			case states <- false:
+			case states <- nil:
 			case <-ctx.Done():
 				return
 			}
@@ -1584,7 +1601,7 @@ func (s *Service) updateAgentControlCapabilities(
 	s.controlLeaseSupported = capabilities.ControlLease && available
 	s.agentEventsRequired = capabilities.Events
 	if !capabilities.Events {
-		s.agentEventsHealthy = false
+		s.agentEventStream = nil
 	}
 	if !s.controlLeaseSupported {
 		s.controlLeaseWanted = false
@@ -1593,24 +1610,22 @@ func (s *Service) updateAgentControlCapabilities(
 	s.controlMu.Unlock()
 }
 
-func (s *Service) setAgentEventsHealthy(healthy bool) {
-	s.controlMu.Lock()
-	s.agentEventsHealthy = healthy
-	s.controlMu.Unlock()
-}
-
 func (s *Service) agentEventStreamHealthy() bool {
 	s.controlMu.RLock()
 	defer s.controlMu.RUnlock()
-	return s.agentEventsHealthy
+	return s.agentEventStream.healthy()
 }
 
 func (s *Service) agentControlLeaseRenewable() bool {
 	s.controlMu.RLock()
 	defer s.controlMu.RUnlock()
+	return s.agentControlLeaseRenewableLocked()
+}
+
+func (s *Service) agentControlLeaseRenewableLocked() bool {
 	return s.controlLeaseSupported &&
 		s.controlLeaseWanted &&
-		(!s.agentEventsRequired || s.agentEventsHealthy)
+		(!s.agentEventsRequired || s.agentEventStream.healthy())
 }
 
 func (s *Service) ensureAgentControlLease(ctx context.Context) error {
@@ -1619,7 +1634,7 @@ func (s *Service) ensureAgentControlLease(ctx context.Context) error {
 	defer s.controlMu.Unlock()
 	supported := s.controlLeaseSupported
 	eventsRequired := s.agentEventsRequired
-	eventsHealthy := s.agentEventsHealthy
+	eventsHealthy := s.agentEventStream.healthy()
 	if !supported || !available {
 		return nil
 	}
@@ -1652,6 +1667,9 @@ func (s *Service) renewAgentControlLease(ctx context.Context) error {
 	}
 	s.controlMu.Lock()
 	defer s.controlMu.Unlock()
+	if !s.agentControlLeaseRenewableLocked() {
+		return nil
+	}
 	return s.renewAgentControlLeaseLocked(ctx, lease)
 }
 
@@ -1659,11 +1677,6 @@ func (s *Service) renewAgentControlLeaseLocked(
 	ctx context.Context,
 	lease AgentControlLease,
 ) error {
-	if !s.controlLeaseSupported ||
-		!s.controlLeaseWanted ||
-		(s.agentEventsRequired && !s.agentEventsHealthy) {
-		return nil
-	}
 	renewContext, cancel := context.WithTimeout(
 		normalizeContext(ctx),
 		controlLeaseRequestTimeout,
