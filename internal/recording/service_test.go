@@ -957,14 +957,25 @@ func TestRecoverRemovesReadyFileWithoutMetadata(t *testing.T) {
 }
 
 func TestRecoverDefersOnlyUnreadablePublishedSegment(t *testing.T) {
+	for _, name := range []string{
+		"open ENXIO", "open EACCES", "stat", "read", "unsafe file", "unsafe opened file", "unsafe call directory",
+	} {
+		t.Run(name, func(t *testing.T) {
+			testRecoverDefersOnlyUnreadablePublishedSegment(t, name)
+		})
+	}
+}
+
+func testRecoverDefersOnlyUnreadablePublishedSegment(t *testing.T, failure string) {
+	t.Helper()
 	fixture := newServiceFixture(t, nil)
 	ctx := context.Background()
 	page := createPagesForSerial(
 		generateChecksumTable(), []byte{0x08, 0x00}, pageHeaderTypeEndOfStream, 960, 1, 0,
 	)[0].data
-	createSegment := func(name string, published bool) store.RecordingSegment {
+	createSegment := func(call, name string, published bool) store.RecordingSegment {
 		t.Helper()
-		callID, segmentID := "call-"+name, "segment-"+name
+		callID, segmentID := "call-"+call, "segment-"+name
 		applyServiceTestCall(t, fixture.repository, callID, "", "incoming", true)
 		if _, err := fixture.repository.SetCallRecordingEnabled(ctx, callID, true); err != nil {
 			t.Fatal(err)
@@ -977,7 +988,7 @@ func TestRecoverDefersOnlyUnreadablePublishedSegment(t *testing.T) {
 		}
 		if published {
 			path := filepath.Join(fixture.service.files.root, segment.RelativePath)
-			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(path, page, 0o600); err != nil {
@@ -986,34 +997,113 @@ func TestRecoverDefersOnlyUnreadablePublishedSegment(t *testing.T) {
 		}
 		return segment
 	}
-	first := createSegment("one", true)
-	second := createSegment("two", true)
-	missing := createSegment("missing", false)
+	healthyCall := "two"
+	if failure == "unsafe file" {
+		healthyCall = "one"
+	}
+	healthy := createSegment(healthyCall, "two", true)
+	deferred := createSegment("one", "one", true)
+	missing := createSegment("missing", "missing", false)
+	protected := []store.RecordingSegment{deferred}
+	if failure == "unsafe call directory" {
+		// The initially unlistable directory says nothing about this row's file.
+		protected = append(protected, createSegment("one", "unlisted", false))
+	}
+	active := protected[len(protected)-1]
+	path := filepath.Join(fixture.service.files.root, deferred.RelativePath)
 
-	// Fail the first published file regardless of directory iteration order.
-	var unreadableFile string
-	fixture.service.durationOf = func(reader io.Reader) (time.Duration, error) {
-		if unreadableFile == "" {
-			unreadableFile = reader.(*os.File).Name()
-			return oggOpusDuration(iotest.ErrReader(unix.EIO))
+	var repair func()
+	wantErr := ErrStorage
+	switch failure {
+	case "open ENXIO", "open EACCES":
+		wantErr = unix.ENXIO
+		if failure == "open EACCES" {
+			wantErr = unix.EACCES
 		}
-		return oggOpusDuration(reader)
+		fixture.service.files.openRecordingAt = func(dir int, name string, flags int, mode uint32) (int, error) {
+			if name == filepath.Base(path) {
+				return -1, wantErr
+			}
+			return unix.Openat(dir, name, flags, mode)
+		}
+		repair = func() { fixture.service.files.openRecordingAt = unix.Openat }
+	case "stat":
+		wantErr = unix.EIO
+		fixture.service.statFile = func(file *os.File) (os.FileInfo, error) {
+			if file.Name() == filepath.Base(path) {
+				return nil, unix.EIO
+			}
+			return file.Stat()
+		}
+		repair = func() { fixture.service.statFile = (*os.File).Stat }
+	case "read":
+		wantErr = unix.EIO
+		fixture.service.durationOf = func(reader io.Reader) (time.Duration, error) {
+			if reader.(*os.File).Name() == filepath.Base(path) {
+				return oggOpusDuration(iotest.ErrReader(unix.EIO))
+			}
+			return oggOpusDuration(reader)
+		}
+		repair = func() { fixture.service.durationOf = oggOpusDuration }
+	case "unsafe opened file":
+		fixture.service.files.openRecordingAt = func(dir int, name string, flags int, mode uint32) (int, error) {
+			if name == filepath.Base(path) {
+				if err := os.Chmod(path, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return unix.Openat(dir, name, flags, mode)
+		}
+		repair = func() {
+			fixture.service.files.openRecordingAt = unix.Openat
+			if err := os.Chmod(path, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	case "unsafe file", "unsafe call directory":
+		target, mode := path, os.FileMode(0o644)
+		if failure == "unsafe call directory" {
+			target, mode = filepath.Dir(path), 0o600
+		}
+		info, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(target, mode); err != nil {
+			t.Fatal(err)
+		}
+		repair = func() {
+			if err := os.Chmod(target, info.Mode().Perm()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(repair)
+	}
+	if failure != "read" {
+		fixture.service.durationOf = func(reader io.Reader) (time.Duration, error) {
+			if reader.(*os.File).Name() == filepath.Base(path) {
+				t.Error("recovery read an unsafe or unreadable recording")
+			}
+			return oggOpusDuration(reader)
+		}
 	}
 	if err := fixture.service.Recover(ctx); err != nil {
 		t.Errorf("Recover() returned %v for one unreadable segment", err)
 	}
-	deferred, healthy := first, second
-	if unreadableFile == second.ID+".ogg" {
-		deferred, healthy = second, first
+	reports := make(map[string]error)
+	if got := len(fixture.reports); got != len(protected) {
+		t.Errorf("recovery reported %d failures, want %d", got, len(protected))
 	}
-	select {
-	case err := <-fixture.reports:
-		if !errors.Is(err, unix.EIO) || !strings.Contains(err.Error(), deferred.CallID) ||
-			!strings.Contains(err.Error(), deferred.ID) {
-			t.Errorf("read failure report = %v, want EIO for %s/%s", err, deferred.CallID, deferred.ID)
+	for len(fixture.reports) > 0 {
+		err := <-fixture.reports
+		for _, segment := range protected {
+			if strings.Contains(err.Error(), "segment "+segment.ID+":") {
+				if reports[segment.ID] != nil {
+					t.Errorf("segment %s was reported twice", segment.ID)
+				}
+				reports[segment.ID] = err
+			}
 		}
-	default:
-		t.Error("unreadable segment was not reported")
 	}
 	readSegment := func(segment store.RecordingSegment) store.RecordingSegment {
 		t.Helper()
@@ -1023,15 +1113,16 @@ func TestRecoverDefersOnlyUnreadablePublishedSegment(t *testing.T) {
 		}
 		return got
 	}
-	if got := readSegment(deferred); !reflect.DeepEqual(got, deferred) {
-		t.Errorf("deferred segment changed from %+v to %+v", deferred, got)
+	for _, segment := range protected {
+		if err := reports[segment.ID]; !errors.Is(err, wantErr) || !strings.Contains(err.Error(), segment.CallID) {
+			t.Errorf("read failure report = %v, want %v for %s/%s", err, wantErr, segment.CallID, segment.ID)
+		}
+		if got := readSegment(segment); !reflect.DeepEqual(got, segment) {
+			t.Errorf("deferred segment changed from %+v to %+v", segment, got)
+		}
 	}
-	path := filepath.Join(fixture.service.files.root, deferred.RelativePath)
-	if contents, err := os.ReadFile(path); err != nil || !bytes.Equal(contents, page) {
-		t.Errorf("deferred file after recovery = %x, %v", contents, err)
-	}
-	state, err := fixture.repository.CallRecordingState(ctx, deferred.CallID)
-	if err != nil || state.ActiveSegmentID != deferred.ID || state.Status != store.RecordingStatePending {
+	state, err := fixture.repository.CallRecordingState(ctx, active.CallID)
+	if err != nil || state.ActiveSegmentID != active.ID || state.Status != store.RecordingStatePending {
 		t.Errorf("deferred call state = %+v, %v", state, err)
 	}
 	assertReady := func(segment store.RecordingSegment) {
@@ -1051,20 +1142,56 @@ func TestRecoverDefersOnlyUnreadablePublishedSegment(t *testing.T) {
 		t.Errorf("interrupted call state = %+v, %v", state, err)
 	}
 
+	repair()
 	fixture.service.durationOf = oggOpusDuration
+	if contents, err := os.ReadFile(path); err != nil || !bytes.Equal(contents, page) {
+		t.Errorf("deferred file after recovery = %x, %v", contents, err)
+	}
 	if err := fixture.service.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertReady(deferred)
 }
 
-func TestRecoverReturnsDirectoryScanFailure(t *testing.T) {
+func TestRecoverReturnsRootDirectoryFailure(t *testing.T) {
 	fixture := newServiceFixture(t, nil)
-	if err := os.WriteFile(filepath.Join(fixture.service.files.root, "unexpected"), nil, 0o600); err != nil {
+	if err := os.Chmod(fixture.service.files.root, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.service.Recover(context.Background()); !errors.Is(err, ErrStorage) {
 		t.Errorf("Recover() with an invalid recording directory returned %v, want ErrStorage", err)
+	}
+}
+
+func TestRecoverReturnsScanLimitFailure(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	callDirectory := filepath.Join(fixture.service.files.root, "call-many")
+	if err := os.Mkdir(callDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The recording entries and their nonempty call directory count toward the limit.
+	for index := range maxCrashCleanupEntries {
+		path := filepath.Join(callDirectory, fmt.Sprintf("segment-%05d.ogg", index))
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fixture.service.Recover(context.Background()); !errors.Is(err, ErrStorage) || !strings.Contains(err.Error(), "entry limit") {
+		t.Errorf("Recover() returned %v, want storage entry limit failure", err)
+	}
+}
+
+func TestRecoverReturnsDatabaseQueryFailure(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	// A local scan error still requires the database to identify affected segments.
+	if err := os.Mkdir(filepath.Join(fixture.service.files.root, "call-insecure"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.Recover(context.Background()); err == nil || !strings.Contains(err.Error(), "query recording segments") {
+		t.Errorf("Recover() returned %v, want recording segment query failure", err)
 	}
 }
 

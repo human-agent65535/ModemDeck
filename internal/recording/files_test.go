@@ -79,8 +79,9 @@ func TestFileStoreCrashCleanupRemovesOnlyPartialRecordings(t *testing.T) {
 	if err := os.WriteFile(final, []byte("ready"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := files.cleanupPartialFiles(); err != nil {
-		t.Fatal(err)
+	entries, err := files.recoveryEntries()
+	if err != nil || len(entries) != 1 || entries[0] != (recoveryEntry{callID: "call-cleanup", name: "segment-cleanup.ogg"}) {
+		t.Fatalf("recoveryEntries() = %+v, %v", entries, err)
 	}
 	if _, err := os.Stat(temporary); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial stat error = %v, want not exist", err)
@@ -160,11 +161,11 @@ func TestFileStoreCrashCleanupRemovesEmptyCallDirectoriesBeyondEntryLimit(t *tes
 		t.Fatal(err)
 	}
 
-	ready, err := files.recoverableReadyFiles()
+	ready, err := files.recoveryEntries()
 	if err != nil {
-		t.Fatalf("recoverableReadyFiles() error = %v", err)
+		t.Fatalf("recoveryEntries() error = %v", err)
 	}
-	if len(ready) != 1 || ready[0] != "call-kept/segment-kept.ogg" {
+	if len(ready) != 1 || ready[0] != (recoveryEntry{callID: "call-kept", name: "segment-kept.ogg"}) {
 		t.Fatalf("ready files = %v", ready)
 	}
 	entries, err := os.ReadDir(files.root)

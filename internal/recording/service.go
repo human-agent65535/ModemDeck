@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +33,7 @@ type Service struct {
 	files      *fileStore
 	codecs     callmedia.OpusCodecFactory
 	writers    segmentWriterFactory
+	statFile   func(*os.File) (os.FileInfo, error)
 	durationOf func(io.Reader) (time.Duration, error)
 	now        func() time.Time
 	random     io.Reader
@@ -93,6 +97,7 @@ func New(repository Repository, media Media, options Options) (*Service, error) 
 		files:      files,
 		codecs:     codecs,
 		writers:    writers,
+		statFile:   (*os.File).Stat,
 		durationOf: oggOpusDuration,
 		now:        now,
 		random:     randomSource,
@@ -361,64 +366,138 @@ func (s *Service) Recover(ctx context.Context) error {
 	if s == nil {
 		return ErrClosed
 	}
-	readyFiles, err := s.files.recoverableReadyFiles()
+	ctx = normalizeContext(ctx)
+	entries, err := s.files.recoveryEntries()
 	if err != nil {
 		return err
 	}
-	var deferredIDs []string
-	for _, relativePath := range readyFiles {
-		callID, fileName, parseErr := parseRelativeRecording(relativePath)
-		if parseErr != nil {
-			return parseErr
+	deferred := make(map[string]struct{})
+	handleFailure := func(callID, segmentID string, err error) error {
+		if !errors.Is(err, errDeferredSegmentRead) {
+			return err
 		}
-		segmentID := strings.TrimSuffix(fileName, ".ogg")
-		segment, segmentErr := s.repository.RecordingSegment(
-			normalizeContext(ctx),
-			callID,
-			segmentID,
-		)
-		switch {
-		case segmentErr == nil &&
-			segment.Status == store.RecordingSegmentReady &&
-			segment.RelativePath == relativePath:
+		target := "call " + callID
+		if segmentID != "" {
+			if _, exists := deferred[segmentID]; exists {
+				return nil
+			}
+			deferred[segmentID] = struct{}{}
+			target += " segment " + segmentID
+		}
+		s.reportWorkerError(fmt.Errorf("defer recording recovery for %s: %w", target, err))
+		return nil
+	}
+	// Protect segments with scan failures before attempting to recover or remove any published files.
+	for _, entry := range entries {
+		if entry.err == nil {
 			continue
-		case segmentErr == nil && segment.RelativePath == relativePath:
-			adopted, adoptErr := s.completePublishedSegment(normalizeContext(ctx), segment)
-			if errors.Is(adoptErr, errDeferredSegmentRead) {
-				s.reportWorkerError(adoptErr)
-				deferredIDs = append(deferredIDs, segment.ID)
-				continue
-			}
-			if adoptErr != nil {
-				return adoptErr
-			}
-			if adopted {
-				s.notifyChanged()
-				continue
-			}
-		case segmentErr != nil && !errors.Is(segmentErr, store.ErrRecordingNotFound):
-			return translateStoreError(segmentErr)
 		}
-		if removeErr := s.files.remove(relativePath); removeErr != nil {
-			return removeErr
-		}
-	}
-	interrupted, err := s.repository.InterruptedRecordingSegments(normalizeContext(ctx), deferredIDs...)
-	if err != nil {
-		return translateStoreError(err)
-	}
-	for _, segment := range interrupted {
-		if err := s.files.remove(segment.RelativePath); err != nil {
+		if err := s.deferUnreadableEntry(ctx, entry, handleFailure); err != nil {
 			return err
 		}
 	}
-	if err := s.repository.FailInterruptedRecordingSegments(normalizeContext(ctx), deferredIDs...); err != nil {
+	for _, entry := range entries {
+		if entry.err != nil {
+			continue
+		}
+		segmentID := strings.TrimSuffix(entry.name, ".ogg")
+		if _, skip := deferred[segmentID]; skip {
+			continue
+		}
+		associatedID, recoverErr := s.recoverPublishedFile(ctx, entry.callID, segmentID, entry.name)
+		if err := handleFailure(entry.callID, associatedID, recoverErr); err != nil {
+			return err
+		}
+	}
+	interrupted, err := s.repository.InterruptedRecordingSegments(ctx, slices.Collect(maps.Keys(deferred))...)
+	if err != nil {
 		return translateStoreError(err)
 	}
-	if len(interrupted) > 0 {
+	interruptedCount := 0
+	for _, segment := range interrupted {
+		removeErr := s.files.remove(segment.RelativePath)
+		if err := handleFailure(segment.CallID, segment.ID, removeErr); err != nil {
+			return err
+		}
+		if removeErr == nil {
+			interruptedCount++
+		}
+	}
+	if err := s.repository.FailInterruptedRecordingSegments(ctx, slices.Collect(maps.Keys(deferred))...); err != nil {
+		return translateStoreError(err)
+	}
+	if interruptedCount > 0 {
 		s.notifyChanged()
 	}
-	return s.cleanupExpiredRequests(normalizeContext(ctx), true)
+	return s.cleanupExpiredRequests(ctx, true)
+}
+
+func (s *Service) deferUnreadableEntry(
+	ctx context.Context,
+	entry recoveryEntry,
+	handleFailure func(callID, segmentID string, err error) error,
+) error {
+	if entry.name == "" {
+		if validOpaqueID(entry.callID) {
+			segments, err := s.repository.RecordingSegments(ctx, entry.callID)
+			if err != nil {
+				return translateStoreError(err)
+			}
+			if len(segments) > 0 {
+				for _, segment := range segments {
+					if err := handleFailure(entry.callID, segment.ID, entry.err); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+		}
+		return handleFailure(entry.callID, "", entry.err)
+	}
+	var segmentID string
+	switch {
+	case validReadyRecordingName(entry.name):
+		segmentID = strings.TrimSuffix(entry.name, ".ogg")
+	case validPartialRecordingName(entry.name):
+		segmentID = strings.TrimSuffix(strings.TrimPrefix(entry.name, "."), ".ogg.part")
+	}
+	entryErr := fmt.Errorf("entry %q: %w", entry.name, entry.err)
+	if segmentID != "" {
+		_, err := s.repository.RecordingSegment(ctx, entry.callID, segmentID)
+		if err == nil {
+			return handleFailure(entry.callID, segmentID, entryErr)
+		}
+		if !errors.Is(err, store.ErrRecordingNotFound) {
+			return translateStoreError(err)
+		}
+	}
+	return handleFailure(entry.callID, "", entryErr)
+}
+
+func (s *Service) recoverPublishedFile(ctx context.Context, callID, segmentID, name string) (string, error) {
+	relativePath := callID + "/" + name
+	segment, err := s.repository.RecordingSegment(ctx, callID, segmentID)
+	if err != nil && !errors.Is(err, store.ErrRecordingNotFound) {
+		return "", translateStoreError(err)
+	}
+	if err == nil && segment.RelativePath == relativePath {
+		if segment.Status == store.RecordingSegmentReady {
+			return segment.ID, nil
+		}
+		adopted, err := s.completePublishedSegment(ctx, segment)
+		if err != nil {
+			return segment.ID, err
+		}
+		if adopted {
+			s.notifyChanged()
+			return segment.ID, nil
+		}
+		return segment.ID, s.files.remove(relativePath)
+	}
+	if err := s.files.remove(relativePath); err != nil {
+		return "", fmt.Errorf("entry %q: %w", name, err)
+	}
+	return "", nil
 }
 
 // completePublishedSegment completes a segment whose file was published but
@@ -432,12 +511,12 @@ func (s *Service) completePublishedSegment(
 ) (bool, error) {
 	file, err := s.files.open(segment.RelativePath)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("open published recording: %w: %w", errDeferredSegmentRead, err)
 	}
 	defer file.Close()
-	info, err := file.Stat()
+	info, err := s.statFile(file)
 	if err != nil {
-		return false, fmt.Errorf("inspect published recording: %w", ErrStorage)
+		return false, fmt.Errorf("stat published recording: %w: %w", errDeferredSegmentRead, err)
 	}
 	duration, err := s.durationOf(file)
 	if errors.Is(err, errInvalidPublishedOgg) {
@@ -450,7 +529,7 @@ func (s *Service) completePublishedSegment(
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("recover recording for call %s segment %s: %w", segment.CallID, segment.ID, err)
+		return false, err
 	}
 	failureCode := "interrupted"
 	if segment.Status == store.RecordingSegmentFailed && segment.FailureCode != "" {

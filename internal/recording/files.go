@@ -3,7 +3,6 @@ package recording
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,11 +13,15 @@ import (
 
 const maxCrashCleanupEntries = 10_000
 
-var errSegmentPublished = fmt.Errorf("recording already published: %w", ErrStorage)
+var (
+	errSegmentPublished    = fmt.Errorf("recording already published: %w", ErrStorage)
+	errDeferredSegmentRead = fmt.Errorf("recording cannot be read safely: %w", ErrStorage)
+)
 
 type fileStore struct {
-	root    string
-	rootDir *os.File
+	root            string
+	rootDir         *os.File
+	openRecordingAt func(int, string, int, uint32) (int, error)
 
 	closeOnce sync.Once
 	closeErr  error
@@ -70,8 +73,9 @@ func newFileStore(root string) (*fileStore, error) {
 		return nil, fmt.Errorf("own recording root: %w", ErrStorage)
 	}
 	return &fileStore{
-		root:    filepath.Clean(resolved),
-		rootDir: rootDir,
+		root:            filepath.Clean(resolved),
+		rootDir:         rootDir,
+		openRecordingAt: unix.Openat,
 	}, nil
 }
 
@@ -117,7 +121,7 @@ func (s *fileStore) createSegment(callID, segmentID string) (*segmentFile, error
 		_ = directory.Close()
 		return nil, fmt.Errorf("own partial recording: %w", ErrStorage)
 	}
-	if err := validateRegularFile(file, 0o600); err != nil {
+	if err := validateRegularFile(file); err != nil {
 		_ = file.Close()
 		_ = unix.Unlinkat(int(directory.Fd()), temporary, 0)
 		_ = directory.Close()
@@ -148,7 +152,7 @@ func (s *fileStore) open(relative string) (*os.File, error) {
 		return nil, err
 	}
 	defer directory.Close()
-	fd, err := unix.Openat(
+	fd, err := s.openRecordingAt(
 		int(directory.Fd()),
 		fileName,
 		unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW,
@@ -158,14 +162,14 @@ func (s *fileStore) open(relative string) (*os.File, error) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open recording file: %w", ErrStorage)
+		return nil, fmt.Errorf("open recording file: %w: %w", ErrStorage, err)
 	}
 	file := os.NewFile(uintptr(fd), fileName)
 	if file == nil {
 		_ = unix.Close(fd)
 		return nil, fmt.Errorf("own recording file: %w", ErrStorage)
 	}
-	if err := validateRegularFile(file, 0o600); err != nil {
+	if err := validateRegularFile(file); err != nil {
 		_ = file.Close()
 		return nil, err
 	}
@@ -182,30 +186,21 @@ func (s *fileStore) remove(relative string) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("open directory for recording removal: %w: %w", errDeferredSegmentRead, err)
 	}
 	defer directory.Close()
-	var stat unix.Stat_t
-	err = unix.Fstatat(
-		int(directory.Fd()),
-		fileName,
-		&stat,
-		unix.AT_SYMLINK_NOFOLLOW,
-	)
+	err = inspectRecordingEntry(directory, fileName)
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}
-	if err != nil ||
-		stat.Mode&unix.S_IFMT != unix.S_IFREG ||
-		stat.Mode&0o777 != 0o600 ||
-		stat.Nlink != 1 {
-		return fmt.Errorf("inspect recording file for removal: %w", ErrStorage)
+	if err != nil {
+		return err
 	}
 	if err := unix.Unlinkat(int(directory.Fd()), fileName, 0); err != nil {
-		return fmt.Errorf("remove recording file: %w", ErrStorage)
+		return fmt.Errorf("remove recording file: %w: %w", errDeferredSegmentRead, err)
 	}
 	if err := directory.Sync(); err != nil {
-		return fmt.Errorf("sync recording directory after removal: %w", ErrStorage)
+		return fmt.Errorf("sync recording directory after removal: %w: %w", errDeferredSegmentRead, err)
 	}
 	return s.removeEmptyCallDirectory(callID)
 }
@@ -221,7 +216,7 @@ func (s *fileStore) removeEmptyCallDirectory(callID string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("remove empty call recording directory: %w", ErrStorage)
+		return fmt.Errorf("remove empty call recording directory: %w: %w", errDeferredSegmentRead, err)
 	}
 	if err := s.rootDir.Sync(); err != nil {
 		return fmt.Errorf("sync recording root after directory removal: %w", ErrStorage)
@@ -229,12 +224,13 @@ func (s *fileStore) removeEmptyCallDirectory(callID string) error {
 	return nil
 }
 
-func (s *fileStore) cleanupPartialFiles() error {
-	_, err := s.recoverableReadyFiles()
-	return err
+type recoveryEntry struct {
+	callID string
+	name   string
+	err    error
 }
 
-func (s *fileStore) recoverableReadyFiles() ([]string, error) {
+func (s *fileStore) recoveryEntries() ([]recoveryEntry, error) {
 	if s == nil || s.rootDir == nil {
 		return nil, ErrStorage
 	}
@@ -245,103 +241,97 @@ func (s *fileStore) recoverableReadyFiles() ([]string, error) {
 	}
 	root := os.NewFile(uintptr(fd), s.rootDir.Name())
 	defer root.Close()
-	callEntries, err := root.ReadDir(-1)
-	if err != nil {
-		return nil, fmt.Errorf("read recording root: %w", ErrStorage)
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return nil, fmt.Errorf("stat recording root: %w: %w", ErrStorage, err)
 	}
-	entries := 0
-	ready := make([]string, 0)
-	for _, callEntry := range callEntries {
-		var callStat unix.Stat_t
-		err := unix.Fstatat(
-			int(root.Fd()),
-			callEntry.Name(),
-			&callStat,
-			unix.AT_SYMLINK_NOFOLLOW,
-		)
-		if err != nil ||
-			callStat.Mode&unix.S_IFMT != unix.S_IFDIR ||
-			callStat.Mode&0o777 != 0o700 ||
-			!validOpaqueID(callEntry.Name()) {
-			return nil, fmt.Errorf("inspect recording call directory: %w", ErrStorage)
-		}
-		directory, err := s.openCallDirectory(callEntry.Name(), false)
-		if err != nil {
+	if stat.Mode&0o777 != 0o700 {
+		return nil, fmt.Errorf("insecure recording root: %w", ErrStorage)
+	}
+	callIDs, err := root.Readdirnames(-1)
+	if err != nil {
+		return nil, fmt.Errorf("read recording root: %w: %w", ErrStorage, err)
+	}
+	entryCount := 0
+	var entries []recoveryEntry
+	for _, callID := range callIDs {
+		callEntries, err := s.scanCallRecordings(callID, &entryCount)
+		if errors.Is(err, errDeferredSegmentRead) {
+			callEntries = []recoveryEntry{{callID: callID, err: err}}
+		} else if err != nil {
 			return nil, err
 		}
-		fileEntries, readErr := directory.ReadDir(-1)
-		if readErr != nil {
-			_ = directory.Close()
-			return nil, fmt.Errorf("read recording call directory: %w", ErrStorage)
+		if len(callEntries) == 0 {
+			continue
 		}
-		removed := false
-		readyInDirectory := 0
-		for _, fileEntry := range fileEntries {
-			entries++
-			if entries > maxCrashCleanupEntries {
-				_ = directory.Close()
-				return nil, fmt.Errorf("recording cleanup entry limit exceeded: %w", ErrStorage)
-			}
-			var fileStat unix.Stat_t
-			err := unix.Fstatat(
-				int(directory.Fd()),
-				fileEntry.Name(),
-				&fileStat,
-				unix.AT_SYMLINK_NOFOLLOW,
-			)
-			if err != nil ||
-				fileStat.Mode&unix.S_IFMT != unix.S_IFREG ||
-				fileStat.Mode&0o777 != 0o600 ||
-				fileStat.Nlink != 1 {
-				_ = directory.Close()
-				return nil, fmt.Errorf(
-					"inspect recording storage entry %q (mode %o, error %v): %w",
-					fileEntry.Name(),
-					fileStat.Mode,
-					err,
-					ErrStorage,
-				)
-			}
-			name := fileEntry.Name()
-			if validPartialRecordingName(name) {
-				if err := unix.Unlinkat(int(directory.Fd()), name, 0); err != nil {
-					_ = directory.Close()
-					return nil, fmt.Errorf("remove partial recording: %w", ErrStorage)
+		entryCount++
+		if entryCount > maxCrashCleanupEntries {
+			return nil, fmt.Errorf("recording cleanup entry limit exceeded: %w", ErrStorage)
+		}
+		entries = append(entries, callEntries...)
+	}
+	return entries, nil
+}
+
+func (s *fileStore) scanCallRecordings(callID string, entryCount *int) ([]recoveryEntry, error) {
+	directory, err := s.openCallDirectory(callID, false)
+	if err != nil {
+		return nil, fmt.Errorf("open directory for recording recovery: %w: %w", errDeferredSegmentRead, err)
+	}
+	names, err := directory.Readdirnames(-1)
+	if err != nil {
+		_ = directory.Close()
+		return nil, fmt.Errorf("read recording call directory: %w: %w", errDeferredSegmentRead, err)
+	}
+	*entryCount += len(names)
+	if *entryCount > maxCrashCleanupEntries {
+		_ = directory.Close()
+		return nil, fmt.Errorf("recording cleanup entry limit exceeded: %w", ErrStorage)
+	}
+
+	var entries []recoveryEntry
+	removed := false
+	for _, name := range names {
+		err := inspectRecordingEntry(directory, name)
+		if err == nil {
+			switch {
+			case validPartialRecordingName(name):
+				if unlinkErr := unix.Unlinkat(int(directory.Fd()), name, 0); unlinkErr != nil {
+					err = fmt.Errorf("remove partial recording: %w: %w", errDeferredSegmentRead, unlinkErr)
+					break
 				}
 				removed = true
 				continue
-			}
-			if !validReadyRecordingName(name) {
-				_ = directory.Close()
-				return nil, fmt.Errorf("unexpected recording storage entry: %w", ErrStorage)
-			}
-			ready = append(
-				ready,
-				filepath.ToSlash(filepath.Join(callEntry.Name(), name)),
-			)
-			readyInDirectory++
-		}
-		if removed {
-			if err := directory.Sync(); err != nil {
-				_ = directory.Close()
-				return nil, fmt.Errorf("sync recording cleanup: %w", ErrStorage)
+			case !validReadyRecordingName(name):
+				err = fmt.Errorf("unexpected recording storage entry: %w", errDeferredSegmentRead)
 			}
 		}
-		if err := directory.Close(); err != nil {
-			return nil, fmt.Errorf("close recording call directory: %w", ErrStorage)
-		}
-		if readyInDirectory == 0 {
-			if err := s.removeEmptyCallDirectory(callEntry.Name()); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		entries++
-		if entries > maxCrashCleanupEntries {
-			return nil, fmt.Errorf("recording cleanup entry limit exceeded: %w", ErrStorage)
+		entries = append(entries, recoveryEntry{callID: callID, name: name, err: err})
+	}
+	if removed {
+		if err := directory.Sync(); err != nil {
+			_ = directory.Close()
+			return nil, fmt.Errorf("sync recording cleanup: %w: %w", errDeferredSegmentRead, err)
 		}
 	}
-	return ready, nil
+	if err := directory.Close(); err != nil {
+		return nil, fmt.Errorf("close recording call directory: %w: %w", errDeferredSegmentRead, err)
+	}
+	if len(entries) == 0 {
+		return nil, s.removeEmptyCallDirectory(callID)
+	}
+	return entries, nil
+}
+
+func inspectRecordingEntry(directory *os.File, name string) error {
+	var stat unix.Stat_t
+	if err := unix.Fstatat(int(directory.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fmt.Errorf("stat recording entry: %w: %w", errDeferredSegmentRead, err)
+	}
+	if !isRegularRecording(&stat) {
+		return fmt.Errorf("unsafe recording entry (mode %o, links %d): %w", stat.Mode, stat.Nlink, errDeferredSegmentRead)
+	}
+	return nil
 }
 
 func (s *fileStore) openCallDirectory(callID string, create bool) (*os.File, error) {
@@ -365,11 +355,14 @@ func (s *fileStore) openCallDirectory(callID string, create bool) (*os.File, err
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open call recording directory: %w", ErrStorage)
+		return nil, fmt.Errorf("open call recording directory: %w: %w", ErrStorage, err)
 	}
 	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil ||
-		stat.Mode&unix.S_IFMT != unix.S_IFDIR {
+	if err := unix.Fstat(fd, &stat); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("stat call recording directory: %w: %w", ErrStorage, err)
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR {
 		_ = unix.Close(fd)
 		return nil, fmt.Errorf("inspect call recording directory: %w", ErrStorage)
 	}
@@ -394,7 +387,7 @@ func (s *segmentFile) publish() (int64, error) {
 	if s == nil || s.file == nil || s.directory == nil {
 		return 0, ErrStorage
 	}
-	if err := validateRegularFile(s.file, 0o600); err != nil {
+	if err := validateRegularFile(s.file); err != nil {
 		_ = s.abort()
 		return 0, err
 	}
@@ -513,16 +506,22 @@ func validOpaqueID(value string) bool {
 	return true
 }
 
-func validateRegularFile(file *os.File, mode fs.FileMode) error {
+func validateRegularFile(file *os.File) error {
 	if file == nil {
 		return ErrStorage
 	}
 	var stat unix.Stat_t
-	if err := unix.Fstat(int(file.Fd()), &stat); err != nil ||
-		stat.Mode&unix.S_IFMT != unix.S_IFREG ||
-		stat.Mode&0o777 != uint32(mode.Perm()) ||
-		stat.Nlink != 1 {
-		return fmt.Errorf("inspect recording file: %w", ErrStorage)
+	if err := unix.Fstat(int(file.Fd()), &stat); err != nil {
+		return fmt.Errorf("stat recording file: %w: %w", ErrStorage, err)
+	}
+	if !isRegularRecording(&stat) {
+		return fmt.Errorf("unsafe recording file (mode %o, links %d): %w", stat.Mode, stat.Nlink, ErrStorage)
 	}
 	return nil
+}
+
+func isRegularRecording(stat *unix.Stat_t) bool {
+	return stat.Mode&unix.S_IFMT == unix.S_IFREG &&
+		stat.Mode&0o777 == 0o600 &&
+		stat.Nlink == 1
 }

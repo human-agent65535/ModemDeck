@@ -16,10 +16,7 @@ import (
 
 const oggPageHeaderSize = 27
 
-var (
-	errInvalidPublishedOgg = fmt.Errorf("invalid published Ogg recording: %w", ErrStorage)
-	errDeferredSegmentRead = fmt.Errorf("read published Ogg recording: %w", ErrStorage)
-)
+var errInvalidPublishedOgg = fmt.Errorf("invalid published Ogg recording: %w", ErrStorage)
 
 type segmentWriter interface {
 	Write(callmedia.DuplexFrame) error
