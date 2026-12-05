@@ -237,7 +237,7 @@ case "${1:-}" in
             printf '%s\n' 'release manifest: signature verification failed' >&2
             exit 1
         fi
-        number=0
+        number=${MODEMDECK_TEST_DIGEST_OFFSET:-0}
         for component in api web hardware updater; do
             number=$((number + 1))
             image=ghcr.io/human-agent65535/modemdeck
@@ -723,6 +723,14 @@ assert_release_pulls() {
     done
 }
 
+running_images() {
+    for id in app-id web-id hardware-id updater-id; do
+        [ "$(common_env docker inspect --format '{{.State.Running}}' "$id")" = true ] ||
+            fail "$id is not running"
+        common_env docker inspect --format '{{.Image}}' "$id" || return 1
+    done
+}
+
 if [ "${1:-}" = --extra-service ]; then
     cat >"${test_root}/extra.yml" <<'EOF'
 services:
@@ -864,6 +872,7 @@ if [ "${1:-}" = --prepare-data ]; then
 fi
 
 if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
+    [ "${1:-}" = --release-rollback ] ||
     [ "${1:-}" = --partial-repair ]; then
     if ! common_env "${fixture}/install.sh" --mode simple --version v1.9.3 \
         >"${test_root}/release-output.log" 2>&1
@@ -874,6 +883,41 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
     if [ "$1" = --release-digests ]; then
         assert_release_pulls
         printf '%s\n' 'release-digests: pulled all four images by verified digest'
+        exit 0
+    fi
+    if [ "$1" = --release-rollback ]; then
+        cp "${fixture}/.env" "${test_root}/old.env"
+        running_images >"${test_root}/old.images"
+        version_file="${test_root}/updater-state/installed-version"
+        for original in present absent; do
+            if [ "$original" = present ]; then
+                # The updater also accepts CRLF. Rollback must preserve the bytes.
+                printf 'v1.9.3\r\n' >"$version_file"
+                cp "$version_file" "${test_root}/old.version"
+            else
+                rm "$version_file"
+            fi
+            if common_env MODEMDECK_TEST_DIGEST_OFFSET=4 \
+                MODEMDECK_TEST_FAIL_COMMIT_ENV="${fixture}/.env" \
+                MODEMDECK_INSTALL_STATE_DIR="${test_root}/new-state" \
+                "${fixture}/install.sh" --version v1.9.4 >"${test_root}/late.log" 2>&1
+            then
+                fail "Release installation accepted the failed host state write"
+            fi
+            grep -qx 'MODEMDECK_HARDWARE_VERSION=v1.9.4' "${test_root}/late.log" ||
+                fail "Release installation did not reach the host state write"
+            running_images >"${test_root}/after.images"
+            cmp "${test_root}/old.images" "${test_root}/after.images" || fail "Release rollback left new images"
+            cmp "${test_root}/old.env" "${fixture}/.env" || fail "Release rollback left the new .env"
+            if [ "$original" = present ]; then
+                cmp "${test_root}/old.version" "$version_file" || fail "Release rollback changed installed-version"
+            else
+                [ ! -e "$version_file" ] || fail "Release rollback created installed-version"
+            fi
+            grep -Fq 'replaced services were restored' "${test_root}/late.log" ||
+                fail "installer did not confirm Release rollback"
+        done
+        printf '%s\n' 'release-rollback: restored four images, .env and the original installed-version state'
         exit 0
     fi
     if [ "$1" = --release-to-git ]; then

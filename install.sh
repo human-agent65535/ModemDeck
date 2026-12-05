@@ -33,6 +33,7 @@ cloudflare_enabled=false
 work_dir=
 env_work=
 env_write_started=false
+version_write_started=false
 transaction_state=
 rollback_state_file=
 compose_ready=false
@@ -398,14 +399,25 @@ finish() {
         finish_build_images
     fi
     if [ "$finish_status" -ne 0 ] && [ "$installation_complete" != true ]; then
-        env_restored=true
+        files_restored=true
         if [ "$env_write_started" = true ]; then
             if [ -f "$previous_env" ]; then
-                cp -p -- "$previous_env" "$env_file" && cmp -s "$previous_env" "$env_file" || env_restored=false
+                cp -p -- "$previous_env" "$env_file" && cmp -s "$previous_env" "$env_file" || files_restored=false
             else
-                rm -f -- "$env_file" || env_restored=false
+                rm -f -- "$env_file" || files_restored=false
             fi
-            [ "$env_restored" = true ] || warn "ROLLBACK FAILED: could not restore $env_file"
+            [ "$files_restored" = true ] || warn "ROLLBACK FAILED: could not restore $env_file"
+        fi
+        if [ "$version_write_started" = true ]; then
+            if [ -f "$previous_version" ]; then
+                cp -p -- "$previous_version" "${updater_installed_version_file}.install" &&
+                    mv -f -- "${updater_installed_version_file}.install" "$updater_installed_version_file"
+            else
+                rm -f -- "$updater_installed_version_file"
+            fi || {
+                files_restored=false
+                warn "ROLLBACK FAILED: could not restore $updater_installed_version_file"
+            }
         fi
         if [ "$api_quiesced" = true ] && [ "$compose_ready" = true ]; then
             warn "data preparation failed; restarting the previous application"
@@ -421,7 +433,7 @@ finish() {
                 if [ -n "$created_services" ]; then
                     warn "removing newly created services: $created_services"
                 fi
-                if rollback_selective_update && [ "$env_restored" = true ]; then
+                if rollback_selective_update && [ "$files_restored" = true ]; then
                     warn "replaced services were restored with the previous Compose environment"
                 else
                     warn "ROLLBACK FAILED: could not confirm recovery of the previous deployment"
@@ -1879,8 +1891,13 @@ if [ "$git_deployment" != true ]; then
     # this invocation deployed, including a deliberate downgrade.
     find_updater_installed_version ||
         fail "updater state volume is unavailable: $updater_state_volume"
+    previous_version="${work_dir}/previous.installed-version"
+    if [ -e "$updater_installed_version_file" ]; then
+        cp -p -- "$updater_installed_version_file" "$previous_version"
+    fi
     printf '%s\n' "$version" >"${updater_installed_version_file}.install"
     chmod 0600 "${updater_installed_version_file}.install"
+    version_write_started=true
     mv -f -- "${updater_installed_version_file}.install" \
         "$updater_installed_version_file"
 fi
