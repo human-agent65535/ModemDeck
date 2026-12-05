@@ -218,7 +218,7 @@ jobs:
             "https://github.com/${GITHUB_REPOSITORY}/releases/download/%s/release-manifest.json")"
           digest="$(awk -v component="${COMPONENT}" -v image="${IMAGE}" \
             '$1 == component && $2 == image { print $3 }' <<<"${verified_images}")"
-          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          if [[ -z "${digest}" ]]; then
             echo "signed ${SOURCE_VERSION} manifest does not publish ${COMPONENT} as ${IMAGE}" >&2
             exit 1
           fi

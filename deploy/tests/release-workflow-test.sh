@@ -204,6 +204,11 @@ EOF
     fi
     [ ! -s "$COPY_ARGS" ] && [ ! -s "$GITHUB_OUTPUT" ] ||
         fail "retain used an unverified manifest"
+    if VERIFY=ok COMPONENT=web COPIED_DIGEST="$SIGNED_DIGEST" bash "${test_root}/retain.sh" 2>"${test_root}/missing"; then
+        fail "retain accepted a manifest without the requested component and repository"
+    fi
+    [ ! -s "$COPY_ARGS" ] && [ ! -s "$GITHUB_OUTPUT" ] ||
+        fail "retain tried to copy an absent digest"
     if VERIFY=ok COPIED_DIGEST="$OTHER_DIGEST" bash "${test_root}/retain.sh" 2>"${test_root}/mismatch"; then
         fail "retain accepted a different destination digest"
     fi
