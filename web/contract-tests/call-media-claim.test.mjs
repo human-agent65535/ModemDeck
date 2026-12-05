@@ -99,11 +99,15 @@ const mediaScript = new vm.Script(ts.transpileModule(readFileSync(mediaURL, 'utf
 
 // Run the full media module per tab. Stop at worklet initialization, after the
 // real capture graph is connected and before any socket opens.
-function captureTab(t, tabID, locks, hub, { replyTimeout } = {}) {
+function captureTab(t, tabID, locks, hub, { replyTimeout, addModule = async () => {} } = {}) {
   const atConnection = []
   const connected = Promise.withResolvers()
-  const track = { enabled: true, stop() {} }
-  const capture = { getAudioTracks: () => [track], getTracks: () => [track] }
+  const tracks = []
+  async function getUserMedia() {
+    const track = { enabled: true, stops: 0, stop() { this.stops++ } }
+    tracks.push(track)
+    return { getAudioTracks: () => [track], getTracks: () => [track] }
+  }
   class AudioNode {
     connect(next) { return next }
     disconnect() {}
@@ -119,7 +123,7 @@ function captureTab(t, tabID, locks, hub, { replyTimeout } = {}) {
       return imports.get(name)
     },
     crypto: { randomUUID: () => tabID },
-    navigator: { locks, mediaDevices: { getUserMedia: async () => capture } },
+    navigator: { locks, mediaDevices: { getUserMedia } },
     BroadcastChannel: class { constructor() { return channel } },
     AbortController, AbortSignal: replyTimeout ? { any: AbortSignal.any, timeout: () => replyTimeout } : AbortSignal,
     DOMException, performance,
@@ -128,7 +132,7 @@ function captureTab(t, tabID, locks, hub, { replyTimeout } = {}) {
     AudioWorkletNode: class extends AudioNode { port = { postMessage() {} } },
     AudioContext: class {
       state = 'running'
-      audioWorklet = { addModule: async () => {} }
+      audioWorklet = { addModule }
       async resume() {}
       async close() {}
       createMediaStreamDestination() { return Object.assign(new AudioNode(), { stream: { getTracks: () => [] } }) }
@@ -146,7 +150,7 @@ function captureTab(t, tabID, locks, hub, { replyTimeout } = {}) {
   media.startCallMediaCoordination()
   t.after(() => { media.shutdownCallMedia(); media.stopCallMediaCoordination() })
   return {
-    media, track, atConnection, connected: connected.promise,
+    media, get track() { return tracks.at(-1) }, atConnection, connected: connected.promise,
     crash(lineID) {
       channel.close()
       locks.close(CALL_MEDIA_TAB_LOCK_PREFIX + tabID)
@@ -201,14 +205,14 @@ for (const takeover of ['move muted', 'move unmuted', 'owner exit', 'different c
   })
 }
 
-async function tabsWithAnsweredCall(t, hub, replyTimeout) {
+async function tabsWithAnsweredCall(t, hub, receiverOptions) {
   const locks = browserLocks()
   const a = captureTab(t, 'tab-a', locks, hub)
   const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
   a.media.claimCallMedia(session.line_id, session.id)
   a.media.syncCallMedia(session)
   await a.connected
-  const b = captureTab(t, 'tab-b', locks, hub, { replyTimeout })
+  const b = captureTab(t, 'tab-b', locks, hub, receiverOptions)
   await tick()
   await tick()
   b.media.syncCallMedia(session)
@@ -219,7 +223,7 @@ async function tabsWithAnsweredCall(t, hub, replyTimeout) {
 
 test('moving audio takes the free line before the mute query expires if the owner exits', async t => {
   const timeout = new AbortController()
-  const { a, b, session } = await tabsWithAnsweredCall(t, broadcastHub(), timeout.signal)
+  const { a, b, session } = await tabsWithAnsweredCall(t, broadcastHub(), { replyTimeout: timeout.signal })
   b.media.moveCallAudioHere(session)
   a.crash(session.line_id)
   await tick()
@@ -239,7 +243,7 @@ for (const manualMute of [false, true]) {
       if (data.type === 'mute') reply.resolve({ data, deliver })
       else setTimeout(deliver, 0)
     })
-    const { b, session } = await tabsWithAnsweredCall(t, hub, new AbortController().signal)
+    const { b, session } = await tabsWithAnsweredCall(t, hub, { replyTimeout: new AbortController().signal })
     b.media.moveCallAudioHere(session)
     const { data, deliver } = await reply.promise
     await tick()
@@ -266,7 +270,7 @@ test('a reply from a previous move of the same call cannot unmute a later takeov
     if (data.type === 'mute') replies.push(deliver)
     else setTimeout(deliver, 0)
   })
-  const { a, b, session } = await tabsWithAnsweredCall(t, hub, new AbortController().signal)
+  const { a, b, session } = await tabsWithAnsweredCall(t, hub, { replyTimeout: new AbortController().signal })
   b.media.moveCallAudioHere(session)
   await b.connected
   a.media.moveCallAudioHere(session)
@@ -280,6 +284,55 @@ test('a reply from a previous move of the same call cannot unmute a later takeov
   await tick()
   assert.equal(b.track.enabled, false)
   assert.equal(b.media.callMediaState.muted, true)
+})
+
+for (const ownerExits of [false, true]) {
+  test(`worklet loading keeps the microphone muted and hangup stops it immediately (owner exits: ${ownerExits})`, async t => {
+    const loading = Promise.withResolvers()
+    const loaded = Promise.withResolvers()
+    const hub = broadcastHub((data, deliver) => data.type === 'mute' ? queueMicrotask(deliver) : setTimeout(deliver, 0))
+    const { a, b, session } = await tabsWithAnsweredCall(t, hub, {
+      addModule() { loading.resolve(); return loaded.promise }
+    })
+    a.media.toggleCallMute()
+    b.media.moveCallAudioHere(session)
+    if (ownerExits) a.crash(session.line_id)
+    await loading.promise
+    const track = b.track
+    const whileLoading = { muted: b.media.callMediaState.muted, enabled: track.enabled, stops: track.stops }
+    b.media.syncCallMedia(null)
+    const onHangup = { status: b.media.callMediaState.status, stops: track.stops }
+    loaded.resolve()
+    await tick()
+    assert.deepEqual(
+      { whileLoading, onHangup, afterLoad: track.stops, connected: b.atConnection },
+      { whileLoading: { muted: true, enabled: false, stops: 0 },
+        onHangup: { status: 'idle', stops: 1 }, afterLoad: 1, connected: [] }
+    )
+  })
+}
+
+test('a mute reply during worklet loading updates the acquired track before it connects', async t => {
+  const loading = Promise.withResolvers()
+  const loaded = Promise.withResolvers()
+  const reply = Promise.withResolvers()
+  const hub = broadcastHub((data, deliver) => {
+    if (data.type === 'mute') reply.resolve(deliver)
+    else setTimeout(deliver, 0)
+  })
+  const { b, session } = await tabsWithAnsweredCall(t, hub, {
+    addModule() { loading.resolve(); return loaded.promise }
+  })
+  b.media.moveCallAudioHere(session)
+  await loading.promise
+  assert.equal(b.track.enabled, false)
+  const deliver = await reply.promise
+  deliver()
+  assert.equal(b.media.callMediaState.muted, false)
+  assert.equal(b.track.enabled, true)
+  loaded.resolve()
+  await b.connected
+  assert.deepEqual(b.atConnection, [true])
 })
 
 function tab(tabID, locks, hub, onClaimedElsewhere = () => undefined) {

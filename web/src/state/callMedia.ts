@@ -576,7 +576,6 @@ async function openAudioSocket(callID: string, token: number, ownership: MediaOw
 }
 
 async function connect(callID: string, token: number, ownership: MediaOwnership): Promise<void> {
-  let pendingMicrophone: MediaStream | undefined
   let pendingContext: AudioContext | undefined
   try {
     callMediaState.status = 'requesting'
@@ -585,18 +584,19 @@ async function connect(callID: string, token: number, ownership: MediaOwnership)
     }
     const wasmBinary = await loadAudioCore()
     if (!isCurrent(callID, token)) return
-    pendingMicrophone = await navigator.mediaDevices.getUserMedia({ audio: selectedAudioInputConstraints(), video: false })
+    const capture = await navigator.mediaDevices.getUserMedia({ audio: selectedAudioInputConstraints(), video: false })
     if (!isCurrent(callID, token)) {
-      for (const track of pendingMicrophone.getTracks()) track.stop()
+      for (const track of capture.getTracks()) track.stop()
       return
     }
+    localStream = capture
+    setCallMute(callMediaState.muted)
     pendingContext = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })
     // Autoplay may need the existing Resume button; capture can still connect.
     void pendingContext.resume().catch(() => undefined)
     const { default: workletURL } = await import('./callAudio.worklet.ts?worker&url')
     await pendingContext.audioWorklet.addModule(workletURL)
     if (!isCurrent(callID, token)) {
-      for (const track of pendingMicrophone.getTracks()) track.stop()
       void pendingContext.close()
       return
     }
@@ -639,10 +639,8 @@ async function connect(callID: string, token: number, ownership: MediaOwnership)
       updateAudioRuntime(runtime)
     }
     pendingContext = undefined
-    localStream = pendingMicrophone
-    pendingMicrophone = undefined
-    for (const track of localStream.getAudioTracks()) track.enabled = !callMediaState.muted
-    const pipeline = await createMicrophonePipeline(localStream)
+    setCallMute(callMediaState.muted)
+    const pipeline = await createMicrophonePipeline(capture)
     if (!isCurrent(callID, token) || audioRuntime !== runtime) {
       stopMicrophonePipeline(pipeline)
       return
@@ -663,7 +661,6 @@ async function connect(callID: string, token: number, ownership: MediaOwnership)
     if (audioState.outputRoutingError) throw new LocalizedError(audioState.outputRoutingError)
     await openAudioSocket(callID, token, ownership)
   } catch (error) {
-    for (const track of pendingMicrophone?.getTracks() || []) track.stop()
     if (pendingContext) void pendingContext.close()
     failConnection(callID, token, error)
   }
