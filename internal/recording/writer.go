@@ -16,7 +16,10 @@ import (
 
 const oggPageHeaderSize = 27
 
-var errInvalidPublishedOgg = fmt.Errorf("invalid published Ogg recording: %w", ErrStorage)
+var (
+	errInvalidPublishedOgg = fmt.Errorf("invalid published Ogg recording: %w", ErrStorage)
+	errDeferredSegmentRead = fmt.Errorf("read published Ogg recording: %w", ErrStorage)
+)
 
 type segmentWriter interface {
 	Write(callmedia.DuplexFrame) error
@@ -294,7 +297,7 @@ func oggReadError(err error) error {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return errInvalidPublishedOgg
 	}
-	return fmt.Errorf("read published Ogg recording: %w: %w", ErrStorage, err)
+	return fmt.Errorf("%w: %w", errDeferredSegmentRead, err)
 }
 
 func oggChecksum(page []byte) uint32 {

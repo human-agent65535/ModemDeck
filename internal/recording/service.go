@@ -24,8 +24,6 @@ const (
 	requestCleanupBatch = 256
 )
 
-var errDeferredSegmentRead = errors.New("defer published recording recovery")
-
 type Service struct {
 	repository Repository
 	media      Media
@@ -442,12 +440,7 @@ func (s *Service) completePublishedSegment(
 		return false, fmt.Errorf("inspect published recording: %w", ErrStorage)
 	}
 	duration, err := s.durationOf(file)
-	if err != nil {
-		if !errors.Is(err, errInvalidPublishedOgg) {
-			return false, fmt.Errorf(
-				"%w for call %s segment %s: %w", errDeferredSegmentRead, segment.CallID, segment.ID, err,
-			)
-		}
+	if errors.Is(err, errInvalidPublishedOgg) {
 		s.reportWorkerError(fmt.Errorf(
 			"discard invalid recording %s segment %s: %w",
 			segment.CallID,
@@ -455,6 +448,9 @@ func (s *Service) completePublishedSegment(
 			err,
 		))
 		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("recover recording for call %s segment %s: %w", segment.CallID, segment.ID, err)
 	}
 	failureCode := "interrupted"
 	if segment.Status == store.RecordingSegmentFailed && segment.FailureCode != "" {
@@ -723,9 +719,6 @@ func (s *Service) recordSegment(ctx context.Context, worker *recordingWorker) er
 	}
 	duration, size, err := writer.Finalize()
 	if err != nil {
-		if !errors.Is(err, errSegmentPublished) {
-			_ = s.files.remove(worker.relativePath)
-		}
 		if runErr != nil {
 			return s.failSegment(worker, failureCode, errors.Join(runErr, err))
 		}
