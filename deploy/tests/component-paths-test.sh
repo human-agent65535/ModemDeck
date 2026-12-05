@@ -47,7 +47,7 @@ go_image=$(sed -n 's/^ARG GO_IMAGE=//p' "${repo_dir}/Dockerfile")
 [ -n "$go_image" ] || fail "Dockerfile does not pin GO_IMAGE"
 docker run --rm \
     -e GOTOOLCHAIN=local \
-    -e GOFLAGS=-mod=readonly \
+    -e "GOFLAGS=-mod=readonly -buildvcs=false" \
     --mount type=volume,source=modemdeck-root-go-mod,target=/go/pkg/mod \
     --mount type=bind,source="$repo_dir",target=/workspace,readonly \
     -w /workspace \
