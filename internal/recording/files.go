@@ -155,7 +155,10 @@ func (s *fileStore) open(relative string) (*os.File, error) {
 	fd, err := s.openRecordingAt(
 		int(directory.Fd()),
 		fileName,
-		unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW,
+		// O_NONBLOCK keeps an attacker-controlled FIFO from blocking the API
+		// before the descriptor can be rejected by validateRegularFile. It is
+		// ignored for regular files, which are the only entries accepted below.
+		unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOFOLLOW,
 		0,
 	)
 	if errors.Is(err, unix.ENOENT) {

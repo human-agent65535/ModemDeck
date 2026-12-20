@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestFileStoreRejectsTraversalAndSymlinkedCallDirectory(t *testing.T) {
@@ -103,6 +106,44 @@ func TestFileStoreCrashCleanupRemovesOnlyPartialRecordings(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = file.Close()
+}
+
+func TestFileStoreOpenRejectsFIFOWithoutBlocking(t *testing.T) {
+	files, err := newFileStore(filepath.Join(t.TempDir(), "recordings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = files.close() })
+	callDirectory := filepath.Join(files.root, "call-fifo")
+	if err := os.Mkdir(callDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(callDirectory, "segment-fifo.ogg")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result := make(chan error, 1)
+	go func() {
+		_, openErr := files.open("call-fifo/segment-fifo.ogg")
+		result <- openErr
+	}()
+
+	select {
+	case openErr := <-result:
+		if !errors.Is(openErr, ErrStorage) {
+			t.Fatalf("open() FIFO error = %v, want ErrStorage", openErr)
+		}
+	case <-time.After(time.Second):
+		// Release an implementation that forgot O_NONBLOCK so the test does
+		// not leave a goroutine stuck in the syscall after reporting failure.
+		writer, writerErr := unix.Open(fifo, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if writerErr == nil {
+			_ = unix.Close(writer)
+		}
+		openErr := <-result
+		t.Fatalf("open() FIFO blocked for at least one second (error = %v)", openErr)
+	}
 }
 
 func TestFileStoreRemoveDeletesCallDirectoryOnlyWhenEmpty(t *testing.T) {
