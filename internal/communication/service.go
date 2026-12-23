@@ -594,17 +594,18 @@ func (s *Service) commitSnapshotLocked(
 		snapshotResult.HandledDeliveryReportIDs,
 	)
 	s.updateAgentControlCapabilities(status.Capabilities)
+	// The snapshot is committed. The rest concerns every call in it, so a failure
+	// is only reported: it must not fail the command that read this snapshot.
 	if err := s.reconcileAuthoritativeCalls(ctx, activeCalls); err != nil {
-		return cloneStatus(status), operationError(
-			CodeInternal,
-			"reconcile call lifecycle",
+		s.loggerForDiagnostics().Error(
 			"call resources could not be reconciled",
-			err,
+			"component", "communication",
+			"error", err,
 		)
 	}
-	// Publish only after the complete application projection, including media,
-	// recording, and ownership reconciliation, has committed. Publishing earlier
-	// could expose the preceding call snapshot as the newest state.
+	// Publish only after media, recording, and ownership have seen this snapshot.
+	// Publishing earlier could expose the preceding call snapshot as the newest
+	// state.
 	s.publishRuntimeSnapshot(
 		status.BootEpoch,
 		snapshot.ObservedAt,
@@ -613,11 +614,10 @@ func (s *Service) commitSnapshotLocked(
 		durableMessageChange,
 	)
 	if err := s.processIncomingCallActions(ctx, snapshot); err != nil {
-		return cloneStatus(status), operationError(
-			CodeInternal,
-			"apply incoming call policy",
+		s.loggerForDiagnostics().Error(
 			"incoming call policy outcome could not be recorded",
-			err,
+			"component", "communication",
+			"error", err,
 		)
 	}
 	return cloneStatus(status), nil
@@ -1706,14 +1706,13 @@ func (s *Service) releaseAgentControlLease(ctx context.Context) error {
 func (s *Service) terminateEndpointCall(
 	ctx context.Context,
 	endpointCallID string,
-	reason string,
 	cause error,
 ) error {
 	endpointCallID = strings.TrimSpace(endpointCallID)
 	if endpointCallID == "" {
 		return cause
 	}
-	requestID := stableInternalRequestID("end-call", reason, endpointCallID)
+	requestID := stableInternalRequestID("end-call", "indeterminate-call", endpointCallID)
 	commandContext, cancel := context.WithTimeout(
 		context.WithoutCancel(normalizeContext(ctx)),
 		commandTimeout,
@@ -1747,12 +1746,7 @@ func (s *Service) recordIndeterminateAcceptedCall(
 	endpointCallID string,
 	cause error,
 ) error {
-	cause = s.terminateEndpointCall(
-		ctx,
-		endpointCallID,
-		"indeterminate-call",
-		cause,
-	)
+	cause = s.terminateEndpointCall(ctx, endpointCallID, cause)
 	cause = s.reconcileIndeterminateStart(ctx, cause)
 	finishContext, cancel := durableContext(ctx)
 	finishErr := s.finishIndeterminateCommand(finishContext, command, cause)
@@ -2140,12 +2134,7 @@ func (s *Service) StartCall(ctx context.Context, input StartCallInput) (store.Ca
 		},
 	)
 	if err != nil {
-		err = s.terminateEndpointCall(
-			ctx,
-			receipt.ResourceID,
-			"persist-call",
-			err,
-		)
+		err = s.recordIndeterminateAcceptedCall(ctx, command, receipt.ResourceID, err)
 		return store.Call{}, operationError(
 			CodeInternal,
 			operation,
@@ -2155,12 +2144,7 @@ func (s *Service) StartCall(ctx context.Context, input StartCallInput) (store.Ca
 	}
 	stored, err := s.repository.CallByID(outcomeContext, appID)
 	if err != nil {
-		err = s.terminateEndpointCall(
-			ctx,
-			receipt.ResourceID,
-			"load-call",
-			err,
-		)
+		err = s.recordIndeterminateAcceptedCall(ctx, command, receipt.ResourceID, err)
 		return store.Call{}, operationError(
 			CodeInternal,
 			operation,
@@ -2175,12 +2159,7 @@ func (s *Service) StartCall(ctx context.Context, input StartCallInput) (store.Ca
 		appID,
 		"",
 	); err != nil {
-		err = s.terminateEndpointCall(
-			ctx,
-			receipt.ResourceID,
-			"finalize-call",
-			err,
-		)
+		err = s.recordIndeterminateAcceptedCall(ctx, command, receipt.ResourceID, err)
 		return store.Call{}, operationError(CodeInternal, operation, "call command result could not be finalized", err)
 	}
 	return stored, nil

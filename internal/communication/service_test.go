@@ -1733,6 +1733,116 @@ func TestRefreshReconcilesRemoteCallRemovalImmediately(t *testing.T) {
 	}
 }
 
+// The snapshot a call command reads also covers every other call. A recording of
+// one of them that cannot be saved must not end or fail this command.
+func TestCallCommandsSurviveAnotherCallsFailure(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 23, 9, 0, 0, 0, time.UTC)
+	newService := func(t *testing.T, agent *fakeAgent, repository *fakeRepository) (*Service, *runtimeevents.Hub) {
+		t.Helper()
+		service, err := New(agent, repository, messageevents.NewBuffer(8))
+		if err != nil {
+			t.Fatal(err)
+		}
+		service.now = func() time.Time { return now }
+		runtime := runtimeevents.NewHub()
+		if err := service.SetRuntimeEventPublisher(runtime); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.SetCallLifecycleObserver(&fakeCallLifecycleObserver{
+			err: errors.New("recording of another call cannot be saved"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return service, runtime
+	}
+
+	t.Run("dial", func(t *testing.T) {
+		t.Parallel()
+		agent := connectedAgent(now)
+		agent.startResult = agentclient.CommandReceipt{RequestID: "request-dial", ResourceID: "call-endpoint-1"}
+		started := agent.snapshot
+		started.ObservedAt = now.Add(time.Second)
+		started.Calls = []agentclient.Call{{
+			ID: "call-endpoint-1", LineID: "line-1", Number: "+818012345678", Direction: "outgoing", State: "dialing",
+		}}
+		agent.snapshotAfterStart = &started
+		repository := &fakeRepository{}
+		service, runtime := newService(t, agent, repository)
+		_, updates, cancel := runtime.Subscribe()
+		defer cancel()
+		repository.activeCalls = []store.Call{{ID: "call-app-1", LineID: "line-1", Phase: "dialing"}}
+
+		call, err := service.StartCall(t.Context(), StartCallInput{
+			RequestID: "request-dial", LineID: "line-1", Number: "+818012345678",
+		})
+		if err != nil || call.Phase != "dialing" {
+			t.Fatalf("StartCall() = %+v, %v, want the dialed call", call, err)
+		}
+		if agent.actionName != "" {
+			t.Fatalf("dialed call received %q", agent.actionName)
+		}
+		if command := repository.commands["request-dial"]; command.Status != store.HardwareCommandCompleted {
+			t.Fatalf("command status = %q, want completed", command.Status)
+		}
+		select {
+		case <-updates:
+		default:
+			t.Fatal("the dialed call was not published")
+		}
+	})
+
+	t.Run("hang up", func(t *testing.T) {
+		t.Parallel()
+		agent := connectedAgent(now)
+		agent.actionResult = agentclient.CommandReceipt{RequestID: "request-hangup", ResourceID: "call-endpoint-1"}
+		repository := &fakeRepository{
+			call:   store.Call{ID: "call-app-1", Phase: "ended"},
+			target: store.CallControlTarget{AppID: "call-app-1", EndpointCallID: "call-endpoint-1", Phase: "active"},
+		}
+		service, _ := newService(t, agent, repository)
+		if call, err := service.CallAction(t.Context(), CallActionInput{
+			RequestID: "request-hangup", CallID: "call-app-1", Action: "hangup",
+		}); err != nil || call.Phase != "ended" {
+			t.Fatalf("CallAction() = %+v, %v, want the ended call", call, err)
+		}
+	})
+}
+
+func TestStartCallClosesTheCommandOfACallItCouldNotStore(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 23, 9, 0, 0, 0, time.UTC)
+	agent := connectedAgent(now)
+	agent.startResult = agentclient.CommandReceipt{RequestID: "request-dial", ResourceID: "call-endpoint-1"}
+	started := agent.snapshot
+	started.ObservedAt = now.Add(time.Second)
+	started.Calls = []agentclient.Call{{
+		ID: "call-endpoint-1", LineID: "line-1", Number: "+818012345678", Direction: "outgoing", State: "dialing",
+	}}
+	agent.snapshotAfterStart = &started
+	repository := &fakeRepository{callError: errors.New("disk I/O error")}
+	service, err := New(agent, repository, messageevents.NewBuffer(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.now = func() time.Time { return now }
+
+	if _, err := service.StartCall(t.Context(), StartCallInput{
+		RequestID: "request-dial", LineID: "line-1", Number: "+818012345678",
+	}); err == nil {
+		t.Fatal("StartCall() reported a call that was not stored")
+	}
+	if agent.actionName != "hangup" || agent.actionCallID != "call-endpoint-1" {
+		t.Fatalf("action = %q on %q, want the unknown call hung up", agent.actionName, agent.actionCallID)
+	}
+	if command := repository.commands["request-dial"]; command.Status != store.HardwareCommandIndeterminate {
+		t.Fatalf("command status = %q, want indeterminate", command.Status)
+	}
+}
+
 func TestRefreshPublishesLiveStateAfterLifecycleReconciliation(t *testing.T) {
 	now := time.Date(2026, time.August, 1, 16, 0, 0, 0, time.UTC)
 	agent := connectedAgent(now)
