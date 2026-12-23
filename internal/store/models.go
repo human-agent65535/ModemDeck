@@ -450,6 +450,8 @@ type HardwareSnapshot struct {
 }
 
 type HardwareSnapshotResult struct {
+	// MessagesCreated covers sent messages too, CreatedIncomingMessages does not.
+	MessagesCreated          bool
 	CreatedIncomingMessages  []Message
 	CreatedIncomingCalls     []Call
 	TerminalCalls            []Call

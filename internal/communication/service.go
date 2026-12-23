@@ -536,7 +536,7 @@ func (s *Service) commitSnapshotLocked(
 		return s.recordRefreshFailure("persist host agent snapshot", err)
 	}
 	s.logCallObservations(previousSnapshot, snapshot)
-	durableMessageChange := len(snapshotResult.CreatedIncomingMessages) > 0 ||
+	durableMessageChange := snapshotResult.MessagesCreated ||
 		len(snapshotResult.HandledDeliveryReportIDs) > 0
 	if durableMessageChange && s.runtime != nil {
 		// The persistent write is already committed. Advance the shared

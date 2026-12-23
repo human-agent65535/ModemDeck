@@ -10,13 +10,14 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
 	"github.com/human-agent65535/modemdeck/internal/messageevents"
 	"github.com/human-agent65535/modemdeck/internal/platform/database"
+	"github.com/human-agent65535/modemdeck/internal/runtimeevents"
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
 
 func messageHistory(
 	t *testing.T,
 	agent Agent,
-) (refresh func(), history func() []store.Message, repository *store.Store) {
+) (refresh func(), history func() []store.Message, repository *store.Store, state *runtimeevents.Hub) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := database.Open(ctx, database.Config{TargetPath: filepath.Join(t.TempDir(), "modemdeck.db")})
@@ -30,6 +31,10 @@ func messageHistory(
 	}
 	service, err := New(agent, repository, messageevents.NewBuffer(8))
 	if err != nil {
+		t.Fatal(err)
+	}
+	state = runtimeevents.NewHub()
+	if err := service.SetRuntimeEventPublisher(state); err != nil {
 		t.Fatal(err)
 	}
 	refresh = func() {
@@ -46,7 +51,7 @@ func messageHistory(
 		}
 		return messages
 	}
-	return refresh, history, repository
+	return refresh, history, repository, state
 }
 
 func TestOutgoingMessageJoinsTheHistoryOnceTheModemSentIt(t *testing.T) {
@@ -59,7 +64,7 @@ func TestOutgoingMessageJoinsTheHistoryOnceTheModemSentIt(t *testing.T) {
 		Text:      "on my way",
 		Direction: "outgoing",
 	}}
-	refresh, history, _ := messageHistory(t, agent)
+	refresh, history, _, pages := messageHistory(t, agent)
 
 	for _, state := range []string{"unknown", "stored", "sending"} {
 		agent.snapshot.Messages[0].State = state
@@ -72,12 +77,16 @@ func TestOutgoingMessageJoinsTheHistoryOnceTheModemSentIt(t *testing.T) {
 
 	agent.snapshot.Messages[0].State = "sent"
 	agent.snapshot.Revision = "revision-sent"
+	loaded := pages.Current().DataRevision
 	refresh()
 	messages := history()
 	if len(messages) != 1 ||
 		messages[0].Content != "on my way" ||
 		messages[0].DeliveryStatus != store.MessageDeliverySubmitted {
 		t.Fatalf("history after the modem sent it = %+v", messages)
+	}
+	if pages.Current().DataRevision == loaded {
+		t.Fatal("open pages were not told to load it")
 	}
 }
 
@@ -97,7 +106,7 @@ func TestMessageWithoutTextIsStoredUnreadAndRemovedFromTheModem(t *testing.T) {
 		})
 	}
 	agent := &messageDeletingAgent{fakeAgent: base, deleted: make(chan string, 4)}
-	refresh, history, repository := messageHistory(t, agent)
+	refresh, history, repository, _ := messageHistory(t, agent)
 
 	refresh()
 

@@ -46,6 +46,7 @@ func TestRefreshPublishesMessageNotificationBeforePostCommitWork(t *testing.T) {
 	observedAt := time.Date(2026, time.July, 24, 7, 30, 0, 0, time.UTC)
 	repository := &postCommitLinesFailureRepository{fakeRepository: &fakeRepository{
 		snapshotResult: store.HardwareSnapshotResult{
+			MessagesCreated: true,
 			CreatedIncomingMessages: []store.Message{{
 				ID:        42,
 				LineID:    "line-1",

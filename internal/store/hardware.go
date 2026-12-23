@@ -115,6 +115,7 @@ func (s *Store) ApplyHardwareSnapshotWithResult(
 		}, nil
 	}
 
+	messagesCreated := false
 	createdIncoming := make([]Message, 0)
 	for _, message := range snapshot.Messages {
 		message.Revision = sequence
@@ -122,6 +123,7 @@ func (s *Store) ApplyHardwareSnapshotWithResult(
 		if err != nil {
 			return HardwareSnapshotResult{}, err
 		}
+		messagesCreated = messagesCreated || created
 		if created && stored.Direction == "incoming" && stored.State == "received" {
 			createdIncoming = append(createdIncoming, stored)
 		}
@@ -170,6 +172,7 @@ func (s *Store) ApplyHardwareSnapshotWithResult(
 		return HardwareSnapshotResult{}, fmt.Errorf("commit hardware snapshot: %w", err)
 	}
 	return HardwareSnapshotResult{
+		MessagesCreated:          messagesCreated,
 		CreatedIncomingMessages:  createdIncoming,
 		CreatedIncomingCalls:     createdIncomingCalls,
 		TerminalCalls:            terminalCalls,
