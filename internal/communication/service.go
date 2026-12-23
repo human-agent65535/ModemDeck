@@ -1848,6 +1848,10 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 	if err != nil {
 		return store.Message{}, operationError(CodeInvalidArgument, operation, "request id is invalid", err)
 	}
+	deliveryPolicy, err := s.MessageDeliveryPolicy(ctx, line.ID)
+	if err != nil {
+		return store.Message{}, operationError(CodeInternal, operation, "message delivery policy could not be loaded", err)
+	}
 	command, replay, err := s.beginCommand(
 		ctx,
 		requestID,
@@ -1868,13 +1872,6 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 			)
 		}
 		return message, nil
-	}
-	deliveryPolicy, err := s.MessageDeliveryPolicy(ctx, line.ID)
-	if err != nil {
-		if finishErr := s.recordCommandFailure(ctx, command, store.HardwareCommandIndeterminate, string(CodeInternal)); finishErr != nil {
-			return store.Message{}, finishErr
-		}
-		return store.Message{}, operationError(CodeInternal, operation, "message delivery policy could not be loaded", err)
 	}
 
 	commandContext, cancel := context.WithTimeout(normalizeContext(ctx), commandTimeout)

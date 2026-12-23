@@ -1033,10 +1033,14 @@ func TestSendMessageDisablesRejectedDeliveryReportsAndStoresFallbackAsSubmitted(
 	}
 }
 
-func TestSendMessageFinalizesCommandWhenDeliveryPolicyCannotBeRead(t *testing.T) {
+func TestMessageThatNeverReachedTheModemCanBeSentAgain(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.July, 29, 12, 0, 0, 0, time.UTC)
 	agent := connectedAgent(now)
+	agent.messageResult = agentclient.CommandReceipt{
+		RequestID:  "request-message-policy-error",
+		ResourceID: "message-endpoint-1",
+	}
 	repository := &fakeRepository{
 		snapshotResult: store.HardwareSnapshotResult{
 			LineIDsByEndpoint: map[string]string{"line-1": "line-stable"},
@@ -1051,23 +1055,27 @@ func TestSendMessageFinalizesCommandWhenDeliveryPolicyCannotBeRead(t *testing.T)
 	if _, err := service.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh() error = %v", err)
 	}
-
-	_, err = service.SendMessage(context.Background(), SendMessageInput{
+	input := SendMessageInput{
 		RequestID: "request-message-policy-error",
 		LineID:    "line-stable",
 		Number:    "+818012345678",
 		Text:      "policy error",
-	})
-	if !errors.Is(err, ErrInternal) {
+	}
+
+	if _, err := service.SendMessage(context.Background(), input); !errors.Is(err, ErrInternal) {
 		t.Fatalf("SendMessage() error = %v, want internal", err)
 	}
 	if len(agent.messageRequests) != 0 {
-		t.Fatalf("agent message requests = %+v", agent.messageRequests)
+		t.Fatalf("agent message requests = %+v, want none", agent.messageRequests)
 	}
-	command := repository.commands["request-message-policy-error"]
-	if command.Status != store.HardwareCommandIndeterminate ||
-		command.ErrorCode != string(CodeInternal) {
-		t.Fatalf("hardware command = %+v", command)
+
+	repository.messageDeliveryPolicyError = nil
+	message, err := service.SendMessage(context.Background(), input)
+	if err != nil {
+		t.Fatalf("sending the same message again: error = %v", err)
+	}
+	if len(agent.messageRequests) != 1 || message.Content != "policy error" {
+		t.Fatalf("sends = %d, message = %+v", len(agent.messageRequests), message)
 	}
 }
 
