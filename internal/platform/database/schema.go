@@ -34,6 +34,9 @@ func InitializeSchema(ctx context.Context, database *sql.DB) (bool, error) {
 		if err := migrateSchema(ctx, database); err != nil {
 			return false, err
 		}
+		if err := migrateDeletedCallsSchema(ctx, database); err != nil {
+			return false, err
+		}
 		if err := ValidateSchema(ctx, database); err != nil {
 			return false, err
 		}
@@ -53,6 +56,7 @@ func migrateSchema(ctx context.Context, database *sql.DB) error {
 	if err != nil {
 		return err
 	}
+	expected = schemaBeforeDeletedCalls(expected)
 	actual, err := readSchemaShape(ctx, database)
 	if err != nil {
 		return err

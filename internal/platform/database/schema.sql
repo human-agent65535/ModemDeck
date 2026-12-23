@@ -181,6 +181,11 @@ CREATE TABLE call_history (
 			media_available NUMERIC NOT NULL DEFAULT 0
 			);
 
+CREATE TABLE modemdeck_deleted_calls (
+			call_id TEXT PRIMARY KEY,
+			deleted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+
 CREATE TABLE modemdeck_user_call_state (
 			user_id TEXT NOT NULL,
 			call_id TEXT NOT NULL,

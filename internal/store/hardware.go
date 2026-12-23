@@ -1323,6 +1323,24 @@ func upsertHardwareCall(
 	).Scan(&existingCallID, &existingPhase, &existingEndedAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		if call.Phase == "ended" || call.Phase == "failed" {
+			// v1.27.4 and earlier did not record a deletion, but they left the
+			// notifications of the deleted call, which stop every sync there.
+			var deleted bool
+			if err := transaction.QueryRowContext(
+				ctx,
+				`SELECT EXISTS(SELECT 1 FROM modemdeck_deleted_calls WHERE call_id = ?)
+					OR EXISTS(SELECT 1 FROM modemdeck_notification_events WHERE event_key IN (?, ?))`,
+				call.AppID,
+				"incoming-call:"+call.AppID,
+				"call:"+call.AppID,
+			).Scan(&deleted); err != nil {
+				return Call{}, false, false, fmt.Errorf("query deleted hardware call: %w", err)
+			}
+			if deleted {
+				return Call{}, false, false, recordCallDeletion(ctx, transaction, call.AppID)
+			}
+		}
 		newlyDiscovered = true
 	case err != nil:
 		return Call{}, false, false, fmt.Errorf("query hardware call identity: %w", err)

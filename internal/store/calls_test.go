@@ -3,7 +3,11 @@ package store
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
+	"time"
+
+	platformdb "github.com/human-agent65535/modemdeck/internal/platform/database"
 )
 
 func TestCallFavoriteStatePersistsAndBatchFailureIsAtomic(t *testing.T) {
@@ -283,5 +287,218 @@ func TestCallsAssociateContactsOnlyByUnambiguousCanonicalNumber(t *testing.T) {
 			"ambiguous canonical call matched a contact: %+v",
 			byID["call-ambiguous-canonical"],
 		)
+	}
+}
+
+// The device keeps listing a call after it ended, so every deletion is followed
+// by snapshots that still contain the deleted call.
+func TestDeletedCallStaysDeletedWhileDeviceStillListsIt(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name      string
+		direction string
+		phase     string
+		missed    bool
+	}{
+		{name: "missed", direction: "incoming", phase: "ringing", missed: true},
+		{name: "answered", direction: "incoming", phase: "active"},
+		{name: "outgoing", direction: "outgoing", phase: "active"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			repository := newHardwareTestStore(t)
+			ctx := context.Background()
+			observed := time.Date(2026, time.December, 20, 10, 0, 0, 0, time.UTC)
+			line := hardwareLifecycleTestLine("endpoint-delete-call", "990000000000041")
+			call := hardwareLifecycleTestCall("call-deleted", line.ID, observed)
+			call.Direction, call.Phase = test.direction, test.phase
+			apply := func(snapshot HardwareSnapshot) {
+				t.Helper()
+				observed = observed.Add(5 * time.Second)
+				snapshot.BootEpoch = "boot-delete-call"
+				snapshot.Revision = observed.String()
+				snapshot.ObservedAt = observed
+				snapshot.Lines = []HardwareLine{line}
+				for index := range snapshot.Calls {
+					snapshot.Calls[index].ObservedAt = observed
+				}
+				if err := repository.ApplyHardwareSnapshot(ctx, snapshot); err != nil {
+					t.Fatalf("ApplyHardwareSnapshot() error = %v", err)
+				}
+			}
+
+			apply(HardwareSnapshot{Calls: []HardwareCall{call}})
+			call.Phase, call.StateReason = "ended", "terminated"
+			apply(HardwareSnapshot{Calls: []HardwareCall{call}})
+			history, err := repository.Calls(ctx, CallQuery{})
+			if err != nil || len(history) != 1 || history[0].Missed != test.missed {
+				t.Fatalf("history before deletion = %+v, %v", history, err)
+			}
+			if err := repository.DeleteCall(ctx, call.AppID); err != nil {
+				t.Fatalf("DeleteCall() error = %v", err)
+			}
+
+			next := hardwareLifecycleTestCall("call-next", line.ID, observed)
+			next.Phase = "ringing"
+			apply(HardwareSnapshot{
+				Calls: []HardwareCall{call, next},
+				Messages: []HardwareMessage{{
+					LineID:            line.ID,
+					EndpointMessageID: "message-next",
+					Number:            "+818012345678",
+					Text:              "after the deletion",
+					Direction:         "incoming",
+					State:             "received",
+					Timestamp:         observed,
+					ObservedAt:        observed,
+				}},
+			})
+			messages, err := repository.Messages(ctx, MessageQuery{})
+			if err != nil || len(messages) != 1 {
+				t.Fatalf("messages after deletion = %+v, %v", messages, err)
+			}
+			history, err = repository.Calls(ctx, CallQuery{})
+			if err != nil || len(history) != 1 || history[0].ID != next.AppID {
+				t.Fatalf("history after deletion = %+v, %v; want only the next call", history, err)
+			}
+		})
+	}
+}
+
+func TestDeletedCallListedAsLiveAgainCanBeControlled(t *testing.T) {
+	t.Parallel()
+
+	repository := newHardwareTestStore(t)
+	ctx := context.Background()
+	observed := time.Date(2026, time.December, 20, 10, 0, 0, 0, time.UTC)
+	line := hardwareLifecycleTestLine("endpoint-returning-call", "990000000000042")
+	call := hardwareLifecycleTestCall("call-returning", line.ID, observed)
+	call.Phase = "ringing"
+	apply := func(calls ...HardwareCall) {
+		t.Helper()
+		observed = observed.Add(5 * time.Second)
+		for index := range calls {
+			calls[index].ObservedAt = observed
+		}
+		if err := repository.ApplyHardwareSnapshot(ctx, HardwareSnapshot{
+			BootEpoch:  "boot-returning-call",
+			Revision:   observed.String(),
+			ObservedAt: observed,
+			Lines:      []HardwareLine{line},
+			Calls:      calls,
+		}); err != nil {
+			t.Fatalf("ApplyHardwareSnapshot() error = %v", err)
+		}
+	}
+
+	apply(call)
+	apply() // One snapshot without the call records it as ended.
+	if err := repository.DeleteCall(ctx, call.AppID); err != nil {
+		t.Fatalf("DeleteCall() error = %v", err)
+	}
+	apply(call)
+	active, err := repository.ActiveCalls(ctx)
+	if err != nil || len(active) != 1 || active[0].ID != call.AppID {
+		t.Fatalf("active calls = %+v, %v; want the returning call", active, err)
+	}
+
+	call.Phase, call.StateReason = "ended", "terminated"
+	apply(call)
+	history, err := repository.Calls(ctx, CallQuery{})
+	if err != nil || len(history) != 1 || !history[0].Missed {
+		t.Fatalf("history = %+v, %v; want the returning call as missed", history, err)
+	}
+	if err := repository.DeleteCall(ctx, call.AppID); err != nil {
+		t.Fatalf("second DeleteCall() error = %v", err)
+	}
+	apply(call)
+	history, err = repository.Calls(ctx, CallQuery{})
+	if err != nil || len(history) != 0 {
+		t.Fatalf("history after second deletion = %+v, %v; want none", history, err)
+	}
+}
+
+func TestUpgradeRecoversFromCallDeletedByEarlierVersion(t *testing.T) {
+	t.Parallel()
+
+	// v1.27.4 and earlier delete only the call row.
+	const deleteCall = "DELETE FROM call_history WHERE id = 'call-deleted-before-upgrade';"
+	for _, test := range []struct {
+		name    string
+		earlier string
+	}{
+		{name: "first upgrade", earlier: deleteCall + "DROP TABLE modemdeck_deleted_calls;"},
+		{name: "upgrade after going back", earlier: deleteCall},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			path := filepath.Join(t.TempDir(), "modemdeck.db")
+			open := func() *Store {
+				t.Helper()
+				database, err := platformdb.Open(ctx, platformdb.Config{TargetPath: path})
+				if err != nil {
+					t.Fatalf("Open() error = %v", err)
+				}
+				t.Cleanup(func() { _ = database.Close() })
+				repository, err := New(database)
+				if err != nil {
+					t.Fatalf("New() error = %v", err)
+				}
+				return repository
+			}
+			observed := time.Date(2026, time.December, 20, 10, 0, 0, 0, time.UTC)
+			line := hardwareLifecycleTestLine("endpoint-upgrade-call", "990000000000043")
+			kept := hardwareLifecycleTestCall("call-kept", line.ID, observed)
+			deleted := hardwareLifecycleTestCall("call-deleted-before-upgrade", line.ID, observed)
+			apply := func(repository *Store, phase string) error {
+				observed = observed.Add(5 * time.Second)
+				calls := []HardwareCall{kept, deleted}
+				for index := range calls {
+					calls[index].Phase = phase
+					calls[index].ObservedAt = observed
+				}
+				return repository.ApplyHardwareSnapshot(ctx, HardwareSnapshot{
+					BootEpoch:  "boot-upgrade-call",
+					Revision:   observed.String(),
+					ObservedAt: observed,
+					Lines:      []HardwareLine{line},
+					Calls:      calls,
+				})
+			}
+
+			earlier := open()
+			for _, phase := range []string{"ringing", "ended"} {
+				if err := apply(earlier, phase); err != nil {
+					t.Fatalf("ApplyHardwareSnapshot(%s) error = %v", phase, err)
+				}
+			}
+			if _, err := earlier.database.ExecContext(ctx, test.earlier); err != nil {
+				t.Fatal(err)
+			}
+			if err := earlier.database.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			upgraded := open()
+			if err := apply(upgraded, "ended"); err != nil {
+				t.Fatalf("ApplyHardwareSnapshot() after upgrade error = %v", err)
+			}
+			history, err := upgraded.Calls(ctx, CallQuery{})
+			if err != nil || len(history) != 1 || history[0].ID != kept.AppID {
+				t.Fatalf("history after upgrade = %+v, %v; want only %s", history, err, kept.AppID)
+			}
+			// v1.27.4 stops syncing at such a notification when it runs again.
+			var left int
+			if err := upgraded.database.QueryRowContext(ctx, `
+				SELECT COUNT(*) FROM modemdeck_notification_events
+				WHERE resource_id = ?
+			`, deleted.AppID).Scan(&left); err != nil || left != 0 {
+				t.Fatalf("notifications of the deleted call = %d, %v; want none", left, err)
+			}
+		})
 	}
 }

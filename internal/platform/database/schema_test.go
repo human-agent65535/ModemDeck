@@ -2685,6 +2685,10 @@ func legacyV1SchemaFixture(t *testing.T) string {
 		schema = schema[:startIndex] + schema[endIndex:]
 	}
 
+	removeBlock(
+		"CREATE TABLE modemdeck_deleted_calls (",
+		"CREATE TABLE modemdeck_user_call_state",
+	)
 	replace("\n\t\t\tios_pairing_enabled NUMERIC NOT NULL DEFAULT 0,", "")
 	removeBlock(
 		"CREATE TABLE modemdeck_ios_pairing_credentials (",
@@ -2811,6 +2815,7 @@ func schemaBeforeMobilePairingFixture(t *testing.T) string {
 	}
 
 	remove("\n\t\t\tios_pairing_enabled NUMERIC NOT NULL DEFAULT 0,")
+	removeTable("modemdeck_deleted_calls")
 	removeTable("modemdeck_ios_pairing_credentials")
 	remove("CREATE INDEX idx_modemdeck_ios_pairing_user\n" +
 		"\tON modemdeck_ios_pairing_credentials(user_id, activated_at, created_at);\n\n")
@@ -2888,6 +2893,7 @@ func singleUserSchemaFixture(t *testing.T) string {
 
 	for _, table := range []string{
 		"modemdeck_users",
+		"modemdeck_deleted_calls",
 		"modemdeck_ios_pairing_credentials",
 		"modemdeck_user_profile_contacts",
 		"modemdeck_user_message_thread_state",

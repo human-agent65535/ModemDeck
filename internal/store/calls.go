@@ -471,12 +471,18 @@ func (s *Store) SetMissedCallsReadByIDs(
 	return nil
 }
 
+// DeleteCall removes an ended call and everything recorded about it.
 func (s *Store) DeleteCall(ctx context.Context, id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return ErrCallNotFound
 	}
-	result, err := s.database.ExecContext(
+	transaction, err := s.database.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin call deletion: %w", err)
+	}
+	defer transaction.Rollback()
+	result, err := transaction.ExecContext(
 		ctx,
 		`DELETE FROM call_history
 		 WHERE id = ?
@@ -493,19 +499,46 @@ func (s *Store) DeleteCall(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("read deleted call count: %w", err)
 	}
-	if affected == 1 {
-		return nil
+	if affected == 0 {
+		var exists int
+		if err := transaction.QueryRowContext(
+			ctx,
+			`SELECT EXISTS(SELECT 1 FROM call_history WHERE id = ?)`,
+			id,
+		).Scan(&exists); err != nil {
+			return fmt.Errorf("inspect call deletion conflict: %w", err)
+		}
+		if exists == 0 {
+			return ErrCallNotFound
+		}
+		return ErrCallActive
 	}
-	var exists int
-	if err := s.database.QueryRowContext(
+	if err := recordCallDeletion(ctx, transaction, id); err != nil {
+		return err
+	}
+	if err := transaction.Commit(); err != nil {
+		return fmt.Errorf("commit call deletion: %w", err)
+	}
+	return nil
+}
+
+// recordCallDeletion makes later snapshots leave the call out: the device may
+// list an ended call until its next restart.
+func recordCallDeletion(ctx context.Context, transaction *sql.Tx, id string) error {
+	if _, err := transaction.ExecContext(
 		ctx,
-		`SELECT EXISTS(SELECT 1 FROM call_history WHERE id = ?)`,
+		`DELETE FROM modemdeck_notification_events WHERE event_key IN (?, ?)`,
+		"incoming-call:"+id,
+		"call:"+id,
+	); err != nil {
+		return fmt.Errorf("delete call notifications: %w", err)
+	}
+	if _, err := transaction.ExecContext(
+		ctx,
+		`INSERT OR IGNORE INTO modemdeck_deleted_calls (call_id) VALUES (?)`,
 		id,
-	).Scan(&exists); err != nil {
-		return fmt.Errorf("inspect call deletion conflict: %w", err)
+	); err != nil {
+		return fmt.Errorf("record call deletion: %w", err)
 	}
-	if exists == 0 {
-		return ErrCallNotFound
-	}
-	return ErrCallActive
+	return nil
 }
