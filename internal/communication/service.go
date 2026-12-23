@@ -503,16 +503,16 @@ func (s *Service) commitSnapshotLocked(
 	previousStatus := cloneStatus(s.status)
 	previousSnapshot := cloneAgentSnapshot(s.lastSnapshot)
 	s.mu.RUnlock()
-	stableLines, err := s.repository.Lines(ctx)
-	if err != nil {
-		return s.recordRefreshFailure("read stable line identities", err)
-	}
-	snapshot, quarantinedLineIDs := quarantineDuplicateSubscriptionAttachments(snapshot, stableLines)
+	snapshot, quarantinedLineIDs := quarantineDuplicateSubscriptionAttachments(snapshot)
 	s.reportDuplicateSubscriptionQuarantine(quarantinedLineIDs)
 	if err := validateSnapshotCallLines(snapshot); err != nil {
 		return s.recordRefreshFailure("validate host agent snapshot", err)
 	}
 	s.logUnreadableModemTimestamps(snapshot)
+	stableLines, err := s.repository.Lines(ctx)
+	if err != nil {
+		return s.recordRefreshFailure("read stable line identities", err)
+	}
 	snapshot = bindSnapshotHomeCountries(snapshot, stableLines)
 
 	hardwareSnapshot, lines := projectSnapshot(snapshot, health.Provider.BootEpoch)

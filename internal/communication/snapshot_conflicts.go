@@ -1,23 +1,16 @@
 package communication
 
 import (
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
-	"github.com/human-agent65535/modemdeck/internal/callphase"
 	"github.com/human-agent65535/modemdeck/internal/phone"
 	"github.com/human-agent65535/modemdeck/internal/registration"
-	"github.com/human-agent65535/modemdeck/internal/store"
 )
 
-// quarantineDuplicateSubscriptionAttachments leaves each subscription on at
-// most one modem, because a stable line cannot be on two. The modem that already
-// has the line keeps it while it is registered or in a call.
 func quarantineDuplicateSubscriptionAttachments(
 	snapshot agentclient.Snapshot,
-	stableLines []store.LineSummary,
 ) (agentclient.Snapshot, []string) {
 	snapshot.Lines = append([]agentclient.Line(nil), snapshot.Lines...)
 	snapshot.Calls = append([]agentclient.Call(nil), snapshot.Calls...)
@@ -69,34 +62,19 @@ func quarantineDuplicateSubscriptionAttachments(
 		groups[root] = append(groups[root], index)
 	}
 
-	inCall := make(map[string]bool)
-	for _, call := range snapshot.Calls {
-		if callphase.Live(callPhase(call.State)) {
-			inCall[strings.TrimSpace(call.LineID)] = true
-		}
-	}
-
 	quarantined := make(map[string]struct{})
 	for _, group := range groups {
 		if len(group) < 2 {
 			continue
 		}
 		registered := make([]int, 0, len(group))
-		holding := make([]int, 0, 1)
 		for _, index := range group {
-			line := snapshot.Lines[index]
-			active := subscriptionAttachmentRegistered(line)
-			if active {
+			if subscriptionAttachmentRegistered(snapshot.Lines[index]) {
 				registered = append(registered, index)
-			}
-			if (active || inCall[strings.TrimSpace(line.ID)]) && holdsStableLine(line, stableLines) {
-				holding = append(holding, index)
 			}
 		}
 		winner := -1
-		if len(holding) == 1 {
-			winner = holding[0]
-		} else if len(registered) == 1 {
+		if len(registered) == 1 {
 			winner = registered[0]
 		} else if len(registered) == 0 {
 			present := make([]int, 0, len(group))
@@ -153,30 +131,6 @@ func quarantineDuplicateSubscriptionAttachments(
 	}
 	sort.Strings(lineIDs)
 	return snapshot, lineIDs
-}
-
-// holdsStableLine reports whether the last stored snapshot has this SIM, in this
-// modem, on the line it would get: the one with its number, otherwise its own.
-// Modem IDs change when ModemManager restarts, the IMEI does not.
-func holdsStableLine(line agentclient.Line, stableLines []store.LineSummary) bool {
-	iccid := strings.TrimSpace(line.SIMIdentifier)
-	imei := strings.TrimSpace(line.EquipmentIdentifier)
-	if iccid == "" || imei == "" {
-		return false
-	}
-	attached := func(stable store.LineSummary) bool {
-		return stable.ICCID == iccid && stable.DeviceIMEI == imei
-	}
-	if len(line.OwnNumbers) > 0 {
-		number := phone.NetworkSubscriberE164(line.OwnNumbers[0], line.HomeCountryISO)
-		numbered := slices.IndexFunc(stableLines, func(stable store.LineSummary) bool {
-			return number != "" && stable.PhoneNumber == number
-		})
-		if numbered >= 0 {
-			return attached(stableLines[numbered])
-		}
-	}
-	return slices.ContainsFunc(stableLines, attached)
 }
 
 func subscriptionAttachmentIdentities(line agentclient.Line) []string {
