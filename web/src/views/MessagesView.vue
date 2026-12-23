@@ -1560,12 +1560,6 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 640px) {
-  .mobile-compose-cancel {
-    display: none;
-  }
-}
-
 .conversation-recipient {
   display: grid;
   min-width: 0;

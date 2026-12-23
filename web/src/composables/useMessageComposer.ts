@@ -56,18 +56,22 @@ export function useMessageComposer() {
     activate(key ? threadDrafts.get(key) ?? createDraft(key, null) : null)
   }
 
-  /** Continue the new message with this context, or start it and return true. */
+  /** Continue the unfinished new message with this context, or start one and return true. */
   function openCompose(context: MessageComposeContext): boolean {
+    if (disposed) return false
     const key = JSON.stringify([context.recipient, context.lineKey])
-    if (disposed || active.value?.composeKey === key) return false
-    const unfinished = composeDrafts.get(key)
-    // It must not surprise with another recipient than the one asked for.
-    const continues = !context.recipient || unfinished?.recipient === context.recipient
-    if (unfinished?.text.trim() && continues) {
-      activate(unfinished)
-      return false
+    const draft = composeDrafts.get(key)
+    if (draft) {
+      // It must not surprise with another recipient than the one asked for.
+      const asked = !context.recipient || draft.recipient === context.recipient
+      const unfinished = active.value === draft || (draft.text.trim() && asked)
+      // One that is being sent is finished, and the next one starts empty.
+      if (unfinished && pending.value?.draftID !== draft.id) {
+        activate(draft)
+        return false
+      }
+      forgetDraft(draft)
     }
-    if (unfinished) forgetDraft(unfinished)
     activate(createDraft('', key, context))
     return true
   }

@@ -261,6 +261,36 @@ test('an unfinished new message stays until it is sent or cancelled', async t =>
   assert.deepEqual([c.state.newRecipient, c.state.draft], ['', ''], 'once it was cancelled')
 })
 
+test('New message is empty while the one before is being sent', async t => {
+  resetFeedback(); t.after(resetFeedback)
+  const c = await mountMessagesView(t)
+  const shown = () => [c.state.composingNew, c.state.newRecipient, c.state.draft, c.state.sendError]
+  const ways = {
+    'at once': async () => {},
+    'after another conversation': () => c.open('B'),
+    'after another page': async () => { c.unmount(); await c.mount() }
+  }
+  for (const [index, [when, leave]] of Object.entries(ways).entries()) {
+    c.state.startMessage(); await flushView()
+    c.state.editRecipient('+12025550189')
+    c.state.draft = 'to the first person'; await flushView()
+    const sending = c.state.submit()
+    await leave()
+    c.state.startMessage(); await flushView()
+    assert.deepEqual(shown(), [true, '', '', ''], when)
+
+    c.state.editRecipient('+12025550177')
+    c.state.draft = 'to the second person'; await flushView()
+    if (when === 'at once') c.sends[index].reject(new ApiError('line missing', 404, 'not_found'))
+    else c.sends[index].complete()
+    await sending; await flushView()
+    assert.deepEqual(shown(), [true, '+12025550177', 'to the second person', ''], when)
+    c.state.backToList(); await flushView()
+  }
+  assert.equal(feedbackState.items.length, 1)
+  assert.match(feedbackState.items[0].message, /to the first person/)
+})
+
 test('new-compose cancellation and browser history never copy text between drafts', async t => {
   const c = await mountMessagesView(t)
   c.state.draft = 'A draft'
