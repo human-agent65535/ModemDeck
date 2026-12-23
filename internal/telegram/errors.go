@@ -12,6 +12,19 @@ func (*ReplyBindingNotFoundError) Error() string {
 	return "telegram reply binding not found"
 }
 
+// SMSUnconfirmedError means that sending failed but the SMS may have gone out.
+type SMSUnconfirmedError struct {
+	Err error
+}
+
+func (e *SMSUnconfirmedError) Error() string {
+	return "SMS outcome is unconfirmed"
+}
+
+func (e *SMSUnconfirmedError) Unwrap() error {
+	return e.Err
+}
+
 type CapabilityUnavailableError struct {
 	Capability string
 }

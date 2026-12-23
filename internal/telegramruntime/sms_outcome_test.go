@@ -2,6 +2,7 @@ package telegramruntime
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -112,5 +113,33 @@ func TestBotSendsAnSMSOnce(t *testing.T) {
 	const want = "短信已提交发送：+818012345678"
 	if len(replies) != 2 || replies[0] != want || replies[1] != want {
 		t.Fatalf("replies = %q, want %q twice", replies, want)
+	}
+}
+
+func TestBotTellsAnUnsentSMSFromOneThatMayHaveBeenSent(t *testing.T) {
+	const (
+		unsent  = "操作失败，请稍后重试。"
+		unknown = "不确定短信是否已发出。请稍后用 /sms 查看，确认没有发出再重发。"
+	)
+	for _, test := range []struct {
+		name    string
+		refusal error
+		want    string
+	}{
+		{"refused before sending", &agentclient.OperationError{Status: 503, Code: "unavailable", Outcome: agentclient.MessageNotSent}, unsent},
+		{"no answer from the modem", &agentclient.OperationError{Status: 503, Code: "unavailable", Outcome: "unknown"}, unknown},
+		{"connection to the modem service lost", errors.New("connection reset"), unknown},
+		{"unusable answer from the modem service", nil, unknown},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			agent := &smsAgent{refusal: test.refusal}
+			replies := replyThroughBot(t, agent)
+			if len(agent.requests) != 1 {
+				t.Fatalf("messages given to the modem = %d, want 1", len(agent.requests))
+			}
+			if len(replies) != 2 || replies[0] != test.want || replies[1] != test.want {
+				t.Fatalf("replies = %q, want %q twice", replies, test.want)
+			}
+		})
 	}
 }

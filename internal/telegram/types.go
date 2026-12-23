@@ -189,7 +189,8 @@ type CallQuerier interface {
 type SMSSender interface {
 	// SendSMS must treat a repeated non-empty RequestID as the same operation.
 	// This closes the crash window between executing a command and durably
-	// advancing the Telegram update checkpoint.
+	// advancing the Telegram update checkpoint. It returns SMSUnconfirmedError
+	// when the SMS may have gone out although sending it failed.
 	SendSMS(context.Context, SMSRequest) error
 }
 

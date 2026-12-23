@@ -1860,12 +1860,12 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 	if replay {
 		message, err := s.repository.MessageByRequestID(ctx, requestID)
 		if err != nil {
-			return store.Message{}, operationError(
+			return store.Message{}, unconfirmedMessage(operationError(
 				CodeInternal,
 				operation,
 				"completed message command has no stored result",
 				err,
-			)
+			))
 		}
 		return message, nil
 	}
@@ -1885,9 +1885,11 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 	}
 	if err := validateReceipt(receipt, requestID); err != nil {
 		if finishErr := s.finishIndeterminateCommand(ctx, command, err); finishErr != nil {
-			return store.Message{}, finishErr
+			return store.Message{}, unconfirmedMessage(finishErr)
 		}
-		return store.Message{}, operationError(CodeUnavailable, operation, "host agent returned an invalid command receipt", err)
+		return store.Message{}, unconfirmedMessage(
+			operationError(CodeUnavailable, operation, "host agent returned an invalid command receipt", err),
+		)
 	}
 	outcomeContext, outcomeCancel := durableContext(ctx)
 	defer outcomeCancel()
@@ -1928,12 +1930,12 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 		ObservedAt:              s.now().UTC(),
 	})
 	if err != nil {
-		return store.Message{}, operationError(
+		return store.Message{}, unconfirmedMessage(operationError(
 			CodeInternal,
 			operation,
 			"message was accepted by the modem but could not be recorded",
 			err,
-		)
+		))
 	}
 	if err := s.repository.FinishHardwareCommand(
 		outcomeContext,
@@ -1942,7 +1944,9 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 		receipt.ResourceID,
 		"",
 	); err != nil {
-		return store.Message{}, operationError(CodeInternal, operation, "message command result could not be finalized", err)
+		return store.Message{}, unconfirmedMessage(
+			operationError(CodeInternal, operation, "message command result could not be finalized", err),
+		)
 	}
 	if _, err := s.Refresh(ctx); err != nil {
 		// The message was accepted; only the view of it is late. The next
@@ -2506,11 +2510,15 @@ func (s *Service) beginCommand(
 func messageCommandReplayError(command store.HardwareCommand) error {
 	switch {
 	case command.Status == store.HardwareCommandPending:
-		return operationError(CodeRequestPending, command.Operation, "the same message command is already in progress", nil)
+		return unconfirmedMessage(
+			operationError(CodeRequestPending, command.Operation, "the same message command is already in progress", nil),
+		)
 	case command.Status == store.HardwareCommandFailed && command.ErrorCode == messageNotSentJournalCode:
 		return operationError(CodeRequestFailed, command.Operation, "the previous message was not sent", nil)
 	default:
-		return operationError(CodeRequestIndeterminate, command.Operation, "the previous message outcome is unknown", nil)
+		return unconfirmedMessage(
+			operationError(CodeRequestIndeterminate, command.Operation, "the previous message outcome is unknown", nil),
+		)
 	}
 }
 
@@ -2627,9 +2635,11 @@ func (s *Service) finishMessageSendError(ctx context.Context, command store.Hard
 		errorCode = "transport"
 	}
 	if err := s.recordCommandFailure(ctx, command, store.HardwareCommandIndeterminate, errorCode); err != nil {
-		return err
+		return unconfirmedMessage(err)
 	}
-	return operationError(CodeUnavailable, operation, "host agent could not confirm whether the message was sent", cause)
+	return unconfirmedMessage(
+		operationError(CodeUnavailable, operation, "host agent could not confirm whether the message was sent", cause),
+	)
 }
 
 func (s *Service) recordCommandFailure(ctx context.Context, command store.HardwareCommand, status, errorCode string) error {

@@ -553,10 +553,12 @@ func (s *Service) reportOperationFailure(
 		ErrorClass: errorClass(err),
 		UpdateID:   updateID,
 	})
-	if sendErr := s.sendText(ctx, updateID, replyTo, "操作失败，请稍后重试。"); sendErr != nil {
-		return sendErr
+	text := "操作失败，请稍后重试。"
+	var unconfirmedErr *SMSUnconfirmedError
+	if errors.As(err, &unconfirmedErr) {
+		text = "不确定短信是否已发出。请稍后用 /sms 查看，确认没有发出再重发。"
 	}
-	return nil
+	return s.sendText(ctx, updateID, replyTo, text)
 }
 
 func (s *Service) sendText(ctx context.Context, updateID, replyTo int64, text string) error {

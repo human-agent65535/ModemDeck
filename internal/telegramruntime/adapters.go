@@ -208,6 +208,9 @@ func (a adapters) SendSMS(ctx context.Context, request telegram.SMSRequest) erro
 	if err == nil && a.runtimeEvents != nil {
 		a.runtimeEvents.Publish(runtimeevents.Change{Durable: true})
 	}
+	if errors.Is(err, communication.ErrMessageUnconfirmed) {
+		return &telegram.SMSUnconfirmedError{Err: err}
+	}
 	return err
 }
 

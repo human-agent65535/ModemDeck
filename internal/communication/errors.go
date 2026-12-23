@@ -72,10 +72,17 @@ var (
 	// call no complete authoritative snapshot has settled. The HTTP ownership
 	// layer must retain the call's record until a later snapshot resolves it.
 	ErrCallOutcomeIndeterminate = errors.New("call outcome is indeterminate")
+	// ErrMessageUnconfirmed marks a failed send that the modem may have carried
+	// out all the same, so that sending again could deliver the message twice.
+	ErrMessageUnconfirmed = errors.New("message may have been sent")
 )
 
 func operationError(code ErrorCode, operation, message string, cause error) error {
 	return &Error{Code: code, Operation: operation, Message: message, Cause: cause}
+}
+
+func unconfirmedMessage(err error) error {
+	return fmt.Errorf("%w: %w", err, ErrMessageUnconfirmed)
 }
 
 func translateAgentError(operation string, err error) error {
