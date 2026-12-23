@@ -101,13 +101,12 @@ func NewClient(token string, options ClientOptions) (*Client, error) {
 
 	httpClient := options.HTTPClient
 	if httpClient == nil {
-		// A router can drop the connection without closing it. These are the
-		// intervals used for APNs in internal/applepush.
+		// An outage does not close a connection. On the one that waits for
+		// updates, a message could be lost without anyone knowing whether
+		// Telegram has it. A connection of its own fails before the message is
+		// sent.
 		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.HTTP2 = &http.HTTP2Config{
-			SendPingTimeout: 15 * time.Second,
-			PingTimeout:     5 * time.Second,
-		}
+		transport.DisableKeepAlives = true
 		httpClient = &http.Client{Transport: transport}
 	}
 	clientCopy := *httpClient
