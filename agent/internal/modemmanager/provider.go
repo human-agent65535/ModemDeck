@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -406,16 +405,9 @@ func (p *Provider) QDC507VoiceLines(ctx context.Context) ([]domain.Line, error) 
 	return parsed.Lines, nil
 }
 
-// QDC507VoiceRuntimeChanged has the QDC507 lines probed again and asks API
-// consumers for a fresh snapshot after the module route changes. The probes of
-// other modems stay: repeating one during a call would take away its audio.
+// QDC507VoiceRuntimeChanged asks API consumers for a fresh snapshot, which
+// shows the module route as it is then.
 func (p *Provider) QDC507VoiceRuntimeChanged() {
-	if p == nil {
-		return
-	}
-	p.voiceProbeMu.Lock()
-	maps.DeleteFunc(p.voiceProbes, func(_ string, probe voiceProbeResult) bool { return probe.qdc507 })
-	p.voiceProbeMu.Unlock()
 	p.publishChange()
 }
 

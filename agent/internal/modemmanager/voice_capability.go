@@ -40,7 +40,6 @@ type voiceProbeResult struct {
 	usbConfiguration string
 	mediaRouting     string
 	reason           string
-	qdc507           bool
 	// retryAt is set until the modem has answered every voice query while idle.
 	retryAt time.Time
 }
@@ -241,7 +240,6 @@ func (p *Provider) readQuectelVoice(
 	result := voiceProbeResult{
 		callControl:   line.Capabilities.VoiceInterface || known.callControl,
 		atCallControl: known.atCallControl,
-		qdc507:        isQDC507Line(line),
 	}
 	usbVoiceResponse, usbErr := p.commandATPath(ctx, path, operation, quectelUSBVoiceQuery)
 	if usbErr != nil {

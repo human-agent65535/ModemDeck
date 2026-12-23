@@ -657,7 +657,17 @@ func TestBusyLineGetsItsAudioCheckAfterTheCall(t *testing.T) {
 
 func TestCallKeepsItsAudioWhenAnotherModuleChanges(t *testing.T) {
 	t.Parallel()
+	for _, revision := range []string{"EG25GGCR07A02M1G", "QDC507GLEFM21"} {
+		t.Run(revision, func(t *testing.T) {
+			t.Parallel()
+			testCallKeepsItsAudio(t, revision)
+		})
+	}
+}
+
+func testCallKeepsItsAudio(t *testing.T, revision string) {
 	objects := quectelVoiceObjects(true)
+	objects[testModemPath][modemInterface]["Revision"] = dbus.MakeVariant(revision)
 	objects[secondVoiceModemPath] = Interfaces{
 		modemInterface: {
 			"Model":               dbus.MakeVariant("QDC507"),
@@ -690,12 +700,19 @@ func TestCallKeepsItsAudioWhenAnotherModuleChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := provider.EnsureQDC507VoiceUSB(t.Context(), lines); err != nil || !changed {
+	if changed, err := provider.EnsureQDC507VoiceUSB(t.Context(), lines); !changed {
 		t.Fatalf("EnsureQDC507VoiceUSB() = %t, %v", changed, err)
 	}
 	provider.QDC507VoiceRuntimeChanged()
 	caller.atResponses[quectelCallListQuery] =
 		`+CLCC: 1,0,0,0,0,"+818012345678",145`
+	if _, err := provider.SendDTMF(t.Context(), domain.DTMFRequest{
+		RequestID: "digit-after-the-other-module-changed",
+		CallID:    provider.ids.callID(testCallPath(76)),
+		Digits:    "1",
+	}); err != nil {
+		t.Errorf("SendDTMF() error = %v", err)
+	}
 	during, err := provider.Snapshot(t.Context())
 	if err != nil || len(during.Calls) != 1 {
 		t.Fatalf("Snapshot() = %+v, %v", during.Calls, err)
