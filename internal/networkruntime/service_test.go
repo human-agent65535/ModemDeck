@@ -861,6 +861,68 @@ func TestUnresolvableProxyLineDoesNotBlockOtherProxies(t *testing.T) {
 	}
 }
 
+func TestUnpluggedModemWithProxyLeavesOtherLinesAvailable(t *testing.T) {
+	t.Parallel()
+
+	observedAt := time.Date(2026, 7, 24, 1, 0, 0, 0, time.UTC)
+	snapshot := func(after time.Duration, counter uint64) agentclient.NetworkSnapshot {
+		snapshot := lineSnapshot(
+			observedAt.Add(after),
+			networkLine("line-1", true, "wwan0", counter),
+			networkLine("line-2", false, "", 0),
+		)
+		snapshot.Proxies = []agentclient.NetworkProxy{{
+			ID:            "proxy-2",
+			LineID:        "line-2",
+			State:         agentclient.ProxyStateDisabled,
+			Mode:          agentclient.ProxyModeSOCKS5,
+			ListenAddress: "127.0.0.1",
+			ListenPort:    1080,
+		}}
+		return snapshot
+	}
+	service, repository, _ := newNetworkTestService(t, &fakeAgent{
+		snapshots: []agentclient.NetworkSnapshot{
+			snapshot(0, 1_000),
+			snapshot(time.Minute, 3_000),
+		},
+	})
+	repository.setLines(
+		store.LineSummary{ID: "line-1", EndpointID: "line-1"},
+		store.LineSummary{ID: "line-2", EndpointID: "line-2"},
+	)
+	if mutation, err := service.Create(context.Background(), CreateInput{
+		ID:            "proxy-2",
+		Name:          "Second line",
+		LineID:        "line-2",
+		Mode:          agentclient.ProxyModeSOCKS5,
+		ListenAddress: "127.0.0.1",
+		ListenPort:    1080,
+	}); err != nil || !mutation.Applied {
+		t.Fatalf("Create() = %+v, error = %v", mutation, err)
+	}
+
+	repository.setLines(store.LineSummary{ID: "line-1", EndpointID: "line-1"})
+	if err := service.Refresh(context.Background()); err != nil {
+		t.Errorf("Refresh() error = %v", err)
+	}
+	status, err := service.Status(context.Background())
+	if err != nil {
+		t.Fatalf("Status() error = %v", err)
+	}
+	if !status.Available || len(status.Lines) != 1 || status.Lines[0].LineID != "line-1" {
+		t.Errorf("available = %t (%s), lines = %+v, want the remaining line",
+			status.Available, status.UnavailableReason, status.Lines)
+	}
+	if status.TodayTotal.RXBytes != 2_000 {
+		t.Errorf("remaining line's traffic today = %d, want 2000", status.TodayTotal.RXBytes)
+	}
+	proxies, err := service.Proxies(context.Background())
+	if err != nil || len(proxies) != 1 || proxies[0].ID != "proxy-2" {
+		t.Errorf("Proxies() = %+v, error = %v, want the saved proxy still listed", proxies, err)
+	}
+}
+
 func TestAppliedProxyOnLostLineIsNotReportedApplied(t *testing.T) {
 	t.Parallel()
 

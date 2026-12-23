@@ -1100,14 +1100,9 @@ func (s *Service) bindNetworkSnapshot(
 	}
 	publicProxies := make([]agentclient.NetworkProxy, 0, len(snapshot.Proxies))
 	for _, proxy := range snapshot.Proxies {
-		endpointID := strings.TrimSpace(proxy.LineID)
-		lineID := lineIDByEndpoint[endpointID]
+		lineID := lineIDByEndpoint[strings.TrimSpace(proxy.LineID)]
 		if lineID == "" {
-			return agentclient.NetworkSnapshot{}, nil, fmt.Errorf(
-				"proxy %q references unattached endpoint %q",
-				proxy.ID,
-				endpointID,
-			)
+			continue
 		}
 		proxy.LineID = lineID
 		publicProxies = append(publicProxies, proxy)
