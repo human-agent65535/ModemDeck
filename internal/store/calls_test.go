@@ -420,6 +420,74 @@ func TestDeletedCallListedAsLiveAgainCanBeControlled(t *testing.T) {
 	}
 }
 
+func TestCallMissingFromOneSnapshotIsLiveAgainWhenItReturns(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name          string
+		direction     string
+		phase         string
+		notifications int
+	}{
+		{name: "in progress", direction: "outgoing", phase: "active"},
+		{name: "ringing", direction: "incoming", phase: "ringing", notifications: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			repository := newHardwareTestStore(t)
+			ctx := context.Background()
+			observed := time.Date(2026, time.December, 20, 10, 0, 0, 0, time.UTC)
+			line := hardwareLifecycleTestLine("endpoint-missing-once", "990000000000043")
+			call := hardwareLifecycleTestCall("call-missing-once", line.ID, observed)
+			call.Direction, call.Phase = test.direction, test.phase
+			apply := func(calls ...HardwareCall) HardwareSnapshotResult {
+				t.Helper()
+				observed = observed.Add(5 * time.Second)
+				for index := range calls {
+					calls[index].ObservedAt = observed
+				}
+				result, err := repository.ApplyHardwareSnapshotWithResult(ctx, HardwareSnapshot{
+					BootEpoch:  "boot-missing-once",
+					Revision:   observed.String(),
+					ObservedAt: observed,
+					Lines:      []HardwareLine{line},
+					Calls:      calls,
+				})
+				if err != nil {
+					t.Fatalf("ApplyHardwareSnapshotWithResult() error = %v", err)
+				}
+				return result
+			}
+
+			apply(call)
+			apply()
+			apply(call)
+			active, err := repository.ActiveCalls(ctx)
+			if err != nil || len(active) != 1 || active[0].ID != call.AppID ||
+				active[0].Phase != test.phase || active[0].EndedAt != "" || active[0].EndReason != "" {
+				t.Fatalf("active calls = %+v, %v; want the call without an end", active, err)
+			}
+
+			call.Phase, call.StateReason = "ended", "terminated"
+			result := apply(call)
+			if len(result.TerminalCalls) != 1 || result.TerminalCalls[0].ID != call.AppID ||
+				result.TerminalCalls[0].EndedAt != databaseTime(observed) ||
+				result.TerminalCalls[0].EndReason != "terminated" {
+				t.Fatalf("terminal calls = %+v, want the call ended now", result.TerminalCalls)
+			}
+			var notifications int
+			if err := repository.database.QueryRowContext(
+				ctx,
+				"SELECT COUNT(*) FROM modemdeck_notification_events WHERE event_type = ?",
+				NotificationMissedCall,
+			).Scan(&notifications); err != nil || notifications != test.notifications {
+				t.Fatalf("missed-call notifications = %d, %v; want %d", notifications, err, test.notifications)
+			}
+		})
+	}
+}
+
 func TestUpgradeRecoversFromCallDeletedByEarlierVersion(t *testing.T) {
 	t.Parallel()
 

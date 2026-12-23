@@ -1417,11 +1417,11 @@ func upsertHardwareCall(
 			END,
 			updated_at = excluded.updated_at,
 			active_at = COALESCE(call_history.active_at, excluded.active_at),
-			ended_at = COALESCE(call_history.ended_at, excluded.ended_at),
-			end_reason = CASE
-				WHEN excluded.end_reason <> '' THEN excluded.end_reason
-				ELSE call_history.end_reason
+			ended_at = CASE
+				WHEN excluded.phase IN ('ended', 'failed')
+					THEN COALESCE(call_history.ended_at, excluded.ended_at)
 			END,
+			end_reason = excluded.end_reason,
 			bearer = CASE
 				WHEN excluded.bearer <> '' THEN excluded.bearer
 				ELSE call_history.bearer
@@ -1523,21 +1523,51 @@ func upsertHardwareCall(
 	// or enriched caller metadata; neither should recreate an immutable event.
 	if stored.Missed && (newlyDiscovered || becameTerminal) &&
 		(stored.Phase == "ended" || stored.Phase == "failed") {
-		if err := enqueueNotification(
+		if err := enqueueMissedCall(
 			ctx,
 			transaction,
-			"call:"+stored.ID,
-			NotificationMissedCall,
 			stored.ID,
 			stored.LineID,
 			stored.RemoteNumber,
-			"",
 			call.ObservedAt,
 		); err != nil {
 			return Call{}, false, false, err
 		}
 	}
 	return stored, newlyDiscovered, becameTerminal, nil
+}
+
+// enqueueMissedCall announces a missed call once. A call that one snapshot did
+// not list ends a second time when it returns and stops ringing.
+func enqueueMissedCall(
+	ctx context.Context,
+	transaction *sql.Tx,
+	callID, lineID, peer string,
+	occurredAt time.Time,
+) error {
+	eventKey := "call:" + callID
+	var announced bool
+	if err := transaction.QueryRowContext(
+		ctx,
+		"SELECT EXISTS(SELECT 1 FROM modemdeck_notification_events WHERE event_key = ?)",
+		eventKey,
+	).Scan(&announced); err != nil {
+		return fmt.Errorf("query missed call notification: %w", err)
+	}
+	if announced {
+		return nil
+	}
+	return enqueueNotification(
+		ctx,
+		transaction,
+		eventKey,
+		NotificationMissedCall,
+		callID,
+		lineID,
+		peer,
+		"",
+		occurredAt,
+	)
 }
 
 func closeMissingCalls(
@@ -1657,15 +1687,12 @@ func closeMissingCalls(
 		if parsed, ok := timeutil.ParseDatabaseTime(call.createdAt); ok {
 			occurredAt = parsed.UTC()
 		}
-		if err := enqueueNotification(
+		if err := enqueueMissedCall(
 			ctx,
 			transaction,
-			"call:"+call.id,
-			NotificationMissedCall,
 			call.id,
 			call.lineID,
 			call.peer,
-			"",
 			occurredAt,
 		); err != nil {
 			return nil, err
