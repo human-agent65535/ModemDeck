@@ -166,6 +166,12 @@ func (f *fakeCaller) Call(
 		return []any{paths}, nil
 	case messagingInterface + ".Create":
 		return []any{f.createdMessagePath}, nil
+	case messagingInterface + ".Delete":
+		f.messageLists[path] = slices.DeleteFunc(
+			f.messageLists[path],
+			func(listed dbus.ObjectPath) bool { return listed == args[0] },
+		)
+		return []any{}, nil
 	case callInterface + ".Hangup":
 		f.hangupObserved = true
 		if f.hangupRaceErr != nil {
@@ -1949,6 +1955,46 @@ func TestSendMessageFailureDeletesUnsentSMSWithoutFallback(t *testing.T) {
 		len(calls[3].Args) != 1 ||
 		calls[3].Args[0] != caller.createdMessagePath {
 		t.Fatalf("Delete invocation = %+v, want the created SMS on the line", calls[3])
+	}
+}
+
+func TestMessageSentAfterTheRequestGaveUpIsStillReported(t *testing.T) {
+	caller := newFakeCaller(emptyLineObjects(false, true))
+	messagePath := caller.createdMessagePath
+	caller.messageLists[testModemPath] = []dbus.ObjectPath{messagePath}
+	caller.externalMessages[messagePath] = Properties{
+		"Number":  dbus.MakeVariant("+818012345678"),
+		"Text":    dbus.MakeVariant("slow network"),
+		"PduType": dbus.MakeVariant(uint32(2)),
+		"State":   dbus.MakeVariant(uint32(4)),
+	}
+	requestContext, giveUp := context.WithCancel(context.Background())
+	defer giveUp()
+	caller.onSend = giveUp
+	caller.errors[smsInterface+".Send"] = context.Canceled
+	provider := newTestProvider(caller)
+
+	_, err := provider.SendMessage(requestContext, domain.SendMessageRequest{
+		ExpectedSIMIdentifier: testSIMIdentifier,
+		RequestID:             "request-sms-slow",
+		LineID:                parsedLineID(caller.objects, provider.ids),
+		Number:                "+818012345678",
+		Text:                  "slow network",
+	})
+	var sendError *domain.MessageSendError
+	if !errors.As(err, &sendError) || sendError.Outcome != domain.MessageSendUnknown {
+		t.Fatalf("SendMessage() error = %#v, want unknown outcome", err)
+	}
+
+	caller.externalMessages[messagePath]["State"] = dbus.MakeVariant(uint32(5))
+	snapshot, err := provider.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("Snapshot() error = %v", err)
+	}
+	if len(snapshot.Messages) != 1 ||
+		snapshot.Messages[0].State != "sent" ||
+		snapshot.Messages[0].Text != "slow network" {
+		t.Fatalf("messages = %+v, want the SMS the modem sent", snapshot.Messages)
 	}
 }
 

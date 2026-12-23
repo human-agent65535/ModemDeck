@@ -852,7 +852,7 @@ func (p *Provider) SendMessage(ctx context.Context, request domain.SendMessageRe
 	// Once Sms.Send is invoked, cleanup and any delivery-report fallback cannot prove non-delivery.
 	outcome = domain.MessageSendUnknown
 	if err := p.sendSMS(ctx, messagePath); err != nil {
-		if deleteErr := p.deleteUnsentSMS(ctx, linePath, messagePath); deleteErr != nil {
+		if deleteErr := p.deleteRefusedSMS(ctx, linePath, messagePath, err); deleteErr != nil {
 			return domain.CommandReceipt{}, errors.Join(err, deleteErr)
 		}
 		if !request.DeliveryReportRequested ||
@@ -866,7 +866,7 @@ func (p *Provider) SendMessage(ctx context.Context, request domain.SendMessageRe
 			return domain.CommandReceipt{}, err
 		}
 		if err := p.sendSMS(ctx, messagePath); err != nil {
-			if deleteErr := p.deleteUnsentSMS(ctx, linePath, messagePath); deleteErr != nil {
+			if deleteErr := p.deleteRefusedSMS(ctx, linePath, messagePath, err); deleteErr != nil {
 				return domain.CommandReceipt{}, errors.Join(err, deleteErr)
 			}
 			return domain.CommandReceipt{}, err
@@ -962,14 +962,19 @@ func (p *Provider) sendSMS(ctx context.Context, messagePath dbus.ObjectPath) err
 	return err
 }
 
-// deleteUnsentSMS removes an SMS object whose Send failed, so it is not left
-// on the modem and later reported as an outgoing message. It outlives a
-// canceled request so the cleanup still runs.
-func (p *Provider) deleteUnsentSMS(
+// deleteRefusedSMS removes an SMS object whose Send ModemManager answered with
+// an error, so it is not left on the modem. Without an answer ModemManager may
+// still be sending it, and the snapshot reports it once it is sent. The cleanup
+// outlives a canceled request.
+func (p *Provider) deleteRefusedSMS(
 	ctx context.Context,
 	linePath dbus.ObjectPath,
 	messagePath dbus.ObjectPath,
+	sendErr error,
 ) error {
+	if dbusErrorName(sendErr) == "" {
+		return nil
+	}
 	cleanupContext, cancel := detachedTimeoutContext(ctx, smsCleanupTimeout)
 	defer cancel()
 	_, err := p.call(
