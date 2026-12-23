@@ -320,20 +320,25 @@ func TestFailedHangupIsConfirmedByTheModem(t *testing.T) {
 			CallID:    provider.ids.callID(healthyCallPath),
 		}
 	}
+	reject := func(provider *Provider) error {
+		_, err := provider.RejectCall(context.Background(), request(provider))
+		return err
+	}
+	// AT+CLCC reports an answered call as 0, a ringing one as 4 and a waiting
+	// one as 5.
 	for _, end := range []struct {
-		name  string
-		state int32
-		run   func(*Provider) error
+		name       string
+		state      int32
+		own, other int
+		run        func(*Provider) error
 	}{
-		{"hangup", 4, func(provider *Provider) error {
+		{"hangup", 4, 0, 5, func(provider *Provider) error {
 			_, err := provider.HangupCall(context.Background(), request(provider))
 			return err
 		}},
-		{"reject", 3, func(provider *Provider) error {
-			_, err := provider.RejectCall(context.Background(), request(provider))
-			return err
-		}},
-		{"watchdog", 4, func(provider *Provider) error {
+		{"reject", 3, 4, 0, reject},
+		{"reject waiting", 6, 5, 0, reject},
+		{"watchdog", 4, 0, 5, func(provider *Provider) error {
 			return provider.EmergencyHangupAll(context.Background(), "test")
 		}},
 	} {
@@ -342,12 +347,14 @@ func TestFailedHangupIsConfirmedByTheModem(t *testing.T) {
 			callList   string
 			wantResets int
 		}{
-			{"still connected", `+CLCC: 3,1,0,0,0,"+818000000001",145`, 1},
-			{"still connected, national number", `+CLCC: 3,1,0,0,0,"08000000001",129`, 1},
-			{"still connected, number withheld", `+CLCC: 3,1,0,0,0`, 1},
+			{"still connected", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"+818000000001",145`, end.own), 1},
+			{"still connected, national number", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"08000000001",129`, end.own), 1},
+			{"still connected, number withheld", fmt.Sprintf(`+CLCC: 3,1,%d,0,0`, end.own), 1},
 			{"ended", "", 0},
 			{"ended beside data records", idleCLCC, 0},
-			{"ended beside another call", `+CLCC: 3,1,0,0,0,"+818099999999",145`, 0},
+			{"ended beside another call", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"+818099999999",145`, end.own), 0},
+			{"ended beside another call of the same number", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"+818000000001",145`, end.other), 0},
+			{"ended beside another call, number withheld", fmt.Sprintf(`+CLCC: 3,1,%d,0,0`, end.other), 0},
 		} {
 			t.Run(end.name+"/"+test.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {

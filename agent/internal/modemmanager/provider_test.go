@@ -1407,7 +1407,7 @@ func TestRejectFailureUsesTheSameForcedTerminationPath(t *testing.T) {
 		addCall(objects, "/org/freedesktop/ModemManager1/Call/7", 3)
 		caller := newFakeCaller(objects)
 		caller.errors[callInterface+".Hangup"] = errors.New("voice service rejected call rejection")
-		caller.atResponses[quectelCallListQuery] = connectedTestCallList
+		caller.atResponses[quectelCallListQuery] = `+CLCC: 1,1,4,0,0,"+818012345678",145`
 		provider := newTestProvider(caller)
 		callID := ParseManagedObjects(objects, provider.ids).Calls[0].ID
 

@@ -110,7 +110,9 @@ func (p *Provider) observeCallTermination(
 			return false, fmt.Errorf("verify call termination on the modem: %w", err)
 		}
 		return !slices.ContainsFunc(records, func(record atCallRecord) bool {
-			return record.direction == call.Direction && sameNumberTail(record.number, call.Number)
+			return record.direction == call.Direction &&
+				isRinging(record.stateCode) == isRinging(call.StateCode) &&
+				sameNumberTail(record.number, call.Number)
 		}), nil
 	}
 
@@ -132,6 +134,11 @@ func (p *Provider) observeCallTermination(
 		return false, errors.New("verify ModemManager call termination: the call state is unavailable")
 	}
 	return state == callStateTerminated, nil
+}
+
+// isRinging tells a ringing or waiting call from an answered one.
+func isRinging(stateCode int32) bool {
+	return stateCode == 3 || stateCode == 6
 }
 
 // sameNumberTail compares the digits both numbers end with, because a network
