@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 type controllerStub struct {
@@ -165,4 +166,57 @@ func TestManagerDoesNotRepeatReleaseCleanupWithoutOwner(t *testing.T) {
 	if attempts := controller.attempts.Load(); attempts != 1 {
 		t.Fatalf("cleanup attempts = %d, want 1", attempts)
 	}
+}
+
+func TestSystemClockStepDoesNotExpireLease(t *testing.T) {
+	t.Parallel()
+	started := time.Now()
+	now := started
+	controller := &controllerStub{}
+	manager, err := New(controller, Options{Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Renew("app-a"); err != nil {
+		t.Fatal(err)
+	}
+
+	now = afterClockStep(t, started, time.Hour)
+	if expired, err := manager.expire(context.Background()); expired || err != nil {
+		t.Fatalf("expire() after a clock step = %t, %v; calls were hung up", expired, err)
+	}
+	release, err := manager.Protect("app-a")
+	if err != nil {
+		t.Fatalf("Protect() after a clock step error = %v", err)
+	}
+	release()
+	status, err := manager.Renew("app-a")
+	if err != nil {
+		t.Fatalf("Renew() after a clock step error = %v", err)
+	}
+	if status.ExpiresAt.Location() != time.UTC {
+		t.Fatalf("ExpiresAt = %v, want UTC", status.ExpiresAt)
+	}
+
+	now = now.Add(defaultDuration)
+	if expired, err := manager.expire(context.Background()); !expired || err != nil {
+		t.Fatalf("expire() after the lease duration = %t, %v", expired, err)
+	}
+	if attempts := controller.attempts.Load(); attempts != 1 {
+		t.Fatalf("cleanup attempts = %d, want 1", attempts)
+	}
+}
+
+// afterClockStep returns what time.Now returns once the system clock has been
+// set forward: a later wall time with the same monotonic reading. The time
+// package offers no way to build one, so this edits the seconds in the wall
+// word: https://cs.opensource.google/go/go/+/master:src/time/time.go
+func afterClockStep(t *testing.T, now time.Time, step time.Duration) time.Time {
+	t.Helper()
+	stepped := now
+	*(*uint64)(unsafe.Pointer(&stepped)) += uint64(step/time.Second) << 30
+	if stepped.Sub(now) != 0 || stepped.Round(0).Sub(now.Round(0)) != step {
+		t.Fatal("time.Time layout changed; afterClockStep no longer models a clock step")
+	}
+	return stepped
 }

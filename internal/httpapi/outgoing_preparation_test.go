@@ -258,6 +258,29 @@ func TestOutgoingPreparationRequiresRealMediaAndCommitIsIdempotent(t *testing.T)
 	}
 }
 
+func TestSystemClockStepDoesNotExpireAPreparation(t *testing.T) {
+	f := outgoingHTTP(t)
+	id := f.prepare(t, "request")
+	f.api.preparationsMu.Lock()
+	p := f.api.preparations[id]
+	f.api.preparationsMu.Unlock()
+
+	// Setting the clock forward by an hour makes a wall time look an hour older.
+	// It does not change a deadline that has a monotonic reading.
+	p.mu.Lock()
+	if p.expires == p.expires.Round(0) {
+		p.expires = p.expires.Add(-time.Hour)
+	}
+	p.mu.Unlock()
+	renewed := f.request(t, "PUT", "/api/v1/calls/preparations/"+id+"/lease", `{}`, 200)
+	var body struct {
+		ExpiresAt string `json:"expires_at"`
+	}
+	if err := json.Unmarshal(renewed.Body.Bytes(), &body); err != nil || !strings.HasSuffix(body.ExpiresAt, "Z") {
+		t.Fatalf("expires_at = %q, %v; want UTC", body.ExpiresAt, err)
+	}
+}
+
 func TestOutgoingCancelledExpiredAndDisconnectedNeverDial(t *testing.T) {
 	for _, scenario := range []string{"cancel", "expire", "disconnect", "revoke", "invalid"} {
 		t.Run(scenario, func(t *testing.T) {

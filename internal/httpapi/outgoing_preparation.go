@@ -248,7 +248,7 @@ func (api *API) replayOutgoingPreparation(w http.ResponseWriter, owner calllease
 }
 
 func preparationResponse(p *outgoingPreparation) any {
-	return map[string]any{"preparation_id": p.id, "media_socket_path": "/api/v1/calls/preparations/" + p.id + "/media/ws", "expires_at": p.expires, "recording_enabled": *p.input.RecordingEnabled}
+	return map[string]any{"preparation_id": p.id, "media_socket_path": "/api/v1/calls/preparations/" + p.id + "/media/ws", "expires_at": p.expires.UTC(), "recording_enabled": *p.input.RecordingEnabled}
 }
 
 func (api *API) expirePreparation(p *outgoingPreparation) {
@@ -346,7 +346,7 @@ func (api *API) outgoingPreparationResource(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		p.expires = expires
-		writeJSON(w, 200, map[string]any{"preparation_id": p.id, "expires_at": expires})
+		writeJSON(w, 200, map[string]any{"preparation_id": p.id, "expires_at": expires.UTC()})
 		return
 	}
 	if action != "commit" || r.Method != http.MethodPost {

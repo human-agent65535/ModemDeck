@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
@@ -1098,6 +1099,67 @@ func TestUnclaimedOngoingCallKeepsItsLineClosed(t *testing.T) {
 	); !errors.Is(err, ErrCallOwned) {
 		t.Fatalf("waiting call claim = %v, want ErrCallOwned", err)
 	}
+}
+
+func TestSystemClockStepDoesNotEndCall(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	calls := &fakeCalls{calls: map[string]store.Call{
+		"call-1": {ID: "call-1", LineID: "line-1", Direction: "incoming", Phase: "ringing"},
+	}}
+	started := time.Now()
+	now := started
+	manager, err := newInitializedManager(calls, &fakeController{}, Options{
+		Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Claim(ctx, "call-1", "browser-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.PrepareOutgoingFor(
+		ctx, "dial-1", "line-2", Owner{HolderID: "browser-2", SubjectID: "browser-2"},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	now = afterClockStep(t, started, time.Hour)
+	if expired := manager.expiredCalls(); len(expired) != 0 {
+		t.Fatalf("calls hung up after a clock step = %+v", expired)
+	}
+	status, err := manager.Renew(ctx, "call-1", "browser-1")
+	if err != nil {
+		t.Fatalf("Renew() after a clock step error = %v", err)
+	}
+	if status.ExpiresAt.Location() != time.UTC {
+		t.Fatalf("ExpiresAt = %v, want UTC", status.ExpiresAt)
+	}
+	if _, err := manager.RenewOutgoing("dial-1", "browser-2", time.Second); err != nil {
+		t.Fatalf("RenewOutgoing() after a clock step error = %v", err)
+	}
+
+	now = now.Add(defaultDuration)
+	if expired := manager.expiredCalls(); len(expired) != 1 || expired[0].callID != "call-1" {
+		t.Fatalf("calls hung up after the lease ran out = %+v, want call-1", expired)
+	}
+	if err := manager.BeginOutgoing("dial-1", "browser-2"); err == nil {
+		t.Fatal("BeginOutgoing() succeeded after the preparation ran out")
+	}
+}
+
+// afterClockStep returns what time.Now returns once the system clock has been
+// set forward: a later wall time with the same monotonic reading. The time
+// package offers no way to build one, so this edits the seconds in the wall
+// word: https://cs.opensource.google/go/go/+/master:src/time/time.go
+func afterClockStep(t *testing.T, now time.Time, step time.Duration) time.Time {
+	t.Helper()
+	stepped := now
+	*(*uint64)(unsafe.Pointer(&stepped)) += uint64(step/time.Second) << 30
+	if stepped.Sub(now) != 0 || stepped.Round(0).Sub(now.Round(0)) != step {
+		t.Fatal("time.Time layout changed; afterClockStep no longer models a clock step")
+	}
+	return stepped
 }
 
 func TestRenewalExtendsCallLease(t *testing.T) {

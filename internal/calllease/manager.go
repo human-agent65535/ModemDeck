@@ -125,8 +125,10 @@ type Manager struct {
 	duration       time.Duration
 	checkInterval  time.Duration
 	releaseTimeout time.Duration
-	now            func() time.Time
-	report         func(error)
+	// now keeps its monotonic reading. UTC and Round drop it, and a system clock
+	// step would then expire every lease: https://pkg.go.dev/time#hdr-Monotonic_Clocks
+	now    func() time.Time
+	report func(error)
 
 	mu          sync.Mutex
 	records     []*record
@@ -218,7 +220,7 @@ func (m *Manager) reserveOutgoingFor(
 		return OutgoingReservation{}, fmt.Errorf("read active calls before reserving a line: %w", err)
 	}
 
-	now := m.now().UTC()
+	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if existing := m.findRequestLocked(requestID); existing != nil {
@@ -274,7 +276,7 @@ func (m *Manager) ActivateOutgoing(
 		return Status{}, err
 	}
 
-	now := m.now().UTC()
+	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	reservation := m.findRequestLocked(requestID)
@@ -356,7 +358,7 @@ func (m *Manager) AwaitOutgoingResolution(requestID string, holderID string) err
 		return ErrNotOwner
 	}
 	if record.callID == "" {
-		record.orphanAt = m.now().UTC().Add(m.duration)
+		record.orphanAt = m.now().Add(m.duration)
 	}
 	return nil
 }
@@ -436,7 +438,7 @@ func (m *Manager) Renew(ctx context.Context, callID string, holderID string) (St
 	if record.ending {
 		return Status{}, ErrCallNotActive
 	}
-	record.orphanAt = m.now().UTC().Add(m.duration)
+	record.orphanAt = m.now().Add(m.duration)
 	return statusFor(record), nil
 }
 
@@ -471,7 +473,7 @@ func (m *Manager) MediaDisconnected(callID string) {
 		return
 	}
 	record.mediaAlive = false
-	record.orphanAt = m.now().UTC().Add(m.duration)
+	record.orphanAt = m.now().Add(m.duration)
 }
 
 func (m *Manager) Claim(ctx context.Context, callID string, holderID string) (Status, error) {
@@ -500,7 +502,7 @@ func (m *Manager) ClaimFor(
 		return Status{}, err
 	}
 
-	now := m.now().UTC()
+	now := m.now()
 	lineID := strings.TrimSpace(call.LineID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -579,7 +581,7 @@ func (m *Manager) RevokeSubject(subjectID string) ([]string, error) {
 }
 
 func (m *Manager) revokeOwned(matches func(*record) bool) []string {
-	now := m.now().UTC()
+	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	callIDs := make([]string, 0)
@@ -619,7 +621,7 @@ func (m *Manager) Require(ctx context.Context, callID string, holderID string) e
 		return ErrCallNotActive
 	}
 	// Every authenticated owner command is also a positive liveness signal.
-	record.orphanAt = m.now().UTC().Add(m.duration)
+	record.orphanAt = m.now().Add(m.duration)
 	return nil
 }
 
@@ -642,7 +644,7 @@ func (m *Manager) ControlState(
 }
 
 func (m *Manager) ReconcileAuthoritativeCalls(ctx context.Context, calls []store.Call) error {
-	now := m.now().UTC()
+	now := m.now()
 	active := make(map[string]struct{}, len(calls))
 	type missingRecord struct {
 		callID string
@@ -761,7 +763,7 @@ type expiredCall struct {
 }
 
 func (m *Manager) expiredCalls() []expiredCall {
-	now := m.now().UTC()
+	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	expired := make([]expiredCall, 0)
@@ -936,7 +938,7 @@ func statusFor(record *record) Status {
 	return Status{
 		CallID:    record.callID,
 		HolderID:  record.holderID,
-		ExpiresAt: record.orphanAt,
+		ExpiresAt: record.orphanAt.UTC(),
 	}
 }
 
@@ -954,7 +956,7 @@ func outgoingReservationStatus(
 		LineID:       record.lineID,
 		HolderID:     record.holderID,
 		Created:      created,
-		CreatedAt:    record.createdAt,
+		CreatedAt:    record.createdAt.UTC(),
 		ControlState: controlState,
 	}
 }
@@ -1128,7 +1130,7 @@ func (m *Manager) RenewOutgoing(requestID, holderID string, duration time.Durati
 	if !r.preparing || r.revoked || r.ending || !m.now().Before(r.prepareUntil) {
 		return time.Time{}, ErrCallNotActive
 	}
-	r.prepareUntil = m.now().UTC().Add(duration)
+	r.prepareUntil = m.now().Add(duration)
 	return r.prepareUntil, nil
 }
 
@@ -1162,11 +1164,11 @@ func (m *Manager) CancelOutgoing(id, holder string) (string, error) {
 		return "", nil
 	}
 	if r.callID != "" {
-		m.beginEndingLocked(r, m.now().UTC())
+		m.beginEndingLocked(r, m.now())
 		return r.callID, nil
 	}
 	if r.orphanAt.IsZero() {
-		r.orphanAt = m.now().UTC().Add(m.duration)
+		r.orphanAt = m.now().Add(m.duration)
 	}
 	return "", nil
 }

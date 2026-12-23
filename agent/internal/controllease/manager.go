@@ -35,8 +35,10 @@ type Manager struct {
 	duration   time.Duration
 	checkEvery time.Duration
 	timeout    time.Duration
-	now        func() time.Time
-	report     func(error)
+	// now keeps its monotonic reading. UTC and Round drop it, and a system clock
+	// step would then expire every lease: https://pkg.go.dev/time#hdr-Monotonic_Clocks
+	now    func() time.Time
+	report func(error)
 
 	// gate lets validated provider commands finish before lease expiry, release,
 	// startup recovery, or shutdown inspects and terminates calls. The lease is
@@ -87,7 +89,7 @@ func (m *Manager) Renew(controllerID string) (domain.ControlLeaseStatus, error) 
 	if err != nil {
 		return domain.ControlLeaseStatus{}, err
 	}
-	now := m.now().UTC()
+	now := m.now()
 	expiresAt := now.Add(m.duration)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -109,14 +111,14 @@ func (m *Manager) Renew(controllerID string) (domain.ControlLeaseStatus, error) 
 		m.expiresAt = expiresAt
 		return domain.ControlLeaseStatus{
 			ControllerID: controllerID,
-			ExpiresAt:    expiresAt,
+			ExpiresAt:    expiresAt.UTC(),
 		}, nil
 	}
 	if m.controllerID == controllerID && now.Before(m.expiresAt) {
 		m.expiresAt = expiresAt
 		return domain.ControlLeaseStatus{
 			ControllerID: controllerID,
-			ExpiresAt:    expiresAt,
+			ExpiresAt:    expiresAt.UTC(),
 		}, nil
 	}
 	if now.Before(m.expiresAt) {
@@ -137,7 +139,7 @@ func (m *Manager) Protect(controllerID string) (func(), error) {
 		return nil, err
 	}
 	m.gate.RLock()
-	now := m.now().UTC()
+	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed ||
@@ -237,7 +239,7 @@ func (m *Manager) expire(ctx context.Context) (bool, error) {
 }
 
 func (m *Manager) beginExpiration() bool {
-	now := m.now().UTC()
+	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
