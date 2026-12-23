@@ -14,6 +14,7 @@ import (
 
 const (
 	quectelNetworkInfoQuery     = "AT+QNWINFO"
+	servingRadioReadTimeout     = 1500 * time.Millisecond
 	servingRadioRefreshInterval = time.Minute
 	servingRadioMaximumStaleAge = 5 * time.Minute
 	servingRadioSource          = "quectel-qnwinfo"
@@ -84,7 +85,7 @@ func (p *Provider) projectServingRadios(
 			continue
 		}
 		path, found := parsed.LinePaths[line.ID]
-		if !found || !path.IsValid() {
+		if !found || !path.IsValid() || p.isSilent(path) {
 			continue
 		}
 		state.nextAttempt = now.Add(servingRadioRefreshInterval)
@@ -100,14 +101,14 @@ func (p *Provider) projectServingRadios(
 		return
 	}
 
+	bounded, cancel := context.WithTimeout(ctx, servingRadioReadTimeout)
+	defer cancel()
 	results := make(chan servingRadioResult, len(targets))
 	for _, target := range targets {
 		target := target
 		go func() {
-			queryCtx, done := p.sharedQuery(ctx, target.path)
-			defer done()
 			response, err := p.commandATPath(
-				queryCtx,
+				bounded,
 				target.path,
 				operation,
 				quectelNetworkInfoQuery,
@@ -125,18 +126,21 @@ func (p *Provider) projectServingRadios(
 		}()
 	}
 
-	for range targets {
-		result := <-results
-		if result.err != nil {
-			continue
+	for remaining := len(targets); remaining > 0; remaining-- {
+		select {
+		case result := <-results:
+			if result.err == nil {
+				parsed.Lines[result.index].ServingRadio = cloneServingRadio(result.radio)
+				p.servingRadioMu.Lock()
+				state := p.servingRadioStates[result.lineID]
+				state.radio = cloneServingRadio(result.radio)
+				state.observedAt = now
+				p.servingRadioStates[result.lineID] = state
+				p.servingRadioMu.Unlock()
+			}
+		case <-bounded.Done():
+			return
 		}
-		parsed.Lines[result.index].ServingRadio = cloneServingRadio(result.radio)
-		p.servingRadioMu.Lock()
-		state := p.servingRadioStates[result.lineID]
-		state.radio = cloneServingRadio(result.radio)
-		state.observedAt = now
-		p.servingRadioStates[result.lineID] = state
-		p.servingRadioMu.Unlock()
 	}
 }
 

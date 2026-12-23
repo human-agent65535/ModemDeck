@@ -206,9 +206,11 @@ func (p *Provider) probeQuectelVoice(
 		// An earlier modem used up the time, so this one cannot be asked yet.
 		return known
 	}
-	ctx, done := p.sharedQuery(ctx, path)
-	defer done()
-	result := p.readQuectelVoice(ctx, operation, line, path, known)
+	result := p.readQuectelVoice(func(command string) (string, error) {
+		queryCtx, done := p.sharedQuery(ctx, path)
+		defer done()
+		return p.commandATPath(queryCtx, path, operation, command)
+	}, line, known)
 	p.voiceProbes[key] = result
 	if found && (result.callControl != known.callControl || result.media != known.media) {
 		p.publishChange()
@@ -220,10 +222,8 @@ func (p *Provider) probeQuectelVoice(
 // busy, so its voice support is still unknown. Call control it confirmed earlier
 // stays.
 func (p *Provider) readQuectelVoice(
-	ctx context.Context,
-	operation string,
+	ask func(command string) (string, error),
 	line domain.Line,
-	path dbus.ObjectPath,
 	known voiceProbeResult,
 ) voiceProbeResult {
 	// The supported Quectel family is verified from AT state. A firmware that
@@ -233,7 +233,7 @@ func (p *Provider) readQuectelVoice(
 		callControl:   line.Capabilities.VoiceInterface || known.callControl,
 		atCallControl: known.atCallControl,
 	}
-	usbVoiceResponse, usbErr := p.commandATPath(ctx, path, operation, quectelUSBVoiceQuery)
+	usbVoiceResponse, usbErr := ask(quectelUSBVoiceQuery)
 	if usbErr != nil {
 		result.usbConfiguration = voiceVerificationReadFailed
 		result.reason = "USB configuration could not be read"
@@ -258,12 +258,7 @@ func (p *Provider) readQuectelVoice(
 		result.mediaRouting = voiceVerificationDisabled
 		return result
 	}
-	callList, callListErr := p.commandATPath(
-		ctx,
-		path,
-		operation,
-		quectelCallListQuery,
-	)
+	callList, callListErr := ask(quectelCallListQuery)
 	callRecords, callListParseErr := parseQuectelCLCC(callList)
 	if callListErr == nil && callListParseErr == nil {
 		result.callControl = true
@@ -301,7 +296,7 @@ func (p *Provider) readQuectelVoice(
 		return result
 	}
 
-	result, mediaErr := p.applyQuectelMediaRouting(ctx, operation, path, result)
+	result, mediaErr := applyQuectelMediaRouting(ask, result)
 	if unanswered(mediaErr) {
 		result.retryAt = p.now().Add(voiceProbeRetryInterval)
 	}
@@ -314,19 +309,17 @@ func unanswered(err error) bool {
 	return ok && operationError.Code == domain.ErrorUnavailable
 }
 
-func (p *Provider) applyQuectelMediaRouting(
-	ctx context.Context,
-	operation string,
-	path dbus.ObjectPath,
+func applyQuectelMediaRouting(
+	ask func(command string) (string, error),
 	result voiceProbeResult,
 ) (voiceProbeResult, error) {
 	result.media = false
-	if _, err := p.commandATPath(ctx, path, operation, quectelPCMEnable); err != nil {
+	if _, err := ask(quectelPCMEnable); err != nil {
 		result.mediaRouting = voiceVerificationRejected
 		result.reason = "firmware rejected PCM voice routing"
 		return result, err
 	}
-	status, err := p.commandATPath(ctx, path, operation, quectelPCMStatusQuery)
+	status, err := ask(quectelPCMStatusQuery)
 	switch {
 	case err != nil:
 		result.mediaRouting = voiceVerificationReadFailed

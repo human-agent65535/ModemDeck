@@ -1,6 +1,7 @@
 package modemmanager
 
 import (
+	"context"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -140,6 +141,67 @@ func TestLinesCanCallAtOnceBesideAModemThatIsSilentFromTheStart(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The band a modem uses is only shown. A modem that is late with it still calls.
+func TestUnansweredBandQueryLeavesTheLineInService(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		objects := quectelVoiceObjects(false)
+		objects[testModemPath][modemInterface]["AccessTechnologies"] = dbus.MakeVariant(accessTechnologyLTE)
+		objects[testModemPath][modem3GPPInterface] = Properties{"RegistrationState": dbus.MakeVariant(uint32(1))}
+		var asked atomic.Int32
+		provider, _ := newSilencingProvider(objects, func(_ dbus.ObjectPath, command string) bool {
+			if command != quectelNetworkInfoQuery {
+				return false
+			}
+			asked.Add(1)
+			return true
+		})
+		for name, ask := range map[string]func() error{
+			"Telemetry()": func() error { _, err := provider.Telemetry(t.Context()); return err },
+			"Snapshot()":  func() error { _, err := timedSnapshot(t, provider); return err },
+		} {
+			time.Sleep(servingRadioRefreshInterval)
+			if err := ask(); err != nil || asked.Swap(0) != 1 {
+				t.Fatalf("%s error = %v, or it did not ask for the band", name, err)
+			}
+			snapshot, err := timedSnapshot(t, provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !canCall(snapshot.Lines[0]) {
+				t.Errorf("line after %s = %+v", name, snapshot.Lines[0].Capabilities)
+			}
+		}
+	})
+}
+
+func TestSlowModemPassesItsVoiceCheck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		_, caller := newSilencingProvider(quectelVoiceObjects(false), nil)
+		provider := newTestProvider(cleanupTestBus{caller, func(
+			ctx context.Context, _ string, _ dbus.ObjectPath, method string, _ []any,
+		) error {
+			if method != modemInterface+".Command" {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(500 * time.Millisecond):
+				return nil
+			}
+		}})
+		snapshot, err := timedSnapshot(t, provider)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !canCall(snapshot.Lines[0]) {
+			t.Errorf("line = %+v", snapshot.Lines[0].Capabilities)
+		}
+	})
 }
 
 // A modem that answers its call list but not the audio check must not be asked
