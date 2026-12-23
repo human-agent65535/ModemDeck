@@ -1,5 +1,6 @@
-import { reactive, shallowRef } from 'vue'
+import { reactive, shallowRef, watch } from 'vue'
 import type { SendMessageInput } from '../api/types'
+import { isAuthenticated } from './session'
 
 export type DraftRequest = {
   input: Readonly<SendMessageInput & { request_id: string }>
@@ -55,3 +56,8 @@ export function resetMessageDrafts(): void {
   threadDrafts.clear()
   pendingSend.value = null
 }
+
+// The session does not reset this store itself: that would load it at startup.
+watch(isAuthenticated, authenticated => {
+  if (!authenticated) resetMessageDrafts()
+}, { flush: 'sync' })
