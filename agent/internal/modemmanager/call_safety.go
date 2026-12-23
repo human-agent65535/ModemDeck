@@ -199,7 +199,12 @@ func (p *Provider) terminateCallWithCleanup(
 		return fmt.Errorf("hangup: %w", err)
 	}
 	if err := p.verifyCallTerminated(cleanupCtx, operation, call, parsed, commandErr == nil); err != nil {
-		return p.forceTerminateCall(cleanupCtx, operation, call, parsed, errors.Join(commandErr, err))
+		err = errors.Join(commandErr, err)
+		if call.StateCode == 6 {
+			// A reset would cut off the conversation this call waits behind.
+			return domain.VerificationFailed(operation, "the waiting call could not be ended", err)
+		}
+		return p.forceTerminateCall(cleanupCtx, operation, call, parsed, err)
 	}
 
 	p.publishChange()

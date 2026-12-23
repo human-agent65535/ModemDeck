@@ -343,18 +343,18 @@ func TestFailedHangupIsConfirmedByTheModem(t *testing.T) {
 		}},
 	} {
 		for _, test := range []struct {
-			name       string
-			callList   string
-			wantResets int
+			name     string
+			callList string
+			up       bool
 		}{
-			{"still connected", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"+818000000001",145`, end.own), 1},
-			{"still connected, national number", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"08000000001",129`, end.own), 1},
-			{"still connected, number withheld", fmt.Sprintf(`+CLCC: 3,1,%d,0,0`, end.own), 1},
-			{"ended", "", 0},
-			{"ended beside data records", idleCLCC, 0},
-			{"ended beside another call", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"+818099999999",145`, end.own), 0},
-			{"ended beside another call of the same number", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"+818000000001",145`, end.other), 0},
-			{"ended beside another call, number withheld", fmt.Sprintf(`+CLCC: 3,1,%d,0,0`, end.other), 0},
+			{"still up", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"+818000000001",145`, end.own), true},
+			{"still up, national number", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"08000000001",129`, end.own), true},
+			{"still up, number withheld", fmt.Sprintf(`+CLCC: 3,1,%d,0,0`, end.own), true},
+			{"ended", "", false},
+			{"ended beside data records", idleCLCC, false},
+			{"ended beside another call", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"+818099999999",145`, end.own), false},
+			{"ended beside another call of the same number", fmt.Sprintf(`+CLCC: 3,1,%d,0,0,"+818000000001",145`, end.other), false},
+			{"ended beside another call, number withheld", fmt.Sprintf(`+CLCC: 3,1,%d,0,0`, end.other), false},
 		} {
 			t.Run(end.name+"/"+test.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
@@ -364,16 +364,69 @@ func TestFailedHangupIsConfirmedByTheModem(t *testing.T) {
 
 					err := end.run(newTestProvider(caller))
 
-					if resets := countMethod(caller.invocations(), modemInterface+".Reset"); resets != test.wantResets {
-						t.Errorf("Reset calls = %d, want %d", resets, test.wantResets)
+					// A call waits behind a conversation, which a reset would cut off.
+					wantResets := 0
+					if test.up && end.state != 6 {
+						wantResets = 1
+					}
+					if resets := countMethod(caller.invocations(), modemInterface+".Reset"); resets != wantResets {
+						t.Errorf("Reset calls = %d, want %d", resets, wantResets)
 					}
 					// The watchdog reports only what it could not end; a reset ends the call.
-					if end.name != "watchdog" && errors.Is(err, domain.ErrForcedCallTermination) != (test.wantResets == 1) {
-						t.Errorf("error = %v, want a forced reset reported: %t", err, test.wantResets == 1)
+					if end.name != "watchdog" && (err != nil) != test.up {
+						t.Errorf("error = %v, want one: %t", err, test.up)
+					}
+					if end.name != "watchdog" && errors.Is(err, domain.ErrForcedCallTermination) != (wantResets == 1) {
+						t.Errorf("error = %v, want a forced reset reported: %t", err, wantResets == 1)
 					}
 				})
 			})
 		}
+	}
+}
+
+func TestRejectingAWaitingCallOverATKeepsTheConversation(t *testing.T) {
+	t.Parallel()
+	const talking = `+CLCC: 1,1,0,0,0,"+818012345678",145`
+	const waiting = `+CLCC: 2,1,5,0,0,"+818000000022",145`
+	for name, refusal := range map[string]error{
+		"refused":             dbus.NewError(mobileEquipmentErrorPrefix+"NotSupported", nil),
+		"accepted, no effect": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				objects := emptyLineObjects(false, false)
+				objects[testModemPath][modemInterface]["Revision"] = dbus.MakeVariant("QDC507GLEFM21")
+				caller := newFakeCaller(objects)
+				caller.atResponses[quectelUSBVoiceQuery] = `+QCFG: "usbcfg",0x2C7C,0x125,1,1,1,1,1,0,1`
+				caller.atResponses[quectelCallListQuery] = talking + "\r\n" + waiting
+				if refusal != nil {
+					caller.atCommandErrors[quectelRejectWaitingCall] = refusal
+				}
+				provider := newTestProvider(caller)
+				before, err := provider.Snapshot(t.Context())
+				if err != nil || len(before.Calls) != 2 {
+					t.Fatalf("Snapshot() = %+v, %v", before.Calls, err)
+				}
+				for _, call := range before.Calls {
+					if call.State != "waiting" {
+						continue
+					}
+					if _, err := provider.RejectCall(t.Context(), domain.CallCommandRequest{
+						RequestID: "reject-waiting", CallID: call.ID,
+					}); err == nil {
+						t.Error("RejectCall() reported success for a call that still waits")
+					}
+				}
+				if resets := countMethod(caller.invocations(), modemInterface+".Reset"); resets != 0 {
+					t.Errorf("Reset calls = %d; the conversation was cut off", resets)
+				}
+				after, err := provider.Snapshot(t.Context())
+				if err != nil || len(after.Calls) != 2 {
+					t.Errorf("Snapshot() = %+v, %v, want both calls", after.Calls, err)
+				}
+			})
+		})
 	}
 }
 

@@ -249,7 +249,8 @@ is idempotent at the modem, and an attempt that finds the call already terminal
 completes without reaching the hardware.
 
 The growing wait exists because of the Agent safety boundary: a hangup the
-Agent cannot carry out makes it reset the modem. Repeating the request faster
+Agent cannot carry out makes it reset the modem, except for a waiting call,
+because that would cut off the conversation. Repeating the request faster
 than a modem can come back, or forever at a fixed short interval for a call
 object that never disappears, would turn that last resort into a reset loop.
 The retry state is the attempt count and the time of the next attempt on the
