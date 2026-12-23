@@ -73,6 +73,11 @@ func sqliteDataSourceName(targetPath string) string {
 	parameters.Set("_foreign_keys", "on")
 	parameters.Set("_journal_mode", "WAL")
 	parameters.Set("_synchronous", "NORMAL")
+	// The busy timeout does not apply when a transaction that has already read
+	// asks for the write lock, so take the lock at the start. Read-only
+	// transactions stay deferred:
+	// https://pkg.go.dev/modernc.org/sqlite#Driver.Open
+	parameters.Set("_txlock", "immediate")
 
 	separator := "?"
 	if strings.ContainsRune(targetPath, '?') {
