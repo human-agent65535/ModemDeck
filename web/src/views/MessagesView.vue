@@ -84,6 +84,7 @@ import {
   loadMoreMessages,
   loadMoreThreads,
   loadThreads,
+  markShownMessagesRead,
   markThreadRead,
   markThreadsRead,
   markThreadsUnread,
@@ -596,7 +597,8 @@ async function acknowledgeSelectedThreadRead(retry = false): Promise<void> {
       atBottom: viewportAtBottom.value
     })
   ) return
-  await markThreadReadInView(current)
+  keepInUnreadFilter(current)
+  await markShownMessagesRead(current)
 }
 
 function onMessagesScroll(): void {
@@ -632,11 +634,10 @@ function onMessageWindowFocus(): void {
   void reconcileRenderedMessages(false)
 }
 
-function markThreadReadInView(thread: MessageThread): Promise<boolean> {
+function keepInUnreadFilter(thread: MessageThread): void {
   if (messageFilter.value === 'unread') {
     retainedUnreadThreadKeys.value.add(thread.key)
   }
-  return markThreadRead(thread)
 }
 
 async function markThreadUnreadInView(thread: MessageThread): Promise<void> {
@@ -651,9 +652,9 @@ async function markThreadUnreadInView(thread: MessageThread): Promise<void> {
 }
 
 function toggleThreadRead(thread: MessageThread): Promise<boolean | void> {
-  return threadIsUnread(thread)
-    ? markThreadReadInView(thread)
-    : markThreadUnreadInView(thread)
+  if (!threadIsUnread(thread)) return markThreadUnreadInView(thread)
+  keepInUnreadFilter(thread)
+  return markThreadRead(thread)
 }
 
 function retryThreadRead(): void {

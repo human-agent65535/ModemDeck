@@ -1018,17 +1018,25 @@ export function messageQueryForThread(thread: MessageThread): MessageReadInput {
   }
 }
 
+// IDs follow ingestion order, as on the server.
+function newestMessageID(threadKey: string, atLeast: string): string {
+  let newest = atLeast
+  for (const message of messageResources[threadKey]?.data || []) {
+    if (BigInt(message.id) > BigInt(newest)) newest = message.id
+  }
+  return newest
+}
+
 /**
  * Marking read covers only messages this client has shown: the thread row's
  * latest message and any loaded conversation message. A message that arrives
- * after they rendered stays unread. IDs follow ingestion order, as on the server.
+ * after they rendered stays unread.
  */
 function messageReadThroughInput(thread: MessageThread): MessageReadThroughInput {
-  let through = thread.last_message_id
-  for (const message of messageResources[thread.key]?.data || []) {
-    if (BigInt(message.id) > BigInt(through)) through = message.id
+  return {
+    ...messageQueryForThread(thread),
+    through_message_id: newestMessageID(thread.key, thread.last_message_id)
   }
-  return { ...messageQueryForThread(thread), through_message_id: through }
 }
 
 export async function loadMessages(
@@ -1276,11 +1284,26 @@ function messageReadError(error: unknown): string {
 }
 
 export async function markThreadRead(thread: MessageThread): Promise<boolean> {
-  if (!threadIsUnread(thread)) return true
+  return !threadIsUnread(thread) || markRead(thread, messageReadThroughInput(thread))
+}
+
+/**
+ * The open conversation acknowledges only what it shows. The list refreshes
+ * first, so its row can already announce a message that is still loading here.
+ */
+export async function markShownMessagesRead(thread: MessageThread): Promise<boolean> {
+  const shown = newestMessageID(thread.key, '0')
+  if (!threadIsUnread(thread) || !messageIDAtLeast(shown, thread.first_unread_message_id || '1')) {
+    return true
+  }
+  return markRead(thread, { ...messageQueryForThread(thread), through_message_id: shown })
+}
+
+async function markRead(thread: MessageThread, input: MessageReadThroughInput): Promise<boolean> {
   const key = thread.key
   threadReadErrors[key] = ''
   try {
-    await requestThreadRead(messageReadThroughInput(thread))
+    await requestThreadRead(input)
   } catch (error) {
     threadReadErrors[key] = messageReadError(error)
     return false
@@ -1289,12 +1312,15 @@ export async function markThreadRead(thread: MessageThread): Promise<boolean> {
   const current = threadsResource.data.find(
     item => item.key === key && item.peer === thread.peer
   )
-  if (current) {
-    current.unread_count = 0
-    current.marked_unread = false
-  }
+  if (current) clearUnread(current, input)
   delete threadReadErrors[key]
   return true
+}
+
+function clearUnread(thread: MessageThread, read: MessageReadThroughInput): void {
+  if (!messageIDAtLeast(read.through_message_id, thread.last_message_id)) return
+  thread.unread_count = 0
+  thread.marked_unread = false
 }
 
 export function threadIsUnread(thread: MessageThread): boolean {
@@ -1330,17 +1356,20 @@ async function updateMessageThreadsState(
     new Map(threads.map(thread => [thread.key, thread])).values()
   )
   if (unique.length === 0) return
-  await gateway.updateMessageThreads(
-    action,
-    unique.map(action === 'read' ? messageReadThroughInput : messageQueryForThread)
-  )
+  if (action === 'read') {
+    const reads = new Map(unique.map(thread => [thread.key, messageReadThroughInput(thread)]))
+    await gateway.updateMessageThreads(action, Array.from(reads.values()))
+    for (const thread of threadsResource.data) {
+      const read = reads.get(thread.key)
+      if (read) clearUnread(thread, read)
+    }
+    return
+  }
+  await gateway.updateMessageThreads(action, unique.map(messageQueryForThread))
   const keys = new Set(unique.map(thread => thread.key))
   for (const thread of threadsResource.data) {
     if (!keys.has(thread.key)) continue
-    if (action === 'read') {
-      thread.unread_count = 0
-      thread.marked_unread = false
-    } else if (action === 'unread') {
+    if (action === 'unread') {
       thread.marked_unread = true
     } else {
       thread.favorite = action === 'favorite'

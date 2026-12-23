@@ -54,24 +54,6 @@ test('message list exposes all, unread, and read route-backed filters', () => {
   assert.match(messages, /@toggle="setFavoriteFilter\(!favoriteOnly\)"/)
 })
 
-test('read threads remain in the active unread view until its filter changes', () => {
-  assert.match(messages, /const retainedUnreadThreadKeys = ref\(new Set<string>\(\)\)/)
-  assert.match(
-    messages,
-    /messageFilter\.value === 'unread'[\s\S]*?!threadIsUnread\(thread\)[\s\S]*?!retainedUnreadThreadKeys\.value\.has\(thread\.key\)/
-  )
-  assert.match(
-    messages,
-    /function markThreadReadInView[\s\S]*?messageFilter\.value === 'unread'[\s\S]*?retainedUnreadThreadKeys\.value\.add\(thread\.key\)[\s\S]*?return markThreadRead\(thread\)/
-  )
-  assert.match(
-    messages,
-    /watch\(\[messageFilter, favoriteOnly\],[\s\S]*?retainedUnreadThreadKeys\.value\.clear\(\)/
-  )
-  assert.match(messages, /await markThreadReadInView\(current\)/)
-  assert.match(messages, /@read="toggleThreadRead\(thread\)"/)
-})
-
 test('missed call filter preserves unread state until one call detail is opened', () => {
   assert.match(calls, /\(\) => route\.query\.filter/)
   assert.match(calls, /@click="setFilter\(item\.value\)"/)

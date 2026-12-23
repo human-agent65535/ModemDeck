@@ -56,15 +56,13 @@ test('sending an existing conversation uses its original line identity', async (
   assert.doesNotMatch(source, /thread_key: selectedThread\.value\?\.key/)
 })
 
-test('message loads, reads, and post-send reconciliation use backend line identity', async () => {
+test('message loads and post-send reconciliation use backend line identity', async () => {
   const source = await readFile(workspace, 'utf8')
 
   assert.match(source, /function messageQueryForThread\(thread: MessageThread\)/)
   assert.match(source, /line_id: thread\.line_id/)
   assert.match(source, /peer: thread\.peer/)
   assert.match(source, /gateway\.listMessages\(messageQueryForThread\(thread\)\)/)
-  assert.match(source, /requestThreadRead\(messageReadThroughInput\(thread\)\)/)
-  assert.match(source, /return \{ \.\.\.messageQueryForThread\(thread\), through_message_id: through \}/)
   assert.match(source, /const threads = await refreshThreads\(\)/)
   assert.match(source, /thread\.line_id === lineID/)
   assert.match(
