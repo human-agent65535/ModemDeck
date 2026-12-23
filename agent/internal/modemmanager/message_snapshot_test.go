@@ -94,10 +94,7 @@ func (c *smsCacheCaller) Call(
 		c.getAllCalls[path]++
 		properties, found := c.properties[path]
 		if !found {
-			return nil, dbus.NewError(
-				"org.freedesktop.DBus.Error.UnknownObject",
-				nil,
-			)
+			return nil, removedObjectError(path)
 		}
 		return []any{cloneMessageProperties(properties)}, nil
 	default:

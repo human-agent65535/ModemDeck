@@ -3,6 +3,7 @@ package modemmanager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -130,7 +131,7 @@ func (f *fakeCaller) Call(
 			}
 			properties, found := f.externalCalls[path]
 			if !found {
-				return nil, dbus.NewError(dbusErrorPrefix+"UnknownObject", nil)
+				return nil, removedObjectError(path)
 			}
 			return []any{properties}, nil
 		case smsInterface:
@@ -218,6 +219,15 @@ func (f *fakeCaller) Call(
 	default:
 		return []any{}, nil
 	}
+}
+
+// removedObjectError is what GLib 2.84.4 answers for a path that is no longer
+// exported (gio/gdbusconnection.c, distribute_method_call).
+func removedObjectError(path dbus.ObjectPath) error {
+	return dbus.NewError(
+		dbusErrorPrefix+"UnknownMethod",
+		[]any{fmt.Sprintf("Object does not exist at path “%s”", path)},
+	)
 }
 
 func terminateTestCalls(objects ManagedObjects) {
@@ -428,10 +438,7 @@ func TestSnapshotSkipsMessageRemovedBetweenListAndPropertyRead(t *testing.T) {
 	messagePath := dbus.ObjectPath("/org/freedesktop/ModemManager1/SMS/8")
 	caller := newFakeCaller(objects)
 	caller.messageLists[testModemPath] = []dbus.ObjectPath{messagePath}
-	caller.errors[propertiesInterface+".GetAll"] = dbus.NewError(
-		"org.freedesktop.DBus.Error.UnknownObject",
-		nil,
-	)
+	caller.errors[propertiesInterface+".GetAll"] = removedObjectError(messagePath)
 	provider := newTestProvider(caller)
 
 	snapshot, err := provider.Snapshot(context.Background())
@@ -1492,7 +1499,7 @@ func TestHangupFailureOnRemotelyEndedCallDoesNotResetModem(t *testing.T) {
 			name:    "reject of removed call",
 			removes: true,
 			reject:  true,
-			err:     dbus.NewError(dbusErrorPrefix+"UnknownObject", nil),
+			err:     removedObjectError("/org/freedesktop/ModemManager1/Call/7"),
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

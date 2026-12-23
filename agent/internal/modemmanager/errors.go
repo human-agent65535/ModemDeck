@@ -26,7 +26,14 @@ func mapCallError(operation, message string, err error) error {
 		return domain.Unavailable(operation, message, err)
 	}
 
-	code, ok := classifyDBusError(dbusErrorName(err))
+	name := dbusErrorName(err)
+	code, ok := classifyDBusError(name)
+	// GLib answers UnknownMethod for a path that is no longer exported
+	// (2.84.4, gio/gdbusconnection.c, distribute_method_call).
+	if name == dbusErrorPrefix+"UnknownMethod" &&
+		strings.Contains(dbusErrorDetails(err), "Object does not exist at path") {
+		code = domain.ErrorNotFound
+	}
 	if !ok {
 		return domain.Internal(operation, message, err)
 	}
