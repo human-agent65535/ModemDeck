@@ -1063,6 +1063,60 @@ func TestFailedAnswerLeavesARingingCallToOtherDevices(t *testing.T) {
 	}
 }
 
+// A modem can leave a call out of one list, and an answer can connect after it
+// was reported as failed. The conversation goes on, so whoever is on it must be
+// able to end it.
+func TestPersonOnACallCanStillEndIt(t *testing.T) {
+	t.Parallel()
+	const first, second = "call-1", "call-2"
+	for name, test := range map[string]struct {
+		answerError error
+		listed      []string // the active call in each snapshot after the answer
+	}{
+		"missing from one list":                       {listed: []string{first, "", first}},
+		"missing from one list, then with another ID": {listed: []string{first, "", second}},
+		"listed with another ID":                      {listed: []string{first, second}},
+		"answer reported as failed":                   {answerError: communication.ErrUnavailable, listed: []string{first}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			call := func(id, phase string) store.Call {
+				return store.Call{ID: id, LineID: "line-1", Direction: "incoming", RemoteNumber: "+818000000001", Phase: phase}
+			}
+			calls := leaseTestCalls{first: call(first, "ringing")}
+			communications, leases, request := callControlHTTP(t, calls)
+			communications.actionError = test.answerError
+			request(http.MethodPost, "/api/v1/calls/"+first+"/answer", `{"request_id":"answer"}`)
+			communications.actionError = nil
+
+			var current string
+			for _, current = range test.listed {
+				for id := range calls {
+					calls[id] = call(id, "ended")
+				}
+				communications.active = nil
+				if current != "" {
+					calls[current] = call(current, "active")
+					communications.active = []store.Call{calls[current]}
+				}
+				if err := leases.ReconcileAuthoritativeCalls(t.Context(), communications.active); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if state, err := leases.ControlState(t.Context(), current, "another-device"); err != nil || state != calllease.ControlOccupied {
+				t.Errorf("the call on another device = %q, %v", state, err)
+			}
+			if response := request(http.MethodPost, "/api/v1/calls/"+current+"/hangup", `{"request_id":"hangup"}`); response.Code != http.StatusAccepted {
+				t.Fatalf("hangup = %d %s", response.Code, response.Body)
+			}
+			if input := communications.actionInput; input.CallID != current || input.Action != "hangup" {
+				t.Fatalf("command sent = %+v", input)
+			}
+		})
+	}
+}
+
 func TestNonOwnerCannotControlActiveCall(t *testing.T) {
 	t.Parallel()
 

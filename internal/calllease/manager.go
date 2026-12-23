@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -119,6 +120,15 @@ type record struct {
 	endRetries int
 }
 
+// formerHolder is who last controlled a call on a line. A call that connected
+// without a holder before the deadline goes back to them.
+type formerHolder struct {
+	owner     Owner
+	direction string
+	number    string
+	until     time.Time
+}
+
 type Manager struct {
 	calls          CallStore
 	controller     CallController
@@ -130,9 +140,10 @@ type Manager struct {
 	now    func() time.Time
 	report func(error)
 
-	mu          sync.Mutex
-	records     []*record
-	initialized bool
+	mu            sync.Mutex
+	records       []*record
+	formerHolders map[string]formerHolder // by line ID
+	initialized   bool
 }
 
 func New(
@@ -172,6 +183,7 @@ func New(
 		releaseTimeout: releaseTimeout,
 		now:            now,
 		report:         options.Report,
+		formerHolders:  make(map[string]formerHolder),
 	}, nil
 }
 
@@ -563,6 +575,7 @@ func (m *Manager) ReleaseClaim(ctx context.Context, callID string, holderID stri
 	if rec == nil || rec.ending || rec.holderID != holderID || unclaimedControlState(call) != ControlAvailable {
 		return false, nil
 	}
+	m.rememberHolderLocked(rec, call, m.now())
 	rec.holderID = ""
 	rec.subjectID = ""
 	rec.orphanAt = time.Time{}
@@ -627,6 +640,9 @@ func (m *Manager) revokeOwned(matches func(*record) bool) []string {
 	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	maps.DeleteFunc(m.formerHolders, func(_ string, former formerHolder) bool {
+		return matches(&record{holderID: former.owner.HolderID, subjectID: former.owner.SubjectID})
+	})
 	callIDs := make([]string, 0)
 	for _, record := range m.records {
 		if record.holderID == "" || record.ending || !matches(record) {
@@ -778,11 +794,48 @@ func (m *Manager) ReconcileAuthoritativeCalls(ctx context.Context, calls []store
 		}
 		m.mu.Lock()
 		if m.findCallLocked(candidate.callID) == candidate.record {
+			m.rememberHolderLocked(candidate.record, call, now)
 			m.removeRecordLocked(candidate.record)
 		}
 		m.mu.Unlock()
 	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, call := range calls {
+		m.returnToHolderLocked(call, now)
+	}
 	return result
+}
+
+func (m *Manager) rememberHolderLocked(rec *record, call store.Call, now time.Time) {
+	if rec.holderID == "" || rec.ending || rec.revoked {
+		return
+	}
+	m.formerHolders[rec.lineID] = formerHolder{
+		owner:     Owner{HolderID: rec.holderID, SubjectID: rec.subjectID},
+		direction: call.Direction,
+		number:    call.RemoteNumber,
+		until:     now.Add(m.duration),
+	}
+}
+
+func (m *Manager) returnToHolderLocked(call store.Call, now time.Time) {
+	rec := m.findCallLocked(strings.TrimSpace(call.ID))
+	if rec == nil || rec.holderID != "" || rec.ending || unclaimedControlState(call) == ControlAvailable {
+		return
+	}
+	former, found := m.formerHolders[rec.lineID]
+	if !found || !now.Before(former.until) ||
+		former.direction != call.Direction || former.number != call.RemoteNumber {
+		return
+	}
+	for _, other := range m.records {
+		if other.holderID == former.owner.HolderID {
+			return
+		}
+	}
+	rec.holderID, rec.subjectID = former.owner.HolderID, former.owner.SubjectID
 }
 
 func (m *Manager) Run(ctx context.Context) {

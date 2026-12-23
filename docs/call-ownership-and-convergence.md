@@ -161,6 +161,11 @@ The record lifecycle has these rules:
 9. Revoking a pending dial only clears media liveness and keeps its ordinary
    orphan deadline. If a complete snapshot binds the call before that deadline,
    the normal expiry path ends it; there is no special reconciliation goroutine.
+10. A modem can leave a call out of one list, and an answer can connect after it
+   was reported as failed. For one orphan grace the manager remembers who held
+   the last call of a line. If a call with the same direction and number is then
+   connected without a holder, it is theirs again, unless they were revoked or
+   hold another call.
 
 A failed dial or answer does not say what the modem did, even when the Agent
 reports an error. One complete snapshot read after the failure decides: an

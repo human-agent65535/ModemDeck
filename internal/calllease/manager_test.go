@@ -1631,6 +1631,128 @@ func TestReleasedClaimReturnsTheCallToEveryone(t *testing.T) {
 	}
 }
 
+func TestReturningCallBelongsToWhoeverWasOnIt(t *testing.T) {
+	t.Parallel()
+	call := func(id, line, direction, number, phase string) store.Call {
+		return store.Call{ID: id, LineID: line, Direction: direction, RemoteNumber: number, Phase: phase}
+	}
+	for name, test := range map[string]struct {
+		returned  store.Call
+		meanwhile func(*testing.T, *Manager, *fakeCalls, *time.Time)
+		want      ControlState
+	}{
+		"same call": {
+			returned: call("call-1", "line-1", "incoming", "+818000000001", "active"),
+			want:     ControlOwned,
+		},
+		"call with another number": {
+			returned: call("call-2", "line-1", "incoming", "+818000000002", "active"),
+			want:     ControlOccupied,
+		},
+		"call in the other direction": {
+			returned: call("call-2", "line-1", "outgoing", "+818000000001", "active"),
+			want:     ControlOccupied,
+		},
+		"call on another line": {
+			returned: call("call-2", "line-2", "incoming", "+818000000001", "active"),
+			want:     ControlOccupied,
+		},
+		"same caller rings again": {
+			returned: call("call-2", "line-1", "incoming", "+818000000001", "ringing"),
+			want:     ControlAvailable,
+		},
+		"too late": {
+			returned: call("call-1", "line-1", "incoming", "+818000000001", "active"),
+			meanwhile: func(_ *testing.T, _ *Manager, _ *fakeCalls, now *time.Time) {
+				*now = now.Add(15 * time.Second)
+			},
+			want: ControlOccupied,
+		},
+		"signed out meanwhile": {
+			returned: call("call-1", "line-1", "incoming", "+818000000001", "active"),
+			meanwhile: func(t *testing.T, manager *Manager, _ *fakeCalls, _ *time.Time) {
+				if _, err := manager.RevokeHolder("browser-1"); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: ControlOccupied,
+		},
+		"on another call meanwhile": {
+			returned: call("call-1", "line-1", "incoming", "+818000000001", "active"),
+			meanwhile: func(t *testing.T, manager *Manager, _ *fakeCalls, _ *time.Time) {
+				if _, err := manager.ReserveOutgoing(t.Context(), "request-2", "line-2", "browser-1"); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: ControlOccupied,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			now := time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC)
+			answered := call("call-1", "line-1", "incoming", "+818000000001", "ringing")
+			calls := &fakeCalls{calls: map[string]store.Call{answered.ID: answered}}
+			manager, err := newInitializedManager(calls, &fakeController{ended: make(chan string, 1)}, Options{
+				Now: func() time.Time { return now },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := manager.Claim(t.Context(), answered.ID, "browser-1"); err != nil {
+				t.Fatal(err)
+			}
+			answered.Phase = "ended"
+			calls.calls[answered.ID] = answered
+			if err := manager.ReconcileAuthoritativeCalls(t.Context(), nil); err != nil {
+				t.Fatal(err)
+			}
+			if test.meanwhile != nil {
+				test.meanwhile(t, manager, calls, &now)
+			}
+			calls.calls[test.returned.ID] = test.returned
+			if err := manager.ReconcileAuthoritativeCalls(t.Context(), []store.Call{test.returned}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := manager.ControlState(t.Context(), test.returned.ID, "browser-1"); err != nil || got != test.want {
+				t.Errorf("control for whoever was on the call = %q, %v, want %q", got, err, test.want)
+			}
+			// Ownership that was given back ends like any other without a sign of life.
+			now = now.Add(15 * time.Second)
+			if expired := manager.expiredCalls(); (len(expired) == 1) != (test.want != ControlAvailable) {
+				t.Errorf("calls ended after the grace = %+v", expired)
+			}
+		})
+	}
+}
+
+func TestCallThatConnectsAfterAFailedAnswerBelongsToTheLastWhoAnswered(t *testing.T) {
+	t.Parallel()
+	call := store.Call{ID: "call-1", LineID: "line-1", Direction: "incoming", RemoteNumber: "+818000000001", Phase: "ringing"}
+	calls := &fakeCalls{calls: map[string]store.Call{call.ID: call}}
+	manager, err := newInitializedManager(calls, &fakeController{ended: make(chan string, 1)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, browser := range []string{"browser-1", "browser-2"} {
+		if _, err := manager.Claim(t.Context(), call.ID, browser); err != nil {
+			t.Fatal(err)
+		}
+		if released, err := manager.ReleaseClaim(t.Context(), call.ID, browser); err != nil || !released {
+			t.Fatalf("ReleaseClaim(%s) = %t, %v", browser, released, err)
+		}
+	}
+	call.Phase = "active"
+	calls.calls[call.ID] = call
+	if err := manager.ReconcileAuthoritativeCalls(t.Context(), []store.Call{call}); err != nil {
+		t.Fatal(err)
+	}
+	for browser, want := range map[string]ControlState{"browser-1": ControlOccupied, "browser-2": ControlOwned} {
+		if got, err := manager.ControlState(t.Context(), call.ID, browser); err != nil || got != want {
+			t.Errorf("control for %s = %q, %v, want %q", browser, got, err, want)
+		}
+	}
+}
+
 func TestUnansweredIncomingCallDoesNotExpire(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
