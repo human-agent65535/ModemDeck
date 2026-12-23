@@ -34,6 +34,7 @@ const (
 	propertiesInterface     = "org.freedesktop.DBus.Properties"
 	introspectableInterface = "org.freedesktop.DBus.Introspectable"
 	terminalCallRetention   = 30 * time.Second
+	outgoingDialTimeout     = 15 * time.Second
 	smsCleanupTimeout       = 5 * time.Second
 	signalRefreshInterval   = uint32(10)
 	signalSetupRetryDelay   = 30 * time.Second
@@ -512,9 +513,16 @@ func (p *Provider) StartCall(ctx context.Context, request domain.StartCallReques
 	); found {
 		projectVoiceProbeResult(&line, result)
 	}
+	if err := ctx.Err(); err != nil {
+		return domain.CommandReceipt{}, mapCallError(operation, "outgoing call was cancelled", err)
+	}
+	// A dial the modem has been asked for is completed even if the caller has
+	// gone. A call that was created but never started would hold the line.
+	dialCtx, cancel := detachedTimeoutContext(ctx, outgoingDialTimeout)
+	defer cancel()
 	if parsed.CallBackends[line.ID] == callControlQuectelAT {
 		return p.startATCall(
-			ctx,
+			dialCtx,
 			operation,
 			request,
 			line,
@@ -532,7 +540,7 @@ func (p *Provider) StartCall(ctx context.Context, request domain.StartCallReques
 		"line_id", line.ID,
 	)
 	body, err := p.call(
-		ctx,
+		dialCtx,
 		linePath,
 		voiceInterface+".CreateCall",
 		operation,
@@ -563,10 +571,17 @@ func (p *Provider) StartCall(ctx context.Context, request domain.StartCallReques
 		"line_id", line.ID,
 		"call_path", callPath,
 	)
+	if err := ctx.Err(); err != nil {
+		return domain.CommandReceipt{}, domain.Unavailable(
+			operation,
+			"outgoing call was cancelled before it started",
+			errors.Join(err, p.deleteCall(dialCtx, operation, linePath, callPath)),
+		)
+	}
 	callID := parsed.ids.callID(callPath)
 	p.seedOutgoingCall(parsed.ids, callPath, line, linePath, request.Number)
 	if _, err := p.call(
-		ctx,
+		dialCtx,
 		callPath,
 		callInterface+".Start",
 		operation,
@@ -590,6 +605,18 @@ func (p *Provider) StartCall(ctx context.Context, request domain.StartCallReques
 		"call_path", callPath,
 	)
 	return domain.CommandReceipt{RequestID: request.RequestID, ResourceID: callID}, nil
+}
+
+func (p *Provider) deleteCall(ctx context.Context, operation string, modemPath, callPath dbus.ObjectPath) error {
+	_, err := p.call(
+		ctx,
+		modemPath,
+		voiceInterface+".DeleteCall",
+		operation,
+		"ModemManager failed to delete the call",
+		callPath,
+	)
+	return err
 }
 
 func (p *Provider) AnswerCall(ctx context.Context, request domain.CallCommandRequest) (domain.CommandReceipt, error) {

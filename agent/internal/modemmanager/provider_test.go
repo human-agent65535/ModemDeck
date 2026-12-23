@@ -145,6 +145,13 @@ func (f *fakeCaller) Call(
 		return []any{f.callIntrospection}, nil
 	case voiceInterface + ".CreateCall":
 		return []any{f.createdCallPath}, nil
+	case voiceInterface + ".DeleteCall":
+		callPath, ok := args[0].(dbus.ObjectPath)
+		if !ok {
+			return nil, errors.New("deleted call path was malformed")
+		}
+		removeTestCall(f.objects, callPath)
+		return []any{}, nil
 	case voiceInterface + ".ListCalls":
 		if paths, found := f.callLists[path]; found {
 			return []any{append([]dbus.ObjectPath(nil), paths...)}, nil
@@ -992,7 +999,7 @@ func TestStartCallUsesVoiceCreateThenCallStartAndOpaqueReceipt(t *testing.T) {
 		voiceInterface+".CreateCall",
 		callInterface+".Start",
 	)
-	assertContexts(t, calls, ctx)
+	assertContexts(t, calls[:1], ctx)
 	if calls[1].Path != testModemPath {
 		t.Fatalf("CreateCall path = %q", calls[1].Path)
 	}
@@ -1074,6 +1081,43 @@ func TestCommandsMatchExpectedSIMOutsideManagedObjects(t *testing.T) {
 			propertiesInterface+".GetAll",
 		)
 	})
+}
+
+func TestDialCancelledDuringCreationLeavesTheLineFree(t *testing.T) {
+	t.Parallel()
+	objects := emptyLineObjects(true, false)
+	caller := newFakeCaller(objects)
+	const abandoned = dbus.ObjectPath("/org/freedesktop/ModemManager1/Call/98")
+	caller.createdCallPath = abandoned
+	cancelled, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	provider := newTestProvider(cleanupTestBus{caller, func(ctx context.Context, _ string, _ dbus.ObjectPath, method string, _ []any) error {
+		if method == voiceInterface+".CreateCall" && caller.createdCallPath == abandoned && cancelled.Err() == nil {
+			addCall(objects, abandoned, 0)
+			cancel()
+		}
+		return ctx.Err()
+	}})
+	dial := func(ctx context.Context, requestID string) error {
+		_, err := provider.StartCall(ctx, domain.StartCallRequest{
+			ExpectedSIMIdentifier: testSIMIdentifier,
+			RequestID:             requestID,
+			LineID:                parsedLineID(objects, provider.ids),
+			Number:                "+818012345678",
+		})
+		return err
+	}
+
+	if err := dial(cancelled, "request-cancelled-dial"); err == nil {
+		t.Error("cancelled StartCall() reported a call")
+	}
+	if starts := countInvocations(caller.invocations(), abandoned, callInterface+".Start"); starts != 0 {
+		t.Errorf("cancelled call was started %d times", starts)
+	}
+	caller.createdCallPath = "/org/freedesktop/ModemManager1/Call/99"
+	if err := dial(context.Background(), "request-next-dial"); err != nil {
+		t.Errorf("next StartCall() error = %v", err)
+	}
 }
 
 func TestStartCallRejectsSecondOngoingCallOnSameLine(t *testing.T) {
