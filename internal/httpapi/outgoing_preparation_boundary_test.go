@@ -74,7 +74,7 @@ func TestIndeterminatePreparedCommitRetainsOwnerUntilSnapshotResolution(t *testi
 			id := f.prepare(t, "indeterminate-request")
 			f.readyPreparation(t, id)
 			f.communications.onStart = nil
-			f.communications.startError = errors.Join(communication.ErrUnavailable, communication.ErrStartCallOutcomeIndeterminate)
+			f.communications.startError = errors.Join(communication.ErrUnavailable, communication.ErrCallOutcomeIndeterminate)
 			f.request(t, http.MethodPost, "/api/v1/calls/preparations/"+id+"/commit", `{"audio_running":true}`, http.StatusServiceUnavailable)
 			reservations, err := f.leases.OutgoingReservations(developmentCallLeaseHolderID)
 			if err != nil || len(reservations) != 1 || reservations[0].ID != id {

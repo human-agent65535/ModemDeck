@@ -94,9 +94,9 @@ type Owner struct {
 }
 
 // record is the single object used from outgoing reservation through terminal
-// call reconciliation. holderID is immutable once set. orphanAt is only a
-// deadline for ending the call; it never makes the call available to another
-// holder.
+// call reconciliation. holderID is immutable once set, except that ReleaseClaim
+// clears it on a call that is still unanswered. orphanAt is only a deadline for
+// ending the call; it never makes the call available to another holder.
 type record struct {
 	requestID    string
 	callID       string
@@ -541,6 +541,32 @@ func (m *Manager) ClaimFor(
 	rec.subjectID = owner.SubjectID
 	rec.orphanAt = now.Add(m.duration)
 	return statusFor(rec), nil
+}
+
+// ReleaseClaim undoes a claim whose answer failed, so any client can answer the
+// call. Only a call that is still ringing is given back.
+func (m *Manager) ReleaseClaim(ctx context.Context, callID string, holderID string) (bool, error) {
+	callID, holderID, err := normalizeIDs(callID, holderID)
+	if err != nil {
+		return false, err
+	}
+	call, err := m.leaseableCall(ctx, callID)
+	if errors.Is(err, ErrCallNotFound) || errors.Is(err, ErrCallNotActive) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec := m.findCallLocked(callID)
+	if rec == nil || rec.ending || rec.holderID != holderID || unclaimedControlState(call) != ControlAvailable {
+		return false, nil
+	}
+	rec.holderID = ""
+	rec.subjectID = ""
+	rec.orphanAt = time.Time{}
+	return true, nil
 }
 
 // Reject starts ending an incoming call that nobody has answered. The requester

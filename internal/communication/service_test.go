@@ -879,7 +879,7 @@ func TestFailedDialIsLookedUpAtTheModem(t *testing.T) {
 					t.Fatal("StartCall() reported a dial it could not confirm")
 				}
 				// Without a snapshot the line stays reserved for this caller.
-				if errors.Is(err, ErrStartCallOutcomeIndeterminate) == readable {
+				if errors.Is(err, ErrCallOutcomeIndeterminate) == readable {
 					t.Fatalf("StartCall() error = %v, readable snapshot = %t", err, readable)
 				}
 				if found := len(repository.snapshot.Calls) == 1; found != readable {
@@ -1425,6 +1425,50 @@ func TestAnswerToACallThatIsOverIsRefused(t *testing.T) {
 			}
 			if command := repository.commands["request-late-answer"]; command.Status != store.HardwareCommandFailed {
 				t.Fatalf("command status = %q, want failed", command.Status)
+			}
+		})
+	}
+}
+
+// An error does not say whether the modem answered, so the call is looked up
+// before anyone decides who may answer it next.
+func TestFailedAnswerIsLookedUpAtTheModem(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 23, 9, 0, 0, 0, time.UTC)
+	refused := &agentclient.OperationError{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "ModemManager failed to answer the call"}
+	unreadable := errors.New("snapshot transport unavailable")
+	for name, test := range map[string]struct {
+		answerError   error
+		snapshotError error
+		phase         string
+		want          error
+		unknown       bool
+	}{
+		"still ringing":               {answerError: refused, phase: "ringing", want: ErrUnavailable},
+		"caller hung up":              {answerError: refused, phase: "ended", want: ErrConflict},
+		"modem cannot be read":        {answerError: refused, snapshotError: unreadable, phase: "ringing", want: ErrUnavailable, unknown: true},
+		"no reply, maybe still at it": {answerError: context.Canceled, phase: "ringing", want: ErrUnavailable, unknown: true},
+		"accepted, then not readable": {snapshotError: unreadable, phase: "ringing", want: ErrUnavailable, unknown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			agent := connectedAgent(now)
+			agent.actionResult = agentclient.CommandReceipt{RequestID: "request-answer", ResourceID: "call-endpoint-1"}
+			agent.actionError = test.answerError
+			agent.snapshotError = test.snapshotError
+			repository := &fakeRepository{
+				target: store.CallControlTarget{AppID: "call-app-1", EndpointCallID: "call-endpoint-1", Phase: "ringing"},
+				call:   store.Call{ID: "call-app-1", Phase: test.phase},
+			}
+			service, err := New(agent, repository, messageevents.NewBuffer(8))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = service.CallAction(t.Context(), CallActionInput{
+				RequestID: "request-answer", CallID: "call-app-1", Action: "answer",
+			})
+			if !errors.Is(err, test.want) || errors.Is(err, ErrCallOutcomeIndeterminate) != test.unknown {
+				t.Fatalf("CallAction(answer) error = %v, want %v, outcome unknown = %t", err, test.want, test.unknown)
 			}
 		})
 	}

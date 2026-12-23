@@ -1588,36 +1588,46 @@ func TestControlStateIsRelativeToBrowser(t *testing.T) {
 	}
 }
 
-func TestFailedIncomingAnswerDoesNotTransferClaim(t *testing.T) {
+// A call given back after a failed answer is an unanswered call again: any
+// device may take it, and it does not run out of time.
+func TestReleasedClaimReturnsTheCallToEveryone(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
 	calls := &fakeCalls{calls: map[string]store.Call{
-		"call-1": {
-			ID:        "call-1",
-			Direction: "incoming",
-			Phase:     "ringing",
-		},
+		"call-1": {ID: "call-1", Direction: "incoming", Phase: "ringing"},
 	}}
-	manager, err := newInitializedManager(
-		calls,
-		&fakeController{ended: make(chan string, 1)},
-		Options{
-			Duration: 10 * time.Second,
-			Now:      func() time.Time { return now },
-		},
-	)
+	manager, err := newInitializedManager(calls, &fakeController{ended: make(chan string, 1)}, Options{
+		Duration: 10 * time.Second,
+		Now:      func() time.Time { return now },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.Claim(context.Background(), "call-1", "browser-1"); err != nil {
+	if _, err := manager.Claim(t.Context(), "call-1", "browser-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.Claim(
-		context.Background(),
-		"call-1",
-		"browser-2",
-	); !errors.Is(err, ErrCallOwned) {
-		t.Fatalf("second browser claim error = %v, want ErrCallOwned", err)
+	if released, err := manager.ReleaseClaim(t.Context(), "call-1", "browser-2"); err != nil || released {
+		t.Fatalf("release by another browser = %t, %v", released, err)
+	}
+	if _, err := manager.Claim(t.Context(), "call-1", "browser-2"); !errors.Is(err, ErrCallOwned) {
+		t.Fatalf("claim while the first browser answers = %v, want ErrCallOwned", err)
+	}
+	if released, err := manager.ReleaseClaim(t.Context(), "call-1", "browser-1"); err != nil || !released {
+		t.Fatalf("release by the holder = %t, %v", released, err)
+	}
+	now = now.Add(time.Minute)
+	if expired := manager.expiredCalls(); len(expired) != 0 {
+		t.Fatalf("calls ended while still ringing = %+v", expired)
+	}
+	if _, err := manager.Claim(t.Context(), "call-1", "browser-2"); err != nil {
+		t.Fatalf("claim after the release = %v", err)
+	}
+	// Once the call is being ended, nothing brings it back.
+	if _, err := manager.RevokeHolder("browser-2"); err != nil {
+		t.Fatal(err)
+	}
+	if released, err := manager.ReleaseClaim(t.Context(), "call-1", "browser-2"); err != nil || released {
+		t.Fatalf("release of an ending call = %t, %v", released, err)
 	}
 }
 

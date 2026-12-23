@@ -1025,41 +1025,41 @@ func TestIncomingAnswerIsFirstClaimWins(t *testing.T) {
 	}
 }
 
-func TestFailedIncomingAnswerKeepsSessionClaim(t *testing.T) {
+// An answer that failed while the call still rings leaves it to whoever answers
+// next. A call that connected, or may have, stays with the device that answered.
+func TestFailedAnswerLeavesARingingCallToOtherDevices(t *testing.T) {
 	t.Parallel()
-
-	communications := &fakeCommunications{
-		actionError: errors.New("modem answer failed"),
-	}
-	leases := &fakeCallLeases{}
-	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		CallLeases:            leases,
-		disableAuthentication: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := httptest.NewRequest(
-		http.MethodPost,
-		"/api/v1/calls/call-app-1/answer",
-		bytes.NewBufferString(
-			`{"request_id":"request-answer-1"}`,
-		),
-	)
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-
-	api.ServeHTTP(response, request)
-
-	if response.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d; body = %s", response.Code, response.Body.String())
-	}
-	if leases.claims != 1 || leases.releases != 0 {
-		t.Fatalf("lease operations = claims %d, releases %d", leases.claims, leases.releases)
-	}
-	if communications.actionCalls != 1 {
-		t.Fatalf("modem answer calls = %d, want 1", communications.actionCalls)
+	for name, test := range map[string]struct {
+		recording string
+		failure   error
+		connected bool
+		want      error
+	}{
+		"refused by the modem":  {failure: communication.ErrUnavailable},
+		"never sent to a modem": {recording: `,"recording_enabled":true`},
+		"connected after all":   {failure: communication.ErrUnavailable, connected: true, want: calllease.ErrCallOwned},
+		"outcome unknown":       {failure: communication.ErrCallOutcomeIndeterminate, want: calllease.ErrCallOwned},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			calls := leaseTestCalls{
+				"call-1": {ID: "call-1", LineID: "line-1", Direction: "incoming", Phase: "ringing"},
+			}
+			communications, leases, request := callControlHTTP(t, calls)
+			communications.actionError = test.failure
+			communications.onAction = func() {
+				if test.connected {
+					calls["call-1"] = store.Call{ID: "call-1", LineID: "line-1", Direction: "incoming", Phase: "active"}
+				}
+			}
+			response := request(http.MethodPost, "/api/v1/calls/call-1/answer", `{"request_id":"answer-1"`+test.recording+`}`)
+			if response.Code < http.StatusInternalServerError {
+				t.Fatalf("answer = %d %s", response.Code, response.Body)
+			}
+			if _, err := leases.Claim(t.Context(), "call-1", "another-device"); !errors.Is(err, test.want) {
+				t.Fatalf("answering on another device = %v, want %v", err, test.want)
+			}
+		})
 	}
 }
 

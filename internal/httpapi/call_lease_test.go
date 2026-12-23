@@ -150,6 +150,10 @@ func (leases *fakeCallLeases) ClaimFor(
 	return leases.status, leases.err
 }
 
+func (leases *fakeCallLeases) ReleaseClaim(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
 func (leases *fakeCallLeases) Reject(_ context.Context, callID string, holderID string) error {
 	leases.callID = callID
 	leases.holderID = holderID

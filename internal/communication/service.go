@@ -1772,7 +1772,7 @@ func (s *Service) reconcileIndeterminateStart(ctx context.Context, cause error) 
 		return cause
 	}
 	return errors.Join(
-		ErrStartCallOutcomeIndeterminate,
+		ErrCallOutcomeIndeterminate,
 		cause,
 		fmt.Errorf("reconcile indeterminate start call: %w", err),
 	)
@@ -2256,18 +2256,22 @@ func (s *Service) CallAction(ctx context.Context, input CallActionInput) (store.
 		})
 	}
 	if err != nil {
-		if action != "dtmf" && agentErrorCode(err) == "not_found" {
+		code := agentErrorCode(err)
+		if code == "" {
+			// Without a reply the Agent may still be carrying the command out.
+			err = errors.Join(ErrCallOutcomeIndeterminate, err)
+		} else if action == "answer" || (action != "dtmf" && code == "not_found") {
 			outcomeContext, outcomeCancel := durableContext(ctx)
 			defer outcomeCancel()
 			if _, refreshErr := s.refreshLocked(outcomeContext); refreshErr != nil {
-				cause := errors.Join(err, refreshErr)
+				cause := errors.Join(ErrCallOutcomeIndeterminate, err, refreshErr)
 				if finishErr := s.finishIndeterminateCommand(ctx, command, cause); finishErr != nil {
 					return store.Call{}, finishErr
 				}
 				return store.Call{}, operationError(
 					CodeUnavailable,
 					operation,
-					"host agent no longer has the call and its state could not be reconciled",
+					"the call action failed and the state of the call could not be reconciled",
 					cause,
 				)
 			}
@@ -2297,6 +2301,7 @@ func (s *Service) CallAction(ctx context.Context, input CallActionInput) (store.
 		if err == nil {
 			err = errors.New("receipt resource does not match the controlled call")
 		}
+		err = errors.Join(ErrCallOutcomeIndeterminate, err)
 		if finishErr := s.finishIndeterminateCommand(ctx, command, err); finishErr != nil {
 			return store.Call{}, finishErr
 		}
@@ -2313,14 +2318,11 @@ func (s *Service) CallAction(ctx context.Context, input CallActionInput) (store.
 				target.AppID,
 				"snapshot",
 			)
-			if finishErr != nil {
-				err = errors.Join(err, finishErr)
-			}
 			return store.Call{}, operationError(
 				CodeUnavailable,
 				operation,
 				"host agent accepted the call action but its state could not be observed",
-				err,
+				errors.Join(ErrCallOutcomeIndeterminate, err, finishErr),
 			)
 		}
 	}
@@ -2607,7 +2609,7 @@ func (s *Service) finishFailedCommand(
 	errorCode := "transport"
 	if code := agentErrorCode(cause); code != "" {
 		errorCode = code
-		if !errors.Is(cause, ErrStartCallOutcomeIndeterminate) {
+		if !errors.Is(cause, ErrCallOutcomeIndeterminate) {
 			status = store.HardwareCommandFailed
 		}
 	}

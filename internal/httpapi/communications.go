@@ -595,7 +595,7 @@ func (api *API) commitPreparedCall(response http.ResponseWriter, request *http.R
 	call, err := api.communications.StartCall(request.Context(), startInput)
 	if err != nil {
 		api.logger.Warn("outgoing call dispatch failed", "component", "calls", "preparation_id", preparation.id, "request_id", requestID, "failure_code", communicationErrorClass(err), "elapsed_ms", time.Since(preparation.created).Milliseconds())
-		if errors.Is(err, communication.ErrStartCallOutcomeIndeterminate) {
+		if errors.Is(err, communication.ErrCallOutcomeIndeterminate) {
 			if resolutionErr := api.callLeases.AwaitOutgoingResolution(
 				preparation.id,
 				holderID,
@@ -839,6 +839,18 @@ func (api *API) callAction(response http.ResponseWriter, request *http.Request, 
 		// Every other client stops ringing now, before the modem has acted.
 		api.publishLiveState()
 	}
+	releaseClaim := func() {
+		if action != "answer" {
+			return
+		}
+		released, releaseErr := api.callLeases.ReleaseClaim(context.WithoutCancel(request.Context()), callID, holderID)
+		if releaseErr != nil {
+			api.logger.Warn("release claim after failed answer", "component", "calls", "call_id", callID, "error", releaseErr)
+		}
+		if released {
+			api.publishLiveState()
+		}
+	}
 	if action == "answer" && api.recordings != nil {
 		recordingEnabled := false
 		if input.RecordingEnabled != nil {
@@ -846,6 +858,7 @@ func (api *API) callAction(response http.ResponseWriter, request *http.Request, 
 		} else {
 			settings, settingsErr := api.recordings.Settings(request.Context())
 			if settingsErr != nil {
+				releaseClaim()
 				api.writeRecordingError(response, request, "load incoming call recording default", settingsErr, nil)
 				return
 			}
@@ -857,16 +870,21 @@ func (api *API) callAction(response http.ResponseWriter, request *http.Request, 
 			recordingEnabled,
 		)
 		if recordingErr != nil {
+			releaseClaim()
 			api.writeRecordingError(response, request, "prepare incoming call recording", recordingErr, &state)
 			return
 		}
 		api.publishDurableChange()
 	} else if action == "answer" && input.RecordingEnabled != nil {
+		releaseClaim()
 		writeError(response, http.StatusServiceUnavailable, "recording_unavailable", "Call recording is unavailable", "")
 		return
 	}
 	_, err = api.communications.CallAction(request.Context(), actionInput)
 	if err != nil {
+		if !errors.Is(err, communication.ErrCallOutcomeIndeterminate) {
+			releaseClaim()
+		}
 		api.writeCommunicationError(response, request, "control call", err)
 		return
 	}
