@@ -448,6 +448,9 @@ test('signing out leaves neither the text nor a notice behind', async t => {
   c.sends[0].reject(new Error('synthetic send failure'))
   await failed
   assert.equal(feedbackState.items.length, 1)
+  c.state.startMessage(); await flushView()
+  c.state.editRecipient('+12025550189')
+  c.state.draft = 'not yet sent'; await flushView()
   await c.open('A')
   const pending = c.state.submit()
   c.unmount()
@@ -458,6 +461,8 @@ test('signing out leaves neither the text nor a notice behind', async t => {
   await c.mount()
   assert.equal(c.state.draft, '')
   assert.equal(c.state.sending, false)
+  c.state.startMessage(); await flushView()
+  assert.deepEqual([c.state.newRecipient, c.state.draft], ['', ''])
 })
 
 test('a failure next to its text is not announced a second time', async t => {
