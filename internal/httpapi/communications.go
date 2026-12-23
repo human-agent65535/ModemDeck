@@ -772,6 +772,7 @@ func (api *API) callAction(response http.ResponseWriter, request *http.Request, 
 	if !api.requireCallAccess(response, request, callID) {
 		return
 	}
+	api.phoneFollowsCall(request, callID)
 	var input callActionRequest
 	if !decodeJSONBody(response, request, &input) {
 		return

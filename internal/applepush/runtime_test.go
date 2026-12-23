@@ -547,211 +547,219 @@ func (unansweredPushSender) Send(ctx context.Context, _ Notification) error {
 }
 
 func TestRuntimeEndsCallKitOnDevicesThatRang(t *testing.T) {
-	now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
-	repository := newFakePushRepository()
-	sender := &fakePushSender{
-		bundleID: "com.example.modemdeck",
-		wake:     make(chan struct{}, 4),
-	}
-	calls := callevents.NewBuffer(4)
-	runtime, err := NewRuntime(repository, sender, messageevents.NewBuffer(2), calls, Options{
-		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Now:             func() time.Time { return now },
-		DeliveryTimeout: time.Second,
-		RetryDelay:      time.Millisecond,
-		SweepInterval:   time.Second,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rang := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
-	rang.EventKey = "incoming-call:call-example"
-	rang.ResourceID = "call-example"
-	rang.CredentialID = "ios-rang"
-	rang.DeviceToken = strings.Repeat("cd", 32)
-	repository.add(rang, store.NotificationPending, now)
-	if !runtime.deliverOutboxEntry(context.Background(), rang) {
-		t.Fatal("incoming call delivery was not claimed")
-	}
-	rejected := rang
-	rejected.CredentialID = "ios-rejected"
-	rejected.DeviceToken = strings.Repeat("ef", 32)
-	repository.add(rejected, store.NotificationPending, now)
-	sender.mu.Lock()
-	sender.errors = []error{&ResponseError{StatusCode: 400, Reason: "BadDeviceToken"}}
-	sender.mu.Unlock()
-	if !runtime.deliverOutboxEntry(context.Background(), rejected) {
-		t.Fatal("rejected incoming call delivery was not claimed")
-	}
-	for len(sender.wake) > 0 {
-		<-sender.wake
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	ready := make(chan struct{})
-	go func() {
-		defer close(done)
-		runtime.RunReady(ctx, ready)
-	}()
-	defer func() {
-		cancel()
-		<-done
-	}()
-	<-ready
-	calls.Publish(callevents.Event{
-		Kind:         callevents.KindTerminal,
-		CallID:       "call-other",
-		LineID:       "line-example",
-		RemoteNumber: "+12025550107",
-		ObservedAt:   now,
-	})
-	calls.Publish(callevents.Event{
-		Kind:         callevents.KindTerminal,
-		CallID:       "call-example",
-		LineID:       "line-example",
-		RemoteNumber: "+12025550106",
-		DisplayName:  "Example Contact",
-		Revision:     4,
-		Phase:        "ended",
-		WasAnswered:  true,
-		ObservedAt:   now,
-	})
-	select {
-	case <-sender.wake:
-	case <-time.After(time.Second):
-		t.Fatal("terminal call push was not sent")
-	}
-	calls.Publish(callevents.Event{
-		Kind:       callevents.KindTerminal,
-		CallID:     "call-example",
-		ObservedAt: now,
-	})
-	select {
-	case <-sender.wake:
-		t.Fatal("terminal call push was sent twice")
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	notifications := sender.sent()
-	if len(notifications) != 3 {
-		t.Fatalf("notifications = %+v", notifications)
-	}
-	terminal := notifications[2]
-	callUUID := deterministicUUID("callkit", "call-example")
-	if terminal.PushType != PushTypeVoIP ||
-		terminal.DeviceToken != rang.DeviceToken ||
-		terminal.CollapseID != callUUID ||
-		terminal.APNSID == callUUID {
-		t.Fatalf("terminal notification = %+v", terminal)
-	}
-	payload, _ := json.Marshal(terminal.Payload)
-	for _, expected := range []string{
-		`"modemdeck_call_end":{`,
-		`"event":"ended"`,
-		`"call_id":"call-example"`,
-		`"uuid":"` + callUUID + `"`,
-		`"reason":"answered_elsewhere"`,
-		`"phase":"ended"`,
-		`"was_answered":true`,
-	} {
-		if !jsonContains(t, payload, expected) {
-			t.Fatalf("terminal payload %s does not contain %q", payload, expected)
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
+		repository := newFakePushRepository()
+		sender := &fakePushSender{
+			bundleID: "com.example.modemdeck",
+			wake:     make(chan struct{}, 4),
 		}
-	}
+		calls := callevents.NewBuffer(4)
+		runtime, err := NewRuntime(repository, sender, messageevents.NewBuffer(2), calls, Options{
+			Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Now:             func() time.Time { return now },
+			DeliveryTimeout: time.Second,
+			RetryDelay:      time.Millisecond,
+			SweepInterval:   time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rang := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
+		rang.EventKey = "incoming-call:call-example"
+		rang.ResourceID = "call-example"
+		rang.CredentialID = "ios-rang"
+		rang.DeviceToken = strings.Repeat("cd", 32)
+		repository.add(rang, store.NotificationPending, now)
+		if !runtime.deliverOutboxEntry(context.Background(), rang) {
+			t.Fatal("incoming call delivery was not claimed")
+		}
+		rejected := rang
+		rejected.CredentialID = "ios-rejected"
+		rejected.DeviceToken = strings.Repeat("ef", 32)
+		repository.add(rejected, store.NotificationPending, now)
+		sender.mu.Lock()
+		sender.errors = []error{&ResponseError{StatusCode: 400, Reason: "BadDeviceToken"}}
+		sender.mu.Unlock()
+		if !runtime.deliverOutboxEntry(context.Background(), rejected) {
+			t.Fatal("rejected incoming call delivery was not claimed")
+		}
+		runtime.callPushes.Wait()
+		for len(sender.wake) > 0 {
+			<-sender.wake
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		ready := make(chan struct{})
+		go func() {
+			defer close(done)
+			runtime.RunReady(ctx, ready)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		<-ready
+		calls.Publish(callevents.Event{
+			Kind:         callevents.KindTerminal,
+			CallID:       "call-other",
+			LineID:       "line-example",
+			RemoteNumber: "+12025550107",
+			ObservedAt:   now,
+		})
+		calls.Publish(callevents.Event{
+			Kind:         callevents.KindTerminal,
+			CallID:       "call-example",
+			LineID:       "line-example",
+			RemoteNumber: "+12025550106",
+			DisplayName:  "Example Contact",
+			Revision:     4,
+			Phase:        "ended",
+			WasAnswered:  true,
+			ObservedAt:   now,
+		})
+		select {
+		case <-sender.wake:
+		case <-time.After(time.Second):
+			t.Fatal("terminal call push was not sent")
+		}
+		calls.Publish(callevents.Event{
+			Kind:       callevents.KindTerminal,
+			CallID:     "call-example",
+			ObservedAt: now,
+		})
+		select {
+		case <-sender.wake:
+			t.Fatal("terminal call push was sent twice")
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		notifications := sender.sent()
+		if len(notifications) != 3 {
+			t.Fatalf("notifications = %+v", notifications)
+		}
+		terminal := notifications[2]
+		callUUID := deterministicUUID("callkit", "call-example")
+		if terminal.PushType != PushTypeVoIP ||
+			terminal.DeviceToken != rang.DeviceToken ||
+			terminal.CollapseID != callUUID ||
+			terminal.APNSID == callUUID {
+			t.Fatalf("terminal notification = %+v", terminal)
+		}
+		payload, _ := json.Marshal(terminal.Payload)
+		for _, expected := range []string{
+			`"modemdeck_call_end":{`,
+			`"event":"ended"`,
+			`"call_id":"call-example"`,
+			`"uuid":"` + callUUID + `"`,
+			`"reason":"answered_elsewhere"`,
+			`"phase":"ended"`,
+			`"was_answered":true`,
+		} {
+			if !jsonContains(t, payload, expected) {
+				t.Fatalf("terminal payload %s does not contain %q", payload, expected)
+			}
+		}
+	})
 }
 
 func TestRuntimeEndsCallOnlyOnDevicesWithoutItsEventStream(t *testing.T) {
-	now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
-	repository := newFakePushRepository()
-	sender := &fakePushSender{bundleID: "com.example.modemdeck"}
-	runtime := testRuntime(t, repository, sender, now)
-	ring := func(credentialID, token string) {
-		t.Helper()
-		call := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
-		call.EventKey = "incoming-call:call-example"
-		call.ResourceID = "call-example"
-		call.CredentialID = credentialID
-		call.DeviceToken = strings.Repeat(token, 32)
-		repository.add(call, store.NotificationPending, now)
-		if !runtime.deliverOutboxEntry(context.Background(), call) {
-			t.Fatal("incoming call delivery was not claimed")
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
+		repository := newFakePushRepository()
+		sender := &fakePushSender{bundleID: "com.example.modemdeck"}
+		runtime := testRuntime(t, repository, sender, now)
+		ring := func(credentialID, token string) {
+			t.Helper()
+			call := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
+			call.EventKey = "incoming-call:call-example"
+			call.ResourceID = "call-example"
+			call.CredentialID = credentialID
+			call.DeviceToken = strings.Repeat(token, 32)
+			repository.add(call, store.NotificationPending, now)
+			if !runtime.deliverOutboxEntry(context.Background(), call) {
+				t.Fatal("incoming call delivery was not claimed")
+			}
 		}
-	}
-	runtime.FollowCall("call-example", "ios-opened-before-apple-answered")
-	ring("ios-opened-before-apple-answered", "aa")
-	ring("ios-opened-later", "bb")
-	ring("ios-never-opened", "cc")
-	runtime.FollowCall("call-example", "ios-opened-later")
-	incoming := len(sender.sent())
+		runtime.FollowCall("call-example", "ios-opened-before-apple-answered")
+		ring("ios-opened-before-apple-answered", "aa")
+		ring("ios-opened-later", "bb")
+		ring("ios-never-opened", "cc")
+		runtime.FollowCall("call-example", "ios-opened-later")
+		incoming := len(sender.sent())
 
-	runtime.deliverTerminalCall(context.Background(), callevents.Event{
-		Kind: callevents.KindTerminal, CallID: "call-example", Phase: "ended", ObservedAt: now,
+		runtime.deliverTerminalCall(context.Background(), callevents.Event{
+			Kind: callevents.KindTerminal, CallID: "call-example", Phase: "ended", ObservedAt: now,
+		})
+		runtime.callPushes.Wait()
+		ended := sender.sent()[incoming:]
+		if len(ended) != 1 || ended[0].DeviceToken != strings.Repeat("cc", 32) {
+			t.Fatalf("end pushes = %+v, want one for the device without the stream", ended)
+		}
 	})
-	runtime.callPushes.Wait()
-	ended := sender.sent()[incoming:]
-	if len(ended) != 1 || ended[0].DeviceToken != strings.Repeat("cc", 32) {
-		t.Fatalf("end pushes = %+v, want one for the device without the stream", ended)
-	}
 }
 
 func TestRuntimeEndsCallThatEndedBeforeIncomingPushWasAccepted(t *testing.T) {
-	now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
-	repository := newFakePushRepository()
-	sender := &fakePushSender{bundleID: "com.example.modemdeck"}
-	runtime := testRuntime(t, repository, sender, now)
-	terminal := func(callID string) callevents.Event {
-		return callevents.Event{
-			Kind:       callevents.KindTerminal,
-			CallID:     callID,
-			LineID:     "line-example",
-			Phase:      "ended",
-			ObservedAt: now,
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
+		repository := newFakePushRepository()
+		sender := &fakePushSender{bundleID: "com.example.modemdeck"}
+		runtime := testRuntime(t, repository, sender, now)
+		terminal := func(callID string) callevents.Event {
+			return callevents.Event{
+				Kind:       callevents.KindTerminal,
+				CallID:     callID,
+				LineID:     "line-example",
+				Phase:      "ended",
+				ObservedAt: now,
+			}
 		}
-	}
 
-	inFlight := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
-	inFlight.EventKey = "incoming-call:call-in-flight"
-	inFlight.ResourceID = "call-in-flight"
-	repository.add(inFlight, store.NotificationPending, now)
-	sender.mu.Lock()
-	sender.beforeAccept = func() {
-		runtime.deliverTerminalCall(context.Background(), terminal("call-in-flight"))
-	}
-	sender.mu.Unlock()
-	if !runtime.deliverOutboxEntry(context.Background(), inFlight) {
-		t.Fatal("incoming call delivery was not claimed")
-	}
-	notifications := sender.sent()
-	if len(notifications) != 2 {
-		t.Fatalf("notifications = %+v", notifications)
-	}
-	end := notifications[1]
-	payload, _ := json.Marshal(end.Payload)
-	if end.PushType != PushTypeVoIP ||
-		end.DeviceToken != inFlight.DeviceToken ||
-		!jsonContains(t, payload, `"call_id":"call-in-flight"`) ||
-		!jsonContains(t, payload, `"event":"ended"`) {
-		t.Fatalf("end notification = %+v payload %s", end, payload)
-	}
+		inFlight := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
+		inFlight.EventKey = "incoming-call:call-in-flight"
+		inFlight.ResourceID = "call-in-flight"
+		repository.add(inFlight, store.NotificationPending, now)
+		sender.mu.Lock()
+		sender.beforeAccept = func() {
+			runtime.deliverTerminalCall(context.Background(), terminal("call-in-flight"))
+		}
+		sender.mu.Unlock()
+		if !runtime.deliverOutboxEntry(context.Background(), inFlight) {
+			t.Fatal("incoming call delivery was not claimed")
+		}
+		runtime.callPushes.Wait()
+		notifications := sender.sent()
+		if len(notifications) != 2 {
+			t.Fatalf("notifications = %+v", notifications)
+		}
+		end := notifications[1]
+		payload, _ := json.Marshal(end.Payload)
+		if end.PushType != PushTypeVoIP ||
+			end.DeviceToken != inFlight.DeviceToken ||
+			!jsonContains(t, payload, `"call_id":"call-in-flight"`) ||
+			!jsonContains(t, payload, `"event":"ended"`) {
+			t.Fatalf("end notification = %+v payload %s", end, payload)
+		}
 
-	queued := inFlight
-	queued.EventKey = "incoming-call:call-queued"
-	queued.ResourceID = "call-queued"
-	repository.add(queued, store.NotificationPending, now)
-	runtime.deliverTerminalCall(context.Background(), terminal("call-queued"))
-	if !runtime.deliverOutboxEntry(context.Background(), queued) {
-		t.Fatal("queued incoming call delivery was not claimed")
-	}
-	if sent := sender.sent(); len(sent) != 2 {
-		t.Fatalf("incoming push sent for an ended call: %+v", sent[2:])
-	}
-	repository.mu.Lock()
-	finished := repository.finished[len(repository.finished)-1]
-	repository.mu.Unlock()
-	if finished.status != store.NotificationCancelled || finished.errorClass != "call_ended" {
-		t.Fatalf("queued delivery finished = %+v", finished)
-	}
+		queued := inFlight
+		queued.EventKey = "incoming-call:call-queued"
+		queued.ResourceID = "call-queued"
+		repository.add(queued, store.NotificationPending, now)
+		runtime.deliverTerminalCall(context.Background(), terminal("call-queued"))
+		if !runtime.deliverOutboxEntry(context.Background(), queued) {
+			t.Fatal("queued incoming call delivery was not claimed")
+		}
+		if sent := sender.sent(); len(sent) != 2 {
+			t.Fatalf("incoming push sent for an ended call: %+v", sent[2:])
+		}
+		repository.mu.Lock()
+		finished := repository.finished[len(repository.finished)-1]
+		repository.mu.Unlock()
+		if finished.status != store.NotificationCancelled || finished.errorClass != "call_ended" {
+			t.Fatalf("queued delivery finished = %+v", finished)
+		}
+	})
 }
 
 func TestCallEndedReasonMatchesCallKitReasons(t *testing.T) {

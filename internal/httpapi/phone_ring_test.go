@@ -27,17 +27,24 @@ import (
 
 func TestPhoneRingsOncePerCall(t *testing.T) {
 	const callID = "call-example"
+	const oneRing = pushDelay + connectDelay/2 // The phone rings but is not connected yet.
+	decline := func(t *testing.T, phone *ringingPhone, _ *calllease.Manager) {
+		phone.decline(t, callID)
+	}
 	for _, test := range []struct {
 		name    string
 		offline bool
-		ringing func(*testing.T, *ringingPhone, *calllease.Manager)
+		rings   time.Duration
+		// ending is what ends the call, if it is not the caller.
+		ending func(*testing.T, *ringingPhone, *calllease.Manager)
 	}{
-		{name: "the caller hangs up"},
-		{name: "the caller hangs up and the phone cannot reach the server", offline: true},
-		{name: "the user declines", ringing: func(_ *testing.T, phone *ringingPhone, _ *calllease.Manager) {
-			phone.decline()
-		}},
-		{name: "another device answers", ringing: func(t *testing.T, _ *ringingPhone, leases *calllease.Manager) {
+		{name: "the caller hangs up", rings: 10 * time.Second},
+		{name: "the caller hangs up after one ring", rings: oneRing},
+		{name: "the caller hangs up, the phone cannot reach the server", rings: 10 * time.Second, offline: true},
+		{name: "the caller hangs up after one ring, the phone cannot reach the server", rings: oneRing, offline: true},
+		{name: "the user declines", rings: 10 * time.Second, ending: decline},
+		{name: "the user declines after one ring", rings: oneRing, ending: decline},
+		{name: "another device answers", rings: 10 * time.Second, ending: func(t *testing.T, _ *ringingPhone, leases *calllease.Manager) {
 			if _, err := leases.ClaimFor(t.Context(), callID, calllease.Owner{HolderID: "another-device", SubjectID: "user"}); err != nil {
 				t.Fatal(err)
 			}
@@ -106,7 +113,8 @@ func TestPhoneRingsOncePerCall(t *testing.T) {
 					t.Fatal(err)
 				}
 				api, err := New(repository, Options{
-					RuntimeEvents: state, CallLeases: leases, CallFollowers: push, disableAuthentication: true,
+					Communications: &fakeCommunications{}, RuntimeEvents: state, CallLeases: leases, CallFollowers: push,
+					disableAuthentication: true,
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -122,7 +130,7 @@ func TestPhoneRingsOncePerCall(t *testing.T) {
 				t.Cleanup(func() {
 					stopPush()
 					<-pushStopped
-					phone.decline()
+					phone.dismiss()
 					api.CloseStreams()
 				})
 				<-pushReady
@@ -145,17 +153,17 @@ func TestPhoneRingsOncePerCall(t *testing.T) {
 				}
 
 				observe("ringing", callevents.KindIncoming)
-				time.Sleep(3 * time.Second)
+				time.Sleep(test.rings)
 				if rings, showing := phone.state(); rings != 1 || !showing {
 					t.Fatalf("while the call rings: phone rang %d times, shows it = %t", rings, showing)
 				}
-				if test.ringing != nil {
-					test.ringing(t, phone, leases)
+				if test.ending != nil {
+					test.ending(t, phone, leases)
 					state.Publish(runtimeevents.Change{Sections: runtimeevents.SectionCalls})
-					time.Sleep(3 * time.Second)
+					time.Sleep(time.Second)
 				}
 				observe("ended", callevents.KindTerminal)
-				time.Sleep(3 * time.Second)
+				time.Sleep(10 * time.Second)
 				if rings, showing := phone.state(); rings != 1 || showing {
 					t.Fatalf("after the call ended: phone rang %d times, still shows it = %t", rings, showing)
 				}
@@ -163,6 +171,11 @@ func TestPhoneRingsOncePerCall(t *testing.T) {
 		})
 	}
 }
+
+const (
+	pushDelay    = time.Second
+	connectDelay = time.Second
+)
 
 // ringingPhone receives VoIP pushes as the iOS app does. An incoming call is
 // shown and followed over its event stream. iOS requires a call to be reported
@@ -194,7 +207,7 @@ func (phone *ringingPhone) Send(_ context.Context, notification applepush.Notifi
 	if err := json.Unmarshal(contents, &push); err != nil {
 		return err
 	}
-	time.AfterFunc(time.Second, func() { phone.receive(push.Incoming.CallID) })
+	time.AfterFunc(pushDelay, func() { phone.receive(push.Incoming.CallID) })
 	return nil
 }
 
@@ -216,13 +229,23 @@ func (phone *ringingPhone) receive(incomingCallID string) {
 	}
 }
 
-func (phone *ringingPhone) follow(ctx context.Context, callID string) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://modemdeck.example.com/api/v1/runtime/events?call_id="+callID, nil)
+func (phone *ringingPhone) request(ctx context.Context, method, path, body string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, method, "http://modemdeck.example.com/api/v1"+path, strings.NewReader(body))
 	if err != nil {
-		return
+		return nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+string(phone.token))
-	response, err := phone.server.Client().Do(request)
+	request.Header.Set("Content-Type", "application/json")
+	return phone.server.Client().Do(request)
+}
+
+func (phone *ringingPhone) follow(ctx context.Context, callID string) {
+	select {
+	case <-time.After(connectDelay):
+	case <-ctx.Done():
+		return
+	}
+	response, err := phone.request(ctx, http.MethodGet, "/runtime/events?call_id="+callID, "")
 	if err != nil {
 		return
 	}
@@ -235,13 +258,26 @@ func (phone *ringingPhone) follow(ctx context.Context, callID string) {
 			continue
 		}
 		if state.Ended || state.ControlState == string(calllease.ControlOccupied) {
-			phone.decline()
+			phone.dismiss()
 			return
 		}
 	}
 }
 
-func (phone *ringingPhone) decline() {
+func (phone *ringingPhone) decline(t *testing.T, callID string) {
+	t.Helper()
+	phone.dismiss()
+	response, err := phone.request(t.Context(), http.MethodPost, "/calls/"+callID+"/reject", `{"request_id":"reject-1"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusAccepted {
+		t.Fatalf("declining the call was answered with %d", response.StatusCode)
+	}
+}
+
+func (phone *ringingPhone) dismiss() {
 	phone.mu.Lock()
 	defer phone.mu.Unlock()
 	phone.dismissLocked()

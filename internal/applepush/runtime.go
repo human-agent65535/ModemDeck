@@ -28,6 +28,9 @@ const (
 	deliveryBatchSize       = 100
 	maximumDeliveryAttempts = 5
 	maximumTrackedCalls     = 64
+	// callFollowWindow is the time a phone gets after its push to start the app
+	// and open the call's event stream.
+	callFollowWindow = 5 * time.Second
 )
 
 var (
@@ -122,11 +125,13 @@ type Runtime struct {
 // trackedCall is what the runtime knows about one of the latest calls.
 type trackedCall struct {
 	// rang holds, by credential, the devices whose incoming-call push APNs
-	// accepted. The terminal push goes to them, except those in following.
+	// accepted callFollowWindow ago. The terminal push goes to them, except
+	// those in following.
 	rang map[string]store.IOSPushTarget
 	// following holds the credentials of the devices that opened the call's
-	// event stream and so learn there that it is over. A terminal push would
-	// make them ring again: iOS requires a call to be reported for every push.
+	// event stream, and so learn there that it is over, or acted on the call. A
+	// terminal push would make them ring again: iOS requires a call to be
+	// reported for every push.
 	// https://developer.apple.com/documentation/pushkit/responding-to-voip-notifications-from-pushkit
 	following map[string]struct{}
 	// terminal is set once the call has ended. An incoming-call delivery that
@@ -433,9 +438,7 @@ func (runtime *Runtime) deliverOutboxEntry(
 			Environment:  delivery.Environment,
 			BundleID:     delivery.BundleID,
 		}
-		if terminal, ended := runtime.rememberCallTarget(delivery.ResourceID, target); ended {
-			runtime.sendTerminalCall(ctx, terminal, target)
-		}
+		runtime.callPushes.Go(func() { runtime.watchCallTarget(ctx, delivery.ResourceID, target) })
 	}
 	finishContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	finishErr := runtime.repository.FinishApplePushDelivery(
@@ -833,16 +836,31 @@ func (runtime *Runtime) sendTerminalCall(
 	)
 }
 
-// FollowCall records that a device opened the event stream of a call.
+// FollowCall records that a device needs no push to learn that a call is over.
 func (runtime *Runtime) FollowCall(callID, credentialID string) {
 	runtime.trackedMu.Lock()
 	defer runtime.trackedMu.Unlock()
 	runtime.trackCallLocked(callID).following[credentialID] = struct{}{}
 }
 
-// rememberCallTarget records a device that accepted the incoming-call push.
-// If the call already ended, it returns the terminal event instead so the
-// caller ends CallKit on that device.
+// watchCallTarget gives a device that accepted the incoming-call push time to
+// open the call's event stream. If it has not by then and the call is already
+// over, it sends the terminal push.
+func (runtime *Runtime) watchCallTarget(ctx context.Context, callID string, target store.IOSPushTarget) {
+	window := time.NewTimer(callFollowWindow)
+	defer window.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-window.C:
+	}
+	if terminal, ended := runtime.rememberCallTarget(callID, target); ended {
+		runtime.sendTerminalCall(ctx, terminal, target)
+	}
+}
+
+// rememberCallTarget records a device for the terminal push. If the call already
+// ended and the device needs that push now, it returns the terminal event.
 func (runtime *Runtime) rememberCallTarget(
 	callID string,
 	target store.IOSPushTarget,
