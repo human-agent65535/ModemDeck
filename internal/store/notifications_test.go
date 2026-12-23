@@ -153,6 +153,96 @@ func TestApplePushOutboxAllocatesScopedDeliveryAndPersistsRetry(t *testing.T) {
 	}
 }
 
+func TestPhonePairedAgainGetsEachMessageOnce(t *testing.T) {
+	t.Parallel()
+
+	repository := newHardwareTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, time.August, 12, 8, 0, 0, 0, time.UTC)
+	lines := []HardwareLine{
+		{ID: "endpoint-1", EquipmentIdentifier: "990000000000401", ICCID: "8901000000000000401", IMSI: "440500000000401"},
+		{ID: "endpoint-2", EquipmentIdentifier: "990000000000402", ICCID: "8901000000000000402", IMSI: "440500000000402"},
+	}
+	result, err := repository.ApplyHardwareSnapshotWithResult(ctx, HardwareSnapshot{
+		BootEpoch: "paired-again", Revision: "lines", ObservedAt: now, Lines: lines,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairings := 0
+	pairPhone := func(userID string) {
+		t.Helper()
+		pairings++
+		digest := mobilepairing.TokenDigest{byte(pairings)}
+		if _, err := repository.CreateIOSPairingCredential(ctx, userID, digest); err != nil {
+			t.Fatal(err)
+		}
+		if confirmed, err := repository.ConfirmIOSPairingCredential(
+			ctx, digest, mobilepairing.DeviceInfo{Name: "Example iPhone"},
+		); err != nil || !confirmed {
+			t.Fatalf("ConfirmIOSPairingCredential() = %t, %v", confirmed, err)
+		}
+		if err := repository.UpdateIOSPushRegistration(ctx, digest, mobilepairing.PushRegistration{
+			APNSToken:   strings.Repeat("ab", 32),
+			VoIPToken:   strings.Repeat("cd", 32),
+			Environment: "production",
+			BundleID:    "com.example.modemdeck",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	messages := 0
+	requirePushes := func(line HardwareLine, want int) {
+		t.Helper()
+		messages++
+		if _, _, err := repository.UpsertHardwareMessage(ctx, HardwareMessage{
+			LineID:            line.ID,
+			EndpointMessageID: fmt.Sprintf("message-%d", messages),
+			Number:            "+12025550106",
+			Text:              fmt.Sprintf("Example %d", messages),
+			Direction:         "incoming",
+			State:             "received",
+			Timestamp:         now,
+			ObservedAt:        now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		deliveries, err := repository.PendingApplePushDeliveries(ctx, now.Add(time.Second), 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pushes := 0
+		for _, delivery := range deliveries {
+			if delivery.Body == fmt.Sprintf("Example %d", messages) && delivery.Eligible {
+				pushes++
+			}
+		}
+		if pushes != want {
+			t.Fatalf("pushes to the phone for one message on %s = %d, want %d", line.ID, pushes, want)
+		}
+	}
+
+	users := make([]string, len(lines))
+	for index, line := range lines {
+		member, err := repository.CreateMember(ctx, CreateMemberInput{
+			Username:          line.ID,
+			PasswordHash:      "fixture-hash",
+			IOSPairingEnabled: true,
+			LineIDs:           []string{result.LineIDsByEndpoint[line.ID]},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		users[index] = member.ID
+	}
+	pairPhone(users[0])
+	pairPhone(users[0])
+	requirePushes(lines[0], 1)
+	pairPhone(users[1])
+	requirePushes(lines[0], 0)
+	requirePushes(lines[1], 1)
+}
+
 func TestIncomingCallPushOutboxFollowsPolicyAndPersistedCallState(t *testing.T) {
 	t.Parallel()
 

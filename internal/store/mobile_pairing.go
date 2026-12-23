@@ -54,7 +54,12 @@ func (s *Store) UpdateIOSPushRegistration(
 	digest mobilepairing.TokenDigest,
 	registration mobilepairing.PushRegistration,
 ) error {
-	result, err := s.database.ExecContext(
+	transaction, err := s.database.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin iOS push registration: %w", err)
+	}
+	defer transaction.Rollback()
+	result, err := transaction.ExecContext(
 		ctx,
 		`UPDATE modemdeck_ios_pairing_credentials
 		 SET apns_token = ?,
@@ -87,6 +92,28 @@ func (s *Store) UpdateIOSPushRegistration(
 	}
 	if updated != 1 {
 		return ErrIOSPairingCredentialNotFound
+	}
+	// Tokens belong to one phone, so another credential that holds them is an
+	// earlier pairing of it.
+	if _, err := transaction.ExecContext(
+		ctx,
+		`UPDATE modemdeck_ios_pairing_credentials
+		 SET apns_token = '',
+			 voip_token = '',
+			 push_bundle_id = '',
+			 push_updated_at = CURRENT_TIMESTAMP,
+			 updated_at = CURRENT_TIMESTAMP
+		 WHERE token_digest <> ?
+			AND ((apns_token <> '' AND apns_token = ?)
+				OR (voip_token <> '' AND voip_token = ?))`,
+		digest[:],
+		registration.APNSToken,
+		registration.VoIPToken,
+	); err != nil {
+		return fmt.Errorf("release earlier iOS push registration: %w", err)
+	}
+	if err := transaction.Commit(); err != nil {
+		return fmt.Errorf("commit iOS push registration: %w", err)
 	}
 	return nil
 }
