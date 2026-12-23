@@ -98,7 +98,7 @@ func TestServerRetryAfterIsBoundedAndOnlyForServerInstructions(t *testing.T) {
 	}
 }
 
-func TestTransientFailureCoversOnlyNetworkAndServerErrors(t *testing.T) {
+func TestNeedsNewSettingsCoversOnlyInvalidSettingsAndRejectedTokens(t *testing.T) {
 	t.Parallel()
 
 	transport := &TransportError{Method: "getMe", Err: errors.New("dial tcp: lookup api.telegram.org: no such host")}
@@ -107,23 +107,26 @@ func TestTransientFailureCoversOnlyNetworkAndServerErrors(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{name: "transport", err: transport, want: true},
-		{name: "wrapped transport", err: &OperationError{Operation: "verify_bot", Kind: "transport", Err: transport}, want: true},
-		{name: "polling transport", err: &PollingError{Failures: 5, Err: transport}, want: true},
-		{name: "http 502", err: &HTTPStatusError{StatusCode: 502}, want: true},
-		{name: "api 500", err: &APIError{Code: 500}, want: true},
+		{name: "invalid settings", err: &ConfigError{Field: "bot_token", Reason: "bad"}, want: true},
+		{name: "api 401", err: &APIError{Code: 401}, want: true},
+		{name: "api 403", err: &APIError{Code: 403}, want: true},
+		{name: "api 404", err: &APIError{Code: 404}, want: true},
+		{name: "polling api 401", err: &PollingError{Failures: 5, Err: &APIError{Code: 401}}, want: true},
+		{name: "transport", err: transport, want: false},
+		{name: "wrapped transport", err: &OperationError{Operation: "verify_bot", Kind: "transport", Err: transport}, want: false},
+		{name: "polling transport", err: &PollingError{Failures: 5, Err: transport}, want: false},
+		{name: "http 502", err: &HTTPStatusError{StatusCode: 502}, want: false},
 		{name: "http 404", err: &HTTPStatusError{StatusCode: 404}, want: false},
-		{name: "api 401", err: &APIError{Code: 401}, want: false},
-		{name: "api 403", err: &APIError{Code: 403}, want: false},
-		{name: "api 404", err: &APIError{Code: 404}, want: false},
+		{name: "api 409", err: &APIError{Code: 409}, want: false},
 		{name: "api 429", err: &APIError{Code: 429, RetryAfter: time.Second}, want: false},
+		{name: "api 500", err: &APIError{Code: 500}, want: false},
 		{name: "protocol", err: &ProtocolError{Method: "getMe", Reason: "bad"}, want: false},
 		{name: "other", err: errors.New("other"), want: false},
 		{name: "nil", err: nil, want: false},
 	}
 	for _, test := range cases {
-		if got := TransientFailure(test.err); got != test.want {
-			t.Errorf("TransientFailure(%s) = %v, want %v", test.name, got, test.want)
+		if got := NeedsNewSettings(test.err); got != test.want {
+			t.Errorf("NeedsNewSettings(%s) = %v, want %v", test.name, got, test.want)
 		}
 	}
 }

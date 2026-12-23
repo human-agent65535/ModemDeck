@@ -132,10 +132,9 @@ func New(
 // Run reconciles enabled units once at startup and after committed settings
 // or user-access changes. A unit that fails to start, or whose poller stops,
 // is started again at a per-unit deadline: Telegram API rate limits at the
-// server's deadline, and network, DNS, timeout or 5xx failures with an
-// exponential backoff from 5s capped at 5 minutes, without limit. Credential
-// and other failures (such as 401, 403 or 404) wait for an explicit settings
-// boundary.
+// server's deadline, and every other failure with an exponential backoff from
+// 5s capped at 5 minutes, without limit. Only invalid settings and tokens that
+// Telegram rejects wait for a settings change.
 func (m *Manager) Run(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -471,7 +470,7 @@ func (m *Manager) scheduleRetry(
 		retryDeadlines[unitID] = m.now().Add(delay)
 		return
 	}
-	if !telegram.TransientFailure(err) {
+	if telegram.NeedsNewSettings(err) {
 		delete(retryDeadlines, unitID)
 		delete(m.transientFailures, unitID)
 		return

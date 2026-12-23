@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/communication"
@@ -744,6 +745,90 @@ func TestManagerRestartsPollerAfterTransientPollingFailure(t *testing.T) {
 	}
 }
 
+func TestBotAnswersAgainAfterTemporaryFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name          string
+		updateErrors  []error
+		advanceErrors []error
+	}{
+		{
+			name:         "another program polled the same bot",
+			updateErrors: slices.Repeat([]error{&telegram.APIError{Code: 409}}, 5),
+		},
+		{
+			name: "a login page answered instead of Telegram",
+			updateErrors: slices.Repeat([]error{
+				&telegram.ProtocolError{Method: "getUpdates", Reason: "response is not valid JSON"},
+			}, 5),
+		},
+		{
+			name:         "a proxy refused the request",
+			updateErrors: slices.Repeat([]error{&telegram.HTTPStatusError{StatusCode: 403}}, 5),
+		},
+		{
+			name:          "the database was busy",
+			advanceErrors: []error{errors.New("database is locked")},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				bot := &fakeBot{
+					updateErrors: test.updateErrors,
+					updates: []telegram.Update{
+						helpCommand(1),
+						helpCommand(2),
+					},
+				}
+				manager, err := New(
+					&fakeSettings{
+						units: []telegramsettings.Unit{{ID: "unit-1", Enabled: true, EffectiveEnabled: true}},
+						config: telegram.Config{
+							Enabled:  true,
+							BotToken: "100001:abcdefghijklmnopqrstuvwxyz",
+							ChatID:   10,
+							AdminID:  20,
+						},
+					},
+					fakeCommunications{},
+					&fakeRepository{advanceErrors: test.advanceErrors},
+					Options{
+						BotFactory:  func(string) (telegram.BotAPI, error) { return bot, nil },
+						PollOptions: telegram.PollOptions{BatchSize: 1},
+					},
+				)
+				if err != nil {
+					t.Fatalf("New() error = %v", err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				if err := manager.Run(ctx); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("Run() error = %v", err)
+				}
+				_, messages := bot.snapshots()
+				if !slices.ContainsFunc(messages, func(message telegram.SendMessageRequest) bool {
+					return message.ReplyToMessageID == helpCommand(2).Message.MessageID
+				}) {
+					t.Fatalf("answers within a minute = %+v, want the last command answered", messages)
+				}
+			})
+		})
+	}
+}
+
+func helpCommand(updateID int64) telegram.Update {
+	return telegram.Update{
+		UpdateID: updateID,
+		Message: &telegram.Message{
+			MessageID: updateID + 1000,
+			From:      &telegram.BotUser{ID: 20},
+			Chat:      telegram.Chat{ID: 10},
+			Text:      "/help",
+		},
+	}
+}
+
 func newRetryTestManager(t *testing.T, bot *fakeBot, clock *fakeClock) *Manager {
 	t.Helper()
 	settings := &fakeSettings{
@@ -980,6 +1065,7 @@ type fakeRepository struct {
 	mu sync.Mutex
 
 	offset         int64
+	advanceErrors  []error
 	delivery       store.TelegramNotificationDelivery
 	deliveryStatus string
 	attemptToken   string
@@ -1068,6 +1154,11 @@ func (r *fakeRepository) TelegramNextOffset(context.Context, string) (int64, err
 func (r *fakeRepository) AdvanceTelegramOffset(_ context.Context, _ string, next int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if len(r.advanceErrors) > 0 {
+		err := r.advanceErrors[0]
+		r.advanceErrors = r.advanceErrors[1:]
+		return err
+	}
 	r.offset = next
 	return nil
 }
@@ -1166,6 +1257,7 @@ type fakeBot struct {
 	getMeCalls    int
 	getMeErrors   []error
 	updateErrors  []error
+	updates       []telegram.Update
 }
 
 func (b *fakeBot) GetMe(context.Context) (telegram.BotUser, error) {
@@ -1239,7 +1331,7 @@ func (*fakeBot) EditMessageReplyMarkup(
 
 func (b *fakeBot) GetUpdates(
 	ctx context.Context,
-	_ telegram.GetUpdatesRequest,
+	request telegram.GetUpdatesRequest,
 ) ([]telegram.Update, error) {
 	b.mu.Lock()
 	var err error
@@ -1247,9 +1339,15 @@ func (b *fakeBot) GetUpdates(
 		err = b.updateErrors[0]
 		b.updateErrors = b.updateErrors[1:]
 	}
+	next := slices.IndexFunc(b.updates, func(update telegram.Update) bool {
+		return update.UpdateID >= request.Offset
+	})
 	b.mu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	if next >= 0 {
+		return b.updates[next : next+1], nil
 	}
 	if b.pollStarted != nil {
 		select {

@@ -136,23 +136,18 @@ func errorClass(err error) string {
 	}
 }
 
-// TransientFailure reports whether err is a network, DNS, timeout or Telegram
-// server-side (5xx) failure that can clear without any configuration change.
-// Rate limits are not included: they carry their own server deadline.
-func TransientFailure(err error) bool {
-	var transportErr *TransportError
-	if errors.As(err, &transportErr) {
+// NeedsNewSettings reports whether err lasts until the bot's settings change:
+// they are invalid, or Telegram itself rejects the token (401, 403 or 404).
+// Without a Bot API answer the same HTTP status comes from something in
+// between, such as a proxy, and does not count.
+func NeedsNewSettings(err error) bool {
+	var configErr *ConfigError
+	if errors.As(err, &configErr) {
 		return true
 	}
-	var statusErr *HTTPStatusError
-	if errors.As(err, &statusErr) {
-		return statusErr.StatusCode >= 500
-	}
 	var apiErr *APIError
-	if errors.As(err, &apiErr) {
-		return apiErr.Code >= 500
-	}
-	return false
+	return errors.As(err, &apiErr) &&
+		(apiErr.Code == 401 || apiErr.Code == 403 || apiErr.Code == 404)
 }
 
 // maxServerRetryAfter bounds a wait Telegram asks for, so one bad answer cannot
