@@ -514,6 +514,82 @@ func TestRunStopsRenewingDisconnectedLeaseWhileRefreshIsBlocked(t *testing.T) {
 	})
 }
 
+func TestCanceledRequestKeepsControlLeaseRenewed(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		held bool
+	}{
+		{name: "lease already held", held: true},
+		// The device service may have granted the lease before the request was
+		// canceled, so an unrenewed first lease ends ringing calls as well.
+		{name: "first acquisition"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				baseAgent := connectedAgent(time.Now())
+				baseAgent.health.Provider.Capabilities.Events = true
+				baseAgent.health.Provider.Capabilities.ControlLease = true
+				agent := &controlLeaseEventAgent{
+					fakeAgent:  baseAgent,
+					started:    make(chan struct{}),
+					disconnect: make(chan struct{}),
+				}
+				repository := &fakeRepository{
+					call: store.Call{ID: "call-app-1", Phase: "active"},
+					target: store.CallControlTarget{
+						AppID:          "call-app-1",
+						EndpointCallID: "call-endpoint-1",
+						Phase:          "active",
+					},
+				}
+				service, err := New(agent, repository, messageevents.NewBuffer(8))
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				go service.Run(ctx, time.Hour, nil)
+				synctest.Wait()
+				press := func(ctx context.Context, requestID string) error {
+					baseAgent.dtmfResult = agentclient.CommandReceipt{
+						RequestID:  requestID,
+						ResourceID: "call-endpoint-1",
+					}
+					_, err := service.CallAction(ctx, CallActionInput{
+						RequestID: requestID,
+						CallID:    "call-app-1",
+						Action:    "dtmf",
+						Digits:    "1",
+					})
+					return err
+				}
+				if test.held {
+					if err := press(ctx, "request-held"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				synctest.Wait()
+
+				agent.renewContinue = make(chan struct{})
+				canceled, cancelRequest := context.WithCancel(ctx)
+				cancelRequest()
+				if err := press(canceled, "request-canceled"); !errors.Is(err, ErrUnavailable) {
+					t.Fatalf("CallAction() with a canceled request error = %v, want ErrUnavailable", err)
+				}
+				close(agent.renewContinue)
+				before := agent.renewals.Load()
+				// The device service hangs up every call after five seconds
+				// without a renewal.
+				time.Sleep(5 * time.Second)
+				synctest.Wait()
+				if got := agent.renewals.Load() - before; got < 4 {
+					t.Fatalf("renewals in the five seconds after a canceled request = %d, want one per second", got)
+				}
+			})
+		})
+	}
+}
+
 func TestFailedControlReleaseIsNotRenewed(t *testing.T) {
 	t.Parallel()
 

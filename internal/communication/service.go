@@ -1648,8 +1648,6 @@ func (s *Service) ensureAgentControlLease(ctx context.Context) error {
 	}
 	s.controlLeaseWanted = true
 	if err := s.renewAgentControlLeaseLocked(ctx, lease); err != nil {
-		s.controlLeaseWanted = false
-		s.controlLeaseActive = false
 		return operationError(
 			CodeUnavailable,
 			"acquire host agent control",
