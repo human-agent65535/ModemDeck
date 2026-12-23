@@ -527,22 +527,37 @@ func replaceUserLines(
 	userID string,
 	lineIDs []string,
 ) error {
+	arguments := []any{userID}
+	for _, lineID := range lineIDs {
+		arguments = append(arguments, lineID)
+	}
 	if _, err := transaction.ExecContext(
 		ctx,
-		"DELETE FROM modemdeck_user_lines WHERE user_id = ?",
-		userID,
+		"DELETE FROM modemdeck_user_lines WHERE user_id = ? AND line_id NOT IN ("+
+			placeholders(len(lineIDs))+")",
+		arguments...,
 	); err != nil {
 		return fmt.Errorf("delete user lines: %w", err)
 	}
+	assigned := make([]string, 0, len(lineIDs))
 	for _, lineID := range lineIDs {
-		if _, err := transaction.ExecContext(ctx, `
+		result, err := transaction.ExecContext(ctx, `
 			INSERT INTO modemdeck_user_lines (user_id, line_id)
 			VALUES (?, ?)
-		`, userID, lineID); err != nil {
+			ON CONFLICT(user_id, line_id) DO NOTHING
+		`, userID, lineID)
+		if err != nil {
 			return fmt.Errorf("insert user line: %w", err)
 		}
+		inserted, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read inserted user line count: %w", err)
+		}
+		if inserted == 1 {
+			assigned = append(assigned, lineID)
+		}
 	}
-	for _, lineID := range lineIDs {
+	for _, lineID := range assigned {
 		if _, err := transaction.ExecContext(ctx, `
 			INSERT OR IGNORE INTO modemdeck_user_message_thread_state (
 				user_id, line_id, peer, last_read_sms_id,
@@ -566,7 +581,7 @@ func replaceUserLines(
 			return fmt.Errorf("initialize assigned message state: %w", err)
 		}
 	}
-	for _, lineID := range lineIDs {
+	for _, lineID := range assigned {
 		if _, err := transaction.ExecContext(ctx, `
 			INSERT OR IGNORE INTO modemdeck_user_call_state (
 				user_id, call_id, is_read, is_favorite

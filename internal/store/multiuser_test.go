@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/auth"
 )
@@ -696,4 +697,100 @@ func assertRecordingState(
 		return
 	}
 	t.Fatalf("recording %s not found", recordingID)
+}
+
+func TestUpdateMemberKeepsUnreadOnLinesTheMemberKeeps(t *testing.T) {
+	t.Parallel()
+
+	repository := newHardwareTestStore(t)
+	ctx := context.Background()
+	observed := time.Date(2026, time.December, 20, 10, 0, 0, 0, time.UTC)
+	kept := hardwareLifecycleTestLine("endpoint-kept", "990000000000061")
+	added := hardwareLifecycleTestLine("endpoint-added", "990000000000062")
+	snapshot := HardwareSnapshot{
+		BootEpoch:  "boot-member-edit",
+		Revision:   "member-edit-1",
+		ObservedAt: observed,
+		Lines:      []HardwareLine{kept, added},
+	}
+	if err := repository.ApplyHardwareSnapshot(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	keptID := stableLineIDForICCID(t, repository, kept.ICCID)
+	addedID := stableLineIDForICCID(t, repository, added.ICCID)
+	member, err := repository.CreateMember(ctx, CreateMemberInput{
+		Username:     "member-edit",
+		PasswordHash: "hash",
+		LineIDs:      []string{keptID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	observed = observed.Add(time.Minute)
+	snapshot.Revision = "member-edit-2"
+	snapshot.ObservedAt = observed
+	for _, line := range []HardwareLine{kept, added} {
+		call := hardwareLifecycleTestCall("call-"+line.ID, line.ID, observed)
+		call.Phase, call.StateReason = "ended", "terminated"
+		snapshot.Calls = append(snapshot.Calls, call)
+		snapshot.Messages = append(snapshot.Messages, HardwareMessage{
+			LineID:            line.ID,
+			EndpointMessageID: "message-" + line.ID,
+			Number:            "+818012345678",
+			Text:              "unread",
+			Direction:         "incoming",
+			State:             "received",
+			Timestamp:         observed,
+			ObservedAt:        observed,
+		})
+	}
+	if err := repository.ApplyHardwareSnapshot(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+
+	assertUnread := func(step string, lineIDs ...string) {
+		t.Helper()
+		memberContext := memberTestContext(member)
+		messages, err := repository.MessageUnreadSummary(memberContext)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if messages.UnreadMessageCount != 1 {
+			t.Fatalf("%s: unread messages = %+v, want one", step, messages)
+		}
+		calls, err := repository.Calls(memberContext, CallQuery{Kind: CallKindMissed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != len(lineIDs) {
+			t.Fatalf("%s: missed calls = %+v, want %d", step, calls, len(lineIDs))
+		}
+		for _, call := range calls {
+			// A newly assigned line starts with its history read.
+			if call.Read != (call.LineID != keptID) {
+				t.Fatalf("%s: missed call on %s read = %t", step, call.LineID, call.Read)
+			}
+		}
+	}
+	assertUnread("before the edit", keptID)
+	for _, edit := range []struct {
+		name    string
+		lineIDs []string
+	}{
+		{name: "rename", lineIDs: []string{keptID}},
+		{name: "assign another line", lineIDs: []string{keptID, addedID}},
+		{name: "remove the other line", lineIDs: []string{keptID}},
+	} {
+		member, err = repository.UpdateMember(ctx, member.ID, UpdateMemberInput{
+			Username: "member-edit renamed",
+			Enabled:  true,
+			LineIDs:  edit.lineIDs,
+			Revision: member.Revision,
+		})
+		if err != nil {
+			t.Fatalf("UpdateMember(%s) error = %v", edit.name, err)
+		}
+		assertUnread(edit.name, edit.lineIDs...)
+	}
 }
