@@ -1762,9 +1762,9 @@ func TestRefreshDeletesOnlyPersistedTerminalMessagesFromDevice(t *testing.T) {
 		t.Fatalf("unexpected device message deletion = %q", messageID)
 	case <-time.After(50 * time.Millisecond):
 	}
-	if len(repository.snapshot.Messages) != 3 {
+	if len(repository.snapshot.Messages) != 2 {
 		t.Fatalf(
-			"persisted snapshot messages = %+v, want all three before cleanup",
+			"persisted snapshot messages = %+v, want received and sent",
 			repository.snapshot.Messages,
 		)
 	}

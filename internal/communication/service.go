@@ -633,10 +633,6 @@ func (s *Service) enqueueDeviceMessageCleanup(
 	}
 	s.messageCleanupMu.Lock()
 	for _, message := range messages {
-		state := strings.ToLower(strings.TrimSpace(message.State))
-		if state != "received" && state != "sent" {
-			continue
-		}
 		if messageID := strings.TrimSpace(message.EndpointMessageID); messageID != "" {
 			s.messageCleanupPending[messageID] = struct{}{}
 		}
@@ -2845,8 +2841,11 @@ func projectSnapshot(
 		if !found || strings.TrimSpace(message.Number) == "" || strings.TrimSpace(message.Text) == "" {
 			continue
 		}
-		if normalizeMessageDirection(message.Direction) == "incoming" &&
-			strings.ToLower(strings.TrimSpace(message.State)) != "received" {
+		finalState := "sent"
+		if normalizeMessageDirection(message.Direction) == "incoming" {
+			finalState = "received"
+		}
+		if strings.ToLower(strings.TrimSpace(message.State)) != finalState {
 			continue
 		}
 		messages = append(messages, projectMessage(
