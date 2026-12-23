@@ -1,27 +1,17 @@
-import { computed, reactive, shallowRef } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { communicationContracts } from '../api/contract'
 import { ApiError, type SendMessageInput } from '../api/types'
+import {
+  createDraft,
+  drafts,
+  pendingSend as pending,
+  threadDrafts as threads,
+  type Draft,
+  type DraftRequest,
+  type MessageComposerPresentation,
+  type MessageSend
+} from '../state/messageDrafts'
 import { randomRequestID } from '../utils/id'
-
-type DraftRequest = {
-  input: Readonly<SendMessageInput & { request_id: string }>
-  mayHaveBeenSubmitted: boolean
-}
-
-type Draft = {
-  id: number
-  threadKey: string
-  composeKey: string | null
-  text: string
-  recipient: string
-  recipientContactID: string
-  lineID: string
-  revision: number
-  error: string
-  // One idempotency key per outgoing message: a retry of the same message
-  // reuses it so the server replays an accepted send instead of sending twice.
-  request: DraftRequest | null
-}
 
 type MessageSendFailure = 'failed' | 'submitted' | 'uncertain' | 'conflict' | 'rejected'
 
@@ -40,39 +30,15 @@ function newDraftRequest(input: SendMessageInput): DraftRequest {
   return { input: Object.freeze({ ...input, request_id: randomRequestID() }), mayHaveBeenSubmitted: false }
 }
 
-export type MessageComposerPresentation = Readonly<{
-  draftID: number
-  revision: number
-  visit: number
-}>
-
-export type MessageSend = MessageComposerPresentation & Readonly<{
-  input: Readonly<SendMessageInput>
-}>
-
 /**
- * One owner for each draft throughout this page's lifetime. Navigation changes
- * the active reference; only editing changes a draft's revision. A send owns a
- * snapshot, so settling it never depends on where its draft is displayed.
+ * Shows one draft at a time. Navigation changes the active reference; only
+ * editing changes a draft's revision. A send owns a snapshot, so settling it
+ * never depends on where its draft is displayed.
  */
 export function useMessageComposer() {
-  const drafts = new Map<number, Draft>()
-  const threads = new Map<string, Draft>()
   const active = shallowRef<Draft | null>(null)
-  // Preserve the page's single-send policy, even when another draft is opened.
-  const pending = shallowRef<MessageSend | null>(null)
-  let nextID = 0
   let visit = 0
   let disposed = false
-
-  function create(threadKey: string, composeKey: string | null, recipient = ''): Draft {
-    const draft = reactive<Draft>({
-      id: ++nextID, threadKey, composeKey, recipient,
-      text: '', recipientContactID: '', lineID: '', revision: 0, error: '', request: null
-    })
-    drafts.set(draft.id, draft)
-    return draft
-  }
 
   function activate(draft: Draft | null): void {
     if (active.value === draft) return
@@ -87,7 +53,7 @@ export function useMessageComposer() {
     if (!key) { activate(null); return }
     let draft = threads.get(key)
     if (!draft) {
-      draft = create(key, null)
+      draft = createDraft(key, null)
       threads.set(key, draft)
     }
     activate(draft)
@@ -95,7 +61,7 @@ export function useMessageComposer() {
 
   function openCompose(key: string, recipient = '', restart = false): boolean {
     if (disposed || (!restart && active.value?.composeKey === key)) return false
-    activate(create('', key, recipient))
+    activate(createDraft('', key, recipient))
     return true
   }
 
@@ -173,11 +139,12 @@ export function useMessageComposer() {
     return present
   }
 
-  function fail(send: MessageSend, message: string, failure: MessageSendFailure): void {
-    if (pending.value !== send) return
+  /** Keep the error with its draft; return false if the person has to be told elsewhere. */
+  function fail(send: MessageSend, message: string, failure: MessageSendFailure): boolean {
+    if (pending.value !== send) return true
     pending.value = null
     const draft = drafts.get(send.draftID)
-    if (!draft) return
+    if (!draft) return false
     const request = draft.request
     if (request && request.input === send.input) {
       if (failure === 'submitted' || failure === 'uncertain') request.mayHaveBeenSubmitted = true
@@ -186,15 +153,14 @@ export function useMessageComposer() {
         draft.request = null
       }
     }
-    if (draft.revision === send.revision) draft.error = message
+    if (draft.revision !== send.revision) return false
+    draft.error = message
+    return active.value === draft
   }
 
   function dispose(): void {
     close()
     disposed = true
-    pending.value = null
-    drafts.clear()
-    threads.clear()
   }
 
   return {

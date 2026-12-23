@@ -8,6 +8,7 @@ import { gateway } from '../../src/api/client.ts'
 import { createFixtureGateway } from '../../src/api/fixture.ts'
 import { i18n } from '../../src/i18n/index.ts'
 import { messageThreadRoute } from '../../src/router/messageRoute.ts'
+import { resetMessageDrafts } from '../../src/state/messageDrafts.ts'
 import { resetWorkspaceState } from '../../src/state/workspace.ts'
 
 // Compile the complete production setup, including every watcher and lifecycle
@@ -57,6 +58,7 @@ export async function flushView() {
 
 export async function mountMessagesView(t, initialProps = {}) {
   resetWorkspaceState()
+  resetMessageDrafts()
   const original = { ...gateway }
   const fixture = createFixtureGateway()
   const bootstrap = await fixture.getBootstrap()
@@ -102,25 +104,36 @@ export async function mountMessagesView(t, initialProps = {}) {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { name: 'messages', path: '/messages/:threadRef?', component: {} }
   ] })
-  await router.push(messageThreadRoute('A'))
+  // The router forgets its place when the last app using it unmounts.
+  let location = messageThreadRoute('A')
   const events = []
   const props = reactive(initialProps)
-  const app = renderer.createApp({ render: () => h(Component, {
-    ...props, onSent: key => events.push(['sent', key]), onClose: () => events.push(['close'])
-  }) })
-  app.use(router)
-  app.use(i18n)
-  app.mount({ children: [] })
-  let mounted = true
-  const unmount = () => { if (mounted) { app.unmount(); mounted = false } }
-  t.after(() => { unmount(); Object.assign(gateway, original); resetWorkspaceState() })
-  const state = app._instance.subTree.component.setupState
   const viewport = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 }
-  state.messagesViewport = viewport
-  await flushView()
-  return {
-    state, props, router, events, sends, requests, network, threads, messages, meta, viewport, unmount,
+  let app
+  const view = {
+    state: null, props, router, events, sends, requests, network, threads, messages, meta, viewport,
+    async mount() {
+      await router.push(location)
+      app = renderer.createApp({ render: () => h(Component, {
+        ...props, onSent: key => events.push(['sent', key]), onClose: () => events.push(['close'])
+      }) })
+      app.use(router)
+      app.use(i18n)
+      app.mount({ children: [] })
+      view.state = app._instance.subTree.component.setupState
+      view.state.messagesViewport = viewport
+      await flushView()
+    },
+    unmount() {
+      if (!app) return
+      location = router.currentRoute.value.fullPath
+      app.unmount()
+      app = undefined
+    },
     async open(key) { await router.push(messageThreadRoute(key)); await flushView() },
-    readOlder() { viewport.scrollTop = 100; state.onMessagesScroll() }
+    readOlder() { viewport.scrollTop = 100; view.state.onMessagesScroll() }
   }
+  t.after(() => { view.unmount(); Object.assign(gateway, original); resetWorkspaceState(); resetMessageDrafts() })
+  await view.mount()
+  return view
 }

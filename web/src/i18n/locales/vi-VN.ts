@@ -874,6 +874,7 @@ export default {
     "smsLength": "{used}/{limit} · {count} SMS",
     "sendFailed": "Tin nhắn không gửi được",
     "sendAlreadySubmitted": "Tin nhắn này đã được gửi đi trước đó và có thể đã được gửi hoặc vẫn đang gửi. Hãy kiểm tra cuộc trò chuyện trước khi thử lại. Để gửi như một tin nhắn mới, hãy sửa nội dung.",
+    "sendFailedElsewhere": "Tin nhắn gửi {name} (“{text}”): {error}",
     "sent": "Đã gửi",
     "submitted": "Đã chuyển đến nhà mạng",
     "delivered": "Đã chuyển đến người nhận",

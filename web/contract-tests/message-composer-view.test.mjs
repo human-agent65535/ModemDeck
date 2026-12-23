@@ -5,6 +5,8 @@ import { ApiError } from '../src/api/types.ts'
 import { translate } from '../src/i18n/index.ts'
 import { messageComposeRoute, messageThreadRoute } from '../src/router/messageRoute.ts'
 import { gateway } from '../src/api/client.ts'
+import { feedbackState, resetFeedback } from '../src/state/feedback.ts'
+import { login, logout } from '../src/state/session.ts'
 import { bootstrapResource, messagesFor, refreshContactIndex, refreshThreads, refreshMessages } from '../src/state/workspace.ts'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
 
@@ -326,6 +328,84 @@ test('an embedded compose emits completion only for its still-current input', as
   c.sends[1].complete()
   await second; await flushView()
   assert.deepEqual(c.events, [['sent', 'A']])
+})
+
+test('a send that fails after its page was left keeps the text and tells the user', async t => {
+  resetFeedback(); t.after(resetFeedback)
+  const c = await mountMessagesView(t)
+  c.state.draft = 'see you at seven'
+  const pending = c.state.submit()
+  c.unmount()
+  await c.mount()
+  assert.equal(c.state.draft, 'see you at seven')
+  assert.equal(c.state.sending, true)
+  c.unmount()
+  c.sends[0].reject(new ApiError('agent unavailable', 503, 'communications_unavailable'))
+  await pending
+
+  const [notice] = feedbackState.items
+  assert.equal(notice?.tone, 'error')
+  assert.match(notice.message, /555.?0101.*see you at seven/)
+  await c.mount()
+  assert.equal(c.state.draft, 'see you at seven')
+  assert.equal(c.state.sending, false)
+  assert.ok(c.state.sendError)
+
+  const retry = c.state.submit()
+  assert.equal(c.sends[1].input.request_id, c.sends[0].input.request_id)
+  c.sends[1].complete()
+  await retry
+  assert.equal(c.state.draft, '')
+})
+
+test('a new message that fails after its composer closed is quoted in the notice', async t => {
+  resetFeedback(); t.after(resetFeedback)
+  const c = await mountMessagesView(t)
+  c.state.startMessage(); await flushView()
+  c.state.editRecipient('+12025550189')
+  c.state.draft = 'nice to meet you'; await flushView()
+  const pending = c.state.submit()
+  c.state.backToList(); await flushView()
+  c.sends[0].reject(new Error('synthetic send failure'))
+  await pending
+  assert.match(feedbackState.items[0]?.message || '', /555.?0189.*nice to meet you/)
+})
+
+test('signing out leaves neither the text nor a notice behind', async t => {
+  resetFeedback(); t.after(resetFeedback)
+  const c = await mountMessagesView(t)
+  gateway.login = async () => ({
+    authenticated: true, user_id: 'user', role: 'member', allowed_line_ids: [], language: 'en-US'
+  })
+  gateway.logout = async () => {}
+  await login('user', 'password')
+  c.state.draft = 'first'
+  const failed = c.state.submit()
+  await c.open('B')
+  c.sends[0].reject(new Error('synthetic send failure'))
+  await failed
+  assert.equal(feedbackState.items.length, 1)
+  await c.open('A')
+  const pending = c.state.submit()
+  c.unmount()
+  await logout()
+  c.sends[1].reject(new Error('aborted'))
+  await pending
+  assert.deepEqual(feedbackState.items, [])
+  await c.mount()
+  assert.equal(c.state.draft, '')
+  assert.equal(c.state.sending, false)
+})
+
+test('a failure next to its text is not announced a second time', async t => {
+  resetFeedback(); t.after(resetFeedback)
+  const c = await mountMessagesView(t)
+  c.state.draft = 'first'
+  const pending = c.state.submit()
+  c.sends[0].reject(new Error('synthetic send failure'))
+  await pending
+  assert.ok(c.state.sendError)
+  assert.deepEqual(feedbackState.items, [])
 })
 
 test('an embedded recipient display-name refresh does not replace an edited draft', async t => {

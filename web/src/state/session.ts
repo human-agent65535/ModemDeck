@@ -13,6 +13,8 @@ import { LocalizedError, userErrorMessage } from '../utils/errorMessage'
 import { requestActiveCallRefresh } from './call'
 import { releaseCallMediaForSessionEnd } from './callMedia'
 import { resetDeviceConfigurationState } from './deviceConfiguration'
+import { resetFeedback } from './feedback'
+import { resetMessageDrafts } from './messageDrafts'
 import { resetNetworkState } from './network'
 import { resetRecordingState } from './recording'
 import { resetUIState } from './ui'
@@ -136,6 +138,8 @@ export function clearSession(
   state.error = message
   setClientCSRFToken()
   resetWorkspaceState()
+  resetMessageDrafts()
+  resetFeedback()
   resetDeviceConfigurationState()
   resetNetworkState()
   resetRecordingState()

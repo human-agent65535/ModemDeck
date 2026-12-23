@@ -874,6 +874,7 @@ export default {
     "smsLength": "{used}/{limit} · SMS {count} 件",
     "sendFailed": "メッセージの送信に失敗しました",
     "sendAlreadySubmitted": "このメッセージは送信済みで、すでに届いているか送信中の可能性があります。再試行する前に会話を確認してください。新しいメッセージとして送るには本文を変更してください。",
+    "sendFailedElsewhere": "{name} へのメッセージ「{text}」: {error}",
     "sent": "送信済み",
     "submitted": "送信済み",
     "delivered": "配信済み",

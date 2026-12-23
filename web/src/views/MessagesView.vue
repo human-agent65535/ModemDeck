@@ -45,8 +45,7 @@ import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import {
   messageSendFailure,
-  useMessageComposer,
-  type MessageComposerPresentation
+  useMessageComposer
 } from '../composables/useMessageComposer'
 import {
   messageComposeContextFromReference,
@@ -56,6 +55,8 @@ import {
   type MessageComposeContext
 } from '../router/messageRoute'
 import { requestConfirmation } from '../state/confirmation'
+import { showError } from '../state/feedback'
+import type { MessageComposerPresentation } from '../state/messageDrafts'
 import { openDialer } from '../state/ui'
 import { phoneDestination } from '../utils/format'
 import {
@@ -860,13 +861,18 @@ async function submit(): Promise<void> {
           continue
         }
       }
-      composer.fail(
-        send,
-        failure === 'submitted'
-          ? t('messages.sendAlreadySubmitted')
-          : userErrorMessage(error, t('messages.sendFailed')),
-        failure
-      )
+      const message = failure === 'submitted'
+        ? t('messages.sendAlreadySubmitted')
+        : userErrorMessage(error, t('messages.sendFailed'))
+      if (composer.fail(send, message, failure)) return
+      showError(t('messages.sendFailedElsewhere', {
+        name: communicationPeerName(
+          { number: send.input.to, lineID: send.input.line_id },
+          CONTACT_NAME_FIRST
+        ),
+        text: send.input.content,
+        error: message
+      }))
       return
     }
   }

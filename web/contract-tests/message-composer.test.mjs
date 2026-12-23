@@ -5,9 +5,13 @@ import {
   messageSendFailure,
   useMessageComposer
 } from '../src/composables/useMessageComposer.ts'
+import { resetMessageDrafts } from '../src/state/messageDrafts.ts'
 
 const target = { thread_key: 'A', line_id: 'line-a', to: '+12025550101' }
+test.beforeEach(resetMessageDrafts)
+
 function sendingComposer() {
+  resetMessageDrafts()
   const composer = useMessageComposer()
   composer.openThread('A')
   composer.text.value = 'first'
@@ -72,6 +76,7 @@ test('later edits are preserved even when their final text equals the sent text'
 
 test('new-message destination edits invalidate both clearing and completion effects', () => {
   for (const field of ['recipient', 'lineID']) {
+    resetMessageDrafts()
     const c = useMessageComposer()
     c.openCompose('new', target.to)
     c.lineID.value = target.line_id

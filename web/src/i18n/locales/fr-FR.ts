@@ -874,6 +874,7 @@ export default {
     "smsLength": "{used}/{limit} · {count} SMS",
     "sendFailed": "Le message n'a pas pu être envoyé",
     "sendAlreadySubmitted": "Ce message a déjà été soumis et a peut-être été envoyé ou est encore en cours d'envoi. Vérifiez la conversation avant de réessayer. Pour l'envoyer comme nouveau message, modifiez le texte.",
+    "sendFailedElsewhere": "Message à {name} (« {text} ») : {error}",
     "sent": "Envoyé",
     "submitted": "Soumis",
     "delivered": "Livré",
