@@ -265,7 +265,8 @@ func TestEmergencyHangupFaultyModemDeadlines(t *testing.T) {
 					case path == healthyCallPath && method == callInterface+".Hangup":
 						hangups++
 						return watchdogReplyAfter(ctx, test.hangupDelay)
-					case path == healthyCallPath && method == propertiesInterface+".GetAll":
+					case path == healthyCallPath && method == propertiesInterface+".GetAll",
+						path == healthyModemPath && method == modemInterface+".Command":
 						verifications++
 						<-ctx.Done()
 						return ctx.Err()

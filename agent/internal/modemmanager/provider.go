@@ -644,12 +644,7 @@ func (p *Provider) AnswerCall(ctx context.Context, request domain.CallCommandReq
 
 func (p *Provider) RejectCall(ctx context.Context, request domain.CallCommandRequest) (domain.CommandReceipt, error) {
 	const operation = "reject_call"
-	terminationContext, cancelTermination := detachedTimeoutContext(
-		ctx,
-		callTerminationCommandTimeout,
-	)
-	defer cancelTermination()
-	return p.controlCall(terminationContext, operation, request, func(ctx context.Context, call domain.Call, parsed ParsedObjects) error {
+	return p.controlCall(ctx, operation, request, func(ctx context.Context, call domain.Call, parsed ParsedObjects) error {
 		if call.StateCode != 3 && call.StateCode != 6 {
 			return domain.Conflict(operation, "call is not an incoming ringing or waiting call")
 		}
@@ -666,12 +661,7 @@ func (p *Provider) RejectCall(ctx context.Context, request domain.CallCommandReq
 
 func (p *Provider) HangupCall(ctx context.Context, request domain.CallCommandRequest) (domain.CommandReceipt, error) {
 	const operation = "hangup_call"
-	terminationContext, cancelTermination := detachedTimeoutContext(
-		ctx,
-		callTerminationCommandTimeout,
-	)
-	defer cancelTermination()
-	return p.controlCall(terminationContext, operation, request, func(ctx context.Context, call domain.Call, parsed ParsedObjects) error {
+	return p.controlCall(ctx, operation, request, func(ctx context.Context, call domain.Call, parsed ParsedObjects) error {
 		if call.StateCode == callStateTerminated {
 			return domain.Conflict(operation, "call is already terminated")
 		}
@@ -1050,11 +1040,16 @@ func (p *Provider) controlCall(
 	var parsed ParsedObjects
 	var err error
 	if operation == "hangup_call" || operation == "reject_call" {
+		// The call is looked up and ended even if the caller has gone. Waiting
+		// for callMu and the lookup do not use up the command's own time.
+		lookupCtx, cancel := detachedTimeoutContext(ctx, callTerminationCommandTimeout)
+		defer cancel()
 		var owner callOwner
-		ctx, owner, err = p.bindCallOwner(ctx, operation)
+		lookupCtx, owner, err = p.bindCallOwner(lookupCtx, operation)
 		if err == nil {
-			parsed, err = p.terminationSnapshot(ctx, owner, operation, request.CallID)
+			parsed, err = p.terminationSnapshot(lookupCtx, owner, operation, request.CallID)
 		}
+		ctx = context.WithoutCancel(lookupCtx)
 	} else {
 		parsed, err = p.snapshotContent(ctx, operation)
 		if err == nil {

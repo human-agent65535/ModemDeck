@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -1309,76 +1311,79 @@ func TestCallControlsRejectInvalidStateAndOldBootID(t *testing.T) {
 
 func TestHangupFailureForcesModemResetAndRemainsRecordedAsFailure(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		objects := emptyLineObjects(true, false)
+		callPath := dbus.ObjectPath("/org/freedesktop/ModemManager1/Call/7")
+		addCall(objects, callPath, 4)
+		caller := newFakeCaller(objects)
+		caller.errors[callInterface+".Hangup"] = errors.New("voice service rejected hangup")
+		caller.atResponses[quectelCallListQuery] = connectedTestCallList
+		provider := newTestProvider(caller)
+		callID := ParseManagedObjects(objects, provider.ids).Calls[0].ID
+		commandContext, cancelCommand := context.WithCancel(context.Background())
+		cancelCommand()
 
-	objects := emptyLineObjects(true, false)
-	callPath := dbus.ObjectPath("/org/freedesktop/ModemManager1/Call/7")
-	addCall(objects, callPath, 4)
-	caller := newFakeCaller(objects)
-	caller.errors[callInterface+".Hangup"] = errors.New("voice service rejected hangup")
-	provider := newTestProvider(caller)
-	callID := ParseManagedObjects(objects, provider.ids).Calls[0].ID
-	commandContext, cancelCommand := context.WithCancel(context.Background())
-	cancelCommand()
-
-	_, err := provider.HangupCall(
-		commandContext,
-		domain.CallCommandRequest{
-			RequestID: "request-force-reset",
-			CallID:    callID,
-		},
-	)
-	assertOperationError(t, err, domain.ErrorVerification, "hangup_call")
-
-	invocations := caller.invocations()
-	assertMethods(
-		t,
-		invocations,
-		objectManagerInterface+".GetManagedObjects",
-		callInterface+".Hangup",
-		propertiesInterface+".GetAll",
-		modemInterface+".Reset",
-	)
-	if err := invocations[2].ContextErr; err != nil {
-		t.Fatalf("post-failure call observation inherited a canceled command context: %v", err)
-	}
-	if invocations[3].Path != testModemPath {
-		t.Fatalf(
-			"forced Reset path = %q, want %q",
-			invocations[3].Path,
-			testModemPath,
+		_, err := provider.HangupCall(
+			commandContext,
+			domain.CallCommandRequest{
+				RequestID: "request-force-reset",
+				CallID:    callID,
+			},
 		)
-	}
-	if err := invocations[3].ContextErr; err != nil {
-		t.Fatalf("forced Reset inherited a canceled command context: %v", err)
-	}
+		assertOperationError(t, err, domain.ErrorVerification, "hangup_call")
+
+		invocations := withoutRepeatedReads(caller.invocations())
+		assertMethods(
+			t,
+			invocations,
+			objectManagerInterface+".GetManagedObjects",
+			callInterface+".Hangup",
+			modemInterface+".Command",
+			modemInterface+".Reset",
+		)
+		for _, invocation := range invocations {
+			if invocation.ContextErr != nil {
+				t.Fatalf("%s inherited a canceled command context: %v", invocation.Method, invocation.ContextErr)
+			}
+		}
+		if invocations[3].Path != testModemPath {
+			t.Fatalf(
+				"forced Reset path = %q, want %q",
+				invocations[3].Path,
+				testModemPath,
+			)
+		}
+	})
 }
 
 func TestRejectFailureUsesTheSameForcedTerminationPath(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		objects := emptyLineObjects(true, false)
+		addCall(objects, "/org/freedesktop/ModemManager1/Call/7", 3)
+		caller := newFakeCaller(objects)
+		caller.errors[callInterface+".Hangup"] = errors.New("voice service rejected call rejection")
+		caller.atResponses[quectelCallListQuery] = connectedTestCallList
+		provider := newTestProvider(caller)
+		callID := ParseManagedObjects(objects, provider.ids).Calls[0].ID
 
-	objects := emptyLineObjects(true, false)
-	addCall(objects, "/org/freedesktop/ModemManager1/Call/7", 3)
-	caller := newFakeCaller(objects)
-	caller.errors[callInterface+".Hangup"] = errors.New("voice service rejected call rejection")
-	provider := newTestProvider(caller)
-	callID := ParseManagedObjects(objects, provider.ids).Calls[0].ID
-
-	_, err := provider.RejectCall(
-		context.Background(),
-		domain.CallCommandRequest{
-			RequestID: "request-force-reject-reset",
-			CallID:    callID,
-		},
-	)
-	assertOperationError(t, err, domain.ErrorVerification, "reject_call")
-	assertMethods(
-		t,
-		caller.invocations(),
-		objectManagerInterface+".GetManagedObjects",
-		callInterface+".Hangup",
-		propertiesInterface+".GetAll",
-		modemInterface+".Reset",
-	)
+		_, err := provider.RejectCall(
+			context.Background(),
+			domain.CallCommandRequest{
+				RequestID: "request-force-reject-reset",
+				CallID:    callID,
+			},
+		)
+		assertOperationError(t, err, domain.ErrorVerification, "reject_call")
+		assertMethods(
+			t,
+			withoutRepeatedReads(caller.invocations()),
+			objectManagerInterface+".GetManagedObjects",
+			callInterface+".Hangup",
+			modemInterface+".Command",
+			modemInterface+".Reset",
+		)
+	})
 }
 
 func TestHangupOKWithoutTerminationForcesModemReset(t *testing.T) {
@@ -1452,31 +1457,33 @@ func TestHangupAllowsBoundedStatePropagationBeforeReset(t *testing.T) {
 
 func TestHangupReportsWhenForcedModemResetAlsoFails(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		objects := emptyLineObjects(true, false)
+		addCall(objects, "/org/freedesktop/ModemManager1/Call/7", 4)
+		caller := newFakeCaller(objects)
+		caller.errors[callInterface+".Hangup"] = errors.New("voice service rejected hangup")
+		caller.errors[modemInterface+".Reset"] = errors.New("modem reset failed")
+		caller.atResponses[quectelCallListQuery] = connectedTestCallList
+		provider := newTestProvider(caller)
+		callID := ParseManagedObjects(objects, provider.ids).Calls[0].ID
 
-	objects := emptyLineObjects(true, false)
-	addCall(objects, "/org/freedesktop/ModemManager1/Call/7", 4)
-	caller := newFakeCaller(objects)
-	caller.errors[callInterface+".Hangup"] = errors.New("voice service rejected hangup")
-	caller.errors[modemInterface+".Reset"] = errors.New("modem reset failed")
-	provider := newTestProvider(caller)
-	callID := ParseManagedObjects(objects, provider.ids).Calls[0].ID
-
-	_, err := provider.HangupCall(
-		context.Background(),
-		domain.CallCommandRequest{
-			RequestID: "request-force-reset-failed",
-			CallID:    callID,
-		},
-	)
-	assertOperationError(t, err, domain.ErrorInternal, "hangup_call")
-	assertMethods(
-		t,
-		caller.invocations(),
-		objectManagerInterface+".GetManagedObjects",
-		callInterface+".Hangup",
-		propertiesInterface+".GetAll",
-		modemInterface+".Reset",
-	)
+		_, err := provider.HangupCall(
+			context.Background(),
+			domain.CallCommandRequest{
+				RequestID: "request-force-reset-failed",
+				CallID:    callID,
+			},
+		)
+		assertOperationError(t, err, domain.ErrorInternal, "hangup_call")
+		assertMethods(
+			t,
+			withoutRepeatedReads(caller.invocations()),
+			objectManagerInterface+".GetManagedObjects",
+			callInterface+".Hangup",
+			modemInterface+".Command",
+			modemInterface+".Reset",
+		)
+	})
 }
 
 func TestHangupFailureOnRemotelyEndedCallDoesNotResetModem(t *testing.T) {
@@ -2035,6 +2042,17 @@ func newFakeCaller(objects ManagedObjects) *fakeCaller {
 		errors:           make(map[string]error),
 		errorSequences:   make(map[string][]error),
 	}
+}
+
+// connectedTestCallList is the modem's own list while the addCall call is up.
+const connectedTestCallList = `+CLCC: 1,1,0,0,0,"+818012345678",145`
+
+// withoutRepeatedReads keeps one of consecutive identical calls, so polling
+// can be compared as one step.
+func withoutRepeatedReads(invocations []dbusInvocation) []dbusInvocation {
+	return slices.CompactFunc(invocations, func(left, right dbusInvocation) bool {
+		return left.Method == right.Method && left.Path == right.Path
+	})
 }
 
 // testSIMIdentifier is the SIM the line fixtures carry.

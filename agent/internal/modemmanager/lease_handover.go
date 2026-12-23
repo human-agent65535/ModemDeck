@@ -101,15 +101,22 @@ func (p *Provider) clearModemCallsForHandover(ctx context.Context, path dbus.Obj
 func (p *Provider) readHandoverCalls(ctx context.Context, path dbus.ObjectPath, commandTimeout time.Duration) (bool, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	response, err := p.commandATPath(queryCtx, path, leaseHandoverOperation, quectelCallListQuery)
+	records, err := p.readModemCalls(queryCtx, path, leaseHandoverOperation)
+	return len(records) > 0, err
+}
+
+// readModemCalls reads the modem's own call list. Its data records are not
+// calls.
+func (p *Provider) readModemCalls(ctx context.Context, path dbus.ObjectPath, operation string) ([]atCallRecord, error) {
+	response, err := p.commandATPath(ctx, path, operation, quectelCallListQuery)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	records, err := parseQuectelCLCCRecords(response, true)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return slices.ContainsFunc(records, func(record atCallRecord) bool {
-		return record.mode != 1 && record.mode != 2
+	return slices.DeleteFunc(records, func(record atCallRecord) bool {
+		return record.mode == 1 || record.mode == 2
 	}), nil
 }

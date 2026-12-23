@@ -240,14 +240,16 @@ func TestEmergencyHangupDoesNotResetHealthyModemWhileAnotherCannotBeEnumerated(t
 
 func TestTerminationCannotFollowReplacementBusOwner(t *testing.T) {
 	t.Parallel()
-	for _, stage := range []string{busInterface + ".GetId", callInterface + ".Hangup", propertiesInterface + ".GetAll", modemInterface + ".Reset"} {
+	for _, stage := range []string{busInterface + ".GetId", callInterface + ".Hangup", propertiesInterface + ".GetAll", modemInterface + ".Command", modemInterface + ".Reset"} {
 		t.Run(stage, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				caller := newFakeCaller(oneLineObjects(healthyCallPath, 4))
 				caller.owner = true
-				caller.terminateOnHangup = stage != modemInterface+".Reset"
-				if stage == modemInterface+".Reset" {
+				if stage == modemInterface+".Command" || stage == modemInterface+".Reset" {
 					caller.errors[callInterface+".Hangup"] = errors.New("hangup rejected")
+					caller.atResponses[quectelCallListQuery] = `+CLCC: 1,1,0,0,0,"+818000000001",145`
+				} else {
+					caller.terminateOnHangup = true
 				}
 				var provider *Provider
 				var switched bool
@@ -262,7 +264,7 @@ func TestTerminationCannotFollowReplacementBusOwner(t *testing.T) {
 					if dest == ":1.41" && switched {
 						return dbus.NewError(dbusErrorPrefix+"NameHasNoOwner", nil)
 					}
-					if switched && (method == callInterface+".Hangup" || method == modemInterface+".Reset") {
+					if switched && (method == callInterface+".Hangup" || method == modemInterface+".Command" || method == modemInterface+".Reset") {
 						t.Errorf("%s reached the replacement provider via %s", method, dest)
 					}
 					return nil
@@ -305,4 +307,92 @@ func TestDuplicateATLineIDsCannotAuthorizeEmergencyCleanup(t *testing.T) {
 	if count := countMethod(caller.invocations(), modemInterface+".Command"); count != 0 {
 		t.Fatalf("AT commands on ambiguous routes = %d, want 0", count)
 	}
+}
+
+// ModemManager marks a call terminated before it looks at the result of the
+// hangup command (1.24.0, mm-base-call.c, handle_hangup_ready). hangupRaceErr
+// reproduces that, so only AT+CLCC tells whether the call really ended.
+func TestFailedHangupIsConfirmedByTheModem(t *testing.T) {
+	t.Parallel()
+	request := func(provider *Provider) domain.CallCommandRequest {
+		return domain.CallCommandRequest{
+			RequestID: "request-failed-hangup",
+			CallID:    provider.ids.callID(healthyCallPath),
+		}
+	}
+	for _, end := range []struct {
+		name  string
+		state int32
+		run   func(*Provider) error
+	}{
+		{"hangup", 4, func(provider *Provider) error {
+			_, err := provider.HangupCall(context.Background(), request(provider))
+			return err
+		}},
+		{"reject", 3, func(provider *Provider) error {
+			_, err := provider.RejectCall(context.Background(), request(provider))
+			return err
+		}},
+		{"watchdog", 4, func(provider *Provider) error {
+			return provider.EmergencyHangupAll(context.Background(), "test")
+		}},
+	} {
+		for _, test := range []struct {
+			name       string
+			callList   string
+			wantResets int
+		}{
+			{"still connected", `+CLCC: 3,1,0,0,0,"+818000000001",145`, 1},
+			{"still connected, national number", `+CLCC: 3,1,0,0,0,"08000000001",129`, 1},
+			{"still connected, number withheld", `+CLCC: 3,1,0,0,0`, 1},
+			{"ended", "", 0},
+			{"ended beside data records", idleCLCC, 0},
+			{"ended beside another call", `+CLCC: 3,1,0,0,0,"+818099999999",145`, 0},
+		} {
+			t.Run(end.name+"/"+test.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					caller := newFakeCaller(oneLineObjects(healthyCallPath, end.state))
+					caller.hangupRaceErr = dbus.NewError(serialErrorPrefix+"ResponseTimeout", nil)
+					caller.atResponses[quectelCallListQuery] = test.callList
+
+					err := end.run(newTestProvider(caller))
+
+					if resets := countMethod(caller.invocations(), modemInterface+".Reset"); resets != test.wantResets {
+						t.Errorf("Reset calls = %d, want %d", resets, test.wantResets)
+					}
+					// The watchdog reports only what it could not end; a reset ends the call.
+					if end.name != "watchdog" && errors.Is(err, domain.ErrForcedCallTermination) != (test.wantResets == 1) {
+						t.Errorf("error = %v, want a forced reset reported: %t", err, test.wantResets == 1)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestSlowCallLookupDoesNotShortenTheHangup(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		caller := newFakeCaller(oneLineObjects(healthyCallPath, 4))
+		caller.terminateOnHangup = true
+		provider := newTestProvider(cleanupTestBus{caller, func(ctx context.Context, _ string, _ dbus.ObjectPath, method string, _ []any) error {
+			switch method {
+			case objectManagerInterface + ".GetManagedObjects":
+				return watchdogReplyAfter(ctx, 4900*time.Millisecond)
+			case callInterface + ".Hangup":
+				return watchdogReplyAfter(ctx, 3*time.Second)
+			}
+			return nil
+		}})
+
+		if _, err := provider.HangupCall(context.Background(), domain.CallCommandRequest{
+			RequestID: "request-hangup-on-a-busy-host",
+			CallID:    provider.ids.callID(healthyCallPath),
+		}); err != nil {
+			t.Errorf("HangupCall() error = %v", err)
+		}
+		if resets := countMethod(caller.invocations(), modemInterface+".Reset"); resets != 0 {
+			t.Errorf("Reset calls = %d, want 0", resets)
+		}
+	})
 }

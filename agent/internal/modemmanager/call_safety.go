@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
@@ -33,6 +35,7 @@ func (p *Provider) verifyCallTerminated(
 	operation string,
 	call domain.Call,
 	parsed ParsedObjects,
+	acknowledged bool,
 ) error {
 	verifyContext, cancelVerify := context.WithTimeout(ctx, callTerminationVerificationTimeout)
 	defer cancelVerify()
@@ -44,6 +47,7 @@ func (p *Provider) verifyCallTerminated(
 			operation,
 			call,
 			parsed,
+			acknowledged,
 		)
 		if terminated {
 			return nil
@@ -70,6 +74,7 @@ func (p *Provider) observeCallTermination(
 	operation string,
 	call domain.Call,
 	parsed ParsedObjects,
+	acknowledged bool,
 ) (bool, error) {
 	if lineID, isATCall := parsed.ATCallLines[call.ID]; isATCall {
 		line, found := findLine(parsed.Lines, lineID)
@@ -96,6 +101,19 @@ func (p *Provider) observeCallTermination(
 		return !found || current.StateCode == callStateTerminated, nil
 	}
 
+	// ModemManager marks a call terminated before it looks at the result of the
+	// hangup command (1.24.0, mm-base-call.c, handle_hangup_ready), so after a
+	// failed command only the modem's own list shows whether the call ended.
+	if !acknowledged {
+		records, err := p.readModemCalls(ctx, parsed.LinePaths[call.LineID], operation)
+		if err != nil {
+			return false, fmt.Errorf("verify call termination on the modem: %w", err)
+		}
+		return !slices.ContainsFunc(records, func(record atCallRecord) bool {
+			return record.direction == call.Direction && sameNumberTail(record.number, call.Number)
+		}), nil
+	}
+
 	// Only the target call object is read: an unrelated modem whose state
 	// cannot be read must not make this call look unterminated.
 	callPath := parsed.CallPaths[call.ID]
@@ -116,13 +134,29 @@ func (p *Provider) observeCallTermination(
 	return state == callStateTerminated, nil
 }
 
+// sameNumberTail compares the digits both numbers end with, because a network
+// can report +81 80... as 080.... A withheld number matches any other.
+func sameNumberTail(left, right string) bool {
+	digits := func(char rune) rune {
+		if char < '0' || char > '9' {
+			return -1
+		}
+		return char
+	}
+	left, right = strings.Map(digits, left), strings.Map(digits, right)
+	tail := min(len(left), len(right), 8)
+	return left[len(left)-tail:] == right[len(right)-tail:]
+}
+
 func (p *Provider) terminateCall(
 	ctx context.Context,
 	operation string,
 	call domain.Call,
 	parsed ParsedObjects,
 ) error {
-	return p.terminateCallWithCleanup(ctx, context.WithoutCancel(ctx), operation, call, parsed)
+	commandCtx, cancel := detachedTimeoutContext(ctx, callTerminationCommandTimeout)
+	defer cancel()
+	return p.terminateCallWithCleanup(commandCtx, context.WithoutCancel(ctx), operation, call, parsed)
 }
 
 // User commands finish verification and recovery even after their command
@@ -157,54 +191,12 @@ func (p *Provider) terminateCallWithCleanup(
 	if err := cleanupCtx.Err(); err != nil {
 		return fmt.Errorf("hangup: %w", err)
 	}
-	// A watchdog command deadline can expire after D-Bus delivered the
-	// hangup. Give the modem its verification window to finish the command.
-	watchdogReplyTimedOut := operation == emergencyHangupOperation && errors.Is(commandErr, context.DeadlineExceeded)
-	if commandErr != nil && !watchdogReplyTimedOut {
-		return p.terminationCommandFailed(cleanupCtx, operation, call, parsed, commandErr)
-	}
-
-	if err := p.verifyCallTerminated(cleanupCtx, operation, call, parsed); err != nil {
+	if err := p.verifyCallTerminated(cleanupCtx, operation, call, parsed, commandErr == nil); err != nil {
 		return p.forceTerminateCall(cleanupCtx, operation, call, parsed, errors.Join(commandErr, err))
 	}
 
 	p.publishChange()
 	return nil
-}
-
-// terminationCommandFailed observes the call once after a failed hangup or
-// reject command. The far end or the network may have ended the call between
-// the command snapshot and the command, so a call that is already terminated
-// or gone counts as ended; only a call that is still present forces a reset.
-func (p *Provider) terminationCommandFailed(
-	ctx context.Context,
-	operation string,
-	call domain.Call,
-	parsed ParsedObjects,
-	commandErr error,
-) error {
-	observeContext, cancelObserve := context.WithTimeout(
-		ctx,
-		callTerminationVerificationTimeout,
-	)
-	defer cancelObserve()
-	terminated, observeErr := p.observeCallTermination(
-		observeContext,
-		operation,
-		call,
-		parsed,
-	)
-	if observeErr == nil && terminated {
-		p.publishChange()
-		return nil
-	}
-	return p.forceTerminateCall(
-		ctx,
-		operation,
-		call,
-		parsed,
-		errors.Join(commandErr, observeErr),
-	)
 }
 
 func (p *Provider) forceTerminateCall(
