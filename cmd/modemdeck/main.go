@@ -182,7 +182,7 @@ func run(
 		_ = db.Close()
 		return fmt.Errorf("configure call events: %w", err)
 	}
-	var applePushRuntime *applepush.Runtime
+	var applePush applePushService
 	applePushConfig, applePushConfigured, err := applepush.LoadConfigFromEnvironment()
 	if err != nil {
 		_ = db.Close()
@@ -194,7 +194,7 @@ func run(
 			_ = db.Close()
 			return fmt.Errorf("create Apple push client: %w", clientErr)
 		}
-		applePushRuntime, err = applepush.NewRuntime(
+		applePush, err = applepush.NewRuntime(
 			repository,
 			applePushClient,
 			messageEvents,
@@ -320,11 +320,7 @@ func run(
 			updateManager = client
 		}
 	}
-	var callTestPush calltest.PushSender
-	if applePushRuntime != nil {
-		callTestPush = applePushRuntime
-	}
-	callTests := calltest.New(callTestPush, logger.With("component", "call_test"))
+	callTests := calltest.New(applePush, logger.With("component", "call_test"))
 	defer callTests.Close()
 	api, err := httpapi.New(repository, httpapi.Options{
 		Communications:       communications,
@@ -344,9 +340,9 @@ func run(
 			activate:   cloudflareOriginActivator,
 		},
 		MobilePairing:      cloudflareGateway,
-		IOSCallTests:       applePushRuntime,
+		IOSCallTests:       applePush,
 		CallTests:          callTests,
-		MessageBadgeSync:   applePushRuntime,
+		MessageBadgeSync:   applePush,
 		Authenticator:      authenticator,
 		SetupCodeFile:      setupCodeFile,
 		SecureCookies:      secureCookies,
@@ -373,12 +369,12 @@ func run(
 		maintainTLSCertificates(signals, tlsCertificates, logger)
 	}()
 	var applePushDone chan struct{}
-	if applePushRuntime != nil {
+	if applePush != nil {
 		applePushDone = make(chan struct{})
 		applePushReady := make(chan struct{})
 		go func() {
 			defer close(applePushDone)
-			applePushRuntime.RunReady(signals, applePushReady)
+			applePush.RunReady(signals, applePushReady)
 		}()
 		<-applePushReady
 	}
@@ -516,6 +512,15 @@ func parseCommaSeparatedList(value string) []string {
 		}
 	}
 	return values
+}
+
+// applePushService is nil when Apple push is not configured. The consumers take
+// interfaces and test them for nil, which a nil *applepush.Runtime would pass.
+type applePushService interface {
+	RunReady(context.Context, chan<- struct{})
+	calltest.PushSender
+	httpapi.IOSCallTestService
+	httpapi.MessageBadgeSyncService
 }
 
 func maintainTLSCertificates(
