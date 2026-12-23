@@ -110,7 +110,11 @@ test('new-message destination edits invalidate both clearing and completion effe
 test('failure belongs to the original unedited draft, not the currently open conversation', () => {
   const { composer: c, send } = sendingComposer()
   c.openThread('B')
-  assert.equal(c.beginSend(target), null, 'another view cannot duplicate the pending send')
+  const other = useMessageComposer()
+  other.openThread('A')
+  assert.equal(other.text.value, 'first')
+  assert.equal(other.beginSend(target), null, 'another view cannot duplicate the pending send')
+  other.dispose()
   c.fail(send, 'send failed', 'rejected')
   assert.equal(c.error.value, '')
   assert.equal(c.sending.value, false)

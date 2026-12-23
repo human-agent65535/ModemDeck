@@ -5,9 +5,8 @@ import type { MessageComposeContext } from '../router/messageRoute'
 import {
   composeDrafts,
   createDraft,
-  drafts,
   forgetDraft,
-  pendingSend as pending,
+  sends,
   threadDrafts,
   type Draft,
   type DraftRequest,
@@ -65,8 +64,8 @@ export function useMessageComposer() {
       // It must not surprise with another recipient than the one asked for.
       const asked = !context.recipient || draft.recipient === context.recipient
       const unfinished = active.value === draft || (draft.text.trim() && asked)
-      // One that is being sent is finished, and the next one starts empty.
-      if (unfinished && pending.value?.draftID !== draft.id) {
+      // One that is being sent and was not changed since is finished: the next starts empty.
+      if (unfinished && draft.sending?.revision !== draft.revision) {
         activate(draft)
         return false
       }
@@ -128,31 +127,42 @@ export function useMessageComposer() {
     const draft = active.value
     const snapshot = presentation()
     const content = draft?.text.trim()
-    if (disposed || pending.value || !draft || !snapshot || !content) return null
+    if (disposed || !draft || draft.sending || !snapshot || !content) return null
     draft.request ??= newDraftRequest({ ...target, content })
     const send = Object.freeze({ ...snapshot, input: draft.request.input })
     draft.error = ''
-    pending.value = send
+    track(draft, send)
     return send
   }
 
+  function track(draft: Draft, send: MessageSend): void {
+    sends.set(send, draft)
+    draft.sending = send
+  }
+
+  /** End a send and return its draft; nothing if it ended before or the session is over. */
+  function settle(send: MessageSend): Draft | undefined {
+    const draft = sends.get(send)
+    sends.delete(send)
+    if (draft) draft.sending = null
+    return draft
+  }
+
   function retrySend(send: MessageSend): MessageSend | null {
-    const draft = drafts.get(send.draftID)
-    if (!draft || pending.value !== send) return null
+    const draft = settle(send)
+    if (!draft) return null
     const request = newDraftRequest(send.input)
     if (draft.revision === send.revision) draft.request = request
     const retry = Object.freeze({ ...send, input: request.input })
-    pending.value = retry
+    track(draft, retry)
     return retry
   }
 
   /** Clear the accepted version once; return whether its UI effects still belong here. */
   function succeed(send: MessageSend): boolean {
-    if (pending.value !== send) return false
+    const draft = settle(send)
+    if (!draft) return false
     const present = isCurrent(send)
-    const draft = drafts.get(send.draftID)
-    pending.value = null
-    if (!draft) return present
     if (draft.request?.input === send.input) draft.request = null
     if (draft.revision === send.revision) {
       draft.text = ''
@@ -163,10 +173,8 @@ export function useMessageComposer() {
 
   /** Keep the error with its draft; return false if the person has to be told elsewhere. */
   function fail(send: MessageSend, message: string, failure: MessageSendFailure): boolean {
-    if (pending.value !== send) return true
-    pending.value = null
-    const draft = drafts.get(send.draftID)
-    if (!draft) return false
+    const draft = settle(send)
+    if (!draft) return true
     const request = draft.request
     if (request && request.input === send.input) {
       if (failure === 'submitted' || failure === 'uncertain') request.mayHaveBeenSubmitted = true
@@ -197,7 +205,7 @@ export function useMessageComposer() {
     retainedInput: computed(() => active.value?.request?.input),
     threadKey: computed(() => active.value?.threadKey || ''),
     composingNew: computed(() => Boolean(active.value && active.value.composeKey !== null)),
-    sending: computed(() => pending.value !== null),
+    sending: computed(() => Boolean(active.value?.sending)),
     error: computed(() => active.value?.error || ''),
     openThread, openCompose, close, forgetThread,
     presentation, isCurrent, beginSend, retrySend, succeed, fail, dispose

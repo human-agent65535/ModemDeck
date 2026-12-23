@@ -291,6 +291,49 @@ test('New message is empty while the one before is being sent', async t => {
   assert.match(feedbackState.items[0].message, /to the first person/)
 })
 
+test('a message is sent at once while another one is still being sent', async t => {
+  const c = await mountMessagesView(t)
+  c.state.draft = 'to A'
+  const first = c.state.submit()
+  await c.open('B')
+  assert.equal(c.state.sending, false)
+  c.state.draft = 'to B'
+  const second = c.state.submit()
+  c.state.startMessage(); await flushView()
+  c.state.editRecipient('+12025550189')
+  c.state.draft = 'to somebody new'; await flushView()
+  const third = c.state.submit()
+  assert.deepEqual(c.sends.map(send => [send.input.to, send.input.content]), [
+    ['+12025550101', 'to A'], ['+12025550102', 'to B'], ['+12025550189', 'to somebody new']
+  ])
+
+  c.sends[1].complete(); await second
+  await c.open('B')
+  assert.deepEqual([c.state.draft, c.state.sending], ['', false])
+  await c.open('A')
+  assert.deepEqual([c.state.draft, c.state.sending], ['to A', true])
+  await c.state.submit()
+  assert.equal(c.sends.length, 3, 'the same message is not sent twice')
+  c.sends[0].reject(new Error('synthetic send failure')); await first
+  assert.deepEqual([c.state.draft, c.state.sending], ['to A', false])
+  assert.ok(c.state.sendError)
+  c.sends[2].complete(); await third
+})
+
+test('text written over a new message on its way is kept', async t => {
+  const c = await mountMessagesView(t)
+  c.state.startMessage(); await flushView()
+  c.state.editRecipient('+12025550189')
+  c.state.draft = 'on my way'; await flushView()
+  const sending = c.state.submit()
+  c.state.draft = 'please open the door'
+  c.unmount(); await c.mount()
+  c.state.startMessage(); await flushView()
+  assert.deepEqual([c.state.newRecipient, c.state.draft], ['+12025550189', 'please open the door'])
+  c.sends[0].complete(); await sending; await flushView()
+  assert.deepEqual([c.state.newRecipient, c.state.draft], ['+12025550189', 'please open the door'])
+})
+
 test('new-compose cancellation and browser history never copy text between drafts', async t => {
   const c = await mountMessagesView(t)
   c.state.draft = 'A draft'

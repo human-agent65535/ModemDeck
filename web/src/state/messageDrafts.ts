@@ -1,4 +1,4 @@
-import { reactive, shallowRef, watch } from 'vue'
+import { reactive, watch } from 'vue'
 import type { SendMessageInput } from '../api/types'
 import type { MessageComposeContext } from '../router/messageRoute'
 import { isAuthenticated } from './session'
@@ -28,6 +28,7 @@ export type Draft = {
   // One idempotency key per outgoing message: a retry of the same message
   // reuses it so the server replays an accepted send instead of sending twice.
   request: DraftRequest | null
+  sending: MessageSend | null
 }
 
 export type MessageComposerPresentation = Readonly<{
@@ -41,14 +42,12 @@ export type MessageSend = MessageComposerPresentation & Readonly<{
 }>
 
 /**
- * Drafts and the send in flight belong to the session, not to the page showing
- * them: leaving that page must neither lose the text nor hide a failed send.
+ * Drafts and the messages on their way belong to the session, not to the page
+ * showing them: leaving it must neither lose the text nor hide a failed send.
  */
-export const drafts = new Map<number, Draft>()
 export const threadDrafts = new Map<string, Draft>()
 export const composeDrafts = new Map<string, Draft>()
-// Only one send runs at a time, even when another draft is opened.
-export const pendingSend = shallowRef<MessageSend | null>(null)
+export const sends = new Map<MessageSend, Draft>()
 let nextID = 0
 
 export function createDraft(
@@ -61,25 +60,22 @@ export function createDraft(
     recipient: context.recipient, recipientContactID: '', lineID: '',
     recipientName: context.name, recipientSourceLineID: '',
     contextLineKey: context.lineKey, lineChosen: false,
-    revision: 0, shown: 0, error: '', request: null
+    revision: 0, shown: 0, error: '', request: null, sending: null
   })
-  drafts.set(draft.id, draft)
   if (composeKey === null) threadDrafts.set(threadKey, draft)
   else composeDrafts.set(composeKey, draft)
   return draft
 }
 
 export function forgetDraft(draft: Draft): void {
-  drafts.delete(draft.id)
   if (draft.composeKey === null) threadDrafts.delete(draft.threadKey)
   else composeDrafts.delete(draft.composeKey)
 }
 
 export function resetMessageDrafts(): void {
-  drafts.clear()
   threadDrafts.clear()
   composeDrafts.clear()
-  pendingSend.value = null
+  sends.clear()
 }
 
 // The session does not reset this store itself: that would load it at startup.
