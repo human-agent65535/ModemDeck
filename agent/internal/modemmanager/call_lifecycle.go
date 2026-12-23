@@ -1,6 +1,7 @@
 package modemmanager
 
 import (
+	"context"
 	"log/slog"
 	"sort"
 	"strings"
@@ -59,6 +60,7 @@ type observedCall struct {
 	signalRevision      uint64
 	source              string
 	connected, ended    time.Time
+	endReported         time.Time
 	seen                time.Time
 	projection          domain.Call
 	linePath            dbus.ObjectPath
@@ -304,6 +306,44 @@ func (p *Provider) seedOutgoingCall(identity *instanceIDs, path dbus.ObjectPath,
 		c.projection.Number = number
 	}
 	c.projection.Direction = "outgoing"
+}
+
+// reportEnded records that these calls are being reported as ended, and
+// returns those that were first reported a full retention ago.
+func (l *callLifecycle) reportEnded(calls []domain.Call, at time.Time) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var expired []string
+	for _, call := range calls {
+		c := l.calls[call.ID]
+		if c == nil || c.state != callStateTerminated {
+			continue
+		}
+		if c.endReported.IsZero() {
+			c.endReported = at
+		} else if at.Sub(c.endReported) >= terminalCallRetention {
+			expired = append(expired, call.ID)
+		}
+	}
+	return expired
+}
+
+// deleteReportedCalls removes ended calls from ModemManager, which otherwise
+// keeps every call since it started.
+func (p *Provider) deleteReportedCalls(ctx context.Context, operation string, parsed *ParsedObjects, at time.Time) {
+	ctx, cancel := context.WithTimeout(ctx, callDeletionTimeout)
+	defer cancel()
+	for _, id := range p.callLifecycle.reportEnded(parsed.Calls, at) {
+		path, exported := parsed.CallPaths[id]
+		if !exported {
+			continue
+		}
+		call, _ := findCall(parsed.Calls, id)
+		if err := p.deleteCall(ctx, operation, parsed.LinePaths[call.LineID], path); err != nil {
+			slog.Warn("ended call was not deleted", "component", "modemmanager", "call_id", id, "error", err)
+			return
+		}
+	}
 }
 
 func (p *Provider) projectCallLifecycle(parsed *ParsedObjects, watermark uint64, at time.Time) bool {

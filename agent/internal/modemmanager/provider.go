@@ -34,6 +34,7 @@ const (
 	propertiesInterface     = "org.freedesktop.DBus.Properties"
 	introspectableInterface = "org.freedesktop.DBus.Introspectable"
 	terminalCallRetention   = 30 * time.Second
+	callDeletionTimeout     = time.Second
 	outgoingDialTimeout     = 15 * time.Second
 	smsCleanupTimeout       = 5 * time.Second
 	signalRefreshInterval   = uint32(10)
@@ -355,6 +356,7 @@ func (p *Provider) Snapshot(ctx context.Context) (domain.Snapshot, error) {
 	if !p.projectCallLifecycle(&parsed, callWatermark, observedAt) {
 		return domain.Snapshot{}, domain.Unavailable(operation, "ModemManager changed during the snapshot", nil)
 	}
+	p.deleteReportedCalls(ctx, operation, &parsed, observedAt)
 	p.initializeVoiceModel(ctx, operation, &parsed)
 	if err := p.refreshAuthoritativeATCalls(ctx, operation, &parsed); err != nil {
 		return domain.Snapshot{}, err

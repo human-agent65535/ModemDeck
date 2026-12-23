@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -330,5 +331,36 @@ func TestStaleSnapshotCannotEraseMetadataCapturedByInterfacesAdded(t *testing.T)
 	got, err := p.Snapshot(context.Background())
 	if err != nil || len(got.Calls) != 1 || got.Calls[0].Number != "+818012345678" || got.Calls[0].Direction != "incoming" {
 		t.Fatalf("stale query erased actual event metadata: %+v %v", got.Calls, err)
+	}
+}
+
+// ModemManager keeps every ended call until it is told to delete it.
+func TestEndedCallIsRemovedOnceItHasBeenReported(t *testing.T) {
+	t.Parallel()
+	objects := emptyLineObjects(true, false)
+	ended, ongoing := testCallPath(51), testCallPath(52)
+	addCall(objects, ended, callStateTerminated)
+	addCall(objects, ongoing, 4)
+	provider := newTestProvider(newFakeCaller(objects))
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	provider.now = func() time.Time { return now }
+
+	for _, step := range []struct {
+		name string
+		wait time.Duration
+		want []dbus.ObjectPath
+	}{
+		{"first report", 0, []dbus.ObjectPath{ended, ongoing}},
+		{"within the retention", terminalCallRetention - time.Second, []dbus.ObjectPath{ended, ongoing}},
+		{"after the retention", time.Second, []dbus.ObjectPath{ongoing}},
+	} {
+		now = now.Add(step.wait)
+		if _, err := provider.Snapshot(context.Background()); err != nil {
+			t.Fatalf("%s: Snapshot() error = %v", step.name, err)
+		}
+		kept, _ := objectPathValuesProperty(objects[testModemPath][voiceInterface], "Calls")
+		if !slices.Equal(kept, step.want) {
+			t.Errorf("%s: ModemManager calls = %v, want %v", step.name, kept, step.want)
+		}
 	}
 }
