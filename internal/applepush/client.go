@@ -117,9 +117,19 @@ func NewClient(config Config, options ClientOptions) (*Client, error) {
 	}
 	httpClient := options.HTTPClient
 	if httpClient == nil {
+		// A router can drop the connection without closing it. Both timeouts
+		// together stay below the 30 seconds an incoming-call push is valid.
+		// The interval is the one sideshow/apns2 uses against APNs:
+		// https://github.com/sideshow/apns2/blob/master/client.go
 		httpClient = &http.Client{
-			Transport: &http.Transport{ForceAttemptHTTP2: true},
-			Timeout:   10 * time.Second,
+			Transport: &http.Transport{
+				ForceAttemptHTTP2: true,
+				HTTP2: &http.HTTP2Config{
+					SendPingTimeout: 15 * time.Second,
+					PingTimeout:     5 * time.Second,
+				},
+			},
+			Timeout: 10 * time.Second,
 		}
 	}
 	now := options.Now
