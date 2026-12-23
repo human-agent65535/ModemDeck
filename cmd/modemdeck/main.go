@@ -343,6 +343,7 @@ func run(
 		IOSCallTests:       applePush,
 		CallTests:          callTests,
 		MessageBadgeSync:   applePush,
+		CallFollowers:      applePush,
 		Authenticator:      authenticator,
 		SetupCodeFile:      setupCodeFile,
 		SecureCookies:      secureCookies,
@@ -521,6 +522,7 @@ type applePushService interface {
 	calltest.PushSender
 	httpapi.IOSCallTestService
 	httpapi.MessageBadgeSyncService
+	httpapi.CallFollowerService
 }
 
 func maintainTLSCertificates(

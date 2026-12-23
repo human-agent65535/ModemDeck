@@ -231,6 +231,12 @@ type IOSCallTestService interface {
 	SendTestCall(context.Context, string, string) (applepush.TestCallResult, error)
 }
 
+// CallFollowerService is told which paired phone opened the event stream of a
+// call and so needs no push to learn that it ended.
+type CallFollowerService interface {
+	FollowCall(callID, credentialID string)
+}
+
 type CallLeaseService interface {
 	ReserveOutgoingFor(context.Context, string, string, calllease.Owner) (calllease.OutgoingReservation, error)
 	ActivateOutgoing(context.Context, string, string, string) (calllease.Status, error)
@@ -304,6 +310,7 @@ type Options struct {
 	IOSCallTests          IOSCallTestService
 	CallTests             *calltest.Service
 	MessageBadgeSync      MessageBadgeSyncService
+	CallFollowers         CallFollowerService
 	Authenticator         Authenticator
 	SetupCodeFile         string
 	SecureCookies         bool
@@ -339,6 +346,7 @@ type API struct {
 	iosCallTests               IOSCallTestService
 	callTests                  *calltest.Service
 	messageBadgeSync           MessageBadgeSyncService
+	callFollowers              CallFollowerService
 	authenticator              Authenticator
 	setupCodeFile              string
 	secureCookies              bool
@@ -394,6 +402,7 @@ func New(repository Repository, options Options) (*API, error) {
 		iosCallTests:               options.IOSCallTests,
 		callTests:                  options.CallTests,
 		messageBadgeSync:           options.MessageBadgeSync,
+		callFollowers:              options.CallFollowers,
 		authenticator:              options.Authenticator,
 		setupCodeFile:              options.SetupCodeFile,
 		secureCookies:              options.SecureCookies,

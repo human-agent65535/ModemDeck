@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/auth"
+	"github.com/human-agent65535/modemdeck/internal/mobilepairing"
 	"github.com/human-agent65535/modemdeck/internal/networkruntime"
 	"github.com/human-agent65535/modemdeck/internal/runtimeevents"
 	"github.com/human-agent65535/modemdeck/internal/store"
@@ -326,6 +327,7 @@ func (api *API) runtimeCallEventStream(
 		api.writeRuntimeCallStateError(response, request, err)
 		return
 	}
+	api.phoneFollowsCall(request, callID)
 
 	response.Header().Set("Content-Type", "text/event-stream")
 	response.Header().Set("Cache-Control", "no-store")
@@ -407,6 +409,26 @@ func (api *API) runtimeCallEventStream(
 			}
 			lastWrite = time.Now()
 		}
+	}
+}
+
+func (api *API) phoneFollowsCall(request *http.Request, callID string) {
+	mobile, isMobile := mobileAuthenticationFromContext(request.Context())
+	repository, ok := api.repository.(interface {
+		IOSPairingCredentialIDByTokenDigest(context.Context, mobilepairing.TokenDigest) (string, bool, error)
+	})
+	if !isMobile || !ok || api.callFollowers == nil {
+		return
+	}
+	credentialID, found, err := repository.IOSPairingCredentialIDByTokenDigest(request.Context(), mobile.Digest)
+	if err != nil {
+		if !requestWasCanceled(request, err) {
+			api.logger.Warn("identify the phone that follows a call", "call_id", callID, "error", err)
+		}
+		return
+	}
+	if found {
+		api.callFollowers.FollowCall(callID, credentialID)
 	}
 }
 

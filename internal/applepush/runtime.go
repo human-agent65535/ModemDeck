@@ -113,16 +113,26 @@ type Runtime struct {
 	// callPushes counts the call pushes being sent. A phone has to ring while
 	// the caller still waits, so none of them waits for another push.
 	callPushes sync.WaitGroup
-	// callTargets holds, per ringing call, the devices whose incoming-call
-	// VoIP push APNs accepted, so the terminal push reaches exactly them.
-	// endedCalls holds the terminal event of recently ended calls, so an
-	// incoming-call delivery that is still in the outbox is cancelled, or, if
-	// APNs accepts it after the call ended, followed by the terminal push.
-	callTargetsMu   sync.Mutex
-	callTargets     map[string][]store.IOSPushTarget
-	callTargetOrder []string
-	endedCalls      map[string]callevents.Event
-	endedCallOrder  []string
+
+	trackedMu    sync.Mutex
+	tracked      map[string]*trackedCall
+	trackedOrder []string
+}
+
+// trackedCall is what the runtime knows about one of the latest calls.
+type trackedCall struct {
+	// rang holds, by credential, the devices whose incoming-call push APNs
+	// accepted. The terminal push goes to them, except those in following.
+	rang map[string]store.IOSPushTarget
+	// following holds the credentials of the devices that opened the call's
+	// event stream and so learn there that it is over. A terminal push would
+	// make them ring again: iOS requires a call to be reported for every push.
+	// https://developer.apple.com/documentation/pushkit/responding-to-voip-notifications-from-pushkit
+	following map[string]struct{}
+	// terminal is set once the call has ended. An incoming-call delivery that
+	// is still in the outbox is then cancelled, or, if APNs accepts it after
+	// the call ended, followed by the terminal push.
+	terminal *callevents.Event
 }
 
 func NewRuntime(
@@ -167,8 +177,7 @@ func NewRuntime(
 		sweepInterval:   sweepInterval,
 		alertWake:       make(chan struct{}, 1),
 		callWake:        make(chan struct{}, 1),
-		callTargets:     make(map[string][]store.IOSPushTarget),
-		endedCalls:      make(map[string]callevents.Event),
+		tracked:         make(map[string]*trackedCall),
 	}, nil
 }
 
@@ -711,14 +720,13 @@ func applePushErrorClass(err error) string {
 	return "request_rejected"
 }
 
-// deliverTerminalCall ends CallKit on every device that accepted the incoming
-// VoIP push for the call: the caller hung up, or another device answered or
-// declined. It needs no runtime stream on the phone.
+// deliverTerminalCall ends CallKit on the devices that rang for the call but
+// could not open its event stream.
 func (runtime *Runtime) deliverTerminalCall(ctx context.Context, event callevents.Event) {
 	targets := runtime.endCall(event)
 	if len(targets) == 0 {
 		runtime.logger.Debug(
-			"skipped terminal call push without accepted incoming targets",
+			"skipped terminal call push without a device that needs it",
 			"component", "apple_push",
 			"call_id", strings.TrimSpace(event.CallID),
 		)
@@ -825,6 +833,13 @@ func (runtime *Runtime) sendTerminalCall(
 	)
 }
 
+// FollowCall records that a device opened the event stream of a call.
+func (runtime *Runtime) FollowCall(callID, credentialID string) {
+	runtime.trackedMu.Lock()
+	defer runtime.trackedMu.Unlock()
+	runtime.trackCallLocked(callID).following[credentialID] = struct{}{}
+}
+
 // rememberCallTarget records a device that accepted the incoming-call push.
 // If the call already ended, it returns the terminal event instead so the
 // caller ends CallKit on that device.
@@ -832,71 +847,62 @@ func (runtime *Runtime) rememberCallTarget(
 	callID string,
 	target store.IOSPushTarget,
 ) (callevents.Event, bool) {
-	callID = strings.TrimSpace(callID)
-	if callID == "" {
+	runtime.trackedMu.Lock()
+	defer runtime.trackedMu.Unlock()
+	call := runtime.trackCallLocked(callID)
+	call.rang[target.CredentialID] = target
+	if call.terminal == nil || len(call.takeTargets()) == 0 {
 		return callevents.Event{}, false
 	}
-	runtime.callTargetsMu.Lock()
-	defer runtime.callTargetsMu.Unlock()
-	if terminal, ended := runtime.endedCalls[callID]; ended {
-		return terminal, true
-	}
-	targets, exists := runtime.callTargets[callID]
-	if !exists {
-		for len(runtime.callTargetOrder) >= maximumTrackedCalls {
-			oldest := runtime.callTargetOrder[0]
-			runtime.callTargetOrder = runtime.callTargetOrder[1:]
-			delete(runtime.callTargets, oldest)
-		}
-		runtime.callTargetOrder = append(runtime.callTargetOrder, callID)
-	}
-	for index, existing := range targets {
-		if existing.CredentialID == target.CredentialID {
-			targets[index] = target
-			return callevents.Event{}, false
-		}
-	}
-	runtime.callTargets[callID] = append(targets, target)
-	return callevents.Event{}, false
+	return *call.terminal, true
 }
 
 // endCall records the call's terminal event and returns, once, the devices
-// that accepted its incoming-call push.
+// that need the terminal push.
 func (runtime *Runtime) endCall(event callevents.Event) []store.IOSPushTarget {
-	callID := strings.TrimSpace(event.CallID)
-	if callID == "" {
-		return nil
-	}
-	runtime.callTargetsMu.Lock()
-	defer runtime.callTargetsMu.Unlock()
-	if _, exists := runtime.endedCalls[callID]; !exists {
-		for len(runtime.endedCallOrder) >= maximumTrackedCalls {
-			oldest := runtime.endedCallOrder[0]
-			runtime.endedCallOrder = runtime.endedCallOrder[1:]
-			delete(runtime.endedCalls, oldest)
-		}
-		runtime.endedCallOrder = append(runtime.endedCallOrder, callID)
-	}
-	runtime.endedCalls[callID] = event
-	targets := runtime.callTargets[callID]
-	delete(runtime.callTargets, callID)
-	for index, trackedCallID := range runtime.callTargetOrder {
-		if trackedCallID == callID {
-			runtime.callTargetOrder = append(
-				runtime.callTargetOrder[:index],
-				runtime.callTargetOrder[index+1:]...,
-			)
-			break
-		}
-	}
-	return targets
+	runtime.trackedMu.Lock()
+	defer runtime.trackedMu.Unlock()
+	call := runtime.trackCallLocked(event.CallID)
+	call.terminal = &event
+	return call.takeTargets()
 }
 
 func (runtime *Runtime) callEnded(callID string) bool {
-	runtime.callTargetsMu.Lock()
-	defer runtime.callTargetsMu.Unlock()
-	_, ended := runtime.endedCalls[strings.TrimSpace(callID)]
-	return ended
+	runtime.trackedMu.Lock()
+	defer runtime.trackedMu.Unlock()
+	call := runtime.tracked[strings.TrimSpace(callID)]
+	return call != nil && call.terminal != nil
+}
+
+func (runtime *Runtime) trackCallLocked(callID string) *trackedCall {
+	callID = strings.TrimSpace(callID)
+	call, exists := runtime.tracked[callID]
+	if !exists {
+		if len(runtime.trackedOrder) >= maximumTrackedCalls {
+			delete(runtime.tracked, runtime.trackedOrder[0])
+			runtime.trackedOrder = runtime.trackedOrder[1:]
+		}
+		call = &trackedCall{
+			rang:      make(map[string]store.IOSPushTarget),
+			following: make(map[string]struct{}),
+		}
+		runtime.tracked[callID] = call
+		runtime.trackedOrder = append(runtime.trackedOrder, callID)
+	}
+	return call
+}
+
+// takeTargets returns the devices that need the terminal push and forgets that
+// they rang.
+func (call *trackedCall) takeTargets() []store.IOSPushTarget {
+	targets := make([]store.IOSPushTarget, 0, len(call.rang))
+	for credentialID, target := range call.rang {
+		if _, following := call.following[credentialID]; !following {
+			targets = append(targets, target)
+		}
+	}
+	clear(call.rang)
+	return targets
 }
 
 func callEndedReason(event callevents.Event) string {

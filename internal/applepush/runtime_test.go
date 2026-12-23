@@ -661,6 +661,40 @@ func TestRuntimeEndsCallKitOnDevicesThatRang(t *testing.T) {
 	}
 }
 
+func TestRuntimeEndsCallOnlyOnDevicesWithoutItsEventStream(t *testing.T) {
+	now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
+	repository := newFakePushRepository()
+	sender := &fakePushSender{bundleID: "com.example.modemdeck"}
+	runtime := testRuntime(t, repository, sender, now)
+	ring := func(credentialID, token string) {
+		t.Helper()
+		call := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
+		call.EventKey = "incoming-call:call-example"
+		call.ResourceID = "call-example"
+		call.CredentialID = credentialID
+		call.DeviceToken = strings.Repeat(token, 32)
+		repository.add(call, store.NotificationPending, now)
+		if !runtime.deliverOutboxEntry(context.Background(), call) {
+			t.Fatal("incoming call delivery was not claimed")
+		}
+	}
+	runtime.FollowCall("call-example", "ios-opened-before-apple-answered")
+	ring("ios-opened-before-apple-answered", "aa")
+	ring("ios-opened-later", "bb")
+	ring("ios-never-opened", "cc")
+	runtime.FollowCall("call-example", "ios-opened-later")
+	incoming := len(sender.sent())
+
+	runtime.deliverTerminalCall(context.Background(), callevents.Event{
+		Kind: callevents.KindTerminal, CallID: "call-example", Phase: "ended", ObservedAt: now,
+	})
+	runtime.callPushes.Wait()
+	ended := sender.sent()[incoming:]
+	if len(ended) != 1 || ended[0].DeviceToken != strings.Repeat("cc", 32) {
+		t.Fatalf("end pushes = %+v, want one for the device without the stream", ended)
+	}
+}
+
 func TestRuntimeEndsCallThatEndedBeforeIncomingPushWasAccepted(t *testing.T) {
 	now := time.Date(2026, time.August, 9, 6, 50, 0, 0, time.UTC)
 	repository := newFakePushRepository()
