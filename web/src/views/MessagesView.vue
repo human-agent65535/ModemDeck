@@ -158,15 +158,15 @@ const favoriteOnly = ref(
 const composer = useMessageComposer()
 const composingNew = composer.composingNew
 const newRecipient = composer.recipient
-const newRecipientName = ref(props.initialRecipientName)
+const newRecipientName = composer.recipientName
 const selectedLineKey = composer.lineID
 const selectedRecipientContactID = composer.recipientContactID
 const selectedRecipientPreferredLineID = computed(() =>
   contactIndexEntry(selectedRecipientContactID.value)?.preferred_line_id
 )
-const composeContextLineKey = ref(props.contextLineKey)
-const recipientSourceLineID = ref('')
-const lineSelectionOverridden = ref(false)
+const composeContextLineKey = composer.contextLineKey
+const recipientSourceLineID = composer.recipientSourceLineID
+const lineSelectionOverridden = composer.lineChosen
 const resolvedComposeTarget = computed(() => {
   const retained = composer.retainedInput.value
   if (retained) return { lineID: retained.line_id, number: retained.to }
@@ -419,13 +419,8 @@ watch(
   () => syncComposeLine()
 )
 
-function openCompose(contextKey: string, context: MessageComposeContext, restart = false): void {
-  if (!composer.openCompose(contextKey, context.recipient, restart)) return
-  newRecipientName.value = context.name
-  composeContextLineKey.value = context.lineKey
-  recipientSourceLineID.value = ''
-  lineSelectionOverridden.value = false
-  syncComposeLine(true)
+function openCompose(context: MessageComposeContext): void {
+  if (composer.openCompose(context)) syncComposeLine(true)
 }
 
 watch(
@@ -437,12 +432,11 @@ watch(
   ],
   () => {
     if (props.embeddedCompose) {
-      const context = {
+      openCompose({
         recipient: props.initialRecipient,
         name: props.initialRecipientName,
         lineKey: props.contextLineKey
-      }
-      openCompose(`embedded:${JSON.stringify([context.recipient, context.lineKey])}`, context)
+      })
       return
     }
     if (props.embeddedThreadKey) {
@@ -457,7 +451,7 @@ watch(
       ? messageComposeContextFromReference(route.query.compose)
       : undefined
     if (context) {
-      openCompose(`route:${String(route.query.compose || '')}`, context)
+      openCompose(context)
       return
     }
     composer.openThread(messageThreadKeyFromReference(route.params.threadRef))
@@ -790,13 +784,9 @@ function toggleSelectionMode(): void {
 function startMessage(): void {
   if (messageWriteUnavailable.value) return
   composeReturnThreadKey = selectedThread.value?.key || ''
-  openCompose('route:', { recipient: '', name: '', lineKey: '' }, true)
-  void router.push(
-    messageComposeRoute(
-      { recipient: '', name: '', lineKey: '' },
-      messageFilterQuery()
-    )
-  )
+  const blank = { recipient: '', name: '', lineKey: '' }
+  openCompose(blank)
+  void router.push(messageComposeRoute(blank, messageFilterQuery()))
 }
 
 function chooseRecipient(suggestion: {
@@ -817,8 +807,8 @@ function editRecipient(value: string): void {
 }
 
 function backToList(): void {
+  composer.close()
   if (embedded.value) {
-    composer.close()
     emit('close')
     return
   }

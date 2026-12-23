@@ -1,11 +1,14 @@
 import { computed, shallowRef } from 'vue'
 import { communicationContracts } from '../api/contract'
 import { ApiError, type SendMessageInput } from '../api/types'
+import type { MessageComposeContext } from '../router/messageRoute'
 import {
+  composeDrafts,
   createDraft,
   drafts,
+  forgetDraft,
   pendingSend as pending,
-  threadDrafts as threads,
+  threadDrafts,
   type Draft,
   type DraftRequest,
   type MessageComposerPresentation,
@@ -42,37 +45,44 @@ export function useMessageComposer() {
 
   function activate(draft: Draft | null): void {
     if (active.value === draft) return
-    const previous = active.value
-    if (previous && previous.composeKey !== null) drafts.delete(previous.id)
+    if (active.value) active.value.shown -= 1
+    if (draft) draft.shown += 1
     visit += 1
     active.value = draft
   }
 
   function openThread(key: string): void {
     if (disposed) return
-    if (!key) { activate(null); return }
-    let draft = threads.get(key)
-    if (!draft) {
-      draft = createDraft(key, null)
-      threads.set(key, draft)
-    }
-    activate(draft)
+    activate(key ? threadDrafts.get(key) ?? createDraft(key, null) : null)
   }
 
-  function openCompose(key: string, recipient = '', restart = false): boolean {
-    if (disposed || (!restart && active.value?.composeKey === key)) return false
-    activate(createDraft('', key, recipient))
+  /** Continue the new message with this context, or start it and return true. */
+  function openCompose(context: MessageComposeContext): boolean {
+    const key = JSON.stringify([context.recipient, context.lineKey])
+    if (disposed || active.value?.composeKey === key) return false
+    const unfinished = composeDrafts.get(key)
+    // It must not surprise with another recipient than the one asked for.
+    const continues = !context.recipient || unfinished?.recipient === context.recipient
+    if (unfinished?.text.trim() && continues) {
+      activate(unfinished)
+      return false
+    }
+    if (unfinished) forgetDraft(unfinished)
+    activate(createDraft('', key, context))
     return true
   }
 
-  function close(): void { activate(null) }
+  /** Leave the conversation, which keeps its reply, or give up the new message. */
+  function close(): void {
+    if (active.value && active.value.composeKey !== null) forgetDraft(active.value)
+    activate(null)
+  }
 
   function forgetThread(key: string): void {
-    const draft = threads.get(key)
+    const draft = threadDrafts.get(key)
     if (!draft) return
-    if (active.value === draft) close()
-    drafts.delete(draft.id)
-    threads.delete(key)
+    if (active.value === draft) activate(null)
+    forgetDraft(draft)
   }
 
   type DraftField = 'text' | 'recipient' | 'recipientContactID' | 'lineID'
@@ -89,6 +99,14 @@ export function useMessageComposer() {
     return computed({
       get: () => active.value?.[name] || '',
       set: (value: string) => edit(name, value)
+    })
+  }
+
+  type ComposeDetail = 'recipientName' | 'recipientSourceLineID' | 'contextLineKey' | 'lineChosen'
+  function detail<Name extends ComposeDetail>(name: Name, none: Draft[Name]) {
+    return computed<Draft[Name]>({
+      get: () => active.value ? active.value[name] : none,
+      set: value => { if (active.value) active.value[name] = value }
     })
   }
 
@@ -155,11 +173,11 @@ export function useMessageComposer() {
     }
     if (draft.revision !== send.revision) return false
     draft.error = message
-    return active.value === draft
+    return draft.shown > 0
   }
 
   function dispose(): void {
-    close()
+    activate(null)
     disposed = true
   }
 
@@ -168,6 +186,10 @@ export function useMessageComposer() {
     recipient: field('recipient'),
     recipientContactID: field('recipientContactID'),
     lineID: field('lineID'),
+    recipientName: detail('recipientName', ''),
+    recipientSourceLineID: detail('recipientSourceLineID', ''),
+    contextLineKey: detail('contextLineKey', ''),
+    lineChosen: detail('lineChosen', false),
     retainedInput: computed(() => active.value?.request?.input),
     threadKey: computed(() => active.value?.threadKey || ''),
     composingNew: computed(() => Boolean(active.value && active.value.composeKey !== null)),

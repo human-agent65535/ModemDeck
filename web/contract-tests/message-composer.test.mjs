@@ -8,6 +8,8 @@ import {
 import { resetMessageDrafts } from '../src/state/messageDrafts.ts'
 
 const target = { thread_key: 'A', line_id: 'line-a', to: '+12025550101' }
+const blank = { recipient: '', name: '', lineKey: '' }
+const toTarget = { ...blank, recipient: target.to }
 test.beforeEach(resetMessageDrafts)
 
 function sendingComposer() {
@@ -23,12 +25,27 @@ test('a draft has one owner across thread changes, composing new and cancellatio
   c.openThread('A'); c.text.value = 'old'
   c.openThread('B'); c.text.value = 'B draft'
   c.openThread('A'); c.text.value = 'edited'
-  c.openCompose('new'); c.text.value = 'discard this'
+  c.openCompose(blank); c.text.value = 'new message'
   c.openThread('A')
   assert.equal(c.text.value, 'edited')
   c.openThread('B')
   assert.equal(c.text.value, 'B draft')
-  c.openCompose('new')
+  c.openCompose(toTarget)
+  assert.equal(c.text.value, '')
+  c.openCompose(blank)
+  assert.equal(c.text.value, 'new message')
+  c.close(); c.openCompose(blank)
+  assert.equal(c.text.value, '')
+})
+
+test('a new message for a contact never opens with another recipient', () => {
+  const c = useMessageComposer()
+  c.openCompose(toTarget); c.text.value = 'on my way'
+  c.openThread('A'); c.openCompose(toTarget)
+  assert.equal(c.text.value, 'on my way')
+  c.recipient.value = '+12025550102'
+  c.openThread('A'); c.openCompose(toTarget)
+  assert.equal(c.recipient.value, target.to)
   assert.equal(c.text.value, '')
 })
 
@@ -42,7 +59,7 @@ test('success clears only its draft, wherever it is displayed, without reclaimin
     assert.equal(c.text.value, '')
     c.openThread('B')
     assert.equal(c.text.value, 'B draft')
-    c.openThread('A'); c.openCompose('new'); c.openThread('A')
+    c.openThread('A'); c.openCompose(blank); c.openThread('A')
     assert.equal(c.text.value, '', 'accepted text cannot reappear after composing new')
   }
 })
@@ -78,7 +95,7 @@ test('new-message destination edits invalidate both clearing and completion effe
   for (const field of ['recipient', 'lineID']) {
     resetMessageDrafts()
     const c = useMessageComposer()
-    c.openCompose('new', target.to)
+    c.openCompose(toTarget)
     c.lineID.value = target.line_id
     c.text.value = 'body'
     const send = c.beginSend({ to: c.recipient.value, line_id: c.lineID.value })
@@ -111,9 +128,9 @@ test('failure belongs to the original unedited draft, not the currently open con
 
 test('cancelled compose, deleted threads and disposed pages cannot be revived by late results', () => {
   const c = useMessageComposer()
-  c.openCompose('same-route', target.to); c.text.value = 'old compose'
+  c.openCompose(toTarget); c.text.value = 'old compose'
   const send = c.beginSend(target)
-  c.close(); c.openCompose('same-route', target.to); c.text.value = 'new compose'
+  c.close(); c.openCompose(toTarget); c.text.value = 'new compose'
   assert.equal(c.succeed(send), false)
   assert.equal(c.text.value, 'new compose')
   c.openThread('A'); c.text.value = 'deleted'

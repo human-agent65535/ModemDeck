@@ -220,6 +220,47 @@ test('a failed A send cannot surface in B, and its unedited A draft remains retr
   assert.equal(c.state.sendError, '')
 })
 
+test('an unfinished new message stays until it is sent or cancelled', async t => {
+  resetFeedback(); t.after(resetFeedback)
+  const c = await mountMessagesView(t)
+  const [, second] = bootstrapResource.data.lines
+  const shown = () => [c.state.composingNew, c.state.newRecipient, c.state.selectedLineKey, c.state.draft]
+  c.state.startMessage(); await flushView()
+  c.state.editRecipient('+12025550189')
+  c.state.selectedLineKey = second.id
+  c.state.changeSendingLine()
+  c.state.draft = 'nice to meet you'; await flushView()
+  const unfinished = [true, '+12025550189', second.id, 'nice to meet you']
+
+  c.unmount(); await c.mount()
+  assert.deepEqual(shown(), unfinished, 'after another page')
+  await c.open('B')
+  assert.equal(c.state.draft, '')
+  c.state.startMessage(); await flushView()
+  assert.deepEqual(shown(), unfinished, 'after another conversation')
+
+  const failing = c.state.submit()
+  c.unmount()
+  c.sends[0].reject(new ApiError('line missing', 404, 'not_found'))
+  await failing
+  await c.mount()
+  assert.deepEqual(shown(), unfinished, 'after a failure on another page')
+  assert.ok(c.state.sendError)
+
+  const sending = c.state.submit()
+  c.unmount()
+  c.sends[1].complete()
+  await sending
+  await c.mount()
+  assert.deepEqual([c.state.newRecipient, c.state.draft], ['', ''], 'once it was sent')
+
+  c.state.editRecipient('+12025550189')
+  c.state.draft = 'never mind'; await flushView()
+  c.state.backToList(); await flushView()
+  c.state.startMessage(); await flushView()
+  assert.deepEqual([c.state.newRecipient, c.state.draft], ['', ''], 'once it was cancelled')
+})
+
 test('new-compose cancellation and browser history never copy text between drafts', async t => {
   const c = await mountMessagesView(t)
   c.state.draft = 'A draft'
@@ -231,7 +272,7 @@ test('new-compose cancellation and browser history never copy text between draft
   assert.equal(c.state.draft, 'A draft')
   c.router.forward(); await flushView()
   assert.equal(c.state.composingNew, true)
-  assert.equal(c.state.draft, '')
+  assert.equal(c.state.draft, 'new draft')
   c.state.backToList(); await flushView()
   assert.equal(c.state.draft, 'A draft')
 })
@@ -423,11 +464,15 @@ test('a failure next to its text is not announced a second time', async t => {
   resetFeedback(); t.after(resetFeedback)
   const c = await mountMessagesView(t)
   c.state.draft = 'first'
-  const pending = c.state.submit()
-  c.sends[0].reject(new Error('synthetic send failure'))
-  await pending
-  assert.ok(c.state.sendError)
-  assert.deepEqual(feedbackState.items, [])
+  for (const [index, leaveAndReturn] of [async () => {}, async () => { c.unmount(); await c.mount() }].entries()) {
+    const pending = c.state.submit()
+    await leaveAndReturn()
+    c.sends[index].reject(new Error('synthetic send failure'))
+    await pending
+    assert.equal(c.state.draft, 'first')
+    assert.ok(c.state.sendError)
+    assert.deepEqual(feedbackState.items, [])
+  }
 })
 
 test('an embedded recipient display-name refresh does not replace an edited draft', async t => {
