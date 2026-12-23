@@ -76,7 +76,9 @@ type Provider struct {
 	atCallStateMu  sync.Mutex
 	atCalls        map[string]map[int]atCallLifecycle
 	atPendingCalls map[string]atCallLifecycle
-	atCallSequence uint64
+	// atUnreadableLines holds the lines whose last AT+CLCC read failed.
+	atUnreadableLines map[string]struct{}
+	atCallSequence    uint64
 
 	messageProperties *messagePropertyCache
 	callLifecycle     *callLifecycle
@@ -222,6 +224,7 @@ func newProviderWithOptions(
 		voiceProbes:        make(map[string]voiceProbeResult),
 		atCalls:            make(map[string]map[int]atCallLifecycle),
 		atPendingCalls:     make(map[string]atCallLifecycle),
+		atUnreadableLines:  make(map[string]struct{}),
 		messageProperties:  newMessagePropertyCache(defaultMessagePropertyCacheLimit),
 		callLifecycle:      newCallLifecycle(),
 		changes:            newChangeHub(),
@@ -358,9 +361,7 @@ func (p *Provider) Snapshot(ctx context.Context) (domain.Snapshot, error) {
 	}
 	p.deleteReportedCalls(ctx, operation, &parsed, observedAt)
 	p.initializeVoiceModel(ctx, operation, &parsed)
-	if err := p.refreshAuthoritativeATCalls(ctx, operation, &parsed); err != nil {
-		return domain.Snapshot{}, err
-	}
+	p.refreshAuthoritativeATCalls(ctx, operation, &parsed)
 	p.projectServingRadios(ctx, operation, &parsed)
 	p.projectDesiredRadioState(parsed.Lines)
 	revision, err := snapshotRevision(
@@ -721,7 +722,7 @@ func (p *Provider) SendDTMF(ctx context.Context, request domain.DTMFRequest) (do
 		return domain.CommandReceipt{}, err
 	}
 	p.projectVoiceCapabilities(ctx, operation, &parsed)
-	if err := p.refreshAuthoritativeATCalls(ctx, operation, &parsed); err != nil {
+	if err := p.refreshATCallLine(ctx, operation, &parsed, request.CallID); err != nil {
 		return domain.CommandReceipt{}, err
 	}
 	call, found := findCall(parsed.Calls, request.CallID)
@@ -1083,7 +1084,7 @@ func (p *Provider) controlCall(
 		parsed, err = p.snapshotContent(ctx, operation)
 		if err == nil {
 			p.projectVoiceCapabilities(ctx, operation, &parsed)
-			err = p.refreshAuthoritativeATCalls(ctx, operation, &parsed)
+			err = p.refreshATCallLine(ctx, operation, &parsed, request.CallID)
 		}
 	}
 	if err != nil {

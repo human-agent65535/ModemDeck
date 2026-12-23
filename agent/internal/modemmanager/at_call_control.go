@@ -25,6 +25,8 @@ const (
 	quectelRejectWaitingCall = "AT+CHLD=0"
 
 	atCallStartVerificationTimeout = 2 * time.Second
+	// Every line waits while one call list is read.
+	atCallReadTimeout = 1500 * time.Millisecond
 
 	atCallIdleObservationInterval   = time.Second
 	atCallActiveObservationInterval = 500 * time.Millisecond
@@ -231,22 +233,35 @@ func (p *Provider) projectATCalls(
 }
 
 // refreshAuthoritativeATCalls makes a public Snapshot truthful for lines that
-// have no ModemManager Voice call list. Observer state may wake reconciliation,
-// but it is never accepted as the authoritative contents of a snapshot.
+// have no ModemManager Voice call list. A line that cannot be read keeps the
+// calls it was last seen with, because its silence does not end them, and takes
+// no new ones until it answers.
 func (p *Provider) refreshAuthoritativeATCalls(
 	ctx context.Context,
 	operation string,
 	parsed *ParsedObjects,
-) error {
+) {
 	for lineIndex := range parsed.Lines {
-		if err := p.refreshAuthoritativeATLineCalls(
-			ctx,
-			operation,
-			parsed,
-			&parsed.Lines[lineIndex],
-		); err != nil {
-			return err
+		line := &parsed.Lines[lineIndex]
+		lineCtx, cancel := context.WithTimeout(ctx, atCallReadTimeout)
+		err := p.refreshAuthoritativeATLineCalls(lineCtx, operation, parsed, line)
+		cancel()
+		changed := p.recordATCallRead(line.ID, err == nil)
+		if err == nil {
+			continue
 		}
+		if changed {
+			slog.Warn(
+				"AT call list could not be read; the line keeps its last known calls",
+				"component", "modemmanager",
+				"line_id", line.ID,
+				"error", err,
+			)
+		}
+		removeProjectedATCalls(parsed, line)
+		p.projectKnownATCalls(parsed, line, nil, false)
+		line.Capabilities.Dial = false
+		line.Capabilities.AnswerCall = false
 	}
 	// Fresh CLCC records replace the cached calls that already had their audio
 	// route projected. Reapply verified media to these authoritative call states.
@@ -254,6 +269,35 @@ func (p *Provider) refreshAuthoritativeATCalls(
 	sort.Slice(parsed.Calls, func(i, j int) bool {
 		return parsed.Calls[i].ID < parsed.Calls[j].ID
 	})
+}
+
+// recordATCallRead reports whether the line has become readable or unreadable.
+func (p *Provider) recordATCallRead(lineID string, readable bool) bool {
+	p.atCallStateMu.Lock()
+	defer p.atCallStateMu.Unlock()
+	_, unreadable := p.atUnreadableLines[lineID]
+	if readable {
+		delete(p.atUnreadableLines, lineID)
+	} else {
+		p.atUnreadableLines[lineID] = struct{}{}
+	}
+	return readable == unreadable
+}
+
+// refreshATCallLine reads the line that carries an AT call. A command on one
+// line does not depend on whether the others can be read.
+func (p *Provider) refreshATCallLine(
+	ctx context.Context,
+	operation string,
+	parsed *ParsedObjects,
+	callID string,
+) error {
+	lineID := p.lineForATCall(callID)
+	for index := range parsed.Lines {
+		if line := &parsed.Lines[index]; line.ID == lineID {
+			return p.refreshAuthoritativeATLineCalls(ctx, operation, parsed, line)
+		}
+	}
 	return nil
 }
 
@@ -427,7 +471,7 @@ func (p *Provider) refreshATLine(
 			"line_id", line.ID,
 			"error", err,
 		)
-		return false
+		return p.recordATCallRead(line.ID, false)
 	}
 	records, err := parseQuectelCLCC(response)
 	if err != nil {
@@ -437,13 +481,13 @@ func (p *Provider) refreshATLine(
 			"line_id", line.ID,
 			"error", err,
 		)
-		return false
+		return p.recordATCallRead(line.ID, false)
 	}
 	parsed := ParsedObjects{
 		ATCallLines: make(map[string]string),
 	}
 	changed := p.projectKnownATCalls(&parsed, line, records, true)
-	return changed
+	return p.recordATCallRead(line.ID, true) || changed
 }
 
 func (p *Provider) observeATCalls(ctx context.Context) {
@@ -467,9 +511,11 @@ func (p *Provider) observeATCalls(ctx context.Context) {
 		if parsed.CallBackends[line.ID] != callControlQuectelAT {
 			continue
 		}
-		if p.refreshATLine(ctx, operation, line, parsed.LinePaths[line.ID]) {
+		lineCtx, cancel := context.WithTimeout(ctx, atCallReadTimeout)
+		if p.refreshATLine(lineCtx, operation, line, parsed.LinePaths[line.ID]) {
 			changed = true
 		}
+		cancel()
 	}
 	if changed {
 		p.publishChange()
@@ -740,6 +786,7 @@ func (p *Provider) clearATCallState() {
 	p.atCallStateMu.Lock()
 	p.atCalls = make(map[string]map[int]atCallLifecycle)
 	p.atPendingCalls = make(map[string]atCallLifecycle)
+	p.atUnreadableLines = make(map[string]struct{})
 	p.atCallSequence = 0
 	p.atCallStateMu.Unlock()
 }

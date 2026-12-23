@@ -72,7 +72,7 @@ func TestQuectelATCallControlWithoutModemManagerVoice(t *testing.T) {
 	}
 }
 
-func TestAuthoritativeATSnapshotFailsWhenFreshCallListCannotBeRead(t *testing.T) {
+func TestHangupRequiresAReadableATCallList(t *testing.T) {
 	t.Parallel()
 	objects := emptyLineObjects(false, true)
 	properties := objects[testModemPath][modemInterface]
@@ -90,9 +90,6 @@ func TestAuthoritativeATSnapshotFailsWhenFreshCallListCannotBeRead(t *testing.T)
 		t.Fatalf("first Snapshot() = %+v, %v", first, err)
 	}
 	caller.atCommandErrors[quectelCallListQuery] = errors.New("AT port unavailable")
-	if _, err := provider.Snapshot(context.Background()); err == nil {
-		t.Fatal("Snapshot() accepted cached AT calls after fresh enumeration failed")
-	}
 	_, err = provider.HangupCall(context.Background(), domain.CallCommandRequest{
 		RequestID: "hangup-unreadable-at-line",
 		CallID:    first.Calls[0].ID,
@@ -803,4 +800,100 @@ func assertATInvocation(
 		}
 	}
 	t.Fatalf("AT command %q was not invoked", command)
+}
+
+// A second modem without ModemManager call support is read with AT+CLCC. While
+// that read fails, only its own line may be affected.
+func TestUnreadableCallListAffectsOnlyItsOwnLine(t *testing.T) {
+	t.Parallel()
+	const atModemPath = dbus.ObjectPath("/org/freedesktop/ModemManager1/Modem/9")
+	refused := dbus.NewError(mobileEquipmentErrorPrefix+"SimNotInserted", nil)
+	for _, test := range []struct {
+		name string
+		fail func(context.Context) error
+	}{
+		{"refused", func(context.Context) error { return refused }},
+		{"silent", func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				objects := emptyLineObjects(true, true)
+				objects[atModemPath] = emptyLineObjects(false, false)[testModemPath]
+				atModem := objects[atModemPath][modemInterface]
+				atModem["Revision"] = dbus.MakeVariant("QDC507GLEFM21")
+				atModem["EquipmentIdentifier"] = dbus.MakeVariant("867530900000002")
+				atModem["Physdev"] = dbus.MakeVariant("/sys/devices/usb1/1-9")
+				caller := newFakeCaller(objects)
+				caller.atResponses[quectelUSBVoiceQuery] = `+QCFG: "usbcfg",0x2C7C,0x125,1,1,1,1,1,0,1`
+				caller.atResponses[quectelCallListQuery] = `+CLCC: 3,1,0,0,0,"+818000000009",145`
+				unreadable := false
+				provider := newTestProvider(cleanupTestBus{caller, func(ctx context.Context, _ string, path dbus.ObjectPath, _ string, args []any) error {
+					if unreadable && path == atModemPath && len(args) > 0 && args[0] == quectelCallListQuery {
+						return test.fail(ctx)
+					}
+					return nil
+				}})
+				changes, err := provider.SubscribeChanges(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				atLine := func(snapshot domain.Snapshot) domain.Line {
+					t.Helper()
+					for _, line := range snapshot.Lines {
+						if line.EquipmentIdentifier == "867530900000002" {
+							return line
+						}
+					}
+					t.Fatalf("AT line is missing: %+v", snapshot.Lines)
+					return domain.Line{}
+				}
+				before, err := provider.Snapshot(t.Context())
+				if err != nil || len(before.Calls) != 1 || !atLine(before).Capabilities.Dial {
+					t.Fatalf("readable Snapshot() = %+v, %v", before, err)
+				}
+
+				unreadable = true
+				addCall(objects, "/org/freedesktop/ModemManager1/Call/4", 3)
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				during, err := provider.Snapshot(ctx)
+				if err != nil {
+					t.Fatalf("Snapshot() beside an unreadable line error = %v", err)
+				}
+				states := make(map[string]string)
+				for _, call := range during.Calls {
+					states[call.ID] = call.State
+				}
+				if len(states) != 2 || states[before.Calls[0].ID] != "active" ||
+					states[provider.ids.callID("/org/freedesktop/ModemManager1/Call/4")] != "ringing-in" {
+					t.Errorf("calls = %v, want the last known call and the new one on the other line", states)
+				}
+				if line := atLine(during); line.Capabilities.Dial || line.Capabilities.AnswerCall || !line.Capabilities.HangupCall {
+					t.Errorf("unreadable line capabilities = %+v, want hangup only", line.Capabilities)
+				}
+				if _, err := provider.AnswerCall(ctx, domain.CallCommandRequest{
+					RequestID: "request-answer-beside-unreadable-line",
+					CallID:    provider.ids.callID("/org/freedesktop/ModemManager1/Call/4"),
+				}); err != nil {
+					t.Errorf("AnswerCall() on the other line error = %v", err)
+				}
+
+				unreadable = false
+				for len(changes) > 0 {
+					<-changes
+				}
+				provider.observeATCalls(t.Context())
+				if len(changes) != 1 {
+					t.Error("recovery of the line was not announced")
+				}
+				after, err := provider.Snapshot(t.Context())
+				if err != nil || !atLine(after).Capabilities.Dial || !atLine(after).Capabilities.AnswerCall {
+					t.Errorf("recovered line = %+v, %v", atLine(after).Capabilities, err)
+				}
+			})
+		})
+	}
 }
