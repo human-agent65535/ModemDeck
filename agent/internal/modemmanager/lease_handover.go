@@ -15,11 +15,7 @@ import (
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
 )
 
-const (
-	leaseHandoverOperation = "lease_call_cleanup"
-	handoverRetryInterval  = 5 * time.Second
-	handoverRetryTimeout   = 5 * time.Second
-)
+const leaseHandoverOperation = "lease_call_cleanup"
 
 type handoverModem struct {
 	lineID  string
@@ -28,7 +24,7 @@ type handoverModem struct {
 }
 
 // ClearCallsForHandover ends the calls on every modem. A line that could not be
-// cleared takes no new calls until RunHandoverRetry has cleared it; the other
+// cleared takes no new calls until RunModemRecovery has cleared it; the other
 // lines do not wait for it.
 func (p *Provider) ClearCallsForHandover(ctx context.Context, commandTimeout time.Duration) error {
 	if err := p.requireCaller(ctx, leaseHandoverOperation); err != nil {
@@ -51,40 +47,21 @@ func (p *Provider) ClearCallsForHandover(ctx context.Context, commandTimeout tim
 	return nil
 }
 
-func (p *Provider) RunHandoverRetry(ctx context.Context) {
-	ticker := time.NewTicker(handoverRetryInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			p.retryHandover(ctx)
-		}
-	}
-}
-
 func (p *Provider) retryHandover(ctx context.Context) {
 	if len(p.linesHeldBack()) == 0 {
 		return
 	}
-	ctx, modems, err := p.handoverModems(ctx, handoverRetryTimeout)
+	ctx, modems, err := p.handoverModems(ctx, modemRecoveryTimeout)
 	if err != nil {
 		slog.Debug("list modems to clear", "component", "modemmanager", "error", err)
 		return
 	}
 	for _, modem := range modems {
-		if _, held := p.linesHeldBack()[modem.lineID]; !held {
-			continue
-		}
-		// Commands on the other lines wait for callMu, so a modem that stays
-		// silent is not waited for while holding it.
-		if _, err := p.readHandoverCalls(ctx, modem.path, handoverRetryTimeout); err != nil {
-			slog.Debug("read calls to clear", "component", "modemmanager", "line_id", modem.lineID, "error", err)
+		if _, held := p.linesHeldBack()[modem.lineID]; !held || p.isSilent(modem.path) {
 			continue
 		}
 		p.callMu.Lock()
-		p.handOverModem(ctx, modem, handoverRetryTimeout)
+		p.handOverModem(ctx, modem, modemRecoveryTimeout)
 		p.callMu.Unlock()
 	}
 }
@@ -125,14 +102,17 @@ func (p *Provider) handoverModems(ctx context.Context, timeout time.Duration) (c
 // handOverModem clears one modem and decides whether its line takes new calls.
 func (p *Provider) handOverModem(ctx context.Context, modem handoverModem, commandTimeout time.Duration) {
 	err := p.clearModemCallsForHandover(ctx, modem, commandTimeout)
-	p.handoverMu.Lock()
+	if unanswered(err) && ctx.Err() == nil {
+		p.setSilent(modem.path, true)
+	}
+	p.recoveryMu.Lock()
 	_, held := p.heldBackLines[modem.lineID]
 	if err != nil {
 		p.heldBackLines[modem.lineID] = struct{}{}
 	} else {
 		delete(p.heldBackLines, modem.lineID)
 	}
-	p.handoverMu.Unlock()
+	p.recoveryMu.Unlock()
 	if held == (err != nil) {
 		return
 	}
@@ -151,8 +131,8 @@ func (p *Provider) handOverModem(ctx context.Context, modem handoverModem, comma
 }
 
 func (p *Provider) linesHeldBack() map[string]struct{} {
-	p.handoverMu.Lock()
-	defer p.handoverMu.Unlock()
+	p.recoveryMu.Lock()
+	defer p.recoveryMu.Unlock()
 	return maps.Clone(p.heldBackLines)
 }
 

@@ -3,6 +3,7 @@ package modemmanager
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -787,22 +788,23 @@ func TestLineCanCallOnceItsModemAnswers(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				silent := true
+				var silent atomic.Bool
+				silent.Store(true)
 				provider, _ := newSilencingProvider(
 					quectelVoiceObjects(voiceInterface),
-					func(dbus.ObjectPath, string) bool { return silent },
+					func(dbus.ObjectPath, string) bool { return silent.Load() },
 				)
-				if snapshot, err := timedSnapshot(t, provider); err == nil {
-					t.Fatalf("snapshot from a silent modem = %+v, want no answer", snapshot)
+				go provider.RunModemRecovery(t.Context())
+				if snapshot, err := timedSnapshot(t, provider); err != nil || canCall(snapshot.Lines[0]) {
+					t.Fatalf("snapshot from a silent modem = %+v, %v, want a line without calls", snapshot, err)
 				}
 
-				silent = false
+				silent.Store(false)
 				changes, err := provider.SubscribeChanges(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(2 * time.Minute)
-				provider.observeATCalls(t.Context())
+				time.Sleep(2 * modemRecoveryInterval)
 				if len(changes) != 1 {
 					t.Error("the line that can call again was not announced")
 				}
@@ -958,21 +960,25 @@ func TestAnsweredCallKeepsAudioAfterAnUnansweredProbe(t *testing.T) {
 func TestActiveCallCanStillBeHungUpAfterAnUnansweredRetry(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		silent := func(command string) bool { return command == quectelPCMEnable }
+		silent := &atomic.Value{}
+		silent.Store(func(command string) bool { return command == quectelPCMEnable })
 		provider, caller := newSilencingProvider(
 			quectelVoiceObjects(false),
-			func(_ dbus.ObjectPath, command string) bool { return silent(command) },
+			func(_ dbus.ObjectPath, command string) bool { return silent.Load().(func(string) bool)(command) },
 		)
+		go provider.RunModemRecovery(t.Context())
 		_, _ = timedSnapshot(t, provider)
+		caller.mu.Lock()
 		caller.atResponses[quectelCallListQuery] =
 			`+CLCC: 1,1,0,0,0,"+818012345678",145`
+		caller.mu.Unlock()
 
 		time.Sleep(2 * time.Minute)
-		silent = func(string) bool { return true }
+		silent.Store(func(string) bool { return true })
 		_, _ = timedSnapshot(t, provider)
 
+		silent.Store(func(string) bool { return false })
 		time.Sleep(30 * time.Second)
-		silent = func(string) bool { return false }
 		snapshot, err := timedSnapshot(t, provider)
 		if err != nil || len(snapshot.Calls) != 1 {
 			t.Fatalf("active snapshot calls = %+v, error = %v", snapshot.Calls, err)

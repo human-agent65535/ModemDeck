@@ -30,7 +30,6 @@ const (
 	voiceVerificationProbePending    = "probe_pending"
 
 	voiceProbeRetryInterval = time.Minute
-	voiceProbeRetryTimeout  = 1500 * time.Millisecond
 )
 
 type voiceProbeResult struct {
@@ -207,16 +206,9 @@ func (p *Provider) probeQuectelVoice(
 		// An earlier modem used up the time, so this one cannot be asked yet.
 		return known
 	}
-	if found {
-		// Every other line waits for this probe, so a silent modem gets little time.
-		bounded, cancel := context.WithTimeout(ctx, voiceProbeRetryTimeout)
-		defer cancel()
-		ctx = bounded
-	}
-	result, settled := p.readQuectelVoice(ctx, operation, line, path, known)
-	if !settled {
-		result.retryAt = p.now().Add(voiceProbeRetryInterval)
-	}
+	ctx, done := p.sharedQuery(ctx, path)
+	defer done()
+	result := p.readQuectelVoice(ctx, operation, line, path, known)
 	p.voiceProbes[key] = result
 	if found && (result.callControl != known.callControl || result.media != known.media) {
 		p.publishChange()
@@ -224,7 +216,7 @@ func (p *Provider) probeQuectelVoice(
 	return result
 }
 
-// readQuectelVoice reports false when the modem left a query unanswered or was
+// readQuectelVoice sets retryAt when the modem left a query unanswered or was
 // busy, so its voice support is still unknown. Call control it confirmed earlier
 // stays.
 func (p *Provider) readQuectelVoice(
@@ -233,7 +225,7 @@ func (p *Provider) readQuectelVoice(
 	line domain.Line,
 	path dbus.ObjectPath,
 	known voiceProbeResult,
-) (voiceProbeResult, bool) {
+) voiceProbeResult {
 	// The supported Quectel family is verified from AT state. A firmware that
 	// rejects the USBCFG read is inconclusive, not disabled; CLCC provides a
 	// safe secondary proof without mutating the modem or an active call.
@@ -264,7 +256,7 @@ func (p *Provider) readQuectelVoice(
 	if result.usbConfiguration == voiceVerificationDisabled {
 		result.callControl = false
 		result.mediaRouting = voiceVerificationDisabled
-		return result, true
+		return result
 	}
 	callList, callListErr := p.commandATPath(
 		ctx,
@@ -286,24 +278,34 @@ func (p *Provider) readQuectelVoice(
 	}
 	if !result.callControl {
 		result.mediaRouting = voiceVerificationDisabled
-		return result, !unanswered(usbErr) && !unanswered(callListErr)
+		if unanswered(usbErr) || unanswered(callListErr) {
+			result.retryAt = p.now()
+		}
+		return result
 	}
 	if runtimeResult, configured := p.applyQDC507VoiceRuntime(line, result); configured {
-		return runtimeResult, true
+		return runtimeResult
 	}
 	if callListErr != nil || callListParseErr != nil {
 		result.mediaRouting = voiceVerificationReadFailed
 		result.reason = "call state could not be read before the PCM capability probe"
-		return result, !unanswered(callListErr)
+		if unanswered(callListErr) {
+			result.retryAt = p.now()
+		}
+		return result
 	}
 	if len(callRecords) > 0 {
 		result.mediaRouting = voiceVerificationProbePending
 		result.reason = "PCM voice routing was not probed because the line was busy"
-		return result, false
+		result.retryAt = p.now().Add(voiceProbeRetryInterval)
+		return result
 	}
 
 	result, mediaErr := p.applyQuectelMediaRouting(ctx, operation, path, result)
-	return result, !unanswered(mediaErr)
+	if unanswered(mediaErr) {
+		result.retryAt = p.now().Add(voiceProbeRetryInterval)
+	}
+	return result
 }
 
 // unanswered reports that the modem gave no reply, as opposed to refusing.

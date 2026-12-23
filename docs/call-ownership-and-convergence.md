@@ -306,6 +306,11 @@ line driven by AT commands that does not answer the call list query fails only
 itself: the Agent reports the calls it was last seen with, and neither dial nor
 answer, until the line answers again.
 
+Every line waits while a snapshot or the call observer asks one modem. A modem
+that does not answer them within 1.5 seconds is therefore not asked by them
+again. The Agent asks it every five seconds without holding up the other lines,
+and uses it again once it has answered.
+
 The database keeps the previous committed call projection when call snapshot
 collection is incomplete. Once a complete snapshot commits, a missing call can
 be closed immediately without an arbitrary missing-call grace. A call that a

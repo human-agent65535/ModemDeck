@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -829,13 +830,14 @@ func TestUnreadableCallListAffectsOnlyItsOwnLine(t *testing.T) {
 				caller := newFakeCaller(objects)
 				caller.atResponses[quectelUSBVoiceQuery] = `+QCFG: "usbcfg",0x2C7C,0x125,1,1,1,1,1,0,1`
 				caller.atResponses[quectelCallListQuery] = `+CLCC: 3,1,0,0,0,"+818000000009",145`
-				unreadable := false
+				var unreadable atomic.Bool
 				provider := newTestProvider(cleanupTestBus{caller, func(ctx context.Context, _ string, path dbus.ObjectPath, _ string, args []any) error {
-					if unreadable && path == atModemPath && len(args) > 0 && args[0] == quectelCallListQuery {
+					if unreadable.Load() && path == atModemPath && len(args) > 0 && args[0] == quectelCallListQuery {
 						return test.fail(ctx)
 					}
 					return nil
 				}})
+				go provider.RunModemRecovery(t.Context())
 				changes, err := provider.SubscribeChanges(t.Context())
 				if err != nil {
 					t.Fatal(err)
@@ -855,7 +857,7 @@ func TestUnreadableCallListAffectsOnlyItsOwnLine(t *testing.T) {
 					t.Fatalf("readable Snapshot() = %+v, %v", before, err)
 				}
 
-				unreadable = true
+				unreadable.Store(true)
 				addCall(objects, "/org/freedesktop/ModemManager1/Call/4", 3)
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
@@ -881,10 +883,11 @@ func TestUnreadableCallListAffectsOnlyItsOwnLine(t *testing.T) {
 					t.Errorf("AnswerCall() on the other line error = %v", err)
 				}
 
-				unreadable = false
+				unreadable.Store(false)
 				for len(changes) > 0 {
 					<-changes
 				}
+				time.Sleep(2 * modemRecoveryInterval)
 				provider.observeATCalls(t.Context())
 				if len(changes) != 1 {
 					t.Error("recovery of the line was not announced")

@@ -25,8 +25,6 @@ const (
 	quectelRejectWaitingCall = "AT+CHLD=0"
 
 	atCallStartVerificationTimeout = 2 * time.Second
-	// Every line waits while one call list is read.
-	atCallReadTimeout = 1500 * time.Millisecond
 
 	atCallIdleObservationInterval   = time.Second
 	atCallActiveObservationInterval = 500 * time.Millisecond
@@ -243,9 +241,9 @@ func (p *Provider) refreshAuthoritativeATCalls(
 ) {
 	for lineIndex := range parsed.Lines {
 		line := &parsed.Lines[lineIndex]
-		lineCtx, cancel := context.WithTimeout(ctx, atCallReadTimeout)
+		lineCtx, done := p.sharedQuery(ctx, parsed.LinePaths[line.ID])
 		err := p.refreshAuthoritativeATLineCalls(lineCtx, operation, parsed, line)
-		cancel()
+		done()
 		changed := p.recordATCallRead(line.ID, err == nil)
 		if err == nil {
 			continue
@@ -511,11 +509,11 @@ func (p *Provider) observeATCalls(ctx context.Context) {
 		if parsed.CallBackends[line.ID] != callControlQuectelAT {
 			continue
 		}
-		lineCtx, cancel := context.WithTimeout(ctx, atCallReadTimeout)
+		lineCtx, done := p.sharedQuery(ctx, parsed.LinePaths[line.ID])
 		if p.refreshATLine(lineCtx, operation, line, parsed.LinePaths[line.ID]) {
 			changed = true
 		}
-		cancel()
+		done()
 	}
 	if changed {
 		p.publishChange()

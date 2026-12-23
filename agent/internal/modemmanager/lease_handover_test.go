@@ -225,8 +225,8 @@ func TestLeaseHandoverHoldsBackOnlyTheLineItCouldNotClear(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		go provider.RunHandoverRetry(t.Context())
-		time.Sleep(handoverRetryInterval + time.Second)
+		go provider.RunModemRecovery(t.Context())
+		time.Sleep(modemRecoveryInterval + time.Second)
 		started := time.Now()
 		assertLineTakesCalls(t, provider, healthyModemPath, true)
 		if waited := time.Since(started); waited != 0 {
@@ -235,7 +235,7 @@ func TestLeaseHandoverHoldsBackOnlyTheLineItCouldNotClear(t *testing.T) {
 
 		callList(activeCLCC)
 		silent.Store(false)
-		time.Sleep(3 * handoverRetryInterval)
+		time.Sleep(3 * modemRecoveryInterval)
 		if len(changes) != 1 {
 			t.Error("the cleared line was not announced")
 		}

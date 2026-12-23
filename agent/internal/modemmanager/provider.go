@@ -80,7 +80,9 @@ type Provider struct {
 	atUnreadableLines map[string]struct{}
 	atCallSequence    uint64
 
-	handoverMu sync.Mutex
+	recoveryMu sync.Mutex
+	// silentModems holds the modems that left a query unanswered.
+	silentModems map[dbus.ObjectPath]struct{}
 	// heldBackLines holds the lines a handover could not clear.
 	heldBackLines map[string]struct{}
 
@@ -229,6 +231,7 @@ func newProviderWithOptions(
 		atCalls:            make(map[string]map[int]atCallLifecycle),
 		atPendingCalls:     make(map[string]atCallLifecycle),
 		atUnreadableLines:  make(map[string]struct{}),
+		silentModems:       make(map[dbus.ObjectPath]struct{}),
 		heldBackLines:      make(map[string]struct{}),
 		messageProperties:  newMessagePropertyCache(defaultMessagePropertyCacheLimit),
 		callLifecycle:      newCallLifecycle(),
