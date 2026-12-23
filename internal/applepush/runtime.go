@@ -176,7 +176,7 @@ func (runtime *Runtime) run(ctx context.Context, ready chan<- struct{}) {
 			"error", err,
 		)
 	}
-	runtime.drainOutbox(ctx)
+	runtime.wakeOutbox(runtime.wake)
 	if ready != nil {
 		close(ready)
 	}

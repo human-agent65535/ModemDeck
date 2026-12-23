@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/callevents"
@@ -473,6 +474,51 @@ func TestRuntimeStartupRecoversAndDrainsSendingDelivery(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("runtime did not stop")
 	}
+}
+
+func TestRuntimeIsReadyBeforeAppleAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repository := newFakePushRepository()
+		repository.add(
+			exampleDelivery(time.Now(), store.NotificationIncomingSMS, store.IOSPushTokenAPNS),
+			store.NotificationPending,
+			time.Now(),
+		)
+		runtime, err := NewRuntime(
+			repository,
+			unansweredPushSender{},
+			messageevents.NewBuffer(2),
+			callevents.NewBuffer(2),
+			Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		ready := make(chan struct{})
+		go func() {
+			defer close(done)
+			runtime.RunReady(ctx, ready)
+		}()
+		synctest.Wait()
+		select {
+		case <-ready:
+		default:
+			t.Error("the service cannot start until Apple answers a pending push")
+		}
+		cancel()
+		<-done
+	})
+}
+
+type unansweredPushSender struct{}
+
+func (unansweredPushSender) BundleID() string { return "com.example.modemdeck" }
+
+func (unansweredPushSender) Send(ctx context.Context, _ Notification) error {
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 func TestRuntimeEndsCallKitOnDevicesThatRang(t *testing.T) {
