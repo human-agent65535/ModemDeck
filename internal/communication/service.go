@@ -1757,12 +1757,13 @@ func (s *Service) recordIndeterminateAcceptedCall(
 	return cause
 }
 
-// reconcileIndeterminateStart runs while the caller holds coordinatorMu. A
-// complete snapshot either binds the still-live call to the existing outgoing
-// ownership record or proves that the record may be released. If no complete
-// snapshot can be committed, the marker tells the HTTP layer to retain the
-// record for the next reconciliation instead of opening the line to a second
-// dial attempt.
+// reconcileIndeterminateStart runs while the caller holds coordinatorMu, after
+// every dial that did not succeed: the modem may have dialed even though the
+// Agent reported an error. A complete snapshot either binds the still-live call
+// to the existing outgoing ownership record or proves that the record may be
+// released. If no complete snapshot can be committed, the marker tells the HTTP
+// layer to retain the record for the next reconciliation instead of opening the
+// line to a second dial attempt.
 func (s *Service) reconcileIndeterminateStart(ctx context.Context, cause error) error {
 	reconcileContext, cancel := durableContext(ctx)
 	_, err := s.refreshLocked(reconcileContext)
@@ -2033,9 +2034,7 @@ func (s *Service) StartCall(ctx context.Context, input StartCallInput) (store.Ca
 		ExpectedSIMIdentifier: line.ICCID,
 	})
 	if err != nil {
-		if agentErrorCode(err) == "" {
-			err = s.reconcileIndeterminateStart(ctx, err)
-		}
+		err = s.reconcileIndeterminateStart(ctx, err)
 		if finishErr := s.finishFailedCommand(ctx, command, err); finishErr != nil {
 			return store.Call{}, finishErr
 		}
@@ -2595,8 +2594,10 @@ func (s *Service) finishFailedCommand(
 	status := store.HardwareCommandIndeterminate
 	errorCode := "transport"
 	if code := agentErrorCode(cause); code != "" {
-		status = store.HardwareCommandFailed
 		errorCode = code
+		if !errors.Is(cause, ErrStartCallOutcomeIndeterminate) {
+			status = store.HardwareCommandFailed
+		}
 	}
 	return s.recordCommandFailure(ctx, command, status, errorCode)
 }

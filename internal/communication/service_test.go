@@ -839,36 +839,61 @@ func TestStartCallFailureKeepsApplicationControlLease(t *testing.T) {
 	}
 }
 
-func TestStartCallMarksReservationIndeterminateWhenReconciliationIsUnavailable(t *testing.T) {
+// The modem may have dialed although the command that asked for it failed.
+func TestFailedDialIsLookedUpAtTheModem(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, time.August, 1, 13, 30, 0, 0, time.UTC)
-	agent := connectedAgent(now)
-	agent.startError = errors.New("socket closed without response")
-	agent.snapshotError = errors.New("snapshot transport unavailable")
-	repository := &fakeRepository{}
-	service, err := New(agent, repository, messageevents.NewBuffer(8))
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.now = func() time.Time { return now }
-	service.status = Status{
-		Connected:  true,
-		ObservedAt: now,
-		Lines:      []store.LineSummary{projectLine(agent.snapshot.Lines[0])},
-	}
+	for name, startError := range map[string]error{
+		"connection lost":  errors.New("socket closed without response"),
+		"modem timed out":  &agentclient.OperationError{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "ModemManager failed to start the outgoing call"},
+		"dial not visible": &agentclient.OperationError{Status: http.StatusBadGateway, Code: "verification_failed", Message: "CLCC did not report the outgoing call"},
+	} {
+		for _, readable := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/readable=%t", name, readable), func(t *testing.T) {
+				t.Parallel()
+				agent := connectedAgent(now)
+				started := agent.snapshot
+				started.ObservedAt = now.Add(time.Second)
+				started.Calls = []agentclient.Call{{
+					ID: "call-endpoint-1", LineID: "line-1", Number: "+818012345678", Direction: "outgoing", State: "ringing_out",
+				}}
+				agent.snapshotAfterStart = &started
+				agent.startError = startError
+				repository := &fakeRepository{}
+				service, err := New(agent, repository, messageevents.NewBuffer(8))
+				if err != nil {
+					t.Fatal(err)
+				}
+				service.now = func() time.Time { return now }
+				if _, err := service.Refresh(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if !readable {
+					agent.snapshotError = errors.New("snapshot transport unavailable")
+				}
 
-	_, err = service.StartCall(context.Background(), StartCallInput{
-		RequestID: "request-indeterminate-start",
-		LineID:    "line-1",
-		Number:    "+818012345678",
-	})
-	if !errors.Is(err, ErrStartCallOutcomeIndeterminate) {
-		t.Fatalf("StartCall() error = %v, want indeterminate outcome marker", err)
-	}
-	command := repository.commands["request-indeterminate-start"]
-	if command.Status != store.HardwareCommandIndeterminate {
-		t.Fatalf("command status = %q, want indeterminate", command.Status)
+				_, err = service.StartCall(t.Context(), StartCallInput{
+					RequestID: "request-unclear-dial", LineID: "line-1", Number: "+818012345678",
+				})
+				if err == nil {
+					t.Fatal("StartCall() reported a dial it could not confirm")
+				}
+				// Without a snapshot the line stays reserved for this caller.
+				if errors.Is(err, ErrStartCallOutcomeIndeterminate) == readable {
+					t.Fatalf("StartCall() error = %v, readable snapshot = %t", err, readable)
+				}
+				if found := len(repository.snapshot.Calls) == 1; found != readable {
+					t.Fatalf("stored calls = %+v, readable snapshot = %t", repository.snapshot.Calls, readable)
+				}
+				if agent.actionName != "" {
+					t.Fatalf("the call was sent a %s", agent.actionName)
+				}
+				command := repository.commands["request-unclear-dial"]
+				if !readable && command.Status != store.HardwareCommandIndeterminate {
+					t.Fatalf("command status = %q, want indeterminate", command.Status)
+				}
+			})
+		}
 	}
 }
 
