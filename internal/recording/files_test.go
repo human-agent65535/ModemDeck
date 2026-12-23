@@ -176,13 +176,13 @@ func TestFileStoreRemoveDeletesCallDirectoryOnlyWhenEmpty(t *testing.T) {
 	}
 }
 
-func TestFileStoreCrashCleanupRemovesEmptyCallDirectoriesBeyondEntryLimit(t *testing.T) {
+func TestFileStoreCrashCleanupRemovesEmptyCallDirectories(t *testing.T) {
 	files, err := newFileStore(filepath.Join(t.TempDir(), "recordings"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = files.close() })
-	for index := 0; index <= maxCrashCleanupEntries; index++ {
+	for index := range 10_001 {
 		if err := os.Mkdir(filepath.Join(files.root, fmt.Sprintf("call-empty-%05d", index)), 0o700); err != nil {
 			t.Fatal(err)
 		}

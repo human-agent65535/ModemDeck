@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/human-agent65535/modemdeck/internal/timeutil"
 	"strings"
 	"testing"
@@ -739,6 +740,62 @@ func TestInterruptedRecoveryPreservesActivePendingRecordingWithoutSegment(t *tes
 	if state.Status != RecordingStateFailed ||
 		state.LastErrorCode != "call_ended_before_recording" {
 		t.Fatalf("terminal pending state = %+v", state)
+	}
+}
+
+func TestInterruptedRecoveryLeavesOutAnyNumberOfUnreadableRecordings(t *testing.T) {
+	t.Parallel()
+
+	repository := newHardwareTestStore(t)
+	ctx := context.Background()
+	unreadable := make([]string, 40_000)
+	for index := range unreadable {
+		unreadable[index] = fmt.Sprintf("segment-unreadable-%05d", index)
+	}
+	protected := unreadable[len(unreadable)-1]
+	for callID, segmentID := range map[string]string{
+		"call-interrupted": "segment-interrupted",
+		"call-unreadable":  protected,
+	} {
+		applyRecordingTestCall(t, repository, callID, "", "incoming")
+		if _, err := repository.SetCallRecordingEnabled(ctx, callID, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repository.CreateRecordingSegment(ctx, RecordingSegment{
+			ID:           segmentID,
+			CallID:       callID,
+			RelativePath: callID + "/" + segmentID + ".ogg",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	interrupted, err := repository.InterruptedRecordingSegments(ctx, unreadable...)
+	if err != nil {
+		t.Fatalf("InterruptedRecordingSegments() error = %v", err)
+	}
+	if len(interrupted) != 1 || interrupted[0].ID != "segment-interrupted" {
+		t.Fatalf("interrupted segments = %+v, want only segment-interrupted", interrupted)
+	}
+	if err := repository.FailInterruptedRecordingSegments(ctx, unreadable...); err != nil {
+		t.Fatalf("FailInterruptedRecordingSegments() error = %v", err)
+	}
+	for callID, want := range map[string]struct{ segment, state, active string }{
+		"call-interrupted": {RecordingSegmentFailed, RecordingStateFailed, ""},
+		"call-unreadable":  {RecordingSegmentPending, RecordingStatePending, protected},
+	} {
+		segments, err := repository.RecordingSegments(ctx, callID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := repository.CallRecordingState(ctx, callID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(segments) != 1 || segments[0].Status != want.segment ||
+			state.Status != want.state || state.ActiveSegmentID != want.active {
+			t.Fatalf("%s: segments = %+v, state = %+v, want %+v", callID, segments, state, want)
+		}
 	}
 }
 

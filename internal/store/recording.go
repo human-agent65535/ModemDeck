@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -1125,9 +1126,12 @@ func (s *Store) InterruptedRecordingSegments(
 	ctx context.Context,
 	deferredIDs ...string,
 ) ([]RecordingSegment, error) {
-	exclude, args := excludeDeferredSegments(
+	exclude, args, err := excludeDeferredSegments(
 		"id", deferredIDs, RecordingSegmentPending, RecordingSegmentRecording,
 	)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.database.QueryContext(
 		ctx,
 		recordingSegmentColumns+`
@@ -1157,9 +1161,12 @@ func (s *Store) FailInterruptedRecordingSegments(ctx context.Context, deferredID
 		return fmt.Errorf("begin interrupted recording cleanup: %w", err)
 	}
 	defer transaction.Rollback()
-	exclude, args := excludeDeferredSegments(
+	exclude, args, err := excludeDeferredSegments(
 		"id", deferredIDs, RecordingSegmentFailed, RecordingSegmentPending, RecordingSegmentRecording,
 	)
+	if err != nil {
+		return err
+	}
 	if _, err := transaction.ExecContext(
 		ctx,
 		`UPDATE modemdeck_call_recordings
@@ -1170,7 +1177,10 @@ func (s *Store) FailInterruptedRecordingSegments(ctx context.Context, deferredID
 	); err != nil {
 		return fmt.Errorf("fail interrupted recording segments: %w", err)
 	}
-	exclude, args = excludeDeferredSegments("active_segment_id", deferredIDs, RecordingStateFailed)
+	exclude, args, err = excludeDeferredSegments("active_segment_id", deferredIDs, RecordingStateFailed)
+	if err != nil {
+		return err
+	}
 	if _, err := transaction.ExecContext(
 		ctx,
 		`UPDATE modemdeck_call_recording_state
@@ -1203,14 +1213,21 @@ func (s *Store) FailInterruptedRecordingSegments(ctx context.Context, deferredID
 	return nil
 }
 
-func excludeDeferredSegments(column string, deferredIDs []string, args ...any) (string, []any) {
+// excludeDeferredSegments passes all IDs as one parameter, because SQLite takes
+// at most 32,766 of them: https://www.sqlite.org/limits.html
+func excludeDeferredSegments(
+	column string,
+	deferredIDs []string,
+	args ...any,
+) (string, []any, error) {
 	if len(deferredIDs) == 0 {
-		return "", args
+		return "", args, nil
 	}
-	for _, id := range deferredIDs {
-		args = append(args, id)
+	encoded, err := json.Marshal(deferredIDs)
+	if err != nil {
+		return "", nil, fmt.Errorf("encode deferred recording segments: %w", err)
 	}
-	return " AND " + column + " NOT IN (" + placeholders(len(deferredIDs)) + ")", args
+	return " AND " + column + " NOT IN (SELECT value FROM json_each(?))", append(args, string(encoded)), nil
 }
 
 func (s *Store) FinalizePendingCallRecording(

@@ -1217,21 +1217,51 @@ func TestRecoverReturnsRootDirectoryFailure(t *testing.T) {
 	}
 }
 
-func TestRecoverReturnsScanLimitFailure(t *testing.T) {
+func TestRecoverKeepsRecordingsOfThousandsOfCalls(t *testing.T) {
 	fixture := newServiceFixture(t, nil)
-	callDirectory := filepath.Join(fixture.service.files.root, "call-many")
-	if err := os.Mkdir(callDirectory, 0o700); err != nil {
+	ctx := context.Background()
+	const calls = 5_001
+	if _, err := fixture.database.Exec(`
+		WITH RECURSIVE kept(number) AS (
+			SELECT 1 UNION ALL SELECT number + 1 FROM kept WHERE number < ?
+		)
+		INSERT INTO call_history (id, direction, phase, created_at, ended_at)
+		SELECT printf('call-kept-%05d', number), 'incoming', 'ended',
+			'2026-07-23 16:00:00', '2026-07-23 16:01:00'
+		FROM kept`, calls); err != nil {
 		t.Fatal(err)
 	}
-	// The recording entries and their nonempty call directory count toward the limit.
-	for index := range maxCrashCleanupEntries {
-		path := filepath.Join(callDirectory, fmt.Sprintf("segment-%05d.ogg", index))
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
+	if _, err := fixture.database.Exec(`
+		INSERT INTO modemdeck_call_recordings (
+			id, call_id, segment_index, status, started_at, ended_at,
+			duration_ms, size_bytes, relative_path
+		)
+		SELECT 'segment-' || id, id, 1, 'ready', created_at, ended_at,
+			1000, 8, id || '/segment-' || id || '.ogg'
+		FROM call_history`); err != nil {
+		t.Fatal(err)
+	}
+	for number := 1; number <= calls; number++ {
+		callID := fmt.Sprintf("call-kept-%05d", number)
+		directory := filepath.Join(fixture.service.files.root, callID)
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(directory, "segment-"+callID+".ogg")
+		if err := os.WriteFile(path, []byte("OggSdata"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := fixture.service.Recover(context.Background()); !errors.Is(err, ErrStorage) || !strings.Contains(err.Error(), "entry limit") {
-		t.Errorf("Recover() returned %v, want storage entry limit failure", err)
+
+	if err := fixture.service.Recover(ctx); err != nil {
+		t.Fatalf("Recover() with recordings of %d calls error = %v", calls, err)
+	}
+	for _, callID := range []string{"call-kept-00001", "call-kept-05001"} {
+		download, err := fixture.service.Download(ctx, callID, "segment-"+callID)
+		if err != nil {
+			t.Fatalf("Download(%s) after startup error = %v", callID, err)
+		}
+		_ = download.File.Close()
 	}
 }
 

@@ -11,8 +11,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const maxCrashCleanupEntries = 10_000
-
 var (
 	errSegmentPublished    = fmt.Errorf("recording already published: %w", ErrStorage)
 	errDeferredSegmentRead = fmt.Errorf("recording cannot be read safely: %w", ErrStorage)
@@ -255,28 +253,20 @@ func (s *fileStore) recoveryEntries() ([]recoveryEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read recording root: %w: %w", ErrStorage, err)
 	}
-	entryCount := 0
 	var entries []recoveryEntry
 	for _, callID := range callIDs {
-		callEntries, err := s.scanCallRecordings(callID, &entryCount)
+		callEntries, err := s.scanCallRecordings(callID)
 		if errors.Is(err, errDeferredSegmentRead) {
 			callEntries = []recoveryEntry{{callID: callID, err: err}}
 		} else if err != nil {
 			return nil, err
-		}
-		if len(callEntries) == 0 {
-			continue
-		}
-		entryCount++
-		if entryCount > maxCrashCleanupEntries {
-			return nil, fmt.Errorf("recording cleanup entry limit exceeded: %w", ErrStorage)
 		}
 		entries = append(entries, callEntries...)
 	}
 	return entries, nil
 }
 
-func (s *fileStore) scanCallRecordings(callID string, entryCount *int) ([]recoveryEntry, error) {
+func (s *fileStore) scanCallRecordings(callID string) ([]recoveryEntry, error) {
 	directory, err := s.openCallDirectory(callID, false)
 	if err != nil {
 		return nil, fmt.Errorf("open directory for recording recovery: %w: %w", errDeferredSegmentRead, err)
@@ -285,11 +275,6 @@ func (s *fileStore) scanCallRecordings(callID string, entryCount *int) ([]recove
 	if err != nil {
 		_ = directory.Close()
 		return nil, fmt.Errorf("read recording call directory: %w: %w", errDeferredSegmentRead, err)
-	}
-	*entryCount += len(names)
-	if *entryCount > maxCrashCleanupEntries {
-		_ = directory.Close()
-		return nil, fmt.Errorf("recording cleanup entry limit exceeded: %w", ErrStorage)
 	}
 
 	var entries []recoveryEntry
