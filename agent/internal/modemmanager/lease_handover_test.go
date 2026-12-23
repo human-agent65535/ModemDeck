@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,14 +23,16 @@ func TestLeaseRecoveryChecksHardwareWhenMMCallListIsEmpty(t *testing.T) {
 	caller := newFakeCaller(emptyLineObjects(true, false))
 	caller.owner = true
 	caller.atResponses[quectelCallListQuery] = activeCLCC
-	manager, err := controllease.New(newTestProvider(caller), controllease.Options{})
+	provider := newTestProvider(caller)
+	manager, err := controllease.New(provider, controllease.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Recover(context.Background()); err == nil || !strings.Contains(err.Error(), "calls remain after hangup") {
-		t.Fatalf("startup recovery error = %v, want calls remain after hangup", err)
+	if err := manager.Recover(context.Background()); err != nil {
+		t.Fatalf("one line kept the agent from starting: %v", err)
 	}
 	assertHandoverCommands(t, caller, quectelCallListQuery, "HangupAll", quectelCallListQuery)
+	assertLineTakesCalls(t, provider, testModemPath, false)
 }
 
 func TestLeaseHandoverHardwareReadback(t *testing.T) {
@@ -42,7 +44,7 @@ func TestLeaseHandoverHardwareReadback(t *testing.T) {
 		readErr error
 		endErr  error
 		atOnly  bool
-		wantErr string
+		closed  bool
 		want    []string
 	}{
 		{name: "empty reply", want: []string{quectelCallListQuery}},
@@ -50,11 +52,11 @@ func TestLeaseHandoverHardwareReadback(t *testing.T) {
 		{name: "idle with fax record", initial: idleCLCC + "\r\n+CLCC: 3,1,0,2,0", want: []string{quectelCallListQuery}},
 		{name: "MM hangup", initial: activeCLCC, want: []string{quectelCallListQuery, "HangupAll", quectelCallListQuery}},
 		{name: "AT hangup with cold probe cache", initial: activeCLCC, atOnly: true, want: []string{quectelCallListQuery, quectelHangupCall, quectelCallListQuery}},
-		{name: "AT read error with cold probe cache", atOnly: true, readErr: readErr, wantErr: "read calls", want: []string{quectelCallListQuery}},
-		{name: "malformed data record", initial: idleCLCC + "\r\n+CLCC: 3,1,0,1,0,\"\",invalid", wantErr: "invalid number type", want: []string{quectelCallListQuery}},
-		{name: "duplicate data index", initial: idleCLCC + "\r\n+CLCC: 2,1,0,2,0", wantErr: "repeated a call index", want: []string{quectelCallListQuery}},
-		{name: "invalid mode", initial: idleCLCC + "\r\n+CLCC: 3,1,0,10,0", wantErr: "invalid fields", want: []string{quectelCallListQuery}},
-		{name: "hangup error", initial: activeCLCC, endErr: errors.New("rejected"), wantErr: "hang up calls", want: []string{quectelCallListQuery, "HangupAll"}},
+		{name: "AT read error with cold probe cache", atOnly: true, readErr: readErr, closed: true, want: []string{quectelCallListQuery}},
+		{name: "malformed data record", initial: idleCLCC + "\r\n+CLCC: 3,1,0,1,0,\"\",invalid", closed: true, want: []string{quectelCallListQuery}},
+		{name: "duplicate data index", initial: idleCLCC + "\r\n+CLCC: 2,1,0,2,0", closed: true, want: []string{quectelCallListQuery}},
+		{name: "invalid mode", initial: idleCLCC + "\r\n+CLCC: 3,1,0,10,0", closed: true, want: []string{quectelCallListQuery}},
+		{name: "hangup error", initial: activeCLCC, endErr: errors.New("rejected"), closed: true, want: []string{quectelCallListQuery, "HangupAll"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			objects := emptyLineObjects(!test.atOnly, false)
@@ -64,6 +66,7 @@ func TestLeaseHandoverHardwareReadback(t *testing.T) {
 			caller.atResponses[quectelCallListQuery] = test.initial
 			caller.atCommandErrors[quectelCallListQuery] = test.readErr
 			caller.atResponsesAfter[quectelHangupCall] = idleCLCC
+			caller.atResponsesAfter["ATD+818012345678;"] = idleCLCC + "\r\n+CLCC: 3,0,2,0,0,\"+818012345678\",145"
 			caller.errors[voiceInterface+".HangupAll"] = test.endErr
 			bus := cleanupTestBus{caller, func(_ context.Context, _ string, _ dbus.ObjectPath, method string, _ []any) error {
 				if method == voiceInterface+".HangupAll" && test.endErr == nil {
@@ -71,15 +74,12 @@ func TestLeaseHandoverHardwareReadback(t *testing.T) {
 				}
 				return nil
 			}}
-			err := newTestProvider(bus).ClearCallsForHandover(context.Background(), time.Second)
-			if test.wantErr == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), test.wantErr) || !strings.Contains(err.Error(), string(testModemPath)) {
-				t.Fatalf("cleanup error = %v, want %q on %s", err, test.wantErr, testModemPath)
+			provider := newTestProvider(bus)
+			if err := provider.ClearCallsForHandover(context.Background(), time.Second); err != nil {
+				t.Fatal(err)
 			}
 			assertHandoverCommands(t, caller, test.want...)
+			assertLineTakesCalls(t, provider, testModemPath, !test.closed)
 		})
 	}
 }
@@ -118,8 +118,15 @@ func TestLeaseHandoverRetiresATCallIDBeforeNextIncomingCall(t *testing.T) {
 				caller.atResponses[quectelCallListQuery] = idleCLCC
 			}
 			caller.resetInvocations()
+			changes, err := provider.SubscribeChanges(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := manager.Release(ctx, "first"); err != nil {
 				t.Fatal(err)
+			}
+			if len(changes) != 1 {
+				t.Error("the end of the AT call was not announced")
 			}
 			if test.idle {
 				assertHandoverCommands(t, caller, quectelCallListQuery)
@@ -171,72 +178,107 @@ func TestLeaseHandoverTreatsModesThreeThroughNineAsCalls(t *testing.T) {
 	}
 }
 
-func TestLeaseReleaseWaitsForAllModemsAndRepeatsTheRound(t *testing.T) {
+func TestLeaseHandoverHoldsBackOnlyTheLineItCouldNotClear(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		caller := newFakeCaller(twoModemCallObjects())
 		caller.owner = true
-		caller.atResponses[quectelCallListQuery] = activeCLCC
-		readErr := errors.New("modem A cannot read CLCC")
-		healthyVerified := make(chan struct{})
-		firstRound := true
-		healthyReads, unreadableReads := 0, 0
-		bus := cleanupTestBus{caller, func(ctx context.Context, _ string, path dbus.ObjectPath, method string, args []any) error {
-			if method == voiceInterface+".HangupAll" {
-				caller.atResponses[quectelCallListQuery] = idleCLCC
-			}
-			if method != modemInterface+".Command" || args[0] != quectelCallListQuery {
-				return nil
-			}
-			if path == healthyModemPath {
-				healthyReads++
-				if healthyReads == 2 {
-					close(healthyVerified)
+		callList := func(response string) {
+			caller.mu.Lock()
+			defer caller.mu.Unlock()
+			caller.atResponses[quectelCallListQuery] = response
+		}
+		callList(activeCLCC)
+		var silent atomic.Bool
+		silent.Store(true)
+		provider := newTestProvider(cleanupTestBus{caller, func(ctx context.Context, _ string, path dbus.ObjectPath, method string, args []any) error {
+			switch {
+			case method == voiceInterface+".HangupAll":
+				callList(idleCLCC)
+				if path == healthyModemPath {
+					caller.mu.Lock()
+					defer caller.mu.Unlock()
+					delete(caller.objects, healthyCallPath)
+					caller.objects[path][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{})
 				}
-			} else {
-				unreadableReads++
-				if firstRound {
-					select {
-					case <-healthyVerified:
-						return readErr
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-				}
+			case method == modemInterface+".Command" && path == unreadableModemPath && silent.Load():
+				<-ctx.Done()
+				return ctx.Err()
 			}
 			return nil
-		}}
-		manager, err := controllease.New(newTestProvider(bus), controllease.Options{CheckInterval: time.Second})
+		}})
+		manager, err := controllease.New(provider, controllease.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := manager.Renew("first"); err != nil {
 			t.Fatal(err)
 		}
-		err = manager.Release(context.Background(), "first")
-		operationErr, ok := domain.AsOperationError(err)
-		if !errors.Is(err, readErr) || !ok || !strings.Contains(operationErr.Message, string(unreadableModemPath)) {
-			t.Fatalf("release error = %v, want the failed modem after the healthy modem was verified", err)
+		if err := manager.Release(t.Context(), "first"); err != nil {
+			t.Fatalf("release beside a silent modem: %v", err)
 		}
-		if _, err := manager.Renew("second"); err == nil {
-			t.Fatal("handover succeeded despite a failed read")
-		}
-		firstRound = false
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		go manager.Run(ctx)
-		synctest.Wait()
-		time.Sleep(time.Second)
-		synctest.Wait()
 		if _, err := manager.Renew("second"); err != nil {
-			t.Fatalf("handover after both modems were verified: %v", err)
+			t.Fatalf("a silent modem blocked the handover: %v", err)
 		}
-		if healthyReads != 3 || unreadableReads != 2 {
-			t.Fatalf("CLCC reads healthy=%d failed=%d, want 3 and 2", healthyReads, unreadableReads)
+		assertLineTakesCalls(t, provider, unreadableModemPath, false)
+
+		changes, err := provider.SubscribeChanges(t.Context())
+		if err != nil {
+			t.Fatal(err)
 		}
-		if calls := countInvocations(caller.invocations(), healthyModemPath, voiceInterface+".HangupAll"); calls != 1 {
-			t.Fatalf("healthy modem hangups = %d, want 1", calls)
+		go provider.RunHandoverRetry(t.Context())
+		time.Sleep(handoverRetryInterval + time.Second)
+		started := time.Now()
+		assertLineTakesCalls(t, provider, healthyModemPath, true)
+		if waited := time.Since(started); waited != 0 {
+			t.Errorf("the healthy line waited %v for the silent modem", waited)
+		}
+
+		callList(activeCLCC)
+		silent.Store(false)
+		time.Sleep(3 * handoverRetryInterval)
+		if len(changes) != 1 {
+			t.Error("the cleared line was not announced")
+		}
+		assertLineTakesCalls(t, provider, unreadableModemPath, true)
+		for _, path := range []dbus.ObjectPath{healthyModemPath, unreadableModemPath} {
+			if hangups := countInvocations(caller.invocations(), path, voiceInterface+".HangupAll"); hangups != 1 {
+				t.Errorf("hangups on %s = %d, want 1", path, hangups)
+			}
 		}
 	})
+}
+
+// assertLineTakesCalls checks both what the application is shown and what a
+// dial on the line does.
+func assertLineTakesCalls(t *testing.T, provider *Provider, path dbus.ObjectPath, want bool) {
+	t.Helper()
+	snapshot, err := provider.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := provider.snapshotContent(t.Context(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range snapshot.Lines {
+		if parsed.LinePaths[line.ID] != path {
+			continue
+		}
+		if line.Capabilities.Dial != want || line.Capabilities.AnswerCall != want {
+			t.Errorf("%s capabilities = %+v, want dial and answer %t", path, line.Capabilities, want)
+		}
+		_, err := provider.StartCall(t.Context(), domain.StartCallRequest{
+			RequestID:             "request-dial-after-handover",
+			LineID:                line.ID,
+			Number:                "+818012345678",
+			ExpectedSIMIdentifier: line.SIMIdentifier,
+		})
+		if (err == nil) != want {
+			t.Errorf("StartCall() on %s error = %v, want accepted %t", path, err, want)
+		}
+		return
+	}
+	t.Fatalf("%s has no line in %+v", path, snapshot.Lines)
 }
 
 func TestLeaseHandoverCannotHangUpThroughReplacementOwner(t *testing.T) {
@@ -255,11 +297,15 @@ func TestLeaseHandoverCannotHangUpThroughReplacementOwner(t *testing.T) {
 		}
 		return nil
 	}}
-	err := newTestProvider(bus).ClearCallsForHandover(context.Background(), time.Second)
-	if err == nil || attemptedDestination != ":1.41" {
-		t.Fatalf("hangup requested from %q, cleanup error = %v", attemptedDestination, err)
+	provider := newTestProvider(bus)
+	if err := provider.ClearCallsForHandover(context.Background(), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if attemptedDestination != ":1.41" {
+		t.Fatalf("hangup requested from %q, want the owner that listed the modem", attemptedDestination)
 	}
 	assertHandoverCommands(t, caller, quectelCallListQuery)
+	assertLineTakesCalls(t, provider, testModemPath, false)
 }
 
 func assertHandoverCommands(t *testing.T, caller *fakeCaller, commands ...string) {

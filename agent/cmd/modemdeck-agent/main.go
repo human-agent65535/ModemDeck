@@ -272,6 +272,7 @@ func run(diagnosticLogs diagnostics.LogSource) error {
 		go runQDC507VoiceReconciler(ctx, provider, qdc507VoiceRuntime, *qdc507USBProvisioning)
 	}
 	go controlLease.Run(ctx)
+	go provider.RunHandoverRetry(ctx)
 	go provider.RunATCallObserver(ctx)
 
 	server := &http.Server{

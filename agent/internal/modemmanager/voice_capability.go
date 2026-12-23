@@ -129,6 +129,15 @@ func (p *Provider) projectVoiceCapabilities(
 		)
 	}
 
+	held := p.linesHeldBack()
+	for index := range parsed.Lines {
+		line := &parsed.Lines[index]
+		if _, found := held[line.ID]; found {
+			line.Capabilities.Dial = false
+			line.Capabilities.AnswerCall = false
+		}
+	}
+
 	p.projectATCalls(ctx, operation, parsed)
 	p.projectQuectelMediaState(parsed)
 }

@@ -80,6 +80,10 @@ type Provider struct {
 	atUnreadableLines map[string]struct{}
 	atCallSequence    uint64
 
+	handoverMu sync.Mutex
+	// heldBackLines holds the lines a handover could not clear.
+	heldBackLines map[string]struct{}
+
 	messageProperties *messagePropertyCache
 	callLifecycle     *callLifecycle
 	changes           *changeHub
@@ -225,6 +229,7 @@ func newProviderWithOptions(
 		atCalls:            make(map[string]map[int]atCallLifecycle),
 		atPendingCalls:     make(map[string]atCallLifecycle),
 		atUnreadableLines:  make(map[string]struct{}),
+		heldBackLines:      make(map[string]struct{}),
 		messageProperties:  newMessagePropertyCache(defaultMessagePropertyCacheLimit),
 		callLifecycle:      newCallLifecycle(),
 		changes:            newChangeHub(),
