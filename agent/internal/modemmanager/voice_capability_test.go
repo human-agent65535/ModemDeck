@@ -605,88 +605,104 @@ func TestQuectelVoiceModelIsCachedUntilManualReprobe(t *testing.T) {
 	assertATInvocationCount(t, caller.invocations(), quectelPCMEnable, 1)
 }
 
-func TestBusyQuectelVoiceModelWaitsForManualReprobe(t *testing.T) {
+func TestBusyLineGetsItsAudioCheckAfterTheCall(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		objects := quectelVoiceObjects(true)
+		callPath := testCallPath(76)
+		addCall(objects, callPath, 4)
+		caller := newFakeCaller(objects)
+		caller.owner = true
+		caller.atResponses[quectelUSBVoiceQuery] =
+			`+QCFG: "usbcfg",0x2C7C,0x125,1,1,1,1,1,0,1`
+		caller.atResponses[quectelCallListQuery] =
+			`+CLCC: 1,0,0,0,0,"+818012345678",145`
+		caller.atResponses[quectelPCMStatusQuery] = quectelPCMReadyStatus
+		provider := newTestProvider(caller)
 
-	objects := emptyLineObjects(true, false)
-	properties := objects[testModemPath][modemInterface]
-	properties["Revision"] = dbus.MakeVariant("EG25GGCR07A02M1G")
-	callPath := testCallPath(76)
-	addCall(objects, callPath, 4)
+		busy, err := provider.Snapshot(t.Context())
+		if err != nil {
+			t.Fatalf("busy Snapshot() error = %v", err)
+		}
+		if busy.Lines[0].VoiceVerification == nil ||
+			busy.Lines[0].VoiceVerification.MediaRouting != voiceVerificationProbePending {
+			t.Fatalf("busy voice verification = %+v", busy.Lines[0].VoiceVerification)
+		}
+		err = provider.ReprobeVoiceCapabilities(t.Context(), busy.Lines[0].ID)
+		assertOperationError(t, err, domain.ErrorConflict, "reprobe_voice_capabilities")
+		time.Sleep(2 * voiceProbeRetryInterval)
+		provider.observeATCalls(t.Context())
+		assertATInvocationCount(t, caller.invocations(), quectelPCMEnable, 0)
 
+		delete(objects, callPath)
+		objects[testModemPath][voiceInterface]["Calls"] =
+			dbus.MakeVariant([]dbus.ObjectPath{})
+		caller.atResponses[quectelCallListQuery] = ""
+		changes, err := provider.SubscribeChanges(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(voiceProbeRetryInterval)
+		provider.observeATCalls(t.Context())
+		if len(changes) != 1 {
+			t.Error("the audio check after the call was not announced")
+		}
+		idle, err := provider.Snapshot(t.Context())
+		if err != nil || !canCall(idle.Lines[0]) {
+			t.Fatalf("line after the call = %+v, error = %v, want calls with audio", idle.Lines, err)
+		}
+		assertATInvocationCount(t, caller.invocations(), quectelPCMEnable, 1)
+	})
+}
+
+func TestCallKeepsItsAudioWhenAnotherModuleChanges(t *testing.T) {
+	t.Parallel()
+	objects := quectelVoiceObjects(true)
+	objects[secondVoiceModemPath] = Interfaces{
+		modemInterface: {
+			"Model":               dbus.MakeVariant("QDC507"),
+			"Revision":            dbus.MakeVariant("QDC507GLEFM21"),
+			"EquipmentIdentifier": dbus.MakeVariant("867530900000002"),
+			"DeviceIdentifier":    dbus.MakeVariant("device-1"),
+			"Physdev":             dbus.MakeVariant("/sys/devices/usb1/1-3"),
+			"State":               dbus.MakeVariant(int32(8)),
+		},
+		voiceInterface: {"Calls": dbus.MakeVariant([]dbus.ObjectPath{})},
+	}
 	caller := newFakeCaller(objects)
 	caller.owner = true
 	caller.atResponses[quectelUSBVoiceQuery] =
 		`+QCFG: "usbcfg",0x2C7C,0x125,1,1,1,1,1,0,1`
+	caller.atResponses[quectelPCMStatusQuery] = quectelPCMReadyStatus
+	provider, err := newProviderWithOptions(caller, newInstanceIDsForTest("boot-two-modules"), Options{
+		QDC507VoiceRuntime:   staticQDC507VoiceRuntime{status: domain.QDC507VoiceRuntimeStatus{Configured: true, Ready: true}},
+		QDC507USBProvisioner: &recordingQDC507USBProvisioner{changed: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Snapshot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	addCall(objects, testCallPath(76), 4)
+
+	lines, err := provider.QDC507VoiceLines(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := provider.EnsureQDC507VoiceUSB(t.Context(), lines); err != nil || !changed {
+		t.Fatalf("EnsureQDC507VoiceUSB() = %t, %v", changed, err)
+	}
+	provider.QDC507VoiceRuntimeChanged()
 	caller.atResponses[quectelCallListQuery] =
 		`+CLCC: 1,0,0,0,0,"+818012345678",145`
-	caller.atResponses[quectelPCMStatusQuery] = quectelPCMReadyStatus
-	provider := newTestProvider(caller)
-
-	busy, err := provider.Snapshot(context.Background())
-	if err != nil {
-		t.Fatalf("busy Snapshot() error = %v", err)
+	during, err := provider.Snapshot(t.Context())
+	if err != nil || len(during.Calls) != 1 {
+		t.Fatalf("Snapshot() = %+v, %v", during.Calls, err)
 	}
-	if busy.Lines[0].VoiceVerification == nil ||
-		busy.Lines[0].VoiceVerification.MediaRouting != voiceVerificationProbePending {
-		t.Fatalf("busy voice verification = %+v", busy.Lines[0].VoiceVerification)
+	if !during.Calls[0].MediaAvailable || during.Calls[0].AudioPort == "" {
+		t.Fatalf("call lost its audio: %+v", during.Calls[0])
 	}
-	assertATInvocationCount(t, caller.invocations(), quectelPCMEnable, 0)
-
-	err = provider.ReprobeVoiceCapabilities(
-		context.Background(),
-		busy.Lines[0].ID,
-	)
-	assertOperationError(
-		t,
-		err,
-		domain.ErrorConflict,
-		"reprobe_voice_capabilities",
-	)
-	stillBusy, err := provider.Snapshot(context.Background())
-	if err != nil {
-		t.Fatalf("Snapshot() after rejected reprobe error = %v", err)
-	}
-	if stillBusy.Lines[0].VoiceVerification == nil ||
-		stillBusy.Lines[0].VoiceVerification.MediaRouting != voiceVerificationProbePending {
-		t.Fatalf(
-			"rejected reprobe changed cached voice verification = %+v",
-			stillBusy.Lines[0].VoiceVerification,
-		)
-	}
-	assertATInvocationCount(t, caller.invocations(), quectelPCMEnable, 0)
-
-	delete(objects, callPath)
-	objects[testModemPath][voiceInterface]["Calls"] =
-		dbus.MakeVariant([]dbus.ObjectPath{})
-	caller.atResponses[quectelCallListQuery] = ""
-
-	idle, err := provider.Snapshot(context.Background())
-	if err != nil {
-		t.Fatalf("idle Snapshot() error = %v", err)
-	}
-	if idle.Lines[0].VoiceVerification == nil ||
-		idle.Lines[0].VoiceVerification.MediaRouting != voiceVerificationProbePending {
-		t.Fatalf("cached voice verification = %+v", idle.Lines[0].VoiceVerification)
-	}
-	assertATInvocationCount(t, caller.invocations(), quectelPCMEnable, 0)
-
-	if err := provider.ReprobeVoiceCapabilities(
-		context.Background(),
-		idle.Lines[0].ID,
-	); err != nil {
-		t.Fatalf("ReprobeVoiceCapabilities() error = %v", err)
-	}
-	reprobed, err := provider.Snapshot(context.Background())
-	if err != nil {
-		t.Fatalf("reprobed Snapshot() error = %v", err)
-	}
-	if !reprobed.Lines[0].Capabilities.Media ||
-		reprobed.Lines[0].VoiceVerification == nil ||
-		reprobed.Lines[0].VoiceVerification.MediaRouting != voiceVerificationEnabled {
-		t.Fatalf("reprobed line = %+v", reprobed.Lines[0])
-	}
-	assertATInvocationCount(t, caller.invocations(), quectelPCMEnable, 1)
 }
 
 const secondVoiceModemPath = dbus.ObjectPath("/org/freedesktop/ModemManager1/Modem/1")
@@ -764,7 +780,15 @@ func TestLineCanCallOnceItsModemAnswers(t *testing.T) {
 				}
 
 				silent = false
+				changes, err := provider.SubscribeChanges(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
 				time.Sleep(2 * time.Minute)
+				provider.observeATCalls(t.Context())
+				if len(changes) != 1 {
+					t.Error("the line that can call again was not announced")
+				}
 				snapshot, err := timedSnapshot(t, provider)
 				if err != nil {
 					t.Fatalf("Snapshot() error = %v", err)

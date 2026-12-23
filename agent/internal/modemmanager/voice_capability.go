@@ -40,7 +40,8 @@ type voiceProbeResult struct {
 	usbConfiguration string
 	mediaRouting     string
 	reason           string
-	// retryAt is set while the modem has left a voice query unanswered.
+	qdc507           bool
+	// retryAt is set until the modem has answered every voice query while idle.
 	retryAt time.Time
 }
 
@@ -218,12 +219,15 @@ func (p *Provider) probeQuectelVoice(
 		result.retryAt = p.now().Add(voiceProbeRetryInterval)
 	}
 	p.voiceProbes[key] = result
+	if found && (result.callControl != known.callControl || result.media != known.media) {
+		p.publishChange()
+	}
 	return result
 }
 
-// readQuectelVoice reports false when the modem left a query unanswered, or was
-// busy after it did, so its voice support is still unknown. Call control it
-// confirmed earlier stays.
+// readQuectelVoice reports false when the modem left a query unanswered or was
+// busy, so its voice support is still unknown. Call control it confirmed earlier
+// stays.
 func (p *Provider) readQuectelVoice(
 	ctx context.Context,
 	operation string,
@@ -237,6 +241,7 @@ func (p *Provider) readQuectelVoice(
 	result := voiceProbeResult{
 		callControl:   line.Capabilities.VoiceInterface || known.callControl,
 		atCallControl: known.atCallControl,
+		qdc507:        isQDC507Line(line),
 	}
 	usbVoiceResponse, usbErr := p.commandATPath(ctx, path, operation, quectelUSBVoiceQuery)
 	if usbErr != nil {
@@ -296,7 +301,7 @@ func (p *Provider) readQuectelVoice(
 	if len(callRecords) > 0 {
 		result.mediaRouting = voiceVerificationProbePending
 		result.reason = "PCM voice routing was not probed because the line was busy"
-		return result, known.retryAt.IsZero()
+		return result, false
 	}
 
 	result, mediaErr := p.applyQuectelMediaRouting(ctx, operation, path, result)

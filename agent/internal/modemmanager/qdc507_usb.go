@@ -165,8 +165,5 @@ func (p *Provider) EnsureQDC507VoiceUSB(
 			failures = append(failures, fmt.Errorf("%s: %w", line.ID, ensureErr))
 		}
 	}
-	if changed {
-		p.clearVoiceProbes()
-	}
 	return changed, errors.Join(failures...)
 }
