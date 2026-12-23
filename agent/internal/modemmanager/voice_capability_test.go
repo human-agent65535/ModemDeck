@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
@@ -685,6 +687,259 @@ func TestBusyQuectelVoiceModelWaitsForManualReprobe(t *testing.T) {
 		t.Fatalf("reprobed line = %+v", reprobed.Lines[0])
 	}
 	assertATInvocationCount(t, caller.invocations(), quectelPCMEnable, 1)
+}
+
+const secondVoiceModemPath = dbus.ObjectPath("/org/freedesktop/ModemManager1/Modem/1")
+
+func quectelVoiceObjects(voiceInterface bool) ManagedObjects {
+	objects := emptyLineObjects(voiceInterface, false)
+	objects[testModemPath][modemInterface]["Revision"] =
+		dbus.MakeVariant("EG25GGCR07A02M1G")
+	return objects
+}
+
+// newSilencingProvider answers voice queries like a healthy modem, except for
+// commands that silent selects: those end in ModemManager's response timeout.
+func newSilencingProvider(
+	objects ManagedObjects,
+	silent func(path dbus.ObjectPath, command string) bool,
+) (*Provider, *fakeCaller) {
+	caller := newFakeCaller(objects)
+	caller.owner = true
+	caller.atResponses[quectelUSBVoiceQuery] =
+		`+QCFG: "usbcfg",0x2C7C,0x125,1,1,1,1,1,0,1`
+	caller.atResponses[quectelPCMStatusQuery] = quectelPCMReadyStatus
+	return newTestProvider(cleanupTestBus{caller, func(
+		ctx context.Context,
+		_ string,
+		path dbus.ObjectPath,
+		method string,
+		args []any,
+	) error {
+		if method != modemInterface+".Command" || !silent(path, args[0].(string)) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(modemCommandTimeoutSeconds) * time.Second):
+			return dbus.NewError(serialErrorPrefix+"ResponseTimeout", nil)
+		}
+	}}), caller
+}
+
+// timedSnapshot reads a snapshot the way the API does: it gives up after five
+// seconds.
+func timedSnapshot(t *testing.T, provider *Provider) (domain.Snapshot, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	snapshot, err := provider.Snapshot(ctx)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return snapshot, err
+}
+
+func canCall(line domain.Line) bool {
+	return line.Capabilities.Dial && line.Capabilities.AnswerCall && line.Capabilities.Media
+}
+
+func TestLineCanCallOnceItsModemAnswers(t *testing.T) {
+	t.Parallel()
+
+	for name, voiceInterface := range map[string]bool{
+		"calls listed by ModemManager": true,
+		"calls read over AT":           false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				silent := true
+				provider, _ := newSilencingProvider(
+					quectelVoiceObjects(voiceInterface),
+					func(dbus.ObjectPath, string) bool { return silent },
+				)
+				if snapshot, err := timedSnapshot(t, provider); err == nil {
+					t.Fatalf("snapshot from a silent modem = %+v, want no answer", snapshot)
+				}
+
+				silent = false
+				time.Sleep(2 * time.Minute)
+				snapshot, err := timedSnapshot(t, provider)
+				if err != nil {
+					t.Fatalf("Snapshot() error = %v", err)
+				}
+				if !canCall(snapshot.Lines[0]) {
+					t.Fatalf(
+						"line after its modem answers = %+v, verification = %+v, want calls with audio",
+						snapshot.Lines[0].Capabilities,
+						snapshot.Lines[0].VoiceVerification,
+					)
+				}
+			})
+		})
+	}
+}
+
+func TestSilentModemDoesNotKeepOtherLinesFromCalling(t *testing.T) {
+	t.Parallel()
+
+	for _, silentPath := range []dbus.ObjectPath{testModemPath, secondVoiceModemPath} {
+		t.Run(string(silentPath), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				objects := quectelVoiceObjects(true)
+				objects[secondVoiceModemPath] = Interfaces{
+					modemInterface: {
+						"Revision":            dbus.MakeVariant("EG25GGCR07A02M1G"),
+						"EquipmentIdentifier": dbus.MakeVariant("867530900000002"),
+						"DeviceIdentifier":    dbus.MakeVariant("device-1"),
+						"Physdev":             dbus.MakeVariant("/sys/devices/usb1/1-3"),
+						"State":               dbus.MakeVariant(int32(8)),
+					},
+					voiceInterface: {"Calls": dbus.MakeVariant([]dbus.ObjectPath{})},
+				}
+				provider, _ := newSilencingProvider(
+					objects,
+					func(path dbus.ObjectPath, _ string) bool { return path == silentPath },
+				)
+				_, _ = timedSnapshot(t, provider)
+
+				for range 20 {
+					time.Sleep(10 * time.Second)
+					snapshot, err := timedSnapshot(t, provider)
+					if err != nil {
+						t.Fatalf("a silent modem kept every line from updating: %v", err)
+					}
+					for _, line := range snapshot.Lines {
+						silent := line.EquipmentIdentifier == "867530900000001"
+						if silentPath == secondVoiceModemPath {
+							silent = !silent
+						}
+						if canCall(line) == silent {
+							t.Fatalf("silent = %t, capabilities = %+v", silent, line.Capabilities)
+						}
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestLineCanCallAgainAfterAnUnansweredAudioCheck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		silent := false
+		provider, caller := newSilencingProvider(
+			quectelVoiceObjects(true),
+			func(dbus.ObjectPath, string) bool { return silent },
+		)
+		snapshot, err := timedSnapshot(t, provider)
+		if err != nil || !canCall(snapshot.Lines[0]) {
+			t.Fatalf("healthy snapshot = %+v, error = %v", snapshot, err)
+		}
+
+		silent = true
+		if _, err := provider.StartCall(t.Context(), domain.StartCallRequest{
+			RequestID:             "unanswered-audio-check",
+			LineID:                snapshot.Lines[0].ID,
+			Number:                "+818012345678",
+			ExpectedSIMIdentifier: testSIMIdentifier,
+		}); err != nil {
+			t.Fatalf("StartCall() error = %v", err)
+		}
+		silent = false
+
+		// The conversation is still going on when the modem is asked again.
+		caller.atResponses[quectelCallListQuery] =
+			`+CLCC: 1,0,0,0,0,"+818012345678",145`
+		for range 4 {
+			time.Sleep(30 * time.Second)
+			if _, err := timedSnapshot(t, provider); err != nil {
+				t.Fatalf("Snapshot() during the call error = %v", err)
+			}
+		}
+		caller.atResponses[quectelCallListQuery] = ""
+
+		time.Sleep(2 * time.Minute)
+		snapshot, err = timedSnapshot(t, provider)
+		if err != nil {
+			t.Fatalf("Snapshot() error = %v", err)
+		}
+		if !canCall(snapshot.Lines[0]) {
+			t.Fatalf(
+				"line after the call = %+v, verification = %+v, want calls with audio",
+				snapshot.Lines[0].Capabilities,
+				snapshot.Lines[0].VoiceVerification,
+			)
+		}
+	})
+}
+
+func TestAnsweredCallKeepsAudioAfterAnUnansweredProbe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		silent := true
+		objects := quectelVoiceObjects(true)
+		provider, caller := newSilencingProvider(
+			objects,
+			func(dbus.ObjectPath, string) bool { return silent },
+		)
+		_, _ = timedSnapshot(t, provider)
+		silent = false
+
+		callPath := testCallPath(76)
+		addCall(objects, callPath, 3)
+		ringing, err := timedSnapshot(t, provider)
+		if err != nil || len(ringing.Calls) != 1 {
+			t.Fatalf("ringing snapshot calls = %+v, error = %v", ringing.Calls, err)
+		}
+		if _, err := provider.AnswerCall(t.Context(), domain.CallCommandRequest{
+			RequestID: "answer",
+			CallID:    ringing.Calls[0].ID,
+		}); err != nil {
+			t.Fatalf("AnswerCall() error = %v", err)
+		}
+		objects[callPath][callInterface]["State"] = dbus.MakeVariant(int32(4))
+		caller.atResponses[quectelCallListQuery] =
+			`+CLCC: 1,1,0,0,0,"+818012345678",145`
+
+		time.Sleep(2 * time.Minute)
+		active, err := timedSnapshot(t, provider)
+		if err != nil || len(active.Calls) != 1 {
+			t.Fatalf("active snapshot calls = %+v, error = %v", active.Calls, err)
+		}
+		if !active.Calls[0].MediaAvailable {
+			t.Fatalf("answered call lost its audio: %+v", active.Calls[0])
+		}
+	})
+}
+
+func TestActiveCallCanStillBeHungUpAfterAnUnansweredRetry(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		silent := func(command string) bool { return command == quectelPCMEnable }
+		provider, caller := newSilencingProvider(
+			quectelVoiceObjects(false),
+			func(_ dbus.ObjectPath, command string) bool { return silent(command) },
+		)
+		_, _ = timedSnapshot(t, provider)
+		caller.atResponses[quectelCallListQuery] =
+			`+CLCC: 1,1,0,0,0,"+818012345678",145`
+
+		time.Sleep(2 * time.Minute)
+		silent = func(string) bool { return true }
+		_, _ = timedSnapshot(t, provider)
+
+		time.Sleep(30 * time.Second)
+		silent = func(string) bool { return false }
+		snapshot, err := timedSnapshot(t, provider)
+		if err != nil || len(snapshot.Calls) != 1 {
+			t.Fatalf("active snapshot calls = %+v, error = %v", snapshot.Calls, err)
+		}
+		if !snapshot.Lines[0].Capabilities.HangupCall {
+			t.Fatalf("active call cannot be hung up: %+v", snapshot.Lines[0].Capabilities)
+		}
+	})
 }
 
 func TestFirstSnapshotProjectsATCallObservedByVoiceProbe(t *testing.T) {
