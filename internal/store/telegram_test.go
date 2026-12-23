@@ -98,15 +98,17 @@ func TestTelegramCheckpointReplyBindingAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTelegramUnit() error = %v", err)
 	}
-	if err := repository.AdvanceTelegramOffset(ctx, unit.ID, 15); err != nil {
-		t.Fatalf("AdvanceTelegramOffset() error = %v", err)
+	for _, next := range []int64{15, 7} {
+		if err := repository.AdvanceTelegramOffset(ctx, unit.ID, next); err != nil {
+			t.Fatalf("AdvanceTelegramOffset(%d) error = %v", next, err)
+		}
+		offset, err := repository.TelegramNextOffset(ctx, unit.ID)
+		if err != nil || offset != next {
+			t.Fatalf("TelegramNextOffset() = %d, error = %v, want %d", offset, err, next)
+		}
 	}
-	if err := repository.AdvanceTelegramOffset(ctx, unit.ID, 14); !errors.Is(err, ErrTelegramCheckpointRegression) {
-		t.Fatalf("regressing AdvanceTelegramOffset() error = %v", err)
-	}
-	offset, err := repository.TelegramNextOffset(ctx, unit.ID)
-	if err != nil || offset != 15 {
-		t.Fatalf("TelegramNextOffset() = %d, error = %v", offset, err)
+	if err := repository.AdvanceTelegramOffset(ctx, "unknown", 1); !errors.Is(err, ErrTelegramUnitNotFound) {
+		t.Fatalf("AdvanceTelegramOffset(unknown) error = %v", err)
 	}
 
 	binding := TelegramReplyBinding{LineID: "line-1", Number: "+818012345678"}

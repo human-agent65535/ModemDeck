@@ -16,7 +16,7 @@ type UpdateHandler interface {
 
 type Checkpoint interface {
 	// A Checkpoint instance must be durably scoped to exactly one Bot API
-	// identity. Advance must reject regressions.
+	// identity. The offset can become lower when Telegram restarts its numbering.
 	NextOffset(context.Context) (int64, error)
 	Advance(context.Context, int64) error
 }
@@ -129,7 +129,12 @@ func (p *Poller) Run(ctx context.Context) error {
 		sort.Slice(updates, func(i, j int) bool {
 			return updates[i].UpdateID < updates[j].UpdateID
 		})
-		advanced := false
+		if len(updates) > 0 {
+			// Telegram forgets updates below the offset it was asked for, so all
+			// of these are new. After a week without any it numbers the next one
+			// at random, possibly lower: https://core.telegram.org/bots/api#update
+			nextOffset = updates[0].UpdateID
+		}
 		for _, update := range updates {
 			if update.UpdateID < nextOffset {
 				continue
@@ -156,11 +161,10 @@ func (p *Poller) Run(ctx context.Context) error {
 				return &OperationError{Operation: "advance_telegram_offset", Kind: errorClass(err), Err: err}
 			}
 			nextOffset = candidate
-			advanced = true
 			p.observe(ctx, Event{Kind: EventUpdateHandled, Operation: "handle_update", UpdateID: update.UpdateID})
 		}
 
-		if !advanced {
+		if len(updates) == 0 {
 			elapsed := p.now().Sub(started)
 			if remaining := p.options.MinimumEmptyInterval - elapsed; remaining > 0 {
 				if err := p.sleep(ctx, remaining); err != nil {
@@ -268,9 +272,6 @@ func (c *MemoryCheckpoint) NextOffset(context.Context) (int64, error) {
 func (c *MemoryCheckpoint) Advance(_ context.Context, nextOffset int64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if nextOffset < c.nextOffset {
-		return fmt.Errorf("telegram checkpoint cannot move backwards")
-	}
 	c.nextOffset = nextOffset
 	return nil
 }

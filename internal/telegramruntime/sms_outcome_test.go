@@ -3,15 +3,12 @@ package telegramruntime
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
 	"github.com/human-agent65535/modemdeck/internal/communication"
 	"github.com/human-agent65535/modemdeck/internal/messageevents"
-	platformdb "github.com/human-agent65535/modemdeck/internal/platform/database"
-	"github.com/human-agent65535/modemdeck/internal/store"
 	"github.com/human-agent65535/modemdeck/internal/telegram"
 )
 
@@ -63,15 +60,7 @@ func (r *replyRecorder) SendMessage(_ context.Context, request telegram.SendMess
 func replyThroughBot(t *testing.T, agent *smsAgent) []string {
 	t.Helper()
 	ctx := context.Background()
-	db, err := platformdb.Open(ctx, platformdb.Config{TargetPath: filepath.Join(t.TempDir(), "bot.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	repository, err := store.New(db)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repository := newBotStore(t)
 	communications, err := communication.New(agent, repository, messageevents.NewBuffer(8))
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +72,7 @@ func replyThroughBot(t *testing.T, agent *smsAgent) []string {
 	bot := &replyRecorder{}
 	runtime := adapters{communications: communications, repository: repository}
 	service, err := telegram.NewService(telegram.Config{
-		Enabled: true, BotToken: "100001:abcdefghijklmnopqrstuvwxyz", ChatID: 42, AdminID: 7, LineScopeMode: "all",
+		Enabled: true, BotToken: botToken, ChatID: botChat, AdminID: botAdmin, LineScopeMode: "all",
 	}, telegram.Dependencies{
 		Bot: bot, Lines: runtime, SMS: runtime, Calls: runtime, SMSSender: runtime,
 		Replies: runtime, Read: runtime, CallRead: runtime,
@@ -92,7 +81,7 @@ func replyThroughBot(t *testing.T, agent *smsAgent) []string {
 		t.Fatal(err)
 	}
 	update := telegram.Update{UpdateID: 9, Message: &telegram.Message{
-		MessageID: 1, Chat: telegram.Chat{ID: 42}, From: &telegram.BotUser{ID: 7},
+		MessageID: 1, Chat: telegram.Chat{ID: botChat}, From: &telegram.BotUser{ID: botAdmin},
 		Text: "/reply " + status.Lines[0].ID + " +818012345678 see you at seven",
 	}}
 	for range 2 {

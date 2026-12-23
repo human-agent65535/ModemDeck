@@ -12,7 +12,6 @@ import (
 var (
 	ErrTelegramUnitNotFound         = errors.New("telegram unit not found")
 	ErrTelegramUnitRevisionConflict = errors.New("telegram unit revision conflict")
-	ErrTelegramCheckpointRegression = errors.New("telegram checkpoint cannot move backwards")
 	ErrTelegramReplyBindingNotFound = errors.New("telegram reply binding not found")
 )
 
@@ -350,16 +349,15 @@ func (s *Store) TelegramNextOffset(ctx context.Context, id string) (int64, error
 
 func (s *Store) AdvanceTelegramOffset(ctx context.Context, id string, next int64) error {
 	if next < 0 {
-		return ErrTelegramCheckpointRegression
+		return errors.New("advance telegram checkpoint: offset must not be negative")
 	}
 	result, err := s.database.ExecContext(
 		ctx,
 		`UPDATE modemdeck_telegram_units
 		 SET next_update_offset = ?, updated_at = CURRENT_TIMESTAMP
-		 WHERE id = ? AND next_update_offset <= ?`,
+		 WHERE id = ?`,
 		next,
 		strings.TrimSpace(id),
-		next,
 	)
 	if err != nil {
 		return fmt.Errorf("advance telegram checkpoint: %w", err)
@@ -368,22 +366,10 @@ func (s *Store) AdvanceTelegramOffset(ctx context.Context, id string, next int64
 	if err != nil {
 		return fmt.Errorf("read telegram checkpoint update count: %w", err)
 	}
-	if affected == 1 {
-		return nil
-	}
-	var current int64
-	err = s.database.QueryRowContext(
-		ctx,
-		"SELECT next_update_offset FROM modemdeck_telegram_units WHERE id = ?",
-		strings.TrimSpace(id),
-	).Scan(&current)
-	if errors.Is(err, sql.ErrNoRows) {
+	if affected == 0 {
 		return ErrTelegramUnitNotFound
 	}
-	if err != nil {
-		return fmt.Errorf("inspect telegram checkpoint: %w", err)
-	}
-	return fmt.Errorf("%w: current %d, requested %d", ErrTelegramCheckpointRegression, current, next)
+	return nil
 }
 
 func (s *Store) BindTelegramReply(

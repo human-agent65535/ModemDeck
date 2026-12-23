@@ -174,42 +174,6 @@ func TestPollerThrottlesImmediateEmptyResponses(t *testing.T) {
 	}
 }
 
-func TestPollerThrottlesResponsesContainingOnlyStaleUpdates(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var calls int
-	bot := botStub{updates: func(context.Context, GetUpdatesRequest) ([]Update, error) {
-		calls++
-		if calls == 1 {
-			return []Update{{UpdateID: 9}}, nil
-		}
-		cancel()
-		return nil, context.Canceled
-	}}
-	poller := mustPoller(t, bot, updateHandlerFunc(func(context.Context, Update) error {
-		t.Fatal("stale update was handled")
-		return nil
-	}), &checkpointRecorder{next: 10}, nil, PollOptions{
-		MinimumEmptyInterval: 300 * time.Millisecond,
-	})
-	fixedNow := time.Date(2026, 7, 23, 0, 0, 0, 0, time.UTC)
-	poller.now = func() time.Time { return fixedNow }
-	var sleeps []time.Duration
-	poller.sleep = func(_ context.Context, duration time.Duration) error {
-		sleeps = append(sleeps, duration)
-		return nil
-	}
-
-	if err := poller.Run(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if !reflect.DeepEqual(sleeps, []time.Duration{300 * time.Millisecond}) {
-		t.Fatalf("sleeps = %#v", sleeps)
-	}
-}
-
 func TestPollerStopsOnCheckpointFailureWithoutRefetch(t *testing.T) {
 	t.Parallel()
 
@@ -256,18 +220,12 @@ func TestPollerOptionValidation(t *testing.T) {
 	}
 }
 
-func TestMemoryCheckpointRejectsRegressionAndIsConcurrentSafe(t *testing.T) {
+func TestMemoryCheckpointIsConcurrentSafe(t *testing.T) {
 	t.Parallel()
 
 	checkpoint, err := NewMemoryCheckpoint(10)
 	if err != nil {
 		t.Fatalf("NewMemoryCheckpoint() error = %v", err)
-	}
-	if err := checkpoint.Advance(context.Background(), 12); err != nil {
-		t.Fatalf("Advance(12) error = %v", err)
-	}
-	if err := checkpoint.Advance(context.Background(), 11); err == nil {
-		t.Fatal("Advance(11) returned nil error")
 	}
 
 	var wait sync.WaitGroup
@@ -408,9 +366,6 @@ func (c *checkpointRecorder) Advance(_ context.Context, next int64) error {
 	defer c.mu.Unlock()
 	if c.advanceErr != nil {
 		return c.advanceErr
-	}
-	if next < c.next {
-		return errors.New("regression")
 	}
 	c.next = next
 	c.advances = append(c.advances, next)
