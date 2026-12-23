@@ -916,6 +916,7 @@ export default {
     conversationForbidden: '無權檢視這段對話',
     conversationLoadFailed: '無法載入對話',
     conversationEmpty: '這段對話還沒有簡訊',
+    noText: '沒有文字內容，可能是多媒體簡訊',
     viewExistingConversation: '檢視該線路上的已有對話',
     sendingLine: '傳送線路',
     unsupported: '不支援簡訊',

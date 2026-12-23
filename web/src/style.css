@@ -2117,6 +2117,10 @@ dd {
   white-space: pre-wrap;
 }
 
+.message-bubble p.is-empty {
+  color: var(--muted);
+}
+
 .message-bubble span {
   display: block;
   margin-top: 2px;

@@ -265,9 +265,6 @@ func (s *Service) NotifyIncomingSMS(ctx context.Context, incoming IncomingSMS) e
 	if err := validateLineID(incoming.LineID); err != nil {
 		return &OperationError{Operation: "notify_incoming_sms", Kind: "invalid_line", Err: err}
 	}
-	if strings.TrimSpace(incoming.Body) == "" {
-		return &OperationError{Operation: "notify_incoming_sms", Kind: "invalid_body", Err: errors.New("SMS body is empty")}
-	}
 
 	displayPeer, _, replyable := notificationPeer(incoming.From)
 	if contactName := singleLine(incoming.ContactName); contactName != "" {
@@ -812,6 +809,13 @@ func singleLine(value string) string {
 
 const smsMessageDivider = "────────"
 
+func smsText(body string) string {
+	if text := strings.TrimSpace(body); text != "" {
+		return text
+	}
+	return "（没有文字内容，可能是彩信）"
+}
+
 func formatSMS(messages []SMS, lines []Line) string {
 	if len(messages) == 0 {
 		return "没有短信。"
@@ -849,7 +853,7 @@ func formatSMS(messages []SMS, lines []Line) string {
 			fmt.Fprintf(&builder, "\n时间：%s", message.ReceivedAt.Format(time.RFC3339))
 		}
 		builder.WriteByte('\n')
-		builder.WriteString(truncateRunes(strings.TrimSpace(message.Body), 320))
+		builder.WriteString(truncateRunes(smsText(message.Body), 320))
 	}
 	return truncateRunes(strings.TrimSpace(builder.String()), MaxTelegramMessageRunes)
 }
@@ -867,7 +871,7 @@ func formatIncomingSMS(
 		fmt.Fprintf(&builder, "\n时间：%s", incoming.ReceivedAt.Format(time.RFC3339))
 	}
 	builder.WriteString("\n\n")
-	builder.WriteString(strings.TrimSpace(incoming.Body))
+	builder.WriteString(smsText(incoming.Body))
 	if replyable {
 		builder.WriteString("\n\n直接回复此消息即可发送短信。")
 	} else {

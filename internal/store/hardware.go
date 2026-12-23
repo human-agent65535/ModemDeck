@@ -814,9 +814,8 @@ func upsertHardwareMessage(
 	} else if message.DeliveryStatus == MessageDeliveryUnknown {
 		message.DeliveryStatus = MessageDeliverySubmitted
 	}
-	if message.LineID == "" || message.EndpointLineID == "" ||
-		message.Number == "" || message.Text == "" {
-		return Message{}, false, fmt.Errorf("%w: message identity or content is empty", ErrSnapshotInvalid)
+	if message.LineID == "" || message.EndpointLineID == "" || message.Number == "" {
+		return Message{}, false, fmt.Errorf("%w: message identity is empty", ErrSnapshotInvalid)
 	}
 	if message.Direction != "incoming" && message.Direction != "outgoing" {
 		return Message{}, false, fmt.Errorf("%w: invalid message direction", ErrSnapshotInvalid)

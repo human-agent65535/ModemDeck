@@ -838,11 +838,34 @@ func TestServiceReportsSendResponseFailureSafely(t *testing.T) {
 	}
 }
 
+func TestSMSWithoutTextIsAnnouncedAndListed(t *testing.T) {
+	t.Parallel()
+	const notice = "（没有文字内容，可能是彩信）"
+	var sent []string
+	dependencies := completeDependencies()
+	dependencies.Bot = botStub{send: func(_ context.Context, request SendMessageRequest) (Message, error) {
+		sent = append(sent, request.Text)
+		return Message{MessageID: 1, Chat: Chat{ID: request.ChatID}}, nil
+	}}
+	service := mustService(t, validServiceConfig(), dependencies)
+	if err := service.NotifyIncomingSMS(context.Background(), IncomingSMS{
+		LineID: "line-a",
+		From:   "+818012345678",
+	}); err != nil {
+		t.Fatalf("NotifyIncomingSMS() error = %v", err)
+	}
+	if len(sent) != 1 || !strings.Contains(sent[0], notice) {
+		t.Fatalf("notification = %q, want it to say the message has no text", sent)
+	}
+	if list := formatSMS([]SMS{{LineID: "line-a", Peer: "+818012345678"}}, nil); !strings.Contains(list, notice) {
+		t.Fatalf("recent messages = %q, want it to say the message has no text", list)
+	}
+}
+
 func TestServiceNotificationFailuresAreTypedAndSafe(t *testing.T) {
 	t.Parallel()
 
 	t.Run("invalid inputs", func(t *testing.T) {
-		service := mustService(t, validServiceConfig(), completeDependencies())
 		allLinesConfig := validServiceConfig()
 		allLinesConfig.LineScopes = nil
 		allLinesService := mustService(t, allLinesConfig, completeDependencies())
@@ -861,16 +884,6 @@ func TestServiceNotificationFailuresAreTypedAndSafe(t *testing.T) {
 					})
 				},
 				kind: "invalid_line",
-			},
-			{
-				name: "incoming body",
-				call: func() error {
-					return service.NotifyIncomingSMS(context.Background(), IncomingSMS{
-						LineID: "line-a",
-						From:   "+818012345678",
-					})
-				},
-				kind: "invalid_body",
 			},
 		}
 		for _, test := range cases {

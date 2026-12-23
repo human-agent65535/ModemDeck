@@ -8,7 +8,6 @@ import {
   callsResource,
   communicationPeerName,
   contactsResource,
-  displayPhoneNumber,
   ensureSearchData,
   RECORD_NAME_ONLY,
   threadsResource
@@ -184,7 +183,7 @@ onBeforeUnmount(() => {
               RECORD_NAME_ONLY
             )
           }}</span>
-          <small>{{ thread.last_content || displayPhoneNumber(thread.peer, thread.line_id) }}</small>
+          <small>{{ thread.last_content || t('messages.noText') }}</small>
         </button>
       </template>
 

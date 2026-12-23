@@ -1394,7 +1394,7 @@ onBeforeUnmount(() => {
               ]"
             >
               <div class="message-bubble">
-                <p>{{ message.content }}</p>
+                <p :class="{ 'is-empty': !message.content }">{{ message.content || t('messages.noText') }}</p>
                 <span class="num">
                   {{ formatMessageTime(message.timestamp) }}
                   <template

@@ -902,6 +902,7 @@ export default {
     "conversationForbidden": "Bạn không có quyền truy cập vào cuộc trò chuyện này",
     "conversationLoadFailed": "Không thể tải cuộc trò chuyện",
     "conversationEmpty": "Cuộc trò chuyện này chưa có tin nhắn nào",
+    "noText": "Không có nội dung văn bản. Có thể là tin nhắn MMS.",
     "viewExistingConversation": "Xem cuộc trò chuyện hiện có trên đường dây này",
     "sendingLine": "Đường dây gửi",
     "unsupported": "Tin nhắn không được hỗ trợ",

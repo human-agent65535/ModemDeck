@@ -902,6 +902,7 @@ export default {
     "conversationForbidden": "この会話にアクセスできません",
     "conversationLoadFailed": "会話を読み込めません",
     "conversationEmpty": "この会話にはまだメッセージがありません",
+    "noText": "本文がありません。MMSの可能性があります",
     "viewExistingConversation": "この回線の既存の会話を表示する",
     "sendingLine": "送信回線",
     "unsupported": "メッセージはサポートされていません",

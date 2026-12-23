@@ -2838,7 +2838,7 @@ func projectSnapshot(
 	messages := make([]store.HardwareMessage, 0, len(snapshot.Messages))
 	for _, message := range snapshot.Messages {
 		line, found := lineIndex[message.LineID]
-		if !found || strings.TrimSpace(message.Number) == "" || strings.TrimSpace(message.Text) == "" {
+		if !found || strings.TrimSpace(message.Number) == "" {
 			continue
 		}
 		finalState := "sent"

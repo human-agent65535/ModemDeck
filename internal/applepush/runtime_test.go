@@ -305,6 +305,27 @@ func TestRuntimeBuildsDurableAlertAndVoIPPayloads(t *testing.T) {
 	}
 }
 
+func TestIncomingMessageWithoutTextStillAlerts(t *testing.T) {
+	now := time.Date(2026, time.August, 9, 5, 0, 0, 0, time.UTC)
+	repository := newFakePushRepository()
+	sender := &fakePushSender{bundleID: "com.example.modemdeck"}
+	runtime := testRuntime(t, repository, sender, now)
+	sms := exampleDelivery(now, store.NotificationIncomingSMS, store.IOSPushTokenAPNS)
+	sms.Body = ""
+	repository.add(sms, store.NotificationPending, now)
+
+	if !runtime.deliverOutboxEntry(context.Background(), sms) {
+		t.Fatal("the message was not sent")
+	}
+	payload, err := json.Marshal(sender.sent()[0].Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !jsonContains(t, payload, `"body":"No text. It may be an MMS."`) {
+		t.Fatalf("alert payload = %s, want it to say the message has no text", payload)
+	}
+}
+
 func TestRuntimeSynchronizesAbsoluteBadgeOnEveryPairedDevice(t *testing.T) {
 	now := time.Date(2026, time.August, 9, 5, 15, 0, 0, time.UTC)
 	repository := newFakePushRepository()

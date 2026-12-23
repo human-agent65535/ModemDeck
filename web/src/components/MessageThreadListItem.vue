@@ -73,7 +73,7 @@ const { t } = useI18n()
       <strong>{{ name }}</strong>
       <span class="message-thread-meta">
         <LineTag :line="line" :fallback="lineFallback" variant="dot" />
-        <small>{{ thread.last_content || peer }}</small>
+        <small>{{ thread.last_content || t('messages.noText') }}</small>
       </span>
     </span>
     <ListItemStatusRail

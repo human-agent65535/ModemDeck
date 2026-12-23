@@ -561,6 +561,9 @@ func (runtime *Runtime) notificationForDelivery(
 			payload.APS.Alert.Title = "New message"
 		}
 		payload.APS.Alert.Body = truncateAlert(delivery.Body)
+		if payload.APS.Alert.Body == "" {
+			payload.APS.Alert.Body = "No text. It may be an MMS."
+		}
 		payload.APS.Sound = "default"
 		payload.APS.ThreadID = truncateBytes(threadKey, 64)
 		summary, err := runtime.repository.MessageUnreadSummaryForUser(ctx, delivery.UserID)

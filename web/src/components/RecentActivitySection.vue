@@ -45,7 +45,7 @@ function title(activity: CommunicationActivity): string {
 }
 
 function detail(activity: CommunicationActivity): string {
-  if (activity.kind === 'message') return activity.thread.last_content || ''
+  if (activity.kind === 'message') return activity.thread.last_content || t('messages.noText')
   return activity.call.duration_seconds > 0 ? formatCompletedDuration(activity.call.duration_seconds) : ''
 }
 

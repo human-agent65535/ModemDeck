@@ -902,6 +902,7 @@ export default {
     "conversationForbidden": "Você não tem acesso a esta conversa",
     "conversationLoadFailed": "Não foi possível carregar a conversa",
     "conversationEmpty": "Esta conversa ainda não tem mensagens",
+    "noText": "Sem texto. Pode ser um MMS.",
     "viewExistingConversation": "Ver a conversa existente nesta linha",
     "sendingLine": "Linha de envio",
     "unsupported": "Mensagens não suportadas",
