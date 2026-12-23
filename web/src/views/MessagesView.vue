@@ -871,7 +871,7 @@ async function submit(): Promise<void> {
           CONTACT_NAME_FIRST
         ),
         text: send.input.content,
-        error: message
+        error: failure === 'uncertain' ? t('messages.sendAlreadySubmitted') : message
       }))
       return
     }

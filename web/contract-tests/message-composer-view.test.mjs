@@ -371,6 +371,28 @@ test('a new message that fails after its composer closed is quoted in the notice
   assert.match(feedbackState.items[0]?.message || '', /555.?0189.*nice to meet you/)
 })
 
+test('a notice does not ask to send a message again that may have gone out', async t => {
+  resetFeedback(); t.after(resetFeedback)
+  const c = await mountMessagesView(t)
+  const failAfterClosing = async (index, error) => {
+    c.state.startMessage(); await flushView()
+    c.state.editRecipient('+12025550189')
+    c.state.draft = 'nice to meet you'; await flushView()
+    const pending = c.state.submit()
+    c.state.backToList(); await flushView()
+    c.sends[index].reject(error)
+    await pending
+    return feedbackState.items.at(-1)?.message || ''
+  }
+  const unknown = await failAfterClosing(0, new ApiError('outcome unknown', 503, 'communications_unavailable'))
+  assert.match(unknown, /nice to meet you.*may have been sent/)
+  assert.doesNotMatch(unknown, /Try again shortly/)
+
+  const refused = await failAfterClosing(1, new ApiError('line missing', 404, 'not_found'))
+  assert.match(refused, /nice to meet you/)
+  assert.doesNotMatch(refused, /may have been sent/)
+})
+
 test('signing out leaves neither the text nor a notice behind', async t => {
   resetFeedback(); t.after(resetFeedback)
   const c = await mountMessagesView(t)
