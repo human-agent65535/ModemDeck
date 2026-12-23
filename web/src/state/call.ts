@@ -22,6 +22,7 @@ import {
 } from './workspace'
 import { closeDialer, showCallSurface } from './ui'
 import {
+  callMediaState,
   claimCallMedia,
   retryCallMedia,
   startCallMediaCoordination,
@@ -46,6 +47,7 @@ const LEASED_PHASES = new Set<CallSession['phase']>([
 const CALL_LEASE_HEARTBEAT_MS = 5_000
 const NOTIFIED_CALL_HISTORY_LIMIT = 256
 const ENDED_PRESENTATION_MS = 1000
+const CALL_RETURN_MS = 15_000
 
 type PendingCallAction = '' | 'dial' | CallAction | 'dtmf'
 
@@ -80,6 +82,9 @@ let presentationGeneration = 0
 let presentationTimer: ReturnType<typeof setTimeout> | undefined
 let actionGeneration = 0
 let endingIntent: { callID: string; action: 'reject' | 'hangup' } | undefined
+// The server returns a call that a listing missed to this browser, sometimes
+// under a new ID. Its microphone must come back as it was.
+let missingCall: { call: CallSession; muted: boolean; until: number } | undefined
 
 export const callState = reactive<{
   sessions: CallSession[]
@@ -297,6 +302,8 @@ function applyForegroundSession(session: CallSession): void {
       callState.pendingAction = ''
     }
     callState.dtmfDigits = ''
+  }
+  if (newCall || (callState.session?.phase === 'ringing' && session.phase === 'active')) {
     callState.error = ''
     callState.errorStatus = 0
   }
@@ -307,9 +314,15 @@ function applyForegroundSession(session: CallSession): void {
   const ending = endingIntent?.callID === session.id
   syncCallSounds(!ending && ((owned && !claimedIncomingRinging) || incomingAvailable) ? session : null)
   // Capture is already suspended while an owned call waits for hangup confirmation.
-  if (!owned || !ending) syncCallMedia(owned ? session : null)
+  if (!owned || !ending) syncCallMedia(owned ? session : null, 'calls', !returnsUnmuted(session))
   syncCallRecording(owned || incomingAvailable ? session : null)
   if (owned) void renewActiveCallLease()
+}
+
+function returnsUnmuted(session: CallSession): boolean {
+  if (!missingCall || missingCall.muted || Date.now() > missingCall.until) return false
+  const { line_id, direction, remote_number } = missingCall.call
+  return session.line_id === line_id && session.direction === direction && session.remote_number === remote_number
 }
 
 function reconcileActiveSnapshot(
@@ -321,6 +334,10 @@ function reconcileActiveSnapshot(
     callState.sessions = liveSessions
     callState.reservations = snapshot.reservations.slice()
     return
+  }
+  const previous = ownedSession()
+  if (previous && !liveSessions.some(session => session.id === previous.id)) {
+    missingCall = { call: previous, muted: callMediaState.muted, until: Date.now() + CALL_RETURN_MS }
   }
   callState.sessions = liveSessions
   callState.reservations = snapshot.reservations.slice()

@@ -858,7 +858,11 @@ export function adoptPreparedCallMedia(session: CallSession): void {
 }
 
 // Call tests have no line; real calls need theirs to scope their media.
-export function syncCallMedia(session: (Pick<CallSession, 'id' | 'phase' | 'media_available'> & Partial<Pick<CallSession, 'line_id'>>) | null, target: CallMediaTarget = 'calls'): void {
+export function syncCallMedia(
+  session: (Pick<CallSession, 'id' | 'phase' | 'media_available'> & Partial<Pick<CallSession, 'line_id'>>) | null,
+  target: CallMediaTarget = 'calls',
+  startMuted = true
+): void {
   if (target === 'call-tests') {
     testMediaCallID = session?.id || ''
   } else if (testMediaCallID) {
@@ -896,7 +900,7 @@ export function syncCallMedia(session: (Pick<CallSession, 'id' | 'phase' | 'medi
   }
   const freshAnswer = session.id === answeredCallID
   const sameCall = callMediaState.callID === session.id
-  const muted = target === 'calls' && !freshAnswer && (!sameCall || callMediaState.muted)
+  const muted = target === 'calls' && !freshAnswer && (sameCall ? callMediaState.muted : startMuted)
   if (!session.media_available) {
     attemptedCallID = ''
     setIdle('unavailable', session.id, muted, session.line_id ? lineMediaScope(session.line_id) : '')

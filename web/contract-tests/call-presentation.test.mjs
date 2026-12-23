@@ -99,6 +99,19 @@ test('declined and cancelled calls have accurate outcomes with no fabricated con
   })
 })
 
+test('an answer reported as failed loses its error once the call connects', async t => {
+  const ringing = session({ direction: 'incoming', phase: 'ringing', control_state: 'available', active_at: undefined })
+  await runtime(t, ringing, async () => {
+    gateway.callAction = async () => { throw new Error('Timed out') }
+    await answerCall()
+    assert.equal(callState.error, translate('runtime.callActionFailed'))
+    acceptRuntimeActiveCalls({ calls: [ringing], reservations: [] })
+    assert.equal(callState.error, translate('runtime.callActionFailed'))
+    acceptRuntimeActiveCalls({ calls: [session({ direction: 'incoming' })], reservations: [] })
+    assert.equal(callState.error, '')
+  })
+})
+
 test('failed hangup keeps the live session and exposes a retryable action error', async t => {
   await runtime(t, session(), async () => {
     gateway.callAction = async () => { throw new Error('Temporary command failure') }

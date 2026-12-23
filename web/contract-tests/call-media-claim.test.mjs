@@ -528,6 +528,38 @@ for (const choice of ['unmuted', 'muted', 'another tab muted']) {
   })
 }
 
+for (const { returns, listings, enabled } of [
+  { returns: 'comes back', listings: [[], [{ id: 'call-1' }]], enabled: true },
+  { returns: 'comes back after the user muted it', listings: ['mute', [], [{ id: 'call-1' }]], enabled: false },
+  { returns: 'is listed under a new ID', listings: [[{ id: 'call-2' }]], enabled: true },
+  { returns: 'is listed under a new ID after the user muted it', listings: ['mute', [{ id: 'call-2' }]], enabled: false },
+  { returns: 'comes back, is muted and is missed again', listings: [[], [{ id: 'call-1' }], 'mute', [], [{ id: 'call-1' }]], enabled: false },
+  { returns: 'is followed by a call with someone else', listings: [[], [{ id: 'call-2', remote_number: '+810322220002' }]], enabled: false }
+]) {
+  test(`a call that a listing missed ${returns}: microphone on is ${enabled}`, async t => {
+    const a = captureTab(t, 'tab-a', browserLocks(), broadcastHub())
+    let session = { id: 'call-1', line_id: '1', direction: 'incoming', remote_number: '+810322220001', phase: 'ringing', control_state: 'available', media_available: false }
+    const call = callRuntime(t, a.media, {
+      getActiveCallSnapshot: async () => ({ calls: [session], reservations: [] }),
+      renewCallLease: async () => {},
+      callAction: async () => { session = { ...session, phase: 'active', control_state: 'owned', media_available: true } }
+    })
+    await call.requestActiveCallRefresh()
+    await call.answerCall()
+    await a.connected
+    const answered = a.track
+    for (const listing of listings) {
+      if (listing === 'mute') a.media.toggleCallMute()
+      else call.acceptRuntimeActiveCalls({ calls: listing.map(changed => ({ ...session, ...changed })), reservations: [] })
+      await tick()
+    }
+    assert.notEqual(a.track, answered)
+    assert.equal(a.atConnection.at(-1), enabled)
+    assert.equal(a.track.enabled, enabled)
+    assert.equal(a.media.callMediaState.muted, !enabled)
+  })
+}
+
 function tab(tabID, locks, hub, onClaimedElsewhere = () => undefined) {
   return createCallMediaClaims({
     tabID, locks, channel: hub.join(), muteForCall: () => undefined, onClaimedElsewhere
