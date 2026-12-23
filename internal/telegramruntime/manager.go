@@ -762,8 +762,8 @@ func notify(
 }
 
 // notificationOutcome returns the status of a notification after an attempt to
-// send it. It stays queued, to be sent after wait, only when Telegram certainly
-// does not have it, so that no message appears twice.
+// send it. It stays queued, to be sent after wait, when Telegram did not take
+// it. If the answer is missing, Telegram may have it, so it is not sent again.
 func notificationOutcome(err error) (status string, wait time.Duration) {
 	if err == nil {
 		return store.NotificationSent, 0
@@ -772,13 +772,15 @@ func notificationOutcome(err error) (status string, wait time.Duration) {
 		return store.NotificationPending, delay
 	}
 	var transportError *telegram.TransportError
-	if errors.As(err, &transportError) && transportError.Unsent {
-		return store.NotificationPending, transientRetryInitial
-	}
 	var apiError *telegram.APIError
+	var statusError *telegram.HTTPStatusError
 	var capabilityError *telegram.CapabilityUnavailableError
 	switch {
-	case errors.As(err, &apiError) && apiError.Code >= 400 && apiError.Code < 500:
+	case errors.As(err, &transportError) && transportError.Unsent,
+		errors.As(err, &apiError) && apiError.Code >= 500,
+		errors.As(err, &statusError) && statusError.StatusCode >= 500:
+		return store.NotificationPending, transientRetryInitial
+	case errors.As(err, &apiError) && apiError.Code >= 400:
 		return store.NotificationFailed, 0
 	case errors.As(err, &capabilityError):
 		return store.NotificationFailed, 0

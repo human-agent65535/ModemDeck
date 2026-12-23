@@ -85,6 +85,36 @@ func TestNotificationsWaitOutARateLimit(t *testing.T) {
 	})
 }
 
+func TestNotificationsWaitForTelegramToWorkAgain(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]string{
+		"the Bot API fails":           `{"ok":false,"error_code":502,"description":"Bad Gateway"}`,
+		"the gateway before it fails": "<html><h1>502 Bad Gateway</h1></html>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				repository := newBotStore(t)
+				createBot(t, repository, "unit-1")
+				receiveSMS(t, repository, "first", "second", "third")
+				server := newTelegramServer(t, botToken)
+				start := time.Now()
+				server.onSend = func(_ int, response http.ResponseWriter, _ *http.Request) bool {
+					if time.Since(start) > 30*time.Second {
+						return false
+					}
+					response.WriteHeader(http.StatusBadGateway)
+					_, _ = io.WriteString(response, answer)
+					return true
+				}
+				runBots(t, newBotSettings(map[string]string{"unit-1": botToken}), repository, server)
+
+				time.Sleep(time.Minute)
+				requireChat(t, server, "first", "second", "third")
+			})
+		})
+	}
+}
+
 func TestNotificationsArriveOnceTheNetworkIsBack(t *testing.T) {
 	t.Parallel()
 	for _, outage := range []time.Duration{10 * time.Second, 10 * time.Minute} {
