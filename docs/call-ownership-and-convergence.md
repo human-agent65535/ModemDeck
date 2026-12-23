@@ -16,7 +16,9 @@ multi-application high availability, or distributed locking.
 - The first session that successfully reserves or claims a call owns it until
   the authoritative call reaches a terminal state.
 - Ownership is never transferred to another session. Losing HTTP, SSE, or
-  WSS connectivity does not make a call available to another session.
+  WSS connectivity does not make a call available to another session. Only an
+  incoming call whose answer failed while it still rings goes back to every
+  session.
 - If the holder becomes an orphan, ModemDeck ends the call after a bounded
   recovery window. It does not release the call for takeover.
 - Different holders may control different lines concurrently. One holder may
@@ -143,8 +145,9 @@ The record lifecycle has these rules:
 2. When a complete authoritative snapshot observes the resulting call, the
    same object receives its call ID. No second entry is created.
 3. An incoming ringing call starts with a call ID and no holder. Claim writes
-   the holder exactly once.
-4. Once non-empty, holder ID is immutable until the call is terminal.
+   the holder. Reject writes none: the record goes straight to ending.
+4. Once non-empty, holder ID is immutable until the call is terminal, except
+   that a failed answer clears it while the call still rings.
 5. `orphanAt` is only a deadline for ending the call. Reaching it never clears
    holder ID and never changes the call to available.
 6. `ending` is one-way. It prevents new commands other than the bounded,
@@ -159,8 +162,11 @@ The record lifecycle has these rules:
    orphan deadline. If a complete snapshot binds the call before that deadline,
    the normal expiry path ends it; there is no special reconciliation goroutine.
 
-An outgoing reservation may be removed only after a definitive command failure
-that proves no call was created. An ambiguous result retains the record until
+A failed dial or answer does not say what the modem did, even when the Agent
+reports an error. One complete snapshot read after the failure decides: an
+outgoing reservation is removed only if no call belongs to it, and an answering
+session gives up its claim only if the call still rings. Without that snapshot,
+or without a reply from the Agent to an answer, the record is retained until
 one complete authoritative reconciliation resolves it. The resulting outgoing
 call normally binds by durable request ID; if the command response was lost,
 the sole pending reservation on that line may bind to the sole observed
@@ -175,17 +181,18 @@ stored as a separate state machine:
 
 1. The record holder matches the requester: `owned`.
 2. The record has another holder or is ending: `occupied`.
-3. Another owned, pending, orphaned, or ending record uses the same line:
-   `occupied`. Only an unclaimed incoming ringing record leaves its line open
-   for a first claim.
-4. The requester already owns or is reserving another call: `occupied` for
-   that requester.
-5. Otherwise, an unclaimed incoming ringing call is `available`.
-6. Every other live call is `occupied`.
+3. Another session's owned, pending, or orphaned record, or an ending record,
+   uses the same line: `occupied`. Only an unclaimed incoming ringing record
+   leaves its line open for a first claim.
+4. Otherwise, an unclaimed incoming ringing call is `available`, also to a
+   requester who is on another call. That requester can reject it; an answer is
+   refused.
+5. Every other live call is `occupied`.
 
 Call waiting may expose several hardware calls on one line, but only one record
 on that line may have a holder or pending reservation. All calls remain visible
-to authorized sessions.
+to authorized sessions, and only the holder of that line can reject a waiting
+one.
 
 ## Ownership and liveness
 
@@ -206,7 +213,9 @@ grace.
 
 When the media session finishes after its transport recovery window, the media
 runtime notifies the ownership manager and starts the orphan deadline. The
-same holder may establish a new media session before that deadline.
+same holder may establish a new media session before that deadline. The same
+holds before an outgoing call is answered: losing or failing to bind its media
+closes the media session, not the call.
 
 The media owner token remains a separate technical boundary. It prevents two
 simultaneous WSS sessions for one call; it neither grants nor transfers
@@ -281,19 +290,26 @@ DTMF does not change call phase and does not publish a calls event, but it still
 requires the exact holder and the Agent command gate.
 
 For answer, reject, and hangup, Agent not-found is reconciled with one complete
-snapshot. If the committed database projection is terminal/not-found, the
-desired postcondition has already been reached and the idempotent command
-completes successfully.
+snapshot, as is any other error the Agent reports for an answer. If the
+committed database projection is terminal, a reject or hangup has reached its
+postcondition and completes successfully; an answer is refused.
+
+A committed snapshot is what a command waits for. A failure in the lifecycle
+work that follows it is logged and does not fail the command.
 
 ## Complete call snapshots
 
 Absence closes a committed call only when the Agent has completely enumerated
 calls for the relevant hardware state. Failure to enumerate calls must fail the
-call snapshot; it must not be represented as a successful empty call list.
+call snapshot; it must not be represented as a successful empty call list. A
+line driven by AT commands that does not answer the call list query fails only
+itself: the Agent reports the calls it was last seen with, and neither dial nor
+answer, until the line answers again.
 
 The database keeps the previous committed call projection when call snapshot
 collection is incomplete. Once a complete snapshot commits, a missing call can
-be closed immediately without an arbitrary missing-call grace.
+be closed immediately without an arbitrary missing-call grace. A call that a
+later snapshot lists again is live again and loses its recorded end.
 
 ## Agent control lease
 
@@ -308,9 +324,11 @@ This prevents an expiry cleanup from taking an empty snapshot immediately
 before a previously authorized StartCall creates an uncontrolled call.
 
 An expired controller enters one cleanup-pending condition. A new controller
-is installed only after one complete snapshot and targeted cleanup succeeds; a
-transient snapshot failure leaves cleanup pending for the next ordinary lease
-tick. This is one safety gate, not a retry state machine.
+is installed after the calls on every modem were checked and ended. A line that
+could not be cleared does not hold back the others: it takes no new calls until
+the Agent, which tries again every five seconds, has cleared it. Only a failure
+to list the modems leaves the whole cleanup pending for the next ordinary lease
+tick.
 
 Within the ModemManager provider, complete snapshots and call/media commands
 also share one mutex. This preserves their order when an App HTTP request times
@@ -379,6 +397,8 @@ catalog of speculative races:
 - one holder owns at most one call, one line has at most one holder, and other
   lines remain independent;
 - same-session reconnect retains ownership and another session never takes it;
+- a call whose answer failed while it rings can be answered by any session, and
+  a session on a call can reject another one;
 - request replay and pending-reservation binding dispatch a hardware command at
   most once;
 - complete snapshots converge terminal calls, while incomplete enumeration
@@ -389,4 +409,4 @@ catalog of speculative races:
 - latest-value SSE publishes after commit, coalesces slow subscribers, and an
   older GET cannot overwrite newer pushed state;
 - Agent lease expiry waits for protected commands, cleans calls, then permits a
-  new controller.
+  new controller, holding back only a line that could not be cleared.
