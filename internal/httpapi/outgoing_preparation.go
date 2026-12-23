@@ -435,35 +435,30 @@ func sameRecordingChoice(a, b *bool) bool {
 }
 
 func (api *API) attachPreparedHardware(p *outgoingPreparation, service preparedSocketService) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	stop := context.AfterFunc(p.session.Context(), cancel)
-	defer stop()
 	api.logger.Info("outgoing media hardware await", "component", "calls", "preparation_id", p.id, "call_id", p.call.ID, "elapsed_ms", time.Since(p.created).Milliseconds())
-	err := service.BindPreparedSocket(ctx, p.id, p.call.ID, p.session)
+	err := service.BindPreparedSocket(p.session.Context(), p.id, p.call.ID, p.session)
 	if err == nil {
 		p.mu.Lock()
 		if p.state == preparationCommitted && !p.cancelRequested.Load() && p.transport != nil {
 			err = p.transport.json(map[string]any{"type": "bound", "call_id": p.call.ID, "hardware_media": true})
 		}
 		p.mu.Unlock()
-		if err == nil {
-			api.logger.Info("outgoing media hardware bound", "component", "calls", "preparation_id", p.id, "call_id", p.call.ID, "elapsed_ms", time.Since(p.created).Milliseconds())
-			return
-		}
 	}
-	api.logger.Warn("outgoing media hardware binding failed", "component", "calls", "preparation_id", p.id, "call_id", p.call.ID, "elapsed_ms", time.Since(p.created).Milliseconds(), "failure_code", callmedia.AudioFailureCode(err))
-	cleanup, cancelCleanup := context.WithTimeout(context.Background(), callControlRollbackTimeout)
-	defer cancelCleanup()
-	_ = p.session.Close(cleanup)
-	if err := api.communications.EndCall(cleanup, p.call.ID); err != nil {
-		api.logger.Warn("outgoing media binding failed cleanup", "component", "calls", "preparation_id", p.id, "call_id", p.call.ID, "error", err)
+	if err != nil {
+		api.closeOutgoingMedia(p, err)
+		return
 	}
-	p.mu.Lock()
-	if p.state != preparationCancelled {
-		p.setStateLocked(preparationFailed)
-	}
-	p.mu.Unlock()
+	api.logger.Info("outgoing media hardware bound", "component", "calls", "preparation_id", p.id, "call_id", p.call.ID, "elapsed_ms", time.Since(p.created).Milliseconds())
+}
+
+// closeOutgoingMedia gives up the audio connection of a call that was placed,
+// not the call: its holder can connect audio again, and the ownership lease
+// ends the call if the holder is gone.
+func (api *API) closeOutgoingMedia(p *outgoingPreparation, cause error) {
+	api.logger.Warn("outgoing media hardware binding failed", "component", "calls", "preparation_id", p.id, "call_id", p.call.ID, "elapsed_ms", time.Since(p.created).Milliseconds(), "failure_code", callmedia.AudioFailureCode(cause))
+	ctx, cancel := context.WithTimeout(context.Background(), callControlRollbackTimeout)
+	defer cancel()
+	_ = p.session.Close(ctx)
 }
 
 func (api *API) logPreparationRejection(p *outgoingPreparation, code string) {

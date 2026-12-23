@@ -647,20 +647,7 @@ func (api *API) commitPreparedCall(response http.ResponseWriter, request *http.R
 	preparation.call = call
 	api.logger.Info("outgoing media call binding", "component", "calls", "preparation_id", preparation.id, "request_id", requestID, "call_id", call.ID, "elapsed_ms", time.Since(preparation.created).Milliseconds())
 	if err := api.bindOutgoingMedia(request.Context(), preparation); err != nil {
-		rollbackContext, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), callControlRollbackTimeout)
-		releaseErr := api.communications.EndCall(rollbackContext, call.ID)
-		cancel()
-		if releaseErr != nil {
-			api.logger.Error(
-				"outgoing call media binding failed and the created call could not be released",
-				"component", "calls",
-				"call_id", call.ID,
-				"error", errors.Join(err, releaseErr),
-			)
-		}
-		preparation.setStateLocked(preparationFailed)
-		api.writeCallMediaError(response, request, err)
-		return
+		api.closeOutgoingMedia(preparation, err)
 	}
 	preparation.setStateLocked(preparationCommitted)
 

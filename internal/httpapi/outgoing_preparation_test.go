@@ -16,6 +16,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/calllease"
 	"github.com/human-agent65535/modemdeck/internal/callmedia"
 	"github.com/human-agent65535/modemdeck/internal/communication"
+	"github.com/human-agent65535/modemdeck/internal/mediaapp"
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
 
@@ -96,6 +97,11 @@ type outgoingHTTPFixture struct {
 
 func outgoingHTTP(t *testing.T) *outgoingHTTPFixture {
 	t.Helper()
+	return outgoingHTTPWith(t, calllease.Options{})
+}
+
+func outgoingHTTPWith(t *testing.T, options calllease.Options) *outgoingHTTPFixture {
+	t.Helper()
 	endpoint := &httpSocketEndpoint{closed: make(chan struct{}), writes: make(chan []byte, 64)}
 	var ownerLeases *calllease.Manager
 	core, err := callmedia.New(callmedia.Options{EndpointOpener: endpoint, OnOwnerStateChange: func(id string, connected bool) {
@@ -113,7 +119,7 @@ func outgoingHTTP(t *testing.T) *outgoingHTTPFixture {
 	}
 	calls := &outgoingTestCalls{}
 	communications := &outgoingTestCommunication{fakeCommunications: fakeCommunications{call: store.Call{ID: "actual-call", LineID: "line", Phase: "dialing", Direction: "outgoing"}}}
-	leases, err := calllease.New(calls, communications, calllease.Options{})
+	leases, err := calllease.New(calls, communications, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,6 +363,77 @@ func TestPreparedOwnershipActivationFailureRollsBackOnlyCreatedCall(t *testing.T
 	defer f.communications.endMu.Unlock()
 	if len(f.communications.ended) != 1 || f.communications.ended[0] != "actual-call" {
 		t.Fatal("ownership rollback ended wrong call", f.communications.ended)
+	}
+}
+
+// ringingMedia has no hardware audio to bind until the far end answers.
+type ringingMedia struct {
+	*httpSocketMedia
+	unbound chan struct{}
+}
+
+func (m *ringingMedia) BindPreparedSocket(_ context.Context, _, _ string, session *callmedia.Session) error {
+	<-session.Done()
+	close(m.unbound)
+	return mediaapp.ErrUnavailable
+}
+
+// loseAudioWhileRinging places a call that rings at the far end, then breaks the
+// caller's audio connection.
+func (f *outgoingHTTPFixture) loseAudioWhileRinging(t *testing.T) {
+	t.Helper()
+	media := &ringingMedia{f.api.callMedia.(*httpSocketMedia), make(chan struct{})}
+	f.api.callMedia = media
+	id := f.prepare(t, "request")
+	conn := f.readyPreparation(t, id)
+	f.request(t, "POST", "/api/v1/calls/preparations/"+id+"/commit", `{"audio_running":true}`, 201)
+	_ = conn.UnderlyingConn().Close()
+	<-media.unbound
+}
+
+func (f *outgoingHTTPFixture) endedCalls() []string {
+	f.communications.endMu.Lock()
+	defer f.communications.endMu.Unlock()
+	return append([]string(nil), f.communications.ended...)
+}
+
+// A network change while the far end is still ringing drops the audio
+// connection, not the call: the caller reconnects once it is answered.
+func TestCallSurvivesLosingAudioWhileItRings(t *testing.T) {
+	f := outgoingHTTP(t)
+	f.loseAudioWhileRinging(t)
+	f.request(t, "PUT", "/api/v1/calls/actual-call/lease", `{}`, 200)
+	f.calls.mu.Lock()
+	f.calls.call.Phase = "active"
+	f.calls.mu.Unlock()
+
+	url := "ws" + strings.TrimPrefix(f.server.URL, "http") + "/api/v1/calls/actual-call/media/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(url, http.Header{"Origin": []string{f.server.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.WriteJSON(map[string]any{"type": "start", "version": 1, "codec": "opus", "sample_rate": 16000, "channels": 1, "frame_ms": 20, "owner_token": "client-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	var event map[string]any
+	if err := conn.ReadJSON(&event); err != nil || event["type"] != "ready" {
+		t.Fatalf("audio after the answer = %v, %v", event, err)
+	}
+	if ended := f.endedCalls(); len(ended) != 0 {
+		t.Fatalf("calls hung up = %v", ended)
+	}
+}
+
+// A caller who does not come back still leaves no call behind.
+func TestCallEndsWhenItsCallerIsGoneWhileItRings(t *testing.T) {
+	f := outgoingHTTPWith(t, calllease.Options{Duration: 300 * time.Millisecond, CheckInterval: 10 * time.Millisecond})
+	f.loseAudioWhileRinging(t)
+	go f.leases.Run(t.Context())
+	for deadline := time.Now().Add(10 * time.Second); len(f.endedCalls()) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the call of a caller who left keeps ringing")
+		}
 	}
 }
 
