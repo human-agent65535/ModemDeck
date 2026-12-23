@@ -161,6 +161,13 @@ func (fake *fakeNetlinkController) RouteAdd(route *netlink.Route) error {
 	if fake.routeAlreadyExists {
 		return unix.EEXIST
 	}
+	// Linux rejects a source address that duplicate address detection still
+	// holds as tentative, and it holds every IPv6 address added without NODAD.
+	for _, address := range fake.existingAddrs[netlink.FAMILY_V6] {
+		if address.IP.Equal(route.Src) && address.Flags&unix.IFA_F_NODAD == 0 {
+			return unix.EINVAL
+		}
+	}
 	if fake.existingRoutes == nil {
 		fake.existingRoutes = make(map[int][]netlink.Route)
 	}

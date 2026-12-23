@@ -1560,7 +1560,7 @@ func (dataPlane *linuxDataPlane) apply(
 	}
 	for _, value := range network.AuxiliaryAddrs {
 		replace := ownsAddress(owned, value)
-		if err := dataPlane.addAddress(link, network, value, true, replace); err != nil {
+		if err := dataPlane.addAddress(link, network, value, replace); err != nil {
 			return fmt.Errorf("configure bearer auxiliary address %s: %w", value, err)
 		}
 		if !replace {
@@ -1569,7 +1569,7 @@ func (dataPlane *linuxDataPlane) apply(
 	}
 	for _, value := range network.Addresses {
 		replace := ownsAddress(owned, value)
-		if err := dataPlane.addAddress(link, network, value, false, replace); err != nil {
+		if err := dataPlane.addAddress(link, network, value, replace); err != nil {
 			return fmt.Errorf("configure bearer address %s: %w", value, err)
 		}
 		if !replace {
@@ -1609,14 +1609,15 @@ func (dataPlane *linuxDataPlane) addAddress(
 	link netlink.Link,
 	network appliedNetwork,
 	value string,
-	auxiliary bool,
 	replace bool,
 ) error {
 	address, err := netlink.ParseAddr(value)
 	if err != nil {
 		return err
 	}
-	if auxiliary {
+	// Linux rejects a route whose source address is still tentative, and the
+	// routes follow the address immediately.
+	if address.IP.To4() == nil {
 		address.Flags |= unix.IFA_F_NODAD
 	}
 	for _, lease := range network.DynamicLeases {
