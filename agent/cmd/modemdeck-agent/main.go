@@ -364,11 +364,8 @@ func runQDC507VoiceReconciler(
 			if usbChanged {
 				provider.QDC507VoiceRuntimeChanged()
 			}
-			if provisionErr != nil {
-				if !errors.Is(provisionErr, context.Canceled) {
-					slog.Warn("provision QDC507 ADB/UAC interfaces", "error", provisionErr)
-				}
-				return
+			if provisionErr != nil && !errors.Is(provisionErr, context.Canceled) {
+				slog.Warn("provision QDC507 ADB/UAC interfaces", "error", provisionErr)
 			}
 		}
 		changed, reconcileErr := runtime.Reconcile(attemptContext, lines)

@@ -91,11 +91,10 @@ type Manager struct {
 	adbSettleDelay      time.Duration
 	postAuthSettleDelay time.Duration
 
-	// rebootedTargets records, per physical device, the USBCFG target whose
-	// controlled reboot has not yet produced that composition. It lets each
-	// target reboot a device at most once per Agent process.
-	rebootMu        sync.Mutex
-	rebootedTargets map[string]string
+	// failures records, per module, why its setup did not complete. An attempt
+	// takes the modem out of ModemManager, and its return starts the next round.
+	failureMu sync.Mutex
+	failures  map[string]error
 }
 
 func New(options Options) (*Manager, error) {
@@ -131,7 +130,7 @@ func New(options Options) (*Manager, error) {
 		reenumerationWait:   reenumerationWait,
 		adbSettleDelay:      adbSettleDelay,
 		postAuthSettleDelay: postAuthSettleDelay,
-		rebootedTargets:     make(map[string]string),
+		failures:            make(map[string]error),
 	}, nil
 }
 
@@ -139,8 +138,7 @@ func New(options Options) (*Manager, error) {
 // five function bits. A configuration write is followed by an exact readback,
 // one controlled module reboot, a second exact readback, and fresh QADBKEY
 // authorization. An already-correct live composition is never rebooted, and a
-// target whose reboot did not complete provisioning is never rebooted again
-// for the same device until the target changes or the Agent restarts.
+// module that could not be set up is left in service until the Agent restarts.
 func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, err error) {
 	if ctx == nil {
 		return false, fmt.Errorf("QDC507 USB provisioning context is required")
@@ -159,6 +157,10 @@ func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, e
 	if interfaces.voiceReady() {
 		return false, nil
 	}
+	module := physicalDevice + "\x00" + strings.TrimSpace(line.EquipmentIdentifier)
+	if previous := m.failure(module); previous != nil {
+		return false, fmt.Errorf("QDC507 USB setup is not tried again until the agent restarts: %w", previous)
+	}
 	port, err := m.devices.ATPort(line)
 	if err != nil {
 		return false, fmt.Errorf("resolve QDC507 AT port: %w", err)
@@ -172,6 +174,11 @@ func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, e
 		defer cancel()
 		if releaseErr := release(releaseContext); releaseErr != nil {
 			err = errors.Join(err, fmt.Errorf("release QDC507 ModemManager inhibition: %w", releaseErr))
+		}
+		// Running out of time says nothing about the module, but a module is
+		// never rebooted twice.
+		if err != nil && (changed || ctx.Err() == nil) {
+			m.recordFailure(module, err)
 		}
 	}()
 
@@ -197,12 +204,6 @@ func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, e
 			"QDC507 saved USBCFG already enables ADB and UAC, but the live descriptors are incomplete; automatic provisioning will not reboot an unchanged configuration",
 		)
 	}
-	if m.rebootAttempted(physicalDevice, target) {
-		return false, fmt.Errorf(
-			"QDC507 was already rebooted once for USBCFG %s without reaching it; automatic provisioning will not reboot it again",
-			target.command(),
-		)
-	}
 
 	authorized := false
 	if !original.hasADB() {
@@ -223,7 +224,6 @@ func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, e
 		return false, err
 	}
 
-	m.recordRebootAttempt(physicalDevice, target)
 	rebootStarted := time.Now()
 	rebootResponse, rebootErr := m.at.Command(ctx, port.Device, "AT+CFUN=1,1", 8*time.Second)
 	if atResponseIsError(rebootResponse) {
@@ -286,27 +286,19 @@ func (m *Manager) Ensure(ctx context.Context, line domain.Line) (changed bool, e
 			return true, err
 		}
 	}
-	m.clearRebootAttempt(physicalDevice)
 	return true, nil
 }
 
-func (m *Manager) rebootAttempted(physicalDevice string, target usbComposition) bool {
-	m.rebootMu.Lock()
-	defer m.rebootMu.Unlock()
-	attempted, found := m.rebootedTargets[physicalDevice]
-	return found && attempted == target.command()
+func (m *Manager) failure(module string) error {
+	m.failureMu.Lock()
+	defer m.failureMu.Unlock()
+	return m.failures[module]
 }
 
-func (m *Manager) recordRebootAttempt(physicalDevice string, target usbComposition) {
-	m.rebootMu.Lock()
-	defer m.rebootMu.Unlock()
-	m.rebootedTargets[physicalDevice] = target.command()
-}
-
-func (m *Manager) clearRebootAttempt(physicalDevice string) {
-	m.rebootMu.Lock()
-	defer m.rebootMu.Unlock()
-	delete(m.rebootedTargets, physicalDevice)
+func (m *Manager) recordFailure(module string, err error) {
+	m.failureMu.Lock()
+	defer m.failureMu.Unlock()
+	m.failures[module] = err
 }
 
 func (m *Manager) readComposition(ctx context.Context, port string) (usbComposition, error) {

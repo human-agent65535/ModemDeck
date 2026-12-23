@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -76,6 +77,7 @@ type testQDC507VoiceProvider struct {
 	changes     chan struct{}
 	provisioned chan []domain.Line
 	lines       []domain.Line
+	usbErr      error
 }
 
 func (p *testQDC507VoiceProvider) SubscribeModemLifecycle(context.Context) (<-chan struct{}, error) {
@@ -91,7 +93,7 @@ func (p *testQDC507VoiceProvider) EnsureQDC507VoiceUSB(
 	lines []domain.Line,
 ) (bool, error) {
 	p.provisioned <- append([]domain.Line(nil), lines...)
-	return false, nil
+	return false, p.usbErr
 }
 
 func (p *testQDC507VoiceProvider) QDC507VoiceRuntimeChanged() {
@@ -111,11 +113,19 @@ func (r *testQDC507VoiceRuntime) Reconcile(
 }
 
 func TestRunQDC507VoiceReconcilerRunsAtStartupAndModemLifecycle(t *testing.T) {
+	t.Run("USB ready", func(t *testing.T) { testQDC507VoiceReconcilerRuns(t, nil) })
+	// The module whose USB setup fails must not cost the others their voice route.
+	t.Run("USB setup fails", func(t *testing.T) { testQDC507VoiceReconcilerRuns(t, errors.New("one module failed")) })
+}
+
+func testQDC507VoiceReconcilerRuns(t *testing.T, usbErr error) {
+	t.Helper()
 	provider := &testQDC507VoiceProvider{
 		events:      make(chan struct{}, 1),
 		changes:     make(chan struct{}, 2),
 		provisioned: make(chan []domain.Line, 2),
 		lines:       []domain.Line{{ID: "line-qdc507"}},
+		usbErr:      usbErr,
 	}
 	runtime := &testQDC507VoiceRuntime{reconciled: make(chan []domain.Line, 2)}
 	ctx, cancel := context.WithCancel(context.Background())

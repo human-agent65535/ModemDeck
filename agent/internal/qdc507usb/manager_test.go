@@ -13,9 +13,10 @@ import (
 )
 
 type fakeInhibitor struct {
-	mu       sync.Mutex
-	uids     []string
-	released int
+	mu        sync.Mutex
+	uids      []string
+	released  int
+	onInhibit func()
 }
 
 func (f *fakeInhibitor) Inhibit(
@@ -25,6 +26,9 @@ func (f *fakeInhibitor) Inhibit(
 	f.mu.Lock()
 	f.uids = append(f.uids, uid)
 	f.mu.Unlock()
+	if f.onInhibit != nil {
+		f.onInhibit()
+	}
 	return func(context.Context) error {
 		f.mu.Lock()
 		f.released++
@@ -266,7 +270,7 @@ func TestEnsureRebootsOnceForATargetTheModuleDoesNotKeep(t *testing.T) {
 		t.Fatalf("first Ensure() changed = %t, error = %v", changed, err)
 	}
 	changed, err = manager.Ensure(context.Background(), testLine())
-	if err == nil || changed || !strings.Contains(err.Error(), "will not reboot it again") {
+	if err == nil || changed || !strings.Contains(err.Error(), "not tried again") {
 		t.Fatalf("second Ensure() changed = %t, error = %v", changed, err)
 	}
 	if got := countCommand(at.commands, "AT+CFUN=1,1"); got != 1 {
@@ -275,8 +279,81 @@ func TestEnsureRebootsOnceForATargetTheModuleDoesNotKeep(t *testing.T) {
 	if got := countCommand(at.commands, write); got != 1 {
 		t.Fatalf("USBCFG write count = %d, want 1: %v", got, at.commands)
 	}
-	if inhibitor.released != 2 {
-		t.Fatalf("inhibition releases = %d, want 2", inhibitor.released)
+	if inhibitor.released != 1 {
+		t.Fatalf("inhibition releases = %d, want 1", inhibitor.released)
+	}
+}
+
+// Every attempt takes the modem out of ModemManager, and its return starts the
+// next round. A module that cannot be set up must stay in service.
+func TestEnsureTriesAModuleThatCannotBeSetUpOnce(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		response string
+		reason   string
+	}{
+		{"configuration cannot be read", "ERROR\r\n", "did not return OK"},
+		{"configuration is already right", "+QCFG: \"usbcfg\",0x2C7C,0x0125,1,1,1,1,1,1,1\r\nOK\r\n", "live descriptors are incomplete"},
+		{"no ADB key support", "+QCFG: \"usbcfg\",0x2C7C,0x0125,1,1,1,1,1,0,1\r\nOK\r\n", "QADBKEY challenge"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			answer := fakeATResponse{response: test.response}
+			at := &fakeATClient{responses: map[string][]fakeATResponse{
+				`AT+QCFG="USBCFG"`: {answer, answer, answer},
+			}}
+			inhibitor := &fakeInhibitor{}
+			manager, err := New(Options{Inhibitor: inhibitor, ATClient: at, DeviceAccess: &fakeDeviceAccess{
+				initial: USBInterfaces{VendorID: 0x2c7c, ProductID: 0x0125, UACControl: true, UACStreaming: true},
+				port:    ATPort{Device: "/dev/ttyUSB6", Interface: "1-10:1.2"},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := testLine()
+			for round := 1; round <= 3; round++ {
+				if _, err := manager.Ensure(context.Background(), line); err == nil || !strings.Contains(err.Error(), test.reason) {
+					t.Fatalf("round %d error = %v, want %q", round, err, test.reason)
+				}
+			}
+			if len(inhibitor.uids) != 1 {
+				t.Fatalf("modem was taken out of service %d times, want 1", len(inhibitor.uids))
+			}
+
+			line.EquipmentIdentifier = "867530900000099"
+			if _, err := manager.Ensure(context.Background(), line); err == nil {
+				t.Fatal("Ensure() accepted a module that cannot be set up")
+			}
+			if len(inhibitor.uids) != 2 {
+				t.Fatalf("a replacement module in the same port was tried %d times, want 1", len(inhibitor.uids)-1)
+			}
+		})
+	}
+}
+
+func TestEnsureTriesAgainAfterAnAttemptRanOutOfTime(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	at := &fakeATClient{responses: map[string][]fakeATResponse{
+		`AT+QCFG="USBCFG"`: {{err: context.Canceled}, {response: "ERROR\r\n"}},
+	}}
+	inhibitor := &fakeInhibitor{onInhibit: cancel}
+	manager, err := New(Options{Inhibitor: inhibitor, ATClient: at, DeviceAccess: &fakeDeviceAccess{
+		initial: USBInterfaces{VendorID: 0x2c7c, ProductID: 0x0125, UACControl: true, UACStreaming: true},
+		port:    ATPort{Device: "/dev/ttyUSB6", Interface: "1-10:1.2"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := manager.Ensure(ctx, testLine()); err == nil {
+			t.Fatal("Ensure() reported a module that was not set up as ready")
+		}
+		ctx = context.Background()
+	}
+	if len(inhibitor.uids) != 2 {
+		t.Fatalf("attempts = %d, want another one after the first ran out of time", len(inhibitor.uids))
 	}
 }
 
