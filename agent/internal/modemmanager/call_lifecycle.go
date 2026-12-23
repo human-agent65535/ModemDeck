@@ -309,7 +309,7 @@ func (p *Provider) seedOutgoingCall(identity *instanceIDs, path dbus.ObjectPath,
 }
 
 // reportEnded records that these calls are being reported as ended, and
-// returns those that were first reported a full retention ago.
+// returns those due for deletion, at most once per retention.
 func (l *callLifecycle) reportEnded(calls []domain.Call, at time.Time) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -322,6 +322,7 @@ func (l *callLifecycle) reportEnded(calls []domain.Call, at time.Time) []string 
 		if c.endReported.IsZero() {
 			c.endReported = at
 		} else if at.Sub(c.endReported) >= terminalCallRetention {
+			c.endReported = at
 			expired = append(expired, call.ID)
 		}
 	}
@@ -341,7 +342,6 @@ func (p *Provider) deleteReportedCalls(ctx context.Context, operation string, pa
 		call, _ := findCall(parsed.Calls, id)
 		if err := p.deleteCall(ctx, operation, parsed.LinePaths[call.LineID], path); err != nil {
 			slog.Warn("ended call was not deleted", "component", "modemmanager", "call_id", id, "error", err)
-			return
 		}
 	}
 }

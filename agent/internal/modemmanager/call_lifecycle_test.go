@@ -364,3 +364,48 @@ func TestEndedCallIsRemovedOnceItHasBeenReported(t *testing.T) {
 		}
 	}
 }
+
+func TestEndedCallThatCannotBeRemovedDoesNotKeepTheOthers(t *testing.T) {
+	t.Parallel()
+	const otherModemPath = dbus.ObjectPath("/org/freedesktop/ModemManager1/Modem/9")
+	stuck, removable := testCallPath(51), testCallPath(52)
+	for _, stuckModem := range []dbus.ObjectPath{testModemPath, otherModemPath} {
+		t.Run(string(stuckModem), func(t *testing.T) {
+			t.Parallel()
+			objects := emptyLineObjects(true, false)
+			objects[otherModemPath] = emptyLineObjects(true, false)[testModemPath]
+			objects[otherModemPath][modemInterface]["EquipmentIdentifier"] = dbus.MakeVariant("867530900000002")
+			objects[otherModemPath][modemInterface]["Physdev"] = dbus.MakeVariant("/sys/devices/usb1/1-9")
+			addCall(objects, stuck, callStateTerminated)
+			addCall(objects, removable, callStateTerminated)
+			workingModem := otherModemPath
+			if stuckModem == otherModemPath {
+				workingModem = testModemPath
+			}
+			objects[stuckModem][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{stuck})
+			objects[workingModem][voiceInterface]["Calls"] = dbus.MakeVariant([]dbus.ObjectPath{removable})
+			attempts := 0
+			provider := newTestProvider(cleanupTestBus{newFakeCaller(objects), func(_ context.Context, _ string, path dbus.ObjectPath, method string, _ []any) error {
+				if method == voiceInterface+".DeleteCall" && path == stuckModem {
+					attempts++
+					return dbus.NewError(modemManagerCoreErrorPrefix+"Failed", nil)
+				}
+				return nil
+			}})
+			now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+			provider.now = func() time.Time { return now }
+			for _, wait := range []time.Duration{0, terminalCallRetention, time.Second, time.Second} {
+				now = now.Add(wait)
+				if _, err := provider.Snapshot(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kept, _ := objectPathValuesProperty(objects[workingModem][voiceInterface], "Calls"); len(kept) != 0 {
+				t.Errorf("ended calls kept on the working modem = %v", kept)
+			}
+			if attempts != 1 {
+				t.Errorf("DeleteCall attempts on the failing modem = %d within one retention, want 1", attempts)
+			}
+		})
+	}
+}
