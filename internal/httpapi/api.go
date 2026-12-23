@@ -239,6 +239,7 @@ type CallLeaseService interface {
 	OutgoingReservations(string) ([]calllease.OutgoingReservation, error)
 	ProjectActive([]store.Call, string) (calllease.ActiveProjection, error)
 	ClaimFor(context.Context, string, calllease.Owner) (calllease.Status, error)
+	Reject(context.Context, string, string) error
 	Renew(context.Context, string, string) (calllease.Status, error)
 	Require(context.Context, string, string) error
 	ControlState(context.Context, string, string) (calllease.ControlState, error)

@@ -150,6 +150,12 @@ func (leases *fakeCallLeases) ClaimFor(
 	return leases.status, leases.err
 }
 
+func (leases *fakeCallLeases) Reject(_ context.Context, callID string, holderID string) error {
+	leases.callID = callID
+	leases.holderID = holderID
+	return leases.err
+}
+
 func (leases *fakeCallLeases) RevokeHolder(holderID string) ([]string, error) {
 	leases.revokedHolderID = holderID
 	return append([]string(nil), leases.revokedCallIDs...), leases.err

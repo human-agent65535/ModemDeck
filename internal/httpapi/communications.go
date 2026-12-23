@@ -822,26 +822,21 @@ func (api *API) callAction(response http.ResponseWriter, request *http.Request, 
 		})
 		return
 	}
-	claimed := action == "answer" || action == "reject"
 	var leaseErr error
-	if claimed {
-		_, leaseErr = api.callLeases.ClaimFor(
-			request.Context(),
-			callID,
-			owner,
-		)
-	} else {
-		leaseErr = api.callLeases.Require(
-			request.Context(),
-			callID,
-			holderID,
-		)
+	switch action {
+	case "answer":
+		_, leaseErr = api.callLeases.ClaimFor(request.Context(), callID, owner)
+	case "reject":
+		leaseErr = api.callLeases.Reject(request.Context(), callID, holderID)
+	default:
+		leaseErr = api.callLeases.Require(request.Context(), callID, holderID)
 	}
 	if leaseErr != nil {
 		api.writeCallLeaseError(response, request, "authorize call control", leaseErr)
 		return
 	}
-	if claimed {
+	if action == "answer" || action == "reject" {
+		// Every other client stops ringing now, before the modem has acted.
 		api.publishLiveState()
 	}
 	if action == "answer" && api.recordings != nil {

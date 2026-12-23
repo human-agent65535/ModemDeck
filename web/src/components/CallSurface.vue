@@ -16,6 +16,7 @@ import {
 import {
   answerCall as answerRealCall,
   callState,
+  declineOtherCall,
   dismissCall as dismissRealCall,
   hangupCall as hangupRealCall,
   isLiveCallSession,
@@ -291,6 +292,19 @@ function callPhaseLabel(call: CallSession): string {
   if (call.phase === 'dialing') return t('calls.dialing')
   return t('calls.connectingCall')
 }
+const decliningCallID = ref('')
+function canDecline(call: CallSession): boolean {
+  return (
+    call.id !== session.value.id &&
+    call.control_state === 'available' &&
+    lineSupports(lineForKey(call.line_id), 'reject') !== false
+  )
+}
+async function declineCall(call: CallSession): Promise<void> {
+  decliningCallID.value = call.id
+  await declineOtherCall(call.id)
+  decliningCallID.value = ''
+}
 function closeCallPanels(): void {
   dtmfOpen.value = false
   devicesOpen.value = false
@@ -402,10 +416,24 @@ onBeforeUnmount(() => {
               </span>
               <span class="call-card__meta">
                 <strong v-if="callClock(call)">{{ callClock(call) }}</strong>
-                <small :class="{ 'is-owned': call.control_state === 'owned' }">
+                <small
+                  v-if="call.control_state !== 'available'"
+                  :class="{ 'is-owned': call.control_state === 'owned' }"
+                >
                   {{ call.control_state === 'owned' ? t('calls.controlledHere') : t('calls.controlledElsewhere') }}
                 </small>
               </span>
+            </button>
+            <button
+              v-if="canDecline(call)"
+              class="icon-button icon-button--danger call-surface__decline"
+              type="button"
+              :title="t('calls.reject')"
+              :aria-label="t('calls.reject')"
+              :disabled="decliningCallID === call.id"
+              @click="declineCall(call)"
+            >
+              <PhoneOff :size="20" />
             </button>
           </li>
         </ul>
@@ -725,10 +753,22 @@ onBeforeUnmount(() => {
   list-style: none;
 }
 
+.call-surface__calls li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.call-surface__decline {
+  color: var(--danger);
+}
+
 .call-card {
   display: flex;
-  width: 100%;
+  min-width: 0;
   min-height: 52px;
+  flex: 1;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3);

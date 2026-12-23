@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -893,6 +895,97 @@ func TestLegacyDirectOutgoingCallRequiresPreparedMedia(t *testing.T) {
 			assertAPIError(t, response, http.StatusConflict, "outgoing_media_required")
 			if communications.startCalls != 0 || leases.reserves != 0 || leases.activations != 0 {
 				t.Fatal("legacy path bypassed media", communications.startCalls)
+			}
+		})
+	}
+}
+
+type leaseTestCalls map[string]store.Call
+
+func (calls leaseTestCalls) CallByID(_ context.Context, id string) (store.Call, error) {
+	call, found := calls[id]
+	if !found {
+		return store.Call{}, store.ErrCallNotFound
+	}
+	return call, nil
+}
+
+func (calls leaseTestCalls) ActiveCalls(context.Context) ([]store.Call, error) {
+	return slices.Collect(maps.Values(calls)), nil
+}
+
+// callControlHTTP serves the call routes over a real ownership manager that
+// knows the given calls.
+func callControlHTTP(t *testing.T, calls leaseTestCalls) (*fakeCommunications, *calllease.Manager, func(method, path, body string) *httptest.ResponseRecorder) {
+	t.Helper()
+	communications := &fakeCommunications{}
+	leases, err := calllease.New(calls, communications, calllease.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := leases.ReconcileAuthoritativeCalls(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := leases.ReconcileAuthoritativeCalls(t.Context(), slices.Collect(maps.Values(calls))); err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(&fakeRepository{}, Options{Communications: communications, CallLeases: leases, disableAuthentication: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return communications, leases, func(method, path, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		api.ServeHTTP(response, request)
+		return response
+	}
+}
+
+// Someone on the phone turns away a second call, whether it waits on the same
+// line or rings on another one, and stays on the first.
+func TestAnotherCallCanBeDeclinedDuringACall(t *testing.T) {
+	t.Parallel()
+	for name, line := range map[string]string{"call waiting": "line-1", "another line": "line-2"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			calls := leaseTestCalls{
+				"call-1": {ID: "call-1", LineID: "line-1", Direction: "incoming", Phase: "ringing"},
+			}
+			communications, leases, request := callControlHTTP(t, calls)
+			if response := request(http.MethodPost, "/api/v1/calls/call-1/answer", `{"request_id":"answer-1"}`); response.Code != http.StatusAccepted {
+				t.Fatalf("answer = %d %s", response.Code, response.Body)
+			}
+			calls["call-1"] = store.Call{ID: "call-1", LineID: "line-1", Direction: "incoming", Phase: "active"}
+			calls["call-2"] = store.Call{ID: "call-2", LineID: line, Direction: "incoming", Phase: "ringing"}
+			if err := leases.ReconcileAuthoritativeCalls(t.Context(), slices.Collect(maps.Values(calls))); err != nil {
+				t.Fatal(err)
+			}
+			communications.active = []store.Call{calls["call-1"], calls["call-2"]}
+			controls := func() map[string]string {
+				var body activeCallsResponse
+				if err := json.Unmarshal(request(http.MethodGet, "/api/v1/calls/active", "").Body.Bytes(), &body); err != nil {
+					t.Fatal(err)
+				}
+				states := make(map[string]string)
+				for _, call := range body.Calls {
+					states[call.ID] = call.ControlState
+				}
+				return states
+			}
+			if got, want := controls(), map[string]string{"call-1": "owned", "call-2": "available"}; !maps.Equal(got, want) {
+				t.Fatalf("while both are up: %v, want %v", got, want)
+			}
+
+			if response := request(http.MethodPost, "/api/v1/calls/call-2/reject", `{"request_id":"reject-2"}`); response.Code != http.StatusAccepted {
+				t.Fatalf("reject = %d %s", response.Code, response.Body)
+			}
+			if input := communications.actionInput; input.CallID != "call-2" || input.Action != "reject" {
+				t.Fatalf("command sent = %+v", input)
+			}
+			// It stops ringing everywhere before the modem has hung it up.
+			if got, want := controls(), map[string]string{"call-1": "owned", "call-2": "occupied"}; !maps.Equal(got, want) {
+				t.Fatalf("after declining: %v, want %v", got, want)
 			}
 		})
 	}

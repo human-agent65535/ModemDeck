@@ -1382,6 +1382,64 @@ func TestFirstBrowserClaimWins(t *testing.T) {
 	}
 }
 
+func TestRejectRefusesACallSomeoneElseIsOn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	calls := &fakeCalls{calls: map[string]store.Call{
+		"call-1":  {ID: "call-1", LineID: "line-1", Direction: "incoming", Phase: "ringing"},
+		"waiting": {ID: "waiting", LineID: "line-1", Direction: "incoming", Phase: "ringing"},
+	}}
+	manager, err := newInitializedManager(calls, &fakeController{}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Claim(ctx, "call-1", "browser-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reject(ctx, "call-1", "browser-2"); !errors.Is(err, ErrCallOwned) {
+		t.Fatalf("rejecting a call someone else is answering = %v, want ErrCallOwned", err)
+	}
+	if err := manager.Reject(ctx, "waiting", "browser-2"); !errors.Is(err, ErrCallOwned) {
+		t.Fatalf("rejecting a call waiting on someone else's line = %v, want ErrCallOwned", err)
+	}
+
+	calls.calls["call-1"] = store.Call{ID: "call-1", LineID: "line-1", Direction: "incoming", Phase: "active"}
+	if err := manager.Reject(ctx, "call-1", "browser-1"); !errors.Is(err, ErrCallNotActive) {
+		t.Fatalf("rejecting an answered call = %v, want ErrCallNotActive", err)
+	}
+	if err := manager.Require(ctx, "call-1", "browser-1"); err != nil {
+		t.Fatalf("the answered call was lost: %v", err)
+	}
+}
+
+func TestRejectedCallIsEndedAgainWhileItKeepsRinging(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC)
+	calls := &fakeCalls{calls: map[string]store.Call{
+		"call-1": {ID: "call-1", LineID: "line-1", Direction: "incoming", Phase: "ringing"},
+	}}
+	manager, err := newInitializedManager(calls, &fakeController{}, Options{
+		Duration: 15 * time.Second,
+		Now:      func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reject(t.Context(), "call-1", "browser-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Claim(t.Context(), "call-1", "browser-2"); !errors.Is(err, ErrCallNotActive) {
+		t.Fatalf("answering a rejected call = %v, want ErrCallNotActive", err)
+	}
+	if expired := manager.expiredCalls(); len(expired) != 0 {
+		t.Fatalf("ended again at once: %+v", expired)
+	}
+	now = now.Add(15 * time.Second)
+	if expired := manager.expiredCalls(); len(expired) != 1 || expired[0].callID != "call-1" {
+		t.Fatalf("calls to end again = %+v, want call-1", expired)
+	}
+}
+
 func TestBrowserCannotClaimTwoCalls(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.July, 29, 12, 0, 0, 0, time.UTC)

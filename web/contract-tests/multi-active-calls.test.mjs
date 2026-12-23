@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 import { gateway } from '../src/api/client.ts'
+import { i18n } from '../src/i18n/index.ts'
 import {
   callState,
   dial,
@@ -14,6 +15,7 @@ import {
   shutdownCallRuntime
 } from '../src/state/call.ts'
 import { bootstrapResource } from '../src/state/workspace.ts'
+import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
 function call(overrides) {
   return {
@@ -165,6 +167,51 @@ test('SSE reconciliation stores reservations without turning them into calls', a
     shutdownCallRuntime()
     gateway.getActiveCallSnapshot = originalGetActiveCallSnapshot
   }
+})
+
+test('a second call can be declined from the list without touching the call in progress', async t => {
+  const original = {
+    snapshot: gateway.getActiveCallSnapshot, action: gateway.callAction, lease: gateway.renewCallLease
+  }
+  const talking = call({ id: 'call-talking', line_id: 'line-1', phase: 'active', control_state: 'owned' })
+  const second = call({ id: 'call-second', line_id: 'line-2' })
+  let snapshot = { calls: [talking, second], reservations: [] }
+  const actions = []
+  gateway.getActiveCallSnapshot = async () => snapshot
+  gateway.renewCallLease = async id => ({ call_id: id, expires_at: '' })
+  gateway.callAction = async (id, action) => {
+    actions.push([id, action])
+    snapshot = { calls: [talking], reservations: [] }
+  }
+  const window = { setInterval, clearInterval, addEventListener() {}, removeEventListener() {} }
+  const CallSurface = await loadComponent(
+    new URL('../src/components/CallSurface.vue', import.meta.url), { globals: { window } }
+  )
+  initializeCallRuntime()
+  await requestActiveCallRefresh()
+  const view = mountComponent(CallSurface, { props: { session: callState.session }, plugins: [i18n] })
+  t.after(() => {
+    view.unmount()
+    shutdownCallRuntime()
+    gateway.getActiveCallSnapshot = original.snapshot
+    gateway.callAction = original.action
+    gateway.renewCallLease = original.lease
+  })
+  const rows = () => findNodes(view.container, node => node.tag === 'li')
+  const decline = row => findNodes(row, node => node.props['aria-label'] === i18n.global.t('calls.reject'))
+
+  assert.equal(rows().length, 2)
+  assert.equal(decline(rows()[0]).length, 0)
+  assert.equal(decline(rows()[1]).length, 1)
+  // Nobody has taken the second call yet.
+  assert.equal(findNodes(rows()[1], node => node.text === i18n.global.t('calls.controlledElsewhere')).length, 0)
+
+  await decline(rows()[1])[0].props.onClick()
+  assert.deepEqual(actions, [['call-second', 'reject']])
+  assert.deepEqual(callState.sessions.map(session => session.id), ['call-talking'])
+  assert.equal(callState.session?.id, 'call-talking')
+  assert.equal(callState.session?.phase, 'active')
+  assert.equal(callState.busy, false)
 })
 
 test('dial refuses a reserved line before invoking the gateway', async () => {

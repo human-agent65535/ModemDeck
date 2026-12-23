@@ -724,6 +724,18 @@ export function hangupCall(): Promise<void> {
   return act('hangup')
 }
 
+/** Declines another incoming call; the call in progress is not touched. */
+export async function declineOtherCall(callID: string): Promise<void> {
+  try {
+    await gateway.callAction(callID, 'reject')
+  } catch (error) {
+    const failure = requestError(error, translate('runtime.callActionFailed'))
+    callState.error = failure.message
+    callState.errorStatus = failure.status
+  }
+  await requestActiveCallRefresh()
+}
+
 export async function sendDTMF(digit: string): Promise<void> {
   const id = callState.session?.id
   if (

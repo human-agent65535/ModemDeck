@@ -512,17 +512,7 @@ func (m *Manager) ClaimFor(
 		// recover. Fail closed instead of letting the first request claim it.
 		return Status{}, ErrCallOwned
 	}
-	rec := m.findCallLocked(callID)
-	if rec == nil {
-		rec = &record{
-			callID:    callID,
-			lineID:    lineID,
-			createdAt: now,
-		}
-		m.records = append(m.records, rec)
-	} else if rec.lineID == "" {
-		rec.lineID = lineID
-	}
+	rec := m.trackCallLocked(callID, lineID, now)
 	if rec.ending {
 		return Status{}, ErrCallNotActive
 	}
@@ -551,6 +541,33 @@ func (m *Manager) ClaimFor(
 	rec.subjectID = owner.SubjectID
 	rec.orphanAt = now.Add(m.duration)
 	return statusFor(rec), nil
+}
+
+// Reject starts ending an incoming call that nobody has answered. The requester
+// does not become its holder and may be on another call. The record is ending
+// from here on: no client can take the call any more, and the end is repeated
+// until the call is gone.
+func (m *Manager) Reject(ctx context.Context, callID string, holderID string) error {
+	callID, holderID, err := normalizeIDs(callID, holderID)
+	if err != nil {
+		return err
+	}
+	call, err := m.leaseableCall(ctx, callID)
+	if err != nil {
+		return err
+	}
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec := m.trackCallLocked(callID, strings.TrimSpace(call.LineID), now)
+	if rec.ending || unclaimedControlState(call) != ControlAvailable {
+		return ErrCallNotActive
+	}
+	if m.controlStateLocked(call, rec, holderID) == ControlOccupied {
+		return ErrCallOwned
+	}
+	m.beginEndingLocked(rec, now)
+	return nil
 }
 
 // RevokeHolder immediately makes every bound call owned by one authenticated
@@ -863,13 +880,8 @@ func (m *Manager) controlStateLocked(
 	}
 	lineID := strings.TrimSpace(call.LineID)
 	for _, existing := range m.records {
-		if existing == record {
-			continue
-		}
-		if existing.lineID == lineID && recordBlocksLine(existing) {
-			return ControlOccupied
-		}
-		if existing.holderID == holderID {
+		if existing != record && existing.lineID == lineID &&
+			existing.holderID != holderID && recordBlocksLine(existing) {
 			return ControlOccupied
 		}
 	}
@@ -892,6 +904,18 @@ func (m *Manager) findCallLocked(callID string) *record {
 		}
 	}
 	return nil
+}
+
+func (m *Manager) trackCallLocked(callID, lineID string, now time.Time) *record {
+	rec := m.findCallLocked(callID)
+	if rec == nil {
+		rec = &record{callID: callID, createdAt: now}
+		m.records = append(m.records, rec)
+	}
+	if rec.lineID == "" {
+		rec.lineID = lineID
+	}
+	return rec
 }
 
 func (m *Manager) matchPendingCallLocked(call store.Call, allowLineMatch bool) *record {
