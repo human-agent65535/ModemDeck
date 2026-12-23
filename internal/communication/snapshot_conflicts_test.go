@@ -2,12 +2,14 @@ package communication
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
 	"github.com/human-agent65535/modemdeck/internal/messageevents"
+	platformdb "github.com/human-agent65535/modemdeck/internal/platform/database"
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
 
@@ -65,7 +67,7 @@ func TestQuarantineDuplicateSubscriptionAttachmentsKeepsRegisteredEndpoint(t *te
 	snapshot.Lines[1].State = "registered"
 	snapshot.Lines[1].RegistrationState = "home"
 
-	sanitized, quarantined := quarantineDuplicateSubscriptionAttachments(snapshot)
+	sanitized, quarantined := quarantineDuplicateSubscriptionAttachments(snapshot, nil)
 
 	if !slices.Equal(quarantined, []string{"old-endpoint"}) {
 		t.Fatalf("quarantined endpoints = %v, want old-endpoint", quarantined)
@@ -98,7 +100,7 @@ func TestQuarantineDuplicateSubscriptionAttachmentsKeepsOnlySIMPresentEndpoint(t
 	snapshot.Lines[1].State = "initializing"
 	snapshot.Lines[1].SIMPresent = true
 
-	sanitized, quarantined := quarantineDuplicateSubscriptionAttachments(snapshot)
+	sanitized, quarantined := quarantineDuplicateSubscriptionAttachments(snapshot, nil)
 
 	if !slices.Equal(quarantined, []string{"old-endpoint"}) {
 		t.Fatalf("quarantined endpoints = %v, want old-endpoint", quarantined)
@@ -118,7 +120,7 @@ func TestQuarantineDuplicateSubscriptionAttachmentsQuarantinesAmbiguousEndpoints
 		snapshot.Lines[index].RegistrationState = "home"
 	}
 
-	sanitized, quarantined := quarantineDuplicateSubscriptionAttachments(snapshot)
+	sanitized, quarantined := quarantineDuplicateSubscriptionAttachments(snapshot, nil)
 
 	if !slices.Equal(quarantined, []string{"new-endpoint", "old-endpoint"}) {
 		t.Fatalf("quarantined endpoints = %v, want both endpoints", quarantined)
@@ -143,7 +145,7 @@ func TestQuarantineDuplicateSubscriptionAttachmentsLeavesDistinctSIMsAlone(t *te
 	snapshot.Lines[1].IMSI = "460010000000002"
 	snapshot.Lines[1].OwnNumbers = []string{"+8613800000002"}
 
-	sanitized, quarantined := quarantineDuplicateSubscriptionAttachments(snapshot)
+	sanitized, quarantined := quarantineDuplicateSubscriptionAttachments(snapshot, nil)
 
 	if len(quarantined) != 0 {
 		t.Fatalf("quarantined endpoints = %v, want none", quarantined)
@@ -155,6 +157,133 @@ func TestQuarantineDuplicateSubscriptionAttachmentsLeavesDistinctSIMsAlone(t *te
 		if sanitized.Lines[index].SIMIdentifier != snapshot.Lines[index].SIMIdentifier {
 			t.Fatalf("line %d changed: %+v", index, sanitized.Lines[index])
 		}
+	}
+}
+
+func TestSecondSIMWithTheSameNumberLeavesTheLineInUse(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name            string
+		numberReadLater bool
+	}{
+		{name: "number known at once"},
+		{name: "number read later", numberReadLater: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			database, err := platformdb.Open(ctx, platformdb.Config{
+				TargetPath: filepath.Join(t.TempDir(), "modemdeck.db"),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = database.Close() })
+			repository, err := store.New(database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			observedAt := time.Date(2026, time.December, 20, 10, 0, 0, 0, time.UTC)
+			agent := connectedAgent(observedAt)
+			first := agent.snapshot.Lines[0]
+			first.SIMPresent, first.State, first.RegistrationState = true, "registered", "home"
+			second := first
+			second.ID = "line-2"
+			second.EquipmentIdentifier = "990000000000002"
+			second.SIMIdentifier = "8901000000000000002"
+			second.IMSI = "440500000000002"
+			call := agentclient.Call{
+				ID: "call-endpoint-1", LineID: first.ID, Number: "+818012345678",
+				Direction: "outgoing", State: "active",
+			}
+			service, err := New(agent, repository, messageevents.NewBuffer(8))
+			if err != nil {
+				t.Fatal(err)
+			}
+			refresh := func(step string, calls []agentclient.Call, lines ...agentclient.Line) Status {
+				t.Helper()
+				observedAt = observedAt.Add(time.Second)
+				agent.snapshot = agentclient.Snapshot{
+					Revision: step, ObservedAt: observedAt, Lines: lines, Calls: calls,
+				}
+				status, err := service.Refresh(ctx)
+				if err != nil {
+					t.Fatalf("%s: Refresh() error = %v", step, err)
+				}
+				return status
+			}
+			attachedTo := func(status Status, lineID string) string {
+				for _, line := range status.Lines {
+					if line.ID == lineID {
+						return line.EndpointID
+					}
+				}
+				return ""
+			}
+
+			lineID := refresh("first SIM", nil, first).Lines[0].ID
+			searching := first
+			searching.State, searching.RegistrationState = "searching", "searching"
+			appearing := second
+			if test.numberReadLater {
+				appearing.OwnNumbers = nil
+			}
+			for _, step := range []struct {
+				name  string
+				lines []agentclient.Line
+			}{
+				{name: "in a call", lines: []agentclient.Line{first}},
+				{name: "second SIM appears", lines: []agentclient.Line{first, appearing}},
+				{name: "second SIM reports the number", lines: []agentclient.Line{first, second}},
+				{name: "first SIM changes cell", lines: []agentclient.Line{searching, second}},
+			} {
+				status := refresh(step.name, []agentclient.Call{call}, step.lines...)
+				active, err := repository.ActiveCalls(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(active) != 1 || active[0].LineID != lineID {
+					t.Fatalf("%s: calls in progress = %+v, want the one on %s", step.name, active, lineID)
+				}
+				if endpoint := attachedTo(status, lineID); endpoint != first.ID {
+					t.Fatalf("%s: line is attached to %q, want %q", step.name, endpoint, first.ID)
+				}
+			}
+			active, err := repository.ActiveCalls(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent.actionResult = agentclient.CommandReceipt{RequestID: "request-hangup", ResourceID: call.ID}
+			if _, err := service.CallAction(ctx, CallActionInput{
+				RequestID: "request-hangup", CallID: active[0].ID, Action: "hangup",
+			}); err != nil {
+				t.Fatalf("CallAction(hangup) error = %v", err)
+			}
+			if agent.actionCallID != call.ID || agent.actionName != "hangup" {
+				t.Fatalf("device received %q for %q, want hangup for %q", agent.actionName, agent.actionCallID, call.ID)
+			}
+
+			if endpoint := attachedTo(refresh("both idle", nil, first, second), lineID); endpoint != first.ID {
+				t.Fatalf("idle line is attached to %q, want %q", endpoint, first.ID)
+			}
+			// ModemManager numbers modems again after a restart.
+			restartedFirst, restartedSecond := first, second
+			restartedFirst.ID, restartedSecond.ID = "line-7", "line-6"
+			service, err = New(agent, repository, messageevents.NewBuffer(8))
+			if err != nil {
+				t.Fatal(err)
+			}
+			status := refresh("host restarted", nil, restartedSecond, restartedFirst)
+			if endpoint := attachedTo(status, lineID); endpoint != restartedFirst.ID {
+				t.Fatalf("line after a restart is attached to %q, want %q", endpoint, restartedFirst.ID)
+			}
+			status = refresh("first SIM removed", nil, restartedSecond)
+			if endpoint := attachedTo(status, lineID); endpoint != restartedSecond.ID {
+				t.Fatalf("line without the first SIM is attached to %q, want %q", endpoint, restartedSecond.ID)
+			}
+		})
 	}
 }
 
