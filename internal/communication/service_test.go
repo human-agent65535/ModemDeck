@@ -1401,6 +1401,35 @@ func TestCallActionReconcilesAgentNotFoundAsTerminalSuccess(t *testing.T) {
 	}
 }
 
+// The caller may hang up while the answer is on its way.
+func TestAnswerToACallThatIsOverIsRefused(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 23, 9, 0, 0, 0, time.UTC)
+	for name, phase := range map[string]string{"already stored as ended": "ended", "found out by the modem": "ringing"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			agent := connectedAgent(now)
+			agent.actionError = &agentclient.OperationError{Status: http.StatusNotFound, Code: "not_found", Message: "active call was not found"}
+			repository := &fakeRepository{
+				target: store.CallControlTarget{AppID: "call-app-1", EndpointCallID: "call-endpoint-1", Phase: phase},
+				call:   store.Call{ID: "call-app-1", Phase: "ended"},
+			}
+			service, err := New(agent, repository, messageevents.NewBuffer(8))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if call, err := service.CallAction(t.Context(), CallActionInput{
+				RequestID: "request-late-answer", CallID: "call-app-1", Action: "answer",
+			}); !errors.Is(err, ErrConflict) {
+				t.Fatalf("CallAction(answer) = %+v, %v, want a conflict", call, err)
+			}
+			if command := repository.commands["request-late-answer"]; command.Status != store.HardwareCommandFailed {
+				t.Fatalf("command status = %q, want failed", command.Status)
+			}
+		})
+	}
+}
+
 func TestEndCallTargetsOnlyRequestedCall(t *testing.T) {
 	t.Parallel()
 

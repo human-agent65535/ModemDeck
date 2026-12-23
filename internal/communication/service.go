@@ -2224,10 +2224,7 @@ func (s *Service) CallAction(ctx context.Context, input CallActionInput) (store.
 		return store.Call{}, s.failLocalCommand(ctx, command, operation, "cannot load call", err)
 	}
 	if target.Phase == "ended" || target.Phase == "failed" {
-		if action == "dtmf" {
-			return store.Call{}, s.failLocalCommand(ctx, command, operation, "call has already ended", nil)
-		}
-		return s.completeCallCommand(ctx, command, target.AppID, operation)
+		return s.finishCommandOfEndedCall(ctx, command, action, target.AppID, operation)
 	}
 	if action == "answer" || action == "dtmf" {
 		if err := s.ensureAgentControlLease(ctx); err != nil {
@@ -2287,7 +2284,7 @@ func (s *Service) CallAction(ctx context.Context, input CallActionInput) (store.
 				)
 			}
 			if call.Phase == "ended" || call.Phase == "failed" {
-				return s.completeCallCommand(ctx, command, target.AppID, operation)
+				return s.finishCommandOfEndedCall(ctx, command, action, target.AppID, operation)
 			}
 		}
 		if finishErr := s.finishFailedCommand(ctx, command, err); finishErr != nil {
@@ -2333,6 +2330,21 @@ func (s *Service) CallAction(ctx context.Context, input CallActionInput) (store.
 		target.AppID,
 		operation,
 	)
+}
+
+// finishCommandOfEndedCall reports success only to a command that wanted the
+// call to end. There is nobody left to answer or to send digits to.
+func (s *Service) finishCommandOfEndedCall(
+	ctx context.Context,
+	command store.HardwareCommand,
+	action string,
+	callID string,
+	operation string,
+) (store.Call, error) {
+	if action == "hangup" || action == "reject" {
+		return s.completeCallCommand(ctx, command, callID, operation)
+	}
+	return store.Call{}, s.failLocalCommand(ctx, command, operation, "call has already ended", nil)
 }
 
 func (s *Service) completeCallCommand(
