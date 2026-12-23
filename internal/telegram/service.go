@@ -621,7 +621,7 @@ func filterCalls(calls []Call, allowedLineIDs []string) []Call {
 }
 
 func requestID(botID, updateID int64, operation string) string {
-	return fmt.Sprintf("telegram:%d:%d:%s", botID, updateID, operation)
+	return fmt.Sprintf("telegram-%d-%d-%s", botID, updateID, operation)
 }
 
 func helpText() string {

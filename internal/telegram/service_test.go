@@ -405,7 +405,7 @@ func TestServiceRecentCallsAndSMSCommands(t *testing.T) {
 		t.Fatalf("/reply error = %v", err)
 	}
 	if !reflect.DeepEqual(smsRequests[0], SMSRequest{
-		RequestID: "telegram:123456789:31:sms",
+		RequestID: "telegram-123456789-31-sms",
 		LineID:    "line-a",
 		To:        "+81-80-1234-5678",
 		Body:      "hello there",
@@ -419,7 +419,7 @@ func TestServiceRecentCallsAndSMSCommands(t *testing.T) {
 		t.Fatalf("direct reply error = %v", err)
 	}
 	if !reflect.DeepEqual(smsRequests[1], SMSRequest{
-		RequestID: "telegram:123456789:32:sms",
+		RequestID: "telegram-123456789-32-sms",
 		LineID:    "line-a",
 		To:        "+81 80-1234-5678",
 		Body:      "direct response",
