@@ -403,37 +403,6 @@ func TestManagerVerifiesBotAndDispatchesDurableNotification(t *testing.T) {
 	}
 }
 
-func TestManagerRequestsPendingNotificationsOnlyForRunningUnits(t *testing.T) {
-	t.Parallel()
-
-	repository := &fakeRepository{
-		delivery: store.TelegramNotificationDelivery{
-			EventKey: "sms:stalled",
-			UnitID:   "unit-starting",
-		},
-		deliveryStatus: store.NotificationPending,
-	}
-	manager := &Manager{repository: repository}
-	err := manager.dispatchNotifications(context.Background(), map[string]unitRuntime{
-		"unit-running-b": {service: &telegram.Service{}},
-		"unit-starting":  {},
-		"unit-running-a": {service: &telegram.Service{}},
-	})
-	if err != nil {
-		t.Fatalf("dispatchNotifications() error = %v", err)
-	}
-	repository.mu.Lock()
-	defer repository.mu.Unlock()
-	if len(repository.pendingUnitQueries) != 1 ||
-		!slices.Equal(repository.pendingUnitQueries[0], []string{"unit-running-a", "unit-running-b"}) {
-		t.Fatalf("pending queries = %v, want running units only", repository.pendingUnitQueries)
-	}
-	if repository.deliveryStatus != store.NotificationPending || repository.attemptToken != "" {
-		t.Fatalf("delivery for unit without runtime changed: status %q, attempt %q",
-			repository.deliveryStatus, repository.attemptToken)
-	}
-}
-
 func TestManagerKeepsUnchangedRuntimeAndSkipsCommandRewriteForAccessChange(t *testing.T) {
 	t.Parallel()
 
@@ -1081,7 +1050,6 @@ type fakeRepository struct {
 	contactName string
 
 	messageQueries     []store.MessageQuery
-	pendingUnitQueries [][]string
 	contactLookups     int
 	markedLine         string
 	markedPeer         string
@@ -1208,7 +1176,6 @@ func (r *fakeRepository) PendingTelegramNotificationDeliveries(
 ) ([]store.TelegramNotificationDelivery, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.pendingUnitQueries = append(r.pendingUnitQueries, append([]string(nil), unitIDs...))
 	if r.deliveryStatus != store.NotificationPending ||
 		!slices.Contains(unitIDs, r.delivery.UnitID) {
 		return []store.TelegramNotificationDelivery{}, nil

@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -99,7 +101,14 @@ func NewClient(token string, options ClientOptions) (*Client, error) {
 
 	httpClient := options.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{}
+		// A router can drop the connection without closing it. These are the
+		// intervals used for APNs in internal/applepush.
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.HTTP2 = &http.HTTP2Config{
+			SendPingTimeout: 15 * time.Second,
+			PingTimeout:     5 * time.Second,
+		}
+		httpClient = &http.Client{Transport: transport}
 	}
 	clientCopy := *httpClient
 	clientCopy.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -323,6 +332,10 @@ func (c *Client) call(ctx context.Context, method string, payload any, timeout t
 
 	requestCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	var connected atomic.Bool
+	requestCtx = httptrace.WithClientTrace(requestCtx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
 
 	endpoint := c.baseURL + "/bot" + c.token + "/" + method
 	httpRequest, err := http.NewRequestWithContext(requestCtx, http.MethodPost, endpoint, bytes.NewReader(body))
@@ -335,7 +348,7 @@ func (c *Client) call(ctx context.Context, method string, payload any, timeout t
 
 	response, err := c.httpClient.Do(httpRequest)
 	if err != nil {
-		return &TransportError{Method: method, Err: err}
+		return &TransportError{Method: method, Unsent: !connected.Load(), Err: err}
 	}
 	defer response.Body.Close()
 

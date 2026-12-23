@@ -453,7 +453,7 @@ func (s *Store) FinishTelegramNotificationDelivery(
 	eventKey, unitID, attemptToken, status, errorClass string,
 ) error {
 	switch status {
-	case NotificationSent, NotificationFailed, NotificationIndeterminate:
+	case NotificationPending, NotificationSent, NotificationFailed, NotificationIndeterminate:
 	default:
 		return fmt.Errorf("finish Telegram notification: invalid status %q", status)
 	}

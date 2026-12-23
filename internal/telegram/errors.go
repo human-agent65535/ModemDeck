@@ -90,6 +90,9 @@ func (e *ProtocolError) Error() string {
 // inspect the wrapped error programmatically with errors.Is/errors.As.
 type TransportError struct {
 	Method string
+	// Unsent is true when no connection to Telegram carried the request. If it
+	// is false, Telegram may have acted on the request.
+	Unsent bool
 	Err    error
 }
 

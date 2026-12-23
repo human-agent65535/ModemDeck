@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/auth"
@@ -72,12 +71,12 @@ type unitExit struct {
 }
 
 type unitRuntime struct {
-	cancel          context.CancelFunc
-	done            chan struct{}
-	service         *telegram.Service
-	context         context.Context
-	resolveContacts bool
-	config          telegram.Config
+	cancel context.CancelFunc
+	// done is closed when polling has stopped, notified when sending
+	// notifications has. Only cancel stops the latter.
+	done     chan struct{}
+	notified chan struct{}
+	config   telegram.Config
 }
 
 func New(
@@ -158,9 +157,6 @@ func (m *Manager) Run(ctx context.Context) error {
 	defer retryTimer.Stop()
 	retryEvents := resetRetryTimer(retryTimer, retryDeadlines, m.now())
 
-	notifications := time.NewTicker(m.notificationEvery)
-	defer notifications.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
@@ -185,10 +181,6 @@ func (m *Manager) Run(ctx context.Context) error {
 		case exit := <-m.unitExits:
 			m.handleUnitExit(runtimes, retryDeadlines, exit)
 			retryEvents = resetRetryTimer(retryTimer, retryDeadlines, m.now())
-		case <-notifications.C:
-			if err := m.dispatchNotifications(ctx, runtimes); err != nil {
-				m.logger.Error("dispatch Telegram notifications", "error_class", classifyError(err))
-			}
 		}
 	}
 }
@@ -403,13 +395,16 @@ func (m *Manager) startUnit(
 		case <-unitContext.Done():
 		}
 	}()
+	notified := make(chan struct{})
+	go func() {
+		defer close(notified)
+		m.sendNotifications(runtimeParent, unitContext.Done(), unitID, service, config.ResolveContacts)
+	}()
 	return unitRuntime{
-		cancel:          cancel,
-		done:            done,
-		service:         service,
-		context:         unitContext,
-		resolveContacts: config.ResolveContacts,
-		config:          cloneTelegramConfig(config),
+		cancel:   cancel,
+		done:     done,
+		notified: notified,
+		config:   cloneTelegramConfig(config),
 	}, nil
 }
 
@@ -586,24 +581,16 @@ func unitRuntimeActive(runtime unitRuntime) bool {
 func stopUnitRuntime(runtime unitRuntime) {
 	runtime.cancel()
 	<-runtime.done
+	<-runtime.notified
 }
 
 func stopRuntimes(runtimes map[string]unitRuntime) {
-	if len(runtimes) == 0 {
-		return
-	}
 	for _, runtime := range runtimes {
 		runtime.cancel()
 	}
-	var wait sync.WaitGroup
 	for _, runtime := range runtimes {
-		wait.Add(1)
-		go func(done <-chan struct{}) {
-			defer wait.Done()
-			<-done
-		}(runtime.done)
+		stopUnitRuntime(runtime)
 	}
-	wait.Wait()
 }
 
 func classifyError(err error) string {
@@ -631,33 +618,57 @@ func classifyError(err error) string {
 	}
 }
 
+// sendNotifications sends the unit's queued notifications until stop is
+// closed. One that is being sent by then is still finished.
+func (m *Manager) sendNotifications(
+	ctx context.Context,
+	stop <-chan struct{},
+	unitID string,
+	service *telegram.Service,
+	resolveContacts bool,
+) {
+	timer := time.NewTimer(m.notificationEvery)
+	defer timer.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-timer.C:
+		}
+		wait, err := m.dispatchNotifications(ctx, stop, unitID, service, resolveContacts)
+		if err != nil {
+			m.logger.Error("dispatch Telegram notifications", "error_class", classifyError(err))
+		}
+		timer.Reset(max(wait, m.notificationEvery))
+	}
+}
+
+// dispatchNotifications returns how long to wait after Telegram could not take
+// a notification for now.
 func (m *Manager) dispatchNotifications(
 	ctx context.Context,
-	runtimes map[string]unitRuntime,
-) error {
-	unitIDs := make([]string, 0, len(runtimes))
-	for unitID, runtime := range runtimes {
-		if runtime.service != nil {
-			unitIDs = append(unitIDs, unitID)
-		}
-	}
-	if len(unitIDs) == 0 {
-		return nil
-	}
-	sort.Strings(unitIDs)
+	stop <-chan struct{},
+	unitID string,
+	service *telegram.Service,
+	resolveContacts bool,
+) (time.Duration, error) {
 	deliveries, err := m.repository.PendingTelegramNotificationDeliveries(
 		ctx,
-		unitIDs,
+		[]string{unitID},
 		notificationDeliveryLimit,
 	)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, delivery := range deliveries {
-		runtime := runtimes[delivery.UnitID]
+		select {
+		case <-stop:
+			return 0, nil
+		default:
+		}
 		attemptToken, err := identity.New("")
 		if err != nil {
-			return err
+			return 0, err
 		}
 		claimed, err := m.repository.ClaimTelegramNotificationDelivery(
 			ctx,
@@ -666,31 +677,23 @@ func (m *Manager) dispatchNotifications(
 			attemptToken,
 		)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if !claimed {
 			continue
 		}
 
-		deliveryParent := runtime.context
-		if deliveryParent == nil {
-			deliveryParent = ctx
-		}
-		deliveryContext, cancel := context.WithTimeout(deliveryParent, notificationDeliveryTimeout)
+		deliveryContext, cancel := context.WithTimeout(ctx, notificationDeliveryTimeout)
 		deliveryErr := notify(
 			deliveryContext,
-			runtime.service,
+			service,
 			m.repository,
-			runtime.resolveContacts,
+			resolveContacts,
 			delivery,
 		)
 		cancel()
-		status := store.NotificationSent
-		errorClass := ""
-		if deliveryErr != nil {
-			errorClass = classifyError(deliveryErr)
-			status = notificationFailureStatus(deliveryErr)
-		}
+		status, wait := notificationOutcome(deliveryErr)
+		errorClass := classifyError(deliveryErr)
 		finishContext, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), runtimeStatusTimeout)
 		finishErr := m.repository.FinishTelegramNotificationDelivery(
 			finishContext,
@@ -702,7 +705,7 @@ func (m *Manager) dispatchNotifications(
 		)
 		finishCancel()
 		if finishErr != nil {
-			return finishErr
+			return 0, finishErr
 		}
 		if deliveryErr != nil {
 			m.logger.Warn(
@@ -711,8 +714,11 @@ func (m *Manager) dispatchNotifications(
 				"error_class", errorClass,
 			)
 		}
+		if status == store.NotificationPending {
+			return wait, nil
+		}
 	}
-	return nil
+	return 0, nil
 }
 
 func notify(
@@ -755,15 +761,28 @@ func notify(
 	}
 }
 
-func notificationFailureStatus(err error) string {
+// notificationOutcome returns the status of a notification after an attempt to
+// send it. It stays queued, to be sent after wait, only when Telegram certainly
+// does not have it, so that no message appears twice.
+func notificationOutcome(err error) (status string, wait time.Duration) {
+	if err == nil {
+		return store.NotificationSent, 0
+	}
+	if delay, limited := telegramAPIRetryDelay(err); limited {
+		return store.NotificationPending, delay
+	}
+	var transportError *telegram.TransportError
+	if errors.As(err, &transportError) && transportError.Unsent {
+		return store.NotificationPending, transientRetryInitial
+	}
 	var apiError *telegram.APIError
 	var capabilityError *telegram.CapabilityUnavailableError
 	switch {
-	case errors.As(err, &apiError) && apiError.Code >= 400 && apiError.Code < 500 && apiError.Code != 429:
-		return store.NotificationFailed
+	case errors.As(err, &apiError) && apiError.Code >= 400 && apiError.Code < 500:
+		return store.NotificationFailed, 0
 	case errors.As(err, &capabilityError):
-		return store.NotificationFailed
+		return store.NotificationFailed, 0
 	default:
-		return store.NotificationIndeterminate
+		return store.NotificationIndeterminate, 0
 	}
 }
