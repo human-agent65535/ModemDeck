@@ -21,6 +21,7 @@ const (
 	defaultDeliveryTimeout  = 12 * time.Second
 	defaultRetryDelay       = 250 * time.Millisecond
 	defaultSweepInterval    = 30 * time.Second
+	minimumAttemptGap       = 100 * time.Millisecond
 	subscriptionRetryDelay  = 100 * time.Millisecond
 	maximumCallEventAge     = 45 * time.Second
 	maximumAlertRunes       = 240
@@ -35,8 +36,16 @@ var (
 )
 
 type Repository interface {
-	PendingApplePushDeliveries(context.Context, time.Time, int) ([]store.ApplePushDelivery, error)
-	NextApplePushDeliveryAttempt(context.Context) (time.Time, bool, error)
+	PendingApplePushDeliveries(
+		context.Context,
+		store.IOSPushTokenKind,
+		time.Time,
+		int,
+	) ([]store.ApplePushDelivery, error)
+	NextApplePushDeliveryAttempt(
+		context.Context,
+		store.IOSPushTokenKind,
+	) (time.Time, bool, error)
 	RequeueSendingApplePushDeliveries(context.Context) error
 	ClaimApplePushDelivery(
 		context.Context,
@@ -99,7 +108,11 @@ type Runtime struct {
 	deliveryTimeout time.Duration
 	retryDelay      time.Duration
 	sweepInterval   time.Duration
-	wake            chan struct{}
+	alertWake       chan struct{}
+	callWake        chan struct{}
+	// callPushes counts the call pushes being sent. A phone has to ring while
+	// the caller still waits, so none of them waits for another push.
+	callPushes sync.WaitGroup
 	// callTargets holds, per ringing call, the devices whose incoming-call
 	// VoIP push APNs accepted, so the terminal push reaches exactly them.
 	// endedCalls holds the terminal event of recently ended calls, so an
@@ -152,7 +165,8 @@ func NewRuntime(
 		deliveryTimeout: deliveryTimeout,
 		retryDelay:      retryDelay,
 		sweepInterval:   sweepInterval,
-		wake:            make(chan struct{}, 1),
+		alertWake:       make(chan struct{}, 1),
+		callWake:        make(chan struct{}, 1),
 		callTargets:     make(map[string][]store.IOSPushTarget),
 		endedCalls:      make(map[string]callevents.Event),
 	}, nil
@@ -176,33 +190,34 @@ func (runtime *Runtime) run(ctx context.Context, ready chan<- struct{}) {
 			"error", err,
 		)
 	}
-	runtime.wakeOutbox(runtime.wake)
+	runtime.wakeOutbox(runtime.alertWake)
+	runtime.wakeOutbox(runtime.callWake)
 	if ready != nil {
 		close(ready)
 	}
 
 	var workers sync.WaitGroup
-	workers.Add(3)
-	go func() {
-		defer workers.Done()
-		runtime.consumeMessageEvents(ctx, messageEvents, cancelMessages, runtime.wake)
-	}()
-	go func() {
-		defer workers.Done()
-		runtime.consumeCallEvents(ctx, callEvents, cancelCalls, runtime.wake)
-	}()
-	go func() {
-		defer workers.Done()
-		runtime.sweepOutbox(ctx, runtime.wake)
-	}()
+	workers.Go(func() {
+		runtime.consumeMessageEvents(ctx, messageEvents, cancelMessages, runtime.alertWake)
+	})
+	workers.Go(func() {
+		runtime.consumeCallEvents(ctx, callEvents, cancelCalls, runtime.callWake)
+	})
+	workers.Go(func() {
+		runtime.sweepOutbox(ctx, store.IOSPushTokenAPNS, runtime.alertWake)
+	})
+	workers.Go(func() {
+		runtime.sweepOutbox(ctx, store.IOSPushTokenVoIP, runtime.callWake)
+	})
 	workers.Wait()
+	runtime.callPushes.Wait()
 }
 
 func (runtime *Runtime) SyncMessageBadge(ctx context.Context, userID string) error {
 	if err := runtime.repository.EnqueueAppleBadgeSync(ctx, userID); err != nil {
 		return err
 	}
-	runtime.wakeOutbox(runtime.wake)
+	runtime.wakeOutbox(runtime.alertWake)
 	return nil
 }
 
@@ -267,17 +282,21 @@ func (runtime *Runtime) wakeOutbox(wake chan<- struct{}) {
 	}
 }
 
-func (runtime *Runtime) sweepOutbox(ctx context.Context, wake <-chan struct{}) {
-	timer := time.NewTimer(runtime.nextSweepDelay(ctx))
+func (runtime *Runtime) sweepOutbox(
+	ctx context.Context,
+	kind store.IOSPushTokenKind,
+	wake <-chan struct{},
+) {
+	timer := time.NewTimer(runtime.nextSweepDelay(ctx, kind))
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-wake:
-			runtime.drainOutbox(ctx)
+			runtime.drainOutbox(ctx, kind)
 		case <-timer.C:
-			runtime.drainOutbox(ctx)
+			runtime.drainOutbox(ctx, kind)
 		}
 		if !timer.Stop() {
 			select {
@@ -285,18 +304,21 @@ func (runtime *Runtime) sweepOutbox(ctx context.Context, wake <-chan struct{}) {
 			default:
 			}
 		}
-		timer.Reset(runtime.nextSweepDelay(ctx))
+		timer.Reset(runtime.nextSweepDelay(ctx, kind))
 	}
 }
 
-func (runtime *Runtime) nextSweepDelay(ctx context.Context) time.Duration {
-	next, found, err := runtime.repository.NextApplePushDeliveryAttempt(ctx)
+func (runtime *Runtime) nextSweepDelay(
+	ctx context.Context,
+	kind store.IOSPushTokenKind,
+) time.Duration {
+	next, found, err := runtime.repository.NextApplePushDeliveryAttempt(ctx, kind)
 	if err != nil || !found {
 		return runtime.sweepInterval
 	}
 	delay := next.Sub(runtime.now().UTC())
 	if delay <= 0 {
-		return 100 * time.Millisecond
+		return minimumAttemptGap
 	}
 	return min(delay, runtime.sweepInterval)
 }
@@ -317,10 +339,11 @@ func (runtime *Runtime) waitToResubscribe(ctx context.Context, eventKind string)
 	}
 }
 
-func (runtime *Runtime) drainOutbox(ctx context.Context) {
+func (runtime *Runtime) drainOutbox(ctx context.Context, kind store.IOSPushTokenKind) {
 	for ctx.Err() == nil {
 		deliveries, err := runtime.repository.PendingApplePushDeliveries(
 			ctx,
+			kind,
 			runtime.now().UTC(),
 			deliveryBatchSize,
 		)
@@ -337,6 +360,15 @@ func (runtime *Runtime) drainOutbox(ctx context.Context) {
 		}
 		claimed := 0
 		for _, delivery := range deliveries {
+			if kind == store.IOSPushTokenVoIP {
+				runtime.callPushes.Go(func() {
+					if runtime.deliverOutboxEntry(ctx, delivery) {
+						// It may have to be sent again.
+						runtime.wakeOutbox(runtime.callWake)
+					}
+				})
+				continue
+			}
 			if runtime.deliverOutboxEntry(ctx, delivery) {
 				claimed++
 			}
@@ -393,7 +425,7 @@ func (runtime *Runtime) deliverOutboxEntry(
 			BundleID:     delivery.BundleID,
 		}
 		if terminal, ended := runtime.rememberCallTarget(delivery.ResourceID, target); ended {
-			runtime.sendTerminalCall(ctx, terminal, []store.IOSPushTarget{target})
+			runtime.sendTerminalCall(ctx, terminal, target)
 		}
 	}
 	finishContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -501,6 +533,11 @@ func (runtime *Runtime) sendOutboxDelivery(
 			errorClass = "transport_ambiguous"
 		}
 		nextAttempt := now.Add(applePushRetryDelay(delivery.AttemptCount + 1))
+		// A push that hung is already due again. The gap lets the client drop
+		// the connection it hung on.
+		if earliest := runtime.now().UTC().Add(minimumAttemptGap); nextAttempt.Before(earliest) {
+			nextAttempt = earliest
+		}
 		if delivery.AttemptCount+1 >= maximumDeliveryAttempts ||
 			!nextAttempt.Before(delivery.ExpiresAt) {
 			return store.NotificationExpired, "retry_window_expired", time.Time{}, err
@@ -687,13 +724,15 @@ func (runtime *Runtime) deliverTerminalCall(ctx context.Context, event callevent
 		)
 		return
 	}
-	runtime.sendTerminalCall(ctx, event, targets)
+	for _, target := range targets {
+		runtime.callPushes.Go(func() { runtime.sendTerminalCall(ctx, event, target) })
+	}
 }
 
 func (runtime *Runtime) sendTerminalCall(
 	ctx context.Context,
 	event callevents.Event,
-	targets []store.IOSPushTarget,
+	target store.IOSPushTarget,
 ) {
 	callID := strings.TrimSpace(event.CallID)
 	now := runtime.now().UTC()
@@ -734,58 +773,56 @@ func (runtime *Runtime) sendTerminalCall(
 	payload.CallEnd.WasAnswered = event.WasAnswered
 	payload.CallEnd.OccurredAt = observedAt.Format(time.RFC3339Nano)
 
-	for _, target := range targets {
-		if target.BundleID != runtime.sender.BundleID() {
-			runtime.logger.Warn(
-				"skipped terminal call push with mismatched app topic",
-				"component", "apple_push",
-				"call_id", callID,
-				"credential_id", target.CredentialID,
-			)
-			continue
-		}
-		notification := Notification{
-			DeviceToken: target.Token,
-			Environment: target.Environment,
-			PushType:    PushTypeVoIP,
-			APNSID:      deterministicUUID("callkit-end", callID),
-			CollapseID:  callUUID,
-			Expiration:  now.Add(30 * time.Second),
-			Payload:     payload,
-		}
-		deliveryContext, cancel := context.WithTimeout(ctx, runtime.deliveryTimeout)
-		err := runtime.sendWithRetry(deliveryContext, notification)
-		cancel()
-		if err == nil {
-			continue
-		}
-		if InvalidatesToken(err) {
-			clearContext, clearCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			clearErr := runtime.repository.ClearIOSPushToken(
-				clearContext,
-				target.UserID,
-				store.IOSPushTokenVoIP,
-				target.Token,
-			)
-			clearCancel()
-			if clearErr != nil {
-				runtime.logger.Warn(
-					"invalid Apple push token could not be cleared",
-					"component", "apple_push",
-					"user_id", target.UserID,
-					"credential_id", target.CredentialID,
-					"error", clearErr,
-				)
-			}
-		}
+	if target.BundleID != runtime.sender.BundleID() {
 		runtime.logger.Warn(
-			"terminal call push delivery failed",
+			"skipped terminal call push with mismatched app topic",
 			"component", "apple_push",
 			"call_id", callID,
 			"credential_id", target.CredentialID,
-			"error", err,
 		)
+		return
 	}
+	notification := Notification{
+		DeviceToken: target.Token,
+		Environment: target.Environment,
+		PushType:    PushTypeVoIP,
+		APNSID:      deterministicUUID("callkit-end", callID),
+		CollapseID:  callUUID,
+		Expiration:  now.Add(30 * time.Second),
+		Payload:     payload,
+	}
+	deliveryContext, cancel := context.WithTimeout(ctx, runtime.deliveryTimeout)
+	err := runtime.sendWithRetry(deliveryContext, notification)
+	cancel()
+	if err == nil {
+		return
+	}
+	if InvalidatesToken(err) {
+		clearContext, clearCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		clearErr := runtime.repository.ClearIOSPushToken(
+			clearContext,
+			target.UserID,
+			store.IOSPushTokenVoIP,
+			target.Token,
+		)
+		clearCancel()
+		if clearErr != nil {
+			runtime.logger.Warn(
+				"invalid Apple push token could not be cleared",
+				"component", "apple_push",
+				"user_id", target.UserID,
+				"credential_id", target.CredentialID,
+				"error", clearErr,
+			)
+		}
+	}
+	runtime.logger.Warn(
+		"terminal call push delivery failed",
+		"component", "apple_push",
+		"call_id", callID,
+		"credential_id", target.CredentialID,
+		"error", err,
+	)
 }
 
 // rememberCallTarget records a device that accepted the incoming-call push.

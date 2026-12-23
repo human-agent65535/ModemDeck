@@ -92,6 +92,7 @@ func (repository *fakePushRepository) add(
 
 func (repository *fakePushRepository) PendingApplePushDeliveries(
 	_ context.Context,
+	kind store.IOSPushTokenKind,
 	now time.Time,
 	limit int,
 ) ([]store.ApplePushDelivery, error) {
@@ -103,6 +104,7 @@ func (repository *fakePushRepository) PendingApplePushDeliveries(
 	result := make([]store.ApplePushDelivery, 0, limit)
 	for key, delivery := range repository.deliveries {
 		if repository.statuses[key] != store.NotificationPending ||
+			delivery.TokenKind != kind ||
 			repository.next[key].After(now) {
 			continue
 		}
@@ -116,12 +118,14 @@ func (repository *fakePushRepository) PendingApplePushDeliveries(
 
 func (repository *fakePushRepository) NextApplePushDeliveryAttempt(
 	_ context.Context,
+	kind store.IOSPushTokenKind,
 ) (time.Time, bool, error) {
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
 	var earliest time.Time
 	for key, next := range repository.next {
-		if repository.statuses[key] != store.NotificationPending {
+		if repository.statuses[key] != store.NotificationPending ||
+			repository.deliveries[key].TokenKind != kind {
 			continue
 		}
 		if earliest.IsZero() || next.Before(earliest) {

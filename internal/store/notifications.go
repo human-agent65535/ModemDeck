@@ -59,6 +59,7 @@ type ApplePushDelivery struct {
 
 func (s *Store) PendingApplePushDeliveries(
 	ctx context.Context,
+	kind IOSPushTokenKind,
 	now time.Time,
 	limit int,
 ) ([]ApplePushDelivery, error) {
@@ -99,10 +100,12 @@ func (s *Store) PendingApplePushDeliveries(
 		 JOIN modemdeck_ios_pairing_credentials credential
 			ON credential.id = d.credential_id
 		 JOIN modemdeck_users user ON user.id = credential.user_id
-		 WHERE d.status = ? AND julianday(d.next_attempt_at) <= julianday(?)
+		 WHERE d.status = ? AND d.token_kind = ?
+			AND julianday(d.next_attempt_at) <= julianday(?)
 		 ORDER BY d.created_at ASC, d.event_key ASC, d.credential_id ASC
 		 LIMIT ?`,
 		NotificationPending,
+		kind,
 		databaseTime(now),
 		limit,
 	)
@@ -214,14 +217,16 @@ func (s *Store) EnqueueAppleBadgeSync(ctx context.Context, userID string) error 
 
 func (s *Store) NextApplePushDeliveryAttempt(
 	ctx context.Context,
+	kind IOSPushTokenKind,
 ) (time.Time, bool, error) {
 	var raw sql.NullString
 	if err := s.database.QueryRowContext(
 		ctx,
 		`SELECT MIN(next_attempt_at)
 		 FROM modemdeck_apple_push_deliveries
-		 WHERE status = ?`,
+		 WHERE status = ? AND token_kind = ?`,
 		NotificationPending,
+		kind,
 	).Scan(&raw); err != nil {
 		return time.Time{}, false, fmt.Errorf("query next Apple push attempt: %w", err)
 	}

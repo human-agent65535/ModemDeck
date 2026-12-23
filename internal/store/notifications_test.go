@@ -79,7 +79,7 @@ func TestApplePushOutboxAllocatesScopedDeliveryAndPersistsRetry(t *testing.T) {
 		t.Fatalf("replay created = %t, error = %v", replayCreated, err)
 	}
 
-	deliveries, err := repository.PendingApplePushDeliveries(ctx, now.Add(time.Second), 10)
+	deliveries, err := repository.PendingApplePushDeliveries(ctx, IOSPushTokenAPNS, now.Add(time.Second), 10)
 	if err != nil || len(deliveries) != 1 {
 		t.Fatalf("PendingApplePushDeliveries() = %+v, %v", deliveries, err)
 	}
@@ -88,6 +88,17 @@ func TestApplePushOutboxAllocatesScopedDeliveryAndPersistsRetry(t *testing.T) {
 		delivery.ResourceID != fmt.Sprint(stored.ID) ||
 		delivery.TokenKind != IOSPushTokenAPNS || !delivery.Eligible || !delivery.ResourceLive {
 		t.Fatalf("delivery = %+v", delivery)
+	}
+	if calls, err := repository.PendingApplePushDeliveries(
+		ctx, IOSPushTokenVoIP, now.Add(time.Second), 10,
+	); err != nil || len(calls) != 0 {
+		t.Fatalf("call pushes while a message waits = %+v, %v", calls, err)
+	}
+	if _, found, err := repository.NextApplePushDeliveryAttempt(ctx, IOSPushTokenVoIP); err != nil || found {
+		t.Fatalf("next call push while a message waits: found = %t, %v", found, err)
+	}
+	if next, found, err := repository.NextApplePushDeliveryAttempt(ctx, IOSPushTokenAPNS); err != nil || !found || !next.Equal(now) {
+		t.Fatalf("next message push = %s, %t, %v", next, found, err)
 	}
 	claimed, err := repository.ClaimApplePushDelivery(
 		ctx,
@@ -114,6 +125,7 @@ func TestApplePushOutboxAllocatesScopedDeliveryAndPersistsRetry(t *testing.T) {
 	}
 	if pending, err := repository.PendingApplePushDeliveries(
 		ctx,
+		IOSPushTokenAPNS,
 		now.Add(30*time.Second),
 		10,
 	); err != nil || len(pending) != 0 {
@@ -121,6 +133,7 @@ func TestApplePushOutboxAllocatesScopedDeliveryAndPersistsRetry(t *testing.T) {
 	}
 	deliveries, err = repository.PendingApplePushDeliveries(
 		ctx,
+		IOSPushTokenAPNS,
 		nextAttempt.Add(time.Second),
 		10,
 	)
@@ -134,7 +147,7 @@ func TestApplePushOutboxAllocatesScopedDeliveryAndPersistsRetry(t *testing.T) {
 	if err := repository.EnqueueAppleBadgeSync(ctx, member.ID); err != nil {
 		t.Fatalf("EnqueueAppleBadgeSync(second) error = %v", err)
 	}
-	deliveries, err = repository.PendingApplePushDeliveries(ctx, time.Now().UTC().Add(time.Second), 10)
+	deliveries, err = repository.PendingApplePushDeliveries(ctx, IOSPushTokenAPNS, time.Now().UTC().Add(time.Second), 10)
 	if err != nil {
 		t.Fatalf("PendingApplePushDeliveries(badge) error = %v", err)
 	}
@@ -207,7 +220,7 @@ func TestPhonePairedAgainGetsEachMessageOnce(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		deliveries, err := repository.PendingApplePushDeliveries(ctx, now.Add(time.Second), 100)
+		deliveries, err := repository.PendingApplePushDeliveries(ctx, IOSPushTokenAPNS, now.Add(time.Second), 100)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -312,7 +325,7 @@ func TestIncomingCallPushOutboxFollowsPolicyAndPersistedCallState(t *testing.T) 
 	if _, err := repository.ApplyHardwareSnapshotWithResult(ctx, snapshot); err != nil {
 		t.Fatal(err)
 	}
-	deliveries, err := repository.PendingApplePushDeliveries(ctx, now.Add(2*time.Second), 10)
+	deliveries, err := repository.PendingApplePushDeliveries(ctx, IOSPushTokenVoIP, now.Add(2*time.Second), 10)
 	if err != nil || len(deliveries) != 1 {
 		t.Fatalf("ringing deliveries = %+v, %v", deliveries, err)
 	}
@@ -331,7 +344,7 @@ func TestIncomingCallPushOutboxFollowsPolicyAndPersistedCallState(t *testing.T) 
 	if _, err := repository.ApplyHardwareSnapshotWithResult(ctx, snapshot); err != nil {
 		t.Fatal(err)
 	}
-	deliveries, err = repository.PendingApplePushDeliveries(ctx, now.Add(4*time.Second), 10)
+	deliveries, err = repository.PendingApplePushDeliveries(ctx, IOSPushTokenVoIP, now.Add(4*time.Second), 10)
 	if err != nil || len(deliveries) != 1 || deliveries[0].ResourceLive {
 		t.Fatalf("terminal delivery = %+v, %v", deliveries, err)
 	}
