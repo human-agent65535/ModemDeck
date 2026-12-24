@@ -1132,6 +1132,39 @@ func TestLinuxDataPlaneReacquiresAfterFailedExpiryCleanup(t *testing.T) {
 	}
 }
 
+func TestLinuxDataPlaneUsesTheRoutesOfALease(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 7, 26, 13, 0, 0, 0, time.UTC)
+	fake := newFakeNetlink("wwan-routes", 41)
+	lease := dhcp4Lease(start, "10.41.0.2", "10.41.0.1", 30*time.Minute, time.Hour)
+	lease.Routes = []appliedRoute{
+		{Family: unix.AF_INET, Dst: "10.41.0.0/24", Source: "10.41.0.2"},
+		{Family: unix.AF_INET, Dst: "198.51.100.0/24", Gateway: "10.41.0.1", Source: "10.41.0.2"},
+		{Family: unix.AF_INET, Dst: "0.0.0.0/0", Gateway: "10.41.0.1", Source: "10.41.0.2"},
+	}
+	dataPlane, err := newLinuxDataPlaneWithDependencies(
+		DataPlaneOptions{StateFile: filepath.Join(t.TempDir(), "network.json")},
+		fake,
+		newFakeSysctlController("wwan-routes"),
+		&fakeDynamicAcquirer{ipv4: []acquireResult{{session: &fakeLeaseSession{lease: lease}}}},
+		func() time.Time { return start },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dataPlane.Configure(t.Context(), "line-routes", dhcp4Connection("wwan-routes")); err != nil {
+		t.Fatal(err)
+	}
+	if err := dataPlane.Release(t.Context(), "line-routes"); err != nil {
+		t.Fatal(err)
+	}
+	for table, routes := range fake.existingRoutes {
+		if len(routes) != 0 {
+			t.Fatalf("routes left in table %d: %+v", table, routes)
+		}
+	}
+}
+
 func TestLinuxDataPlaneRebuildsDynamicLeaseAfterRestart(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 7, 26, 13, 0, 0, 0, time.UTC)

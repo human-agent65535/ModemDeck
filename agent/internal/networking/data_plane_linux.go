@@ -2047,16 +2047,14 @@ func netlinkRoute(
 			return nil, err
 		}
 		route.Dst = destination
-		route.Scope = netlink.SCOPE_LINK
 	}
-	if applied.Gateway != "" {
+	if applied.Gateway == "" {
+		route.Scope = netlink.SCOPE_LINK
+	} else {
 		route.Gw = net.ParseIP(applied.Gateway)
 		if route.Gw == nil {
 			return nil, fmt.Errorf("invalid applied gateway %q", applied.Gateway)
 		}
-	}
-	if applied.Dst == "" && applied.Gateway == "" {
-		route.Scope = netlink.SCOPE_LINK
 	}
 	if applied.Source != "" {
 		route.Src = net.ParseIP(applied.Source)

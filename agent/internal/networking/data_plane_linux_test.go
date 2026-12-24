@@ -162,6 +162,11 @@ func (fake *fakeNetlinkController) RouteAdd(route *netlink.Route) error {
 	if fake.routeAlreadyExists {
 		return unix.EEXIST
 	}
+	// Linux reaches a gateway through the link, so a route through one cannot be
+	// narrower than that.
+	if route.Gw.To4() != nil && route.Scope == netlink.SCOPE_LINK {
+		return unix.ENETUNREACH
+	}
 	// Linux rejects a source address that duplicate address detection still
 	// holds as tentative, and it holds every IPv6 address added without NODAD.
 	for _, address := range fake.existingAddrs[netlink.FAMILY_V6] {
