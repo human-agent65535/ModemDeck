@@ -75,7 +75,7 @@ test('switching APN devices clears the draft and an outstanding confirmation can
   const bindings = { lineServiceGeneration: 0, t: key => key, activateNetworkSelection() {},
     loadActiveLineService: async () => {}, loadProfiles: async () => {}, showSuccess() {}, showError() {} }
   for (const key of ['selectedLineID', 'requestedDeviceLineID', 'simStatus', 'simLoadStatus', 'simError', 'profiles',
-    'profileLoadStatus', 'profileError', 'ussdStatus', 'ussdLoadStatus', 'ussdError', 'ussdResult', 'editingProfileID',
+    'profileLoadStatus', 'profileError', 'simPIN', 'simPUK', 'simNewPIN', 'ussdStatus', 'ussdLoadStatus', 'ussdError', 'ussdCommand', 'ussdResult', 'editingProfileID',
     'profileName', 'profileAPN', 'profileIPFamily', 'profileUser', 'profilePassword', 'profilePending', 'profileBaseline',
     'deviceDetailOpen']) {
     bindings[key] = ref('')

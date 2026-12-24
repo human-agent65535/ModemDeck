@@ -783,12 +783,16 @@ function resetLineServices(): void {
   simStatus.value = null
   simLoadStatus.value = 'idle'
   simError.value = ''
+  simPIN.value = ''
+  simPUK.value = ''
+  simNewPIN.value = ''
   profiles.value = []
   profileLoadStatus.value = 'idle'
   profileError.value = ''
   ussdStatus.value = null
   ussdLoadStatus.value = 'idle'
   ussdError.value = ''
+  ussdCommand.value = ''
   ussdResult.value = ''
 }
 
@@ -902,12 +906,10 @@ function policyLabel(policy: IncomingCallPolicy): string {
 async function makeDefault(line: LineSummary): Promise<void> {
   const lineID = lineKey(line)
   if (!lineID || lineID === defaultLineID.value) return
-  moduleError.value = ''
   try {
     await updateDefaultLine(lineID)
   } catch (error) {
-    moduleError.value =
-      userErrorMessage(error, t('device.defaultLineSaveFailed'))
+    showError(userErrorMessage(error, t('device.defaultLineSaveFailed')))
   }
 }
 
