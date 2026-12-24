@@ -563,6 +563,9 @@ func TestAuthenticateExpiresOnlyIdleSessions(t *testing.T) {
 	if _, err := service.Authenticate(ctx, sessionToken); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("Authenticate() idle session error = %v, want %v", err, ErrUnauthenticated)
 	}
+	if _, listed := repository.sessions[sessionDigest]; listed {
+		t.Fatal("Authenticate() kept the idle session among the signed-in devices")
+	}
 
 	repository.sessions[sessionDigest] = SessionRecord{
 		SessionTokenDigest: sessionDigest,

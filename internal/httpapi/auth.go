@@ -510,15 +510,6 @@ func (api *API) requestAuthentication(
 	if errors.Is(err, auth.ErrUnauthenticated) ||
 		errors.Is(err, auth.ErrInvalidSessionToken) ||
 		errors.Is(err, auth.ErrInvalidSessionRecord) {
-		if revokeErr := api.revokeCallSessionToken(
-			request.Context(),
-			token,
-		); revokeErr != nil {
-			api.logger.Error("end calls for invalid session", "error", revokeErr)
-		}
-		if logoutErr := api.authenticator.Logout(request.Context(), token); logoutErr != nil {
-			api.logger.Warn("remove invalid session", "error", logoutErr)
-		}
 		api.clearAuthCookies(response)
 		if writeFailure {
 			writeError(response, http.StatusUnauthorized, "authentication_required", "Authentication is required", "")

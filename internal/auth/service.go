@@ -615,8 +615,11 @@ func (s *Service) Authenticate(ctx context.Context, token SessionToken) (Authent
 		if err != nil {
 			return Authentication{}, repositoryError(op, err)
 		}
-		if !found || s.sessionIdleExpired(record.CreatedAt, record.LastSeenAt) {
+		if !found {
 			return Authentication{}, newError(op, CodeUnauthenticated, nil)
+		}
+		if s.sessionIdleExpired(record.CreatedAt, record.LastSeenAt) {
+			return Authentication{}, s.endIdleSession(ctx, op, digest)
 		}
 		authentication, err := s.authenticationFromUserSession(record, principal)
 		if err != nil {
@@ -630,8 +633,11 @@ func (s *Service) Authenticate(ctx context.Context, token SessionToken) (Authent
 	if err != nil {
 		return Authentication{}, repositoryError(op, err)
 	}
-	if !found || s.sessionIdleExpired(record.CreatedAt, record.LastSeenAt) {
+	if !found {
 		return Authentication{}, newError(op, CodeUnauthenticated, nil)
+	}
+	if s.sessionIdleExpired(record.CreatedAt, record.LastSeenAt) {
+		return Authentication{}, s.endIdleSession(ctx, op, digest)
 	}
 
 	createdAt := record.CreatedAt.UTC()
@@ -653,6 +659,13 @@ func (s *Service) sessionIdleExpired(createdAt, lastSeenAt time.Time) bool {
 		lastUsed = createdAt
 	}
 	return !lastUsed.IsZero() && s.now().Sub(lastUsed) >= SessionIdleTimeout
+}
+
+func (s *Service) endIdleSession(ctx context.Context, op string, digest SessionTokenDigest) error {
+	if err := s.repository.DeleteSessionByTokenDigest(ctx, digest); err != nil {
+		return repositoryError(op, err)
+	}
+	return newError(op, CodeUnauthenticated, nil)
 }
 
 func (s *Service) authenticationFromUserSession(

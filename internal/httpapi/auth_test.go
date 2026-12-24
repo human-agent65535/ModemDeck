@@ -1140,6 +1140,48 @@ func testSetupCodeFile(t *testing.T) string {
 	return path
 }
 
+// Anyone who reaches the server can send such a cookie, as often as they like.
+func TestCookieOfNoSessionLeavesNoTrace(t *testing.T) {
+	t.Parallel()
+	authenticator, _, _ := newAPIAuthenticator(t)
+	events := runtimeevents.NewHub()
+	var logs bytes.Buffer
+	api, err := New(&fakeRepository{}, Options{
+		Authenticator: authenticator,
+		CallLeases:    &fakeCallLeases{},
+		RuntimeEvents: events,
+		Logger:        slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := events.Current()
+	for _, token := range []string{"x", opaqueTestToken(99)} {
+		for path, want := range map[string]int{
+			"/api/v1/session":   http.StatusOK,
+			"/api/v1/bootstrap": http.StatusUnauthorized,
+		} {
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
+			response := httptest.NewRecorder()
+			api.ServeHTTP(response, request)
+			if response.Code != want || strings.Contains(response.Body.String(), `"authenticated":true`) {
+				t.Fatalf("GET %s = %d %s", path, response.Code, response.Body)
+			}
+			cookies := response.Result().Cookies()
+			if len(cookies) == 0 || cookies[0].Name != sessionCookieName || cookies[0].MaxAge >= 0 {
+				t.Fatalf("GET %s kept the cookie: %v", path, cookies)
+			}
+		}
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("logged %s", &logs)
+	}
+	if after := events.Current(); after != before {
+		t.Fatalf("open pages were told of a change: %+v, then %+v", before, after)
+	}
+}
+
 func newUnconfiguredSetupAPI(t *testing.T, setupCodeFile string) (*API, *apiTestAuthenticator) {
 	t.Helper()
 
