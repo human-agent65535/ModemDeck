@@ -964,10 +964,11 @@ async function pickLine(view, label) {
   options(view).find(option => findNodes(option, node => node.text === label).length).props.onClick()
   await flush()
 }
-async function mountTwoLineDialer(t) {
+async function mountTwoLineDialer(t, overrides = {}) {
   const prepared = []
   const { view, lines } = await mountDialer(t, {
     getBootstrap: mainAndSecondBootstrap,
+    ...overrides,
     prepareCall: async (line, number) => {
       prepared.push([line, number])
       throw new Error('synthetic preparation failure before dialing')
@@ -1028,6 +1029,22 @@ for (const [trouble, begin] of Object.entries(outOfUse)) {
     assert.deepEqual(prepared, [[lines[0].id, '0312345678']], 'the user decides')
   })
 }
+
+test('choosing a contact keeps the line that was picked before', async t => {
+  const { view, prepared, callButton } = await mountTwoLineDialer(t, {
+    listContactIndex: async () => [{ ...target, preferred_line_id: 'line-fixture-main' }]
+  })
+  await pickLine(view, 'Second')
+  const [input] = visibleNodes(view, node => node.props.role === 'combobox')
+  input.props.onFocus({})
+  input.props.onInput({ target: { value: 'zhangwei' } })
+  await nextTick()
+  options(view)[0].props.onMousedown({ preventDefault() {} })
+  await flush()
+  callButton().props.onClick()
+  await flush()
+  assert.deepEqual(prepared, [['second-line', target.phones[0].normalized_number]])
+})
 
 test('a selected contact dials with the indexed preferred line after detail fails', async t => {
   const preferred = 'other-dial-line'

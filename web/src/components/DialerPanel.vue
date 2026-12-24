@@ -222,7 +222,8 @@ const resolvedDialTarget = computed(() => resolveCommunicationTarget('dial', {
 
 function syncResolvedLine(force = false): void {
   // A picked line stays, also while it cannot be used: the call would go out from another SIM.
-  if (!force && (lineSelectionOverridden.value || (selectedLine.value && number.value.trim()))) return
+  if (lineSelectionOverridden.value) return
+  if (!force && selectedLine.value && number.value.trim()) return
   const resolved = resolvedDialTarget.value.line ?? dialLines.value[0]
   selectedLineId.value = resolved ? lineKey(resolved) : ''
 }
@@ -319,9 +320,7 @@ watch(
   () => syncResolvedLine(),
   { immediate: true }
 )
-watch(() => resolvedDialTarget.value.line, () => {
-  if (!lineSelectionOverridden.value) syncResolvedLine(true)
-})
+watch(() => resolvedDialTarget.value.line, () => syncResolvedLine(true))
 
 watch(number, (value, previous) => {
   numberTouched.value = false
@@ -484,7 +483,6 @@ function chooseContact(suggestion?: {
   number.value = phoneDestination(suggestion.phone)
   contactLabel.value = suggestion.contact.display_name
   selectedContactID.value = suggestion.contact.id
-  lineSelectionOverridden.value = false
   numberTouched.value = false
   validationAttempted.value = false
   syncResolvedLine(true)
@@ -503,7 +501,7 @@ function blurNumberInput(): void {
 
 async function placeCall(): Promise<void> {
   validationAttempted.value = true
-  if (!lineSelectionOverridden.value) syncResolvedLine(true)
+  syncResolvedLine(true)
   if (
     callState.busy ||
     callUnavailableReason.value ||
