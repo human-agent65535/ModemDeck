@@ -84,7 +84,9 @@ final class Tone { func start(audioSession: Int) {} }
         completion(.success(server.call == .over ? .ended : server.call == .ours ? .owned : .ringing))
     }
     func reportCallEnded(with uuid: UUID, endedAt: Date, reason: CXCallEndedReason) {}
+    var shown: String?
     func cleanupCall(_ uuid: UUID, failureMessage: String? = nil, terminationState: String? = nil) {
+        shown = failureMessage
         callIDsByUUID.removeValue(forKey: uuid)
         answerRequestedCallUUIDs.remove(uuid); answeredCallUUIDs.remove(uuid)
     }
@@ -118,6 +120,7 @@ final class Tone { func start(audioSession: Int) {} }
             let phone = Phone(), answer = CXAnswerCallAction(phone.uuid)
             phone.provider(CXProvider(), perform: answer); phone.microphone!(true)
             phone.provider(CXProvider(), timedOutPerforming: answer)
+            precondition(phone.shown?.isEmpty == false, "nobody else has taken the call, so the screen must say what went wrong")
             phone.server.finishAnswer(connected: false); settle()
             precondition(phone.server.call == .ringing, "the other devices must go on ringing")
             precondition(phone.pendingCallEnds.isEmpty)
@@ -151,7 +154,7 @@ final class Tone { func start(audioSession: Int) {} }
         do {
             let phone = Phone()
             phone.provider(CXProvider(), perform: CXEndCallAction(phone.uuid)); settle()
-            precondition(phone.server.call == .over)
+            precondition(phone.server.call == .over && phone.shown == nil)
         }
         print("failed answers passed")
     }

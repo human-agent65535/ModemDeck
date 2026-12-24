@@ -43,7 +43,7 @@ final class Coordinator {
         events.append("dispatched")
         // Deliberately never completes: no HTTP response is needed for local teardown.
     }
-    func cleanupCall(_ uuid: UUID) {
+    func cleanupCall(_ uuid: UUID, failureMessage: String? = nil) {
         callIDsByUUID.removeValue(forKey: uuid)
         cleaned.append(uuid)
         events.append("cleaned")

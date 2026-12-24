@@ -2422,13 +2422,13 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         let endsCall = action is CXAnswerCallAction || action is CXStartCallAction ||
             action is CXEndCallAction
         if endsCall, callIDsByUUID[uuid] != nil {
+            let answering = action is CXAnswerCallAction
             if !isLocalTestCall(uuid) {
-                let answering = action is CXAnswerCallAction
                 sendEndCallAction(verb: answering ? ModemDeckCallEndOperation.releaseVerb : endCallVerb(uuid),
                                   callUUID: uuid, reconcileFirst: answering)
             }
             reportCallEnded(with: uuid, endedAt: Date(), reason: .failed)
-            cleanupCall(uuid)
+            cleanupCall(uuid, failureMessage: answering ? timeoutError.localizedDescription : nil)
         }
     }
 
