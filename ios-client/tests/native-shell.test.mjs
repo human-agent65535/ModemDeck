@@ -405,23 +405,6 @@ test('native API models match populated communication responses', async () => {
   assert.match(fixture, /send_message: true/)
 })
 
-test('native pairing decodes the explicit server_url key exactly once', async () => {
-  const [api, session] = await Promise.all([
-    source('ios/App/App/ModemDeckAPI.swift'),
-    source('ios/App/App/ModemDeckSession.swift')
-  ])
-
-  assert.match(api, /serverURL = "server_url"/)
-  assert.match(
-    session,
-    /let decoder = JSONDecoder\(\)\s+let payload = try decoder\.decode\(ModemDeckPairingPayload\.self/
-  )
-  assert.doesNotMatch(
-    session,
-    /let decoder = JSONDecoder\(\)\s+decoder\.keyDecodingStrategy/
-  )
-})
-
 test('native recents keeps real line identities and shortcuts into the shared calls store', async () => {
   const [app, home] = await Promise.all([
     source('ios/App/App/ModemDeckApp.swift'), source('ios/App/App/ModemDeckHomeView.swift')
@@ -488,7 +471,6 @@ test('native pairing and push retries preserve server ownership boundaries', asy
 
   assert.match(native, /didFailToRegisterForRemoteNotifications[\s\S]*scheduleAPNSRegistrationRetry/)
   assert.match(native, /status == 408 \|\| status == 429 \|\| status >= 500/)
-  assert.match(session, /func disconnect\(\) async \{[\s\S]*try await api\.revokePairing\(\)[\s\S]*resetAfterRevocation/)
   assert.match(session, /refreshGeneration/)
   assert.match(api, /response\.statusCode == 401[\s\S]*modemDeckAuthenticationFailed/)
 })

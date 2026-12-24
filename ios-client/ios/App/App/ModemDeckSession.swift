@@ -699,6 +699,11 @@ final class ModemDeckSessionController: ObservableObject {
         requestedComposeRecipient = nil
     }
 
+    /// The server ends every pairing of the account when its password changes, this one included.
+    func passwordChanged() async {
+        await resetAfterRevocation()
+    }
+
     func handleAuthenticationFailure() async {
         await resetAfterRevocation()
     }

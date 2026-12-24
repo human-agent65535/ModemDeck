@@ -885,7 +885,7 @@ private struct ModemDeckSecuritySettingsView: View {
         .sheet(isPresented: $passwordSheetOpen) {
             ModemDeckPasswordChangeSheet(controller: controller) {
                 passwordSheetOpen = false
-                Task { await controller.disconnect() }
+                Task { await controller.passwordChanged() }
             }
         }
         .alert(item: $sessionToRevoke) { session in

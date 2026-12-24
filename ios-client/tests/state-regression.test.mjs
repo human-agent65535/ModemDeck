@@ -20,10 +20,11 @@ function declaration(source, marker) {
 // Product types a fixture's own globals refer to; everything else goes where its methods belong.
 const productGlobals = /^(?:enum ModemDeckCallAudioError|struct ModemDeckAudioPacket|struct ModemDeckRuntimeCallState|struct ModemDeckActiveCallsResponse|private final class ModemDeckAudioRenderer)/
 
-async function verify(template, declarations) {
+async function verify(template, declarations, sections = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'modemdeck-swift-regression-'))
   try {
-    const stubs = await readFile(new URL(`fixtures/${template}`, import.meta.url), 'utf8')
+    let stubs = await readFile(new URL(`fixtures/${template}`, import.meta.url), 'utf8')
+    for (const [marker, code] of Object.entries(sections)) stubs = stubs.replace(marker, () => code)
     const file = path.join(directory, 'test.swift')
     const binary = path.join(directory, 'test')
     const needsCore = declarations.some(value => /md_(?:audio|neteq|opus)_/.test(value))
@@ -122,6 +123,19 @@ test('native conversation refresh removes deleted cache entries and send complet
     ...['final class ModemDeckMessageOutbox:', 'final class ModemDeckConversationStore:', 'final class ModemDeckMessageDraft:']
       .map(marker => '@MainActor\n' + declaration(source, marker))
   ])
+})
+
+test('a phone is paired, disconnected and signed out completely, and only when it should be', { skip: process.platform !== 'darwin' }, async () => {
+  const [session, api, native] = await Promise.all(['ModemDeckSession', 'ModemDeckAPI', 'ModemDeckNative']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  const methods = ['func start() async', 'private func retryUnreadableCredential()', 'func pair(using payloadText: String)', 'func disconnect()',
+    'func removeLocalPairing()', 'func passwordChanged()', 'func handleAuthenticationFailure()', 'private func resetAfterRevocation()']
+  // The dialer has another start(); this is the session controller's.
+  const controller = session.slice(session.indexOf('final class ModemDeckSessionController:'))
+  await verify('pairing-flow-stubs.swift', [
+    ...['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError: LocalizedError', 'struct ModemDeckPairingPayload:'].map(marker => declaration(api, marker)),
+    ...['struct ModemDeckCredential:', 'private enum ModemDeckNativeError:', 'func validatedCredential('].map(marker => declaration(native, marker))
+  ], { '// INSERT_CONTROLLER_METHODS': methods.map(marker => declaration(controller, marker).replace('private func', 'func')).join('\n') })
 })
 
 test('activity snapshot preserves all historical rows, date ordering and stable identities', { skip: process.platform !== 'darwin' }, async () => {
