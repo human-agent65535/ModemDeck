@@ -109,11 +109,7 @@ test('dialer keeps assigned lines visible while disabling lines without browser 
     dialer,
     /const voiceCallingAvailable = computed\([\s\S]*?capabilities\.dial === true[\s\S]*?capabilities\.wss_audio === true/
   )
-  assert.match(
-    dialer,
-    /const unavailableDialLineIDs = computed\(\(\) =>[\s\S]*?!voiceCallingAvailable\.value \|\| !lineCanPlaceVoiceCall\(line\)/
-  )
-  assert.match(dialer, /<LineSelector[\s\S]*?:lines="lines"/)
+  assert.match(dialer, /<LineSelector[\s\S]*?:lines="shownLines"/)
   assert.match(dialer, /:disabled-values="unavailableDialLineIDs"/)
   assert.match(
     dialer,

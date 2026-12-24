@@ -122,7 +122,7 @@ test('call rows and call detail identify the original line', async () => {
     source,
     /lines\.value\.find\(candidate => lineKey\(candidate\) === call\.line_id\)/
   )
-  assert.match(source, /openDialerAndCall\(call\.remote_number, displayName\(call\), actionLineKey\(call\)\)/)
+  assert.match(source, /openDialerAndCall\(call\.remote_number, displayName\(call\), call\.line_id\)/)
   assert.match(source, /const selectedLineKey = actionLineKey\(call\)/)
   assert.doesNotMatch(source, /call\.device_id/)
 })

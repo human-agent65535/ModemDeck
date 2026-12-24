@@ -24,6 +24,7 @@ function createTestNode(fields) {
       for (const listener of listeners.get(event.type) || []) listener.call(this, event)
     },
     focus() {},
+    querySelector: () => null,
     contains(other) {
       // A template ref holds a reactive proxy of the node, so compare raw objects.
       const self = toRaw(this)

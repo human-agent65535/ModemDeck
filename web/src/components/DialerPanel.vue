@@ -114,13 +114,13 @@ const occupiedLineCount = computed(() => occupiedLineIDs.value.size)
 const availableDialLines = computed(() =>
   dialLines.value.filter(line => !occupiedLineIDs.value.has(lineKey(line)))
 )
+// The picked line is also shown while it is unplugged.
+const shownLines = computed(() => {
+  const picked = lineForKey(selectedLineId.value)
+  return !picked || lines.value.includes(picked) ? lines.value : [...lines.value, picked]
+})
 const unavailableDialLineIDs = computed(() =>
-  lines.value
-    .filter(
-      line =>
-        !voiceCallingAvailable.value || !lineCanPlaceVoiceCall(line)
-    )
-    .map(lineKey)
+  shownLines.value.filter(line => !dialLines.value.includes(line)).map(lineKey)
 )
 const activeCallPresent = computed(() => Boolean(presentedCallSession.value))
 const showingCall = computed(
@@ -221,18 +221,8 @@ const resolvedDialTarget = computed(() => resolveCommunicationTarget('dial', {
 }))
 
 function syncResolvedLine(force = false): void {
-  const selectedStillExists = dialLines.value.some(
-    line => lineKey(line) === selectedLineId.value
-  )
-  if (!selectedStillExists) lineSelectionOverridden.value = false
-  if (
-    !force &&
-    selectedStillExists &&
-    (lineSelectionOverridden.value || Boolean(number.value.trim()))
-  ) {
-    return
-  }
-
+  // A picked line stays, also while it cannot be used: the call would go out from another SIM.
+  if (!force && (lineSelectionOverridden.value || (selectedLine.value && number.value.trim()))) return
   const resolved = resolvedDialTarget.value.line ?? dialLines.value[0]
   selectedLineId.value = resolved ? lineKey(resolved) : ''
 }
@@ -257,7 +247,13 @@ function applyDialRequest(focus: boolean): void {
   const dialImmediately = uiState.dialImmediately
   uiState.dialImmediately = false
   beginDraft(uiState.dialTarget, uiState.dialLabel, focus, uiState.dialLineKey)
-  if (dialImmediately) void nextTick(placeCall)
+  if (!dialImmediately) return
+  // The line to return a call on counts as picked.
+  if (uiState.dialLineKey) {
+    selectedLineId.value = uiState.dialLineKey
+    lineSelectionOverridden.value = true
+  }
+  void nextTick(placeCall)
 }
 
 watch(
@@ -671,7 +667,7 @@ onBeforeUnmount(() => {
           <div v-if="showLineSwitcher" class="dialer-line-switcher">
             <LineSelector
               v-model="lineSwitcherID"
-              :lines="lines"
+              :lines="shownLines"
               :placeholder="dialLines.length > 0 ? t('dialer.selectLine') : t('dialer.noLines')"
               :default-line-id="defaultLineID"
               :disabled-values="unavailableDialLineIDs"

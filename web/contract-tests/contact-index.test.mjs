@@ -12,8 +12,9 @@ import { useContactIndexRefresh } from '../src/composables/useContactIndexRefres
 import { useDurablePageRefresh } from '../src/composables/useDurablePageRefresh.ts'
 import { i18n } from '../src/i18n/index.ts'
 import { messageComposeRoute } from '../src/router/messageRoute.ts'
-import { shutdownCallRuntime } from '../src/state/call.ts'
+import { callState, shutdownCallRuntime } from '../src/state/call.ts'
 import { resetFeedback } from '../src/state/feedback.ts'
+import { resetMessageDrafts } from '../src/state/messageDrafts.ts'
 import { acceptRuntimeState, initializeRuntimeEvents, shutdownRuntimeEvents } from '../src/state/runtimeEvents.ts'
 import { openDialerAndCall, resetUIState } from '../src/state/ui.ts'
 import * as workspace from '../src/state/workspace.ts'
@@ -880,7 +881,9 @@ async function mountDialer(t, overrides = {}, extraLineID) {
     globals: browser,
     components: {
       './ContactSuggestInput.vue': await component('ContactSuggestInput'),
-      './LineSelector.vue': await component('LineSelector')
+      './LineSelector.vue': await component('LineSelector', {
+        components: { './LineIdentity.vue': await component('LineIdentity') }
+      })
     }
   }), { props: { permanent: true }, plugins: [i18n] })
   t.after(() => { view.unmount(); resetUIState(); shutdownCallRuntime() })
@@ -927,6 +930,104 @@ test('immediate callbacks submit on the requested line without waiting for the c
   await flush()
   assert.equal(prepared.length, 1)
 })
+
+// Two lines, "Main" (the default) and "Second", and the ways in which "Second" can be out of use for a while.
+async function mainAndSecondBootstrap() {
+  const bootstrap = await createFixtureGateway().getBootstrap()
+  const main = bootstrap.lines.find(line => line.id === bootstrap.line_settings.default_line_id)
+  main.line_label = 'Main'
+  const second = { ...main, id: 'second-line', line_label: 'Second' }
+  bootstrap.lines = [main, second]
+  bootstrap.line_catalog = [main, second]
+  return bootstrap
+}
+const unable = line => ({ ...line, capabilities: { ...line.capabilities, dial: false, media: false } })
+function reportLines(lines, capabilities) {
+  const current = workspace.bootstrapResource.data
+  workspace.acceptRuntimeCommunicationState({
+    capabilities: { ...current.capabilities, ...capabilities }, lines, line_catalog: current.line_catalog
+  })
+}
+const outOfUse = {
+  'does not answer': ([main, second]) => reportLines([main, unable(second)]),
+  'is unplugged': ([main]) => reportLines([main]),
+  'is in use': () => {
+    callState.reservations = [{ request_id: 'other', line_id: 'second-line', control_state: 'occupied', created_at: '' }]
+  },
+  'cannot be read, like the other one': lines =>
+    reportLines(lines.map(unable), { agent_connected: false, dial: false, wss_audio: false })
+}
+async function pickLine(view, label) {
+  const [trigger] = visibleNodes(view, node => node.props['aria-label']?.startsWith(`${i18n.global.t('dialer.line')}: `))
+  trigger.props.onClick()
+  await nextTick()
+  options(view).find(option => findNodes(option, node => node.text === label).length).props.onClick()
+  await flush()
+}
+async function mountTwoLineDialer(t) {
+  const prepared = []
+  const { view, lines } = await mountDialer(t, {
+    getBootstrap: mainAndSecondBootstrap,
+    prepareCall: async (line, number) => {
+      prepared.push([line, number])
+      throw new Error('synthetic preparation failure before dialing')
+    }
+  })
+  const capabilities = { ...workspace.bootstrapResource.data.capabilities }
+  return {
+    view, lines, prepared,
+    callButton: () => action(view, 'calls.dial')[0],
+    async recover() {
+      callState.reservations = []
+      reportLines(lines, capabilities)
+      await flush()
+    },
+    showsSecondOutOfUse: () => visibleNodes(view, node =>
+      node.props['aria-label'] === `${i18n.global.t('dialer.line')}: Second`
+    ).some(trigger => findNodes(trigger, node =>
+      ['dialer.voiceUnavailable', 'calls.lineInUse'].some(key => node.text?.includes(i18n.global.t(key)))
+    ).length > 0)
+  }
+}
+
+for (const [trouble, begin] of Object.entries(outOfUse)) {
+  test(`the line picked for a call stays while it ${trouble}`, async t => {
+    const { view, lines, prepared, callButton, recover, showsSecondOutOfUse } = await mountTwoLineDialer(t)
+    const [input] = visibleNodes(view, node => node.props.role === 'combobox')
+    input.props.onInput({ target: { value: '0312345678' } })
+    await pickLine(view, 'Second')
+    assert.equal(showsSecondOutOfUse(), false)
+    begin(lines)
+    await flush()
+    input.props.onKeydown({ key: 'Enter', preventDefault() {} })
+    await flush()
+    assert.deepEqual(prepared, [], 'nothing goes out from another SIM')
+    assert.equal(callButton().props.disabled, true)
+    assert.equal(showsSecondOutOfUse(), true)
+
+    await recover()
+    callButton().props.onClick()
+    await flush()
+    assert.deepEqual(prepared, [['second-line', '0312345678']])
+  })
+
+  test(`a call is not returned from another SIM while its own line ${trouble}`, async t => {
+    const { view, lines, prepared, callButton, recover, showsSecondOutOfUse } = await mountTwoLineDialer(t)
+    begin(lines)
+    openDialerAndCall('0312345678', 'Caller', 'second-line')
+    await flush()
+    assert.deepEqual(prepared, [])
+    assert.equal(callButton().props.disabled, true)
+    assert.equal(showsSecondOutOfUse(), true)
+
+    await recover()
+    assert.deepEqual(prepared, [], 'nor by itself later')
+    await pickLine(view, 'Main')
+    callButton().props.onClick()
+    await flush()
+    assert.deepEqual(prepared, [[lines[0].id, '0312345678']], 'the user decides')
+  })
+}
 
 test('a selected contact dials with the indexed preferred line after detail fails', async t => {
   const preferred = 'other-dial-line'
@@ -1073,14 +1174,53 @@ async function mountMessageCompose(t, lineKey = '') {
       '../components/ContactSuggestInput.vue': await component('ContactSuggestInput'),
       '../components/LineSelector.vue': {
         props: ['modelValue'],
-        setup: props => () => h('output', { 'data-line-selector': true }, props.modelValue)
+        emits: ['update:modelValue', 'change'],
+        setup: (props, { emit }) => () => h('output', {
+          'data-line-selector': true,
+          onPick: id => { emit('update:modelValue', id); emit('change', id) }
+        }, props.modelValue)
       }
     }
   }), { plugins: [i18n, router] })
-  t.after(view.unmount)
+  t.after(() => { view.unmount(); resetMessageDrafts() })
   await flush()
   return view
 }
+
+test('the line picked for a message stays while it is unplugged', async t => {
+  const sent = []
+  substituteGateway(t, {
+    ...createFixtureGateway(),
+    getBootstrap: mainAndSecondBootstrap,
+    listContactIndex: async () => [],
+    sendMessage: async input => {
+      sent.push([input.line_id, input.to])
+      throw new Error('synthetic send failure')
+    }
+  })
+  const view = await mountMessageCompose(t)
+  const { lines } = workspace.bootstrapResource.data
+  visibleNodes(view, node => node.props['data-line-selector'])[0].props.onPick('second-line')
+  const [recipient] = visibleNodes(view, node => node.props.role === 'combobox')
+  recipient.props.onInput({ target: { value: '0312345678' } })
+  const [draft] = visibleNodes(view, node => node.tag === 'textarea')
+  draft.value = 'Test message'
+  draft.dispatchEvent({ type: 'input', target: draft })
+  await flush()
+  const send = async () => { action(view, 'messages.send')[0].props.onClick?.(); await flush() }
+
+  reportLines([lines[0]])
+  await flush()
+  assert.equal(action(view, 'messages.send')[0].props.disabled, true)
+  await send()
+  assert.deepEqual(sent, [], 'nothing goes out from another SIM')
+
+  reportLines(lines)
+  await flush()
+  assert.equal(action(view, 'messages.send')[0].props.disabled, false)
+  await send()
+  assert.deepEqual(sent, [['second-line', '0312345678']])
+})
 
 test('pinyin selection fills the message recipient and chooses the indexed line after detail fails', async t => {
   substituteGateway(t, {

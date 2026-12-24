@@ -312,14 +312,6 @@ test('another microphone can be chosen in a call whose audio could not start', a
 })
 
 test('dial refuses a reserved line before invoking the gateway', async () => {
-  assert.match(
-    dialer,
-    /const selectedStillExists = dialLines\.value\.some\([\s\S]*Boolean\(number\.value\.trim\(\)\)/
-  )
-  assert.doesNotMatch(
-    dialer,
-    /const selectedStillExists = availableDialLines\.value\.some/
-  )
   const originalBootstrap = bootstrapResource.data
   const originalBootstrapStatus = bootstrapResource.status
   const originalPrepareCall = gateway.prepareCall

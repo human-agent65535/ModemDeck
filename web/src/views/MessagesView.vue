@@ -399,8 +399,7 @@ async function contactSaved(contact: Contact): Promise<void> {
 
 function syncComposeLine(force = false): void {
   if (!composingNew.value) return
-  const selectedStillExists = lines.value.some(line => lineKey(line) === selectedLineKey.value)
-  if (!selectedStillExists) lineSelectionOverridden.value = false
+  // A picked line stays, also while it is unplugged: the message would go out from another SIM.
   if (!force && lineSelectionOverridden.value) return
   selectedLineKey.value = resolvedComposeTarget.value.lineID
 }

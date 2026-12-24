@@ -434,7 +434,7 @@ async function batchDelete(): Promise<void> {
 
 function callBack(call: CallRecord): void {
   if (dialUnavailable.value || !isContactPhoneCandidate(call.remote_number)) return
-  openDialerAndCall(call.remote_number, displayName(call), actionLineKey(call))
+  openDialerAndCall(call.remote_number, displayName(call), call.line_id)
 }
 
 function callActionLabel(call: CallRecord): string {

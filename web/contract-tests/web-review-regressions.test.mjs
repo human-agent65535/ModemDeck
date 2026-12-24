@@ -49,7 +49,7 @@ test('dialing and messages resolve context, contact, and global default lines', 
   assert.match(dialer, /lineSelectionOverridden/)
   assert.match(dialer, /\(!selectedLineId\.value \? t\('dialer\.selectLine'\) : ''\)/)
   assert.match(dialer, /<LineSelector/)
-  assert.match(dialer, /:lines="lines"/)
+  assert.match(dialer, /:lines="shownLines"/)
   assert.match(dialer, /:disabled-values="unavailableDialLineIDs"/)
   assert.match(dialer, /lines\.value\.filter\(lineCanPlaceVoiceCall\)/)
   assert.doesNotMatch(dialer, /lines\.length === 1/)
@@ -122,7 +122,6 @@ test('every dialer request has a monotonic event revision even for the same numb
     dialer,
     /beginDraft\(uiState\.dialTarget, uiState\.dialLabel, focus, uiState\.dialLineKey\)/
   )
-  assert.match(dialer, /if \(dialImmediately\) void nextTick\(placeCall\)/)
   assert.doesNotMatch(dialer, /\(\) => \[uiState\.dialTarget, uiState\.dialLabel\]/)
   closeDialer()
 })
@@ -132,7 +131,7 @@ test('call-again and callback dial immediately while Enter submits the number fi
   const dialer = await source('../src/components/DialerPanel.vue')
   const suggest = await source('../src/components/ContactSuggestInput.vue')
 
-  assert.match(calls, /openDialerAndCall\(call\.remote_number, displayName\(call\), actionLineKey\(call\)\)/)
+  assert.match(calls, /openDialerAndCall\(call\.remote_number, displayName\(call\), call\.line_id\)/)
   assert.match(dialer, /<ContactSuggestInput[\s\S]*?@submit="placeCall"/)
   assert.match(
     suggest,
