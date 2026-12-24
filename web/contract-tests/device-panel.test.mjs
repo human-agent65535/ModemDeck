@@ -6,6 +6,7 @@ import { gateway } from '../src/api/client.ts'
 import { createFixtureGateway } from '../src/api/fixture.ts'
 import { ApiError } from '../src/api/types.ts'
 import { i18n, translate } from '../src/i18n/index.ts'
+import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
 import { feedbackState, resetFeedback } from '../src/state/feedback.ts'
 import { bootstrapResource, resetWorkspaceState } from '../src/state/workspace.ts'
 import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
@@ -45,6 +46,7 @@ async function openDevices(t) {
   await router.push('/settings/devices')
   const view = mountComponent({ render: () => h(RouterView) }, { plugins: [router, i18n] })
   t.after(() => {
+    answerConfirmation(false)
     view.unmount()
     Object.assign(gateway, original)
     resetWorkspaceState()
@@ -68,6 +70,8 @@ async function openDevices(t) {
       await settle()
     },
     pin: () => findNodes(view.container, node => node.tag === 'input' && node.props.type === 'password')[0],
+    facts: () => Object.fromEntries(findNodes(view.container, node => node.tag === 'dt')
+      .map(term => [text(term).trim(), text(term.parent.children.at(-1)).trim()])),
     nodes: predicate => findNodes(view.container, predicate)
   }
 }
@@ -92,4 +96,34 @@ test('a default line that could not be saved is reported where the line is open'
   await view.press(translate('lines.setDefaultLine'))
   assert.equal(feedbackState.items.length, 1)
   assert.equal(feedbackState.items[0].tone, 'error')
+})
+
+test('the SIM page says in words whether the SIM is locked and how many attempts are left', async t => {
+  const view = await openDevices(t)
+  const [first, second] = bootstrapResource.data.lines.filter(line => !line.module_only)
+  const { getSIMStatus } = gateway
+  await view.open(second.id)
+  await view.press('SIM')
+  for (const [unlock_required, shown] of [
+    ['none', 'Not locked'],
+    // The SIM works; only special functions would ask for its second PIN.
+    ['sim-pin2', 'Not locked'],
+    ['sim-pin', 'PIN required'],
+    ['sim-puk', 'PUK required'],
+    ['network-pin', 'Modem accepts only certain SIMs'],
+    ['unknown', 'Unknown']
+  ]) {
+    gateway.getSIMStatus = async id => ({
+      ...await getSIMStatus(id), unlock_required, unlock_retries: { 'sim-pin': 3, 'sim-puk': 10, 'sim-pin2': 2 }
+    })
+    await view.open(first.id)
+    assert.equal(view.facts().Lock, shown)
+    assert.equal(view.facts()['Attempts left'], 'PIN 3 · PUK 10')
+    assert.deepEqual(view.nodes(node => /sim-p|network-pin|^none$/.test(node.text)), [])
+    await view.open(second.id)
+  }
+
+  view.nodes(node => node.tag === 'form' && node.props.class === 'sim-form')[0].props.onSubmit({ preventDefault() {} })
+  await settle()
+  assert.equal(confirmationState.request.title, 'Submit PIN')
 })

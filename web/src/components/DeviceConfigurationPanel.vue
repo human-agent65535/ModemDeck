@@ -223,6 +223,12 @@ const selectedDevice = computed(() =>
 const simOperatorFacts = computed(() =>
   operatorFacts(simStatus.value, '—', key => t(key))
 )
+const simAttemptsLeft = computed(() =>
+  ['PIN', 'PUK'].flatMap(code => {
+    const attempts = simStatus.value?.unlock_retries[`sim-${code.toLowerCase()}`]
+    return attempts === undefined ? [] : `${code} ${attempts}`
+  }).join(' · ')
+)
 const selectedModuleName = computed(() => {
   const line = selectedLine.value
   const device = selectedDevice.value
@@ -574,6 +580,23 @@ function simTypeLabel(value: SIMStatus['sim_type']): string {
       return 'eSIM'
     default:
       return t('common.unknown')
+  }
+}
+
+// ModemManager runs a SIM that only misses its second code (set_lock_status, mm-iface-modem.c).
+function simLockLabel(lock: string): string {
+  switch (lock) {
+    case 'none':
+    case 'sim-pin2':
+    case 'sim-puk2':
+      return t('device.notLocked')
+    case 'sim-pin':
+    case 'sim-puk':
+      return t('device.codeRequired', { code: lock.slice('sim-'.length).toUpperCase() })
+    case 'unknown':
+      return t('common.unknown')
+    default:
+      return t('device.simRestricted')
   }
 }
 
@@ -1171,7 +1194,7 @@ async function applySIMCommand(): Promise<void> {
     change_pin: t('device.changePIN')
   }
   const confirmed = await requestConfirmation({
-    title: `${label[simOperation.value]}？`,
+    title: label[simOperation.value],
     confirmLabel: t('device.confirm')
   })
   if (!confirmed) return
@@ -2226,7 +2249,11 @@ onMounted(() => {
                 </div>
                 <div>
                   <dt>{{ t('device.locked') }}</dt>
-                  <dd>{{ simStatus.unlock_required || 'none' }}</dd>
+                  <dd>{{ simLockLabel(simStatus.unlock_required) }}</dd>
+                </div>
+                <div v-if="simAttemptsLeft">
+                  <dt>{{ t('device.attemptsLeft') }}</dt>
+                  <dd>{{ simAttemptsLeft }}</dd>
                 </div>
                 <template v-if="simStatus.sim_slots_known">
                   <div>
@@ -2288,11 +2315,6 @@ onMounted(() => {
                     {{ currentSIMIdentity }}
                   </span>
                 </div>
-              </div>
-              <div class="retry-row">
-                <span v-for="(count, name) in simStatus.unlock_retries" :key="name">
-                  {{ name }} {{ count }}
-                </span>
               </div>
               </template>
             </LoadingSkeletonBoundary>
@@ -3702,13 +3724,6 @@ onMounted(() => {
   gap: 7px;
 }
 
-.retry-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-
 .sim-slot-list {
   display: flex;
   flex-wrap: wrap;
@@ -3773,14 +3788,6 @@ onMounted(() => {
 .sim-slot.is-current {
   border-color: var(--accent);
   background: var(--accent-soft);
-}
-
-.retry-row span {
-  padding: 4px 7px;
-  color: var(--muted);
-  font-size: var(--text-xs);
-  background: var(--surface-subtle);
-  border-radius: var(--radius-xs);
 }
 
 .configuration-control-row {
