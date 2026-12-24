@@ -110,7 +110,7 @@ function captureTab(t, tabID, locks, hub, { beforeCapture, addModule = async () 
   const tracks = []
   let worklet
   let epoch
-  const socketCreated = Promise.withResolvers()
+  let socketCreated = Promise.withResolvers()
   async function getUserMedia() {
     if (beforeCapture) await beforeCapture()
     const track = Object.assign(new EventTarget(), {
@@ -123,7 +123,9 @@ function captureTab(t, tabID, locks, hub, { beforeCapture, addModule = async () 
     connect(next) { return next }
     disconnect() {}
   }
-  const audio = { setAttribute() {}, play: async () => {}, pause() {}, remove() {} }
+  const audio = {
+    playing: false, setAttribute() {}, remove() {}, async play() { this.playing = true }, pause() { this.playing = false }
+  }
   const channel = hub.join()
   const media = {}
   mediaScript.runInNewContext({
@@ -175,12 +177,14 @@ function captureTab(t, tabID, locks, hub, { beforeCapture, addModule = async () 
   async function connectSocket() {
     worklet.port.onmessage({ data: { type: 'ready', ingressCapacity: 8, sendCapacity: 8 } })
     const socket = await socketCreated.promise
+    socketCreated = Promise.withResolvers()
     socket.onopen()
     socket.onmessage({ data: JSON.stringify({ type: 'ready', ...CALL_AUDIO_FORMAT }) })
     return socket
   }
   return {
     media, get track() { return tracks.at(-1) }, atConnection, connected: connected.promise,
+    get otherSideHeard() { return audio.playing },
     failProcessor() { worklet.onprocessorerror() },
     unplugMicrophone() {
       const track = tracks.at(-1)
@@ -247,18 +251,22 @@ for (const takeover of ['move muted', 'move unmuted', 'owner exit', 'different c
   })
 }
 
-async function callWithMicrophones(t, open) {
+async function callWithMicrophones(t, open, chosen = '') {
   const { audioState, setSelectedAudioInput } = imports.get('./audio')
+  setSelectedAudioInput(chosen)
   let opened = 0
   const tab = captureTab(t, 'tab-a', browserLocks(), broadcastHub(), { beforeCapture: () => open(++opened) })
   const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
   tab.media.claimCallMedia(session.line_id, session.id)
   tab.media.syncCallMedia(session)
   await tab.connected
-  await tab.connectSocket()
+  const socket = await tab.connectSocket()
   t.after(() => setSelectedAudioInput(''))
   assert.equal(tab.media.callMediaState.status, 'active')
-  return { ...tab, get track() { return tab.track }, audioState, setSelectedAudioInput }
+  return {
+    ...tab, get track() { return tab.track }, get otherSideHeard() { return tab.otherSideHeard },
+    socket, audioState, setSelectedAudioInput
+  }
 }
 
 test('a call goes on with the next microphone when the one in use is unplugged', async t => {
@@ -275,15 +283,38 @@ test('a call goes on with the next microphone when the one in use is unplugged',
   assert.equal(call.track.readyState, 'live')
 })
 
-test('a call reports that its microphone was unplugged when it cannot open one', async t => {
-  const call = await callWithMicrophones(t, opened => {
-    if (opened > 1) throw new DOMException('', 'NotFoundError')
+for (const [microphone, chosen, next, resume] of [
+  ['its only microphone', '', 'plugged in again', call => { call.audioState.devicesRevision += 1 }],
+  ['the chosen microphone', 'headset', 'plugged in again', call => { call.audioState.devicesRevision += 1 }],
+  ['the chosen microphone', 'headset', 'replaced by choosing another one', call => call.setSelectedAudioInput('desk')]
+]) {
+  test(`a call without ${microphone} says so and is still heard, and goes on once it is ${next}`, async t => {
+    let available = true
+    const call = await callWithMicrophones(t, () => {
+      if (!available) throw new DOMException('', chosen ? 'OverconstrainedError' : 'NotFoundError')
+    }, chosen)
+    const told = imports.get('../i18n').translate(chosen ? 'runtime.microphoneUnavailable' : 'runtime.noMicrophone')
+    available = false
+    call.unplugMicrophone()
+    await tick()
+    assert.equal(call.media.callMediaState.error, told)
+    assert.equal(call.media.callMediaState.status, 'active')
+    assert.equal(call.otherSideHeard, true)
+
+    call.socket.onclose({})
+    await call.connectSocket()
+    await tick()
+    assert.equal(call.media.callMediaState.status, 'active')
+    assert.equal(call.media.callMediaState.error, told, 'still without it after the connection came back')
+
+    available = true
+    resume(call)
+    await tick()
+    assert.equal(call.track.readyState, 'live')
+    assert.equal(call.track.enabled, true)
+    assert.equal(call.media.callMediaState.error, '')
   })
-  call.unplugMicrophone()
-  await tick()
-  assert.equal(call.media.callMediaState.status, 'error')
-  assert.equal(call.media.callMediaState.error, imports.get('../i18n').translate('runtime.noMicrophone'))
-})
+}
 
 for (const muted of [false, true]) {
   test(`another microphone takes over once it is open, with mute ${muted ? 'pressed meanwhile' : 'off'}`, async t => {

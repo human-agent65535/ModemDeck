@@ -961,6 +961,10 @@ function setMicrophone(capture: MediaStream): void {
   }
 }
 
+function microphoneGone(): boolean {
+  return localStream?.getAudioTracks().every(track => track.readyState === 'ended') ?? false
+}
+
 function setCallMute(muted: boolean): void {
   for (const track of localStream?.getAudioTracks() || []) track.enabled = !muted
   callMediaState.muted = muted
@@ -1013,14 +1017,16 @@ async function replaceCallInput(deviceID: string): Promise<void> {
     replacement = undefined
     replacementPipeline = undefined
     markAudioInputActive()
+    callMediaState.error = ''
     void refreshAudioDevices()
   } catch (error) {
     if (replacementPipeline) stopMicrophonePipeline(replacementPipeline)
     else for (const track of replacement?.getTracks() || []) track.stop()
     if (token !== inputReplaceGeneration || callID !== currentCallID) return
-    // Without the one in use nobody would hear this side any more, so the call has to say so.
-    if (stream.getAudioTracks().some(track => track.readyState === 'live')) markAudioInputError(mediaError(error))
-    else failConnection(callID, generation, error)
+    const message = mediaError(error)
+    markAudioInputError(message)
+    // The other side is still heard but no longer hears this one, so the call has to say so.
+    if (microphoneGone()) callMediaState.error = message
   }
 }
 
@@ -1065,6 +1071,14 @@ watch(
   () => [audioState.selectedOutputID, audioState.devicesRevision] as const,
   () => {
     if (remoteAudio) void playRemoteAudio()
+  }
+)
+
+// A call that lost its microphone takes it again once it is back.
+watch(
+  () => [audioState.devicesRevision, callMediaState.status] as const,
+  () => {
+    if (microphoneGone()) queueCallInputReplacement(audioState.selectedInputID)
   }
 )
 
