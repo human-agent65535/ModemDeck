@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"github.com/gorilla/websocket"
 	"github.com/human-agent65535/modemdeck/internal/callmedia"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/calllease"
 	"github.com/human-agent65535/modemdeck/internal/recording"
@@ -111,6 +113,35 @@ func TestRecordingToggleRejectsNonOwner(t *testing.T) {
 	assertAPIError(t, response, http.StatusConflict, "call_not_owned")
 	if recordings.toggleCallID != "" {
 		t.Fatalf("non-owner toggled recording for call %q", recordings.toggleCallID)
+	}
+}
+
+func TestRecordingDownloadMayTakeLongerThanAnOrdinaryResponse(t *testing.T) {
+	const size = 32 << 20 // more than the connection can hold while the client does not read
+	api, err := New(&fakeRepository{}, Options{
+		Recording: &fakeRecordingService{download: recording.Download{
+			Segment: store.RecordingSegment{ID: "segment-1", CallID: "call-1", Status: store.RecordingSegmentReady, SizeBytes: size},
+			File:    &recordingReadSeekCloser{Reader: bytes.NewReader(make([]byte, size))},
+		}},
+		CallLeases:            &fakeCallLeases{},
+		disableAuthentication: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(api)
+	server.Config.WriteTimeout = 100 * time.Millisecond
+	server.Start()
+	defer server.Close()
+
+	response, err := http.Get(server.URL + "/api/v1/calls/call-1/recordings/segment-1/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	time.Sleep(4 * server.Config.WriteTimeout) // a slow network
+	if received, err := io.Copy(io.Discard, response.Body); err != nil || received != size {
+		t.Fatalf("received %d of %d bytes: %v", received, size, err)
 	}
 }
 

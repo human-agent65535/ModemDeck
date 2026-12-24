@@ -404,6 +404,8 @@ func (api *API) downloadRecording(
 	response.Header().Set("Content-Type", "audio/ogg")
 	response.Header().Set("Content-Disposition", `attachment; filename="`+download.Segment.ID+`.ogg"`)
 	response.Header().Set("Cache-Control", "private, no-store")
+	// A long recording takes longer over a slow network than an ordinary response may.
+	_ = http.NewResponseController(response).SetWriteDeadline(time.Time{})
 	http.ServeContent(response, request, download.Segment.ID+".ogg", modified, download.File)
 }
 
