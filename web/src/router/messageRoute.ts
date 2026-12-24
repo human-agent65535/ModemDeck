@@ -1,4 +1,6 @@
+import { watch } from 'vue'
 import type { LocationQueryRaw } from 'vue-router'
+import { sessionState } from '../state/session'
 
 const storageKey = 'modemdeck:message-route-references:v1'
 const referencePattern = /^m_[a-f0-9]{16}$/
@@ -111,6 +113,15 @@ function saveReferences(): void {
     // In-memory references still keep navigation working for this page.
   }
 }
+
+// The next person at this tab must not find whom the one before wrote to. The session
+// does not clear these records itself: that would load them at startup.
+watch([() => sessionState.status, () => sessionState.userID], ([status], [, previousUserID]) => {
+  if (status !== 'anonymous' && !previousUserID) return
+  referenceRecords.clear()
+  identityReferences.clear()
+  browserStorage()?.removeItem(storageKey)
+}, { flush: 'sync' })
 
 function randomReference(): string {
   const bytes = new Uint8Array(8)

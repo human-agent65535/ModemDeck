@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { gateway } from '../src/api/client.ts'
+import {
+  messageComposeContextFromReference,
+  messageComposeRoute,
+  messageThreadKeyFromReference,
+  messageThreadRoute
+} from '../src/router/messageRoute.ts'
+import { confirmationState, requestConfirmation } from '../src/state/confirmation.ts'
 import { clearSession, login, logout, sessionState } from '../src/state/session.ts'
 
 const json = (status, body) => new Response(JSON.stringify(body), {
@@ -10,7 +17,7 @@ const json = (status, body) => new Response(JSON.stringify(body), {
 // The browser shares one session cookie between its tabs; each sign-in replaces it.
 function signedInServer(t) {
   const original = { fetch: globalThis.fetch, window: globalThis.window, EventSource: globalThis.EventSource }
-  const server = { session: undefined, accepted: [], requests: [], reloads: 0 }
+  const server = { session: undefined, accepted: [], requests: [], reloads: 0, stored: new Map() }
   let sessions = 0
   server.signIn = username => {
     sessions += 1
@@ -38,7 +45,14 @@ function signedInServer(t) {
     server.session = undefined
     return new Response(null, { status: 204 })
   }
-  globalThis.window = { location: { reload: () => { server.reloads += 1 } } }
+  globalThis.window = {
+    location: { reload: () => { server.reloads += 1 } },
+    sessionStorage: {
+      getItem: key => server.stored.get(key) ?? null,
+      setItem: (key, value) => server.stored.set(key, value),
+      removeItem: key => server.stored.delete(key)
+    }
+  }
   t.after(() => {
     clearSession()
     Object.assign(globalThis, original)
@@ -60,14 +74,43 @@ test('a tab keeps working after another tab signed in again', async t => {
   assert.equal(server.session, undefined)
 })
 
+// Whom Alice writes to: the address holds only references to these.
+function openConversations() {
+  const { compose } = messageComposeRoute({
+    recipient: '+12025550188', name: 'Dr. Example', lineKey: 'line-1'
+  }).query
+  const { threadRef } = messageThreadRoute('line-1|+12025550177').params
+  return () => [messageComposeContextFromReference(compose), messageThreadKeyFromReference(threadRef)]
+}
+
 test('a tab never acts as somebody else who signed in in another tab', async t => {
   const server = signedInServer(t)
   await login('alice', 'password')
+  const conversations = openConversations()
   server.signIn('bob')
 
   await assert.rejects(gateway.callAction('call-1', 'answer'), { code: 'csrf_failed' })
   assert.deepEqual(server.accepted, [])
   assert.equal(server.reloads, 1, 'the page starts again as the person who is signed in')
+  assert.deepEqual(conversations(), [undefined, ''])
+  assert.equal(server.stored.size, 0, 'the page finds nothing of Alice when it starts again')
+})
+
+test('the next person at a tab gets nothing of the one who signed out', async t => {
+  const server = signedInServer(t)
+  await login('alice', 'password')
+  const conversations = openConversations()
+  const deletion = requestConfirmation({ title: 'Delete 3 calls?' })
+  assert.deepEqual(conversations(), [
+    { recipient: '+12025550188', name: 'Dr. Example', lineKey: 'line-1' }, 'line-1|+12025550177'
+  ])
+  await logout()
+  await login('bob', 'password')
+
+  assert.deepEqual(conversations(), [undefined, ''])
+  assert.equal(server.stored.size, 0)
+  assert.equal(confirmationState.request, null)
+  assert.equal(await deletion, false)
 })
 
 test('a request that stays refused is reported', async t => {

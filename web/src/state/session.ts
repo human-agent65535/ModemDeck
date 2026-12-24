@@ -13,6 +13,7 @@ import { setSystemLanguage, translate } from '../i18n'
 import { LocalizedError, userErrorMessage } from '../utils/errorMessage'
 import { requestActiveCallRefresh } from './call'
 import { releaseCallMediaForSessionEnd } from './callMedia'
+import { answerConfirmation } from './confirmation'
 import { resetDeviceConfigurationState } from './deviceConfiguration'
 import { resetFeedback } from './feedback'
 import { resetNetworkState } from './network'
@@ -143,6 +144,7 @@ export function clearSession(
   resetNetworkState()
   resetRecordingState()
   resetUIState()
+  answerConfirmation(false)
 }
 
 setAuthenticationRequiredHandler(() => {
