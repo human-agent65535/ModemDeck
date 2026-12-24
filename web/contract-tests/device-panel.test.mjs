@@ -257,3 +257,35 @@ test('a connection profile that was begun is only given up after a question', as
   await view.press(translate('device.overview'))
   assert.equal(view.field(translate('device.lineLabel')).value, 'Changed')
 })
+
+test('mobile data that is lost and comes back shows on the open device page', async t => {
+  const view = await openDevices(t)
+  const line = bootstrapResource.data.lines.filter(item => !item.module_only)[0]
+  line.state = 'connected'
+  const { getDeviceConfiguration } = gateway
+  let connected = true
+  gateway.getDeviceConfiguration = async id => {
+    const configuration = await getDeviceConfiguration(id)
+    const { hardware } = configuration
+    return {
+      ...configuration,
+      hardware: {
+        ...hardware,
+        network_enabled: true,
+        data_connections: hardware.data_connections.map(connection => ({ ...connection, connected }))
+      }
+    }
+  }
+  const shown = () => text(view.nodes(node => node.props.class?.includes?.('data-connection-status') &&
+    node.props.role === 'status')[0]).trim()
+  await view.open(line.id)
+  await view.press('Network')
+  assert.equal(shown(), 'Connected')
+
+  for (const [state, now, words] of [['registered', false, 'Connecting'], ['connected', true, 'Connected']]) {
+    connected = now
+    line.state = state
+    await settle()
+    assert.equal(shown(), words)
+  }
+})

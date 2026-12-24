@@ -696,6 +696,16 @@ watch(
   { immediate: true }
 )
 
+// Mobile data that is lost or comes back changes the state of the line.
+watch(
+  [selectedLineID, () => selectedLine.value?.state],
+  ([lineID, state], [previousLineID, previousState]) => {
+    if (lineID && lineID === previousLineID && state !== previousState) {
+      void loadDeviceConfiguration(lineID, true)
+    }
+  }
+)
+
 watch(selectedLineID, lineID => activateNetworkSelection(lineID), { immediate: true })
 
 watch(
