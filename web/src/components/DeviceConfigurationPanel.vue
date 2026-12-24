@@ -709,11 +709,15 @@ watch(
   { immediate: true }
 )
 
-// Mobile data that is lost or comes back changes the state of the line.
+// A line has a data connection in these two states only.
 watch(
   [selectedLineID, () => selectedLine.value?.state],
   ([lineID, state], [previousLineID, previousState]) => {
-    if (lineID && lineID === previousLineID && state !== previousState) {
+    if (
+      lineID &&
+      lineID === previousLineID &&
+      [state, previousState].some(value => value === 'connected' || value === 'disconnecting')
+    ) {
       void loadDeviceConfiguration(lineID, true)
     }
   }
@@ -728,19 +732,20 @@ watch(
   }
 )
 
+// Without a connection the IP mode is what the user chose for this line.
 watch(
-  () => hardware.value?.revision,
-  () => {
-    const connection =
-      hardware.value?.data_connections.find(item => item.connected) ||
-      hardware.value?.data_connections[0]
-    ipFamily.value =
-      connection?.ip_family === 'ipv4' ||
-      connection?.ip_family === 'ipv6' ||
-      connection?.ip_family === 'ipv4v6'
-        ? connection.ip_family
-        : 'ipv4v6'
-  }
+  [
+    selectedLineID,
+    () => (connectedDataConnection.value || hardware.value?.data_connections[0])?.ip_family
+  ],
+  ([lineID, family], [previousLineID]) => {
+    if (family === 'ipv4' || family === 'ipv6' || family === 'ipv4v6') {
+      ipFamily.value = family
+    } else if (lineID !== previousLineID) {
+      ipFamily.value = 'ipv4v6'
+    }
+  },
+  { immediate: true }
 )
 
 watch(

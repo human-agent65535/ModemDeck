@@ -308,3 +308,97 @@ test('the USSD page says in words what the session is waiting for', async t => {
     assert.equal(shown(), words)
   }
 })
+
+// openDataSettings opens the network page of a line whose modem can use mobile
+// data. `modem` is what the server says about it.
+async function openDataSettings(t, modem) {
+  const view = await openDevices(t)
+  const [connectedLine, line] = bootstrapResource.data.lines.filter(item => !item.module_only)
+  line.state = modem.state
+  const { getDeviceConfiguration } = gateway
+  const [connection] = (await getDeviceConfiguration(connectedLine.id)).hardware.data_connections
+  gateway.getDeviceConfiguration = async id => {
+    const configuration = await getDeviceConfiguration(id)
+    const { hardware } = configuration
+    return {
+      ...configuration,
+      hardware: {
+        ...hardware,
+        revision: JSON.stringify(modem),
+        network_enabled: modem.on,
+        data_connections: modem.connected
+          ? [{ ...connection, connected: true, ip_family: modem.connected }]
+          : [],
+        flight_mode: false,
+        flight_mode_known: true,
+        radio: { ...hardware.radio, enabled: true, enabled_known: true },
+        capabilities: {
+          ...hardware.capabilities,
+          data_connection: { ...hardware.capabilities.data_connection, writable: true }
+        }
+      }
+    }
+  }
+  await view.open(line.id)
+  await view.press('Network')
+  return {
+    ...view,
+    chosen: () => view.nodes(node => node.props.type === 'radio' && node.checked).map(node => node.props.value),
+    async becomes(next) {
+      Object.assign(modem, next)
+      line.state = modem.state
+      await settle()
+    },
+    async choose(mode) {
+      const input = view.nodes(node => node.props.type === 'radio' && node.props.value === mode)[0]
+      Object.assign(input, { checked: true, value: mode, _value: mode })
+      input.dispatchEvent({ type: 'change', target: input })
+      await settle()
+    },
+    async switchData(on) {
+      const label = view.nodes(node => node.tag === 'label' && node.props.class?.includes?.('data-toggle'))[0]
+      const input = findNodes(label, node => node.props.role === 'switch')[0]
+      input.checked = on
+      input.props.onChange({ target: input })
+      await settle()
+      answerConfirmation(true)
+      await settle()
+    }
+  }
+}
+
+test('a chosen IP mode stays until another one is chosen', async t => {
+  const modem = { state: 'searching', on: false, connected: '' }
+  const view = await openDataSettings(t, modem)
+  const sent = []
+  gateway.updateDeviceConfiguration = async (id, input) => {
+    sent.push(input.ip_family || input.operation)
+    Object.assign(modem, { on: input.operation === 'connect_data', connected: input.ip_family || '' })
+    return gateway.getDeviceConfiguration(id)
+  }
+  assert.deepEqual(view.chosen(), ['ipv4v6'], 'the line that was open before is connected over IPv4')
+  await view.choose('ipv4')
+  await view.becomes({ state: 'registered' })
+  await view.switchData(true)
+  await view.becomes({ state: 'connected' })
+  // The connection is lost and tried again, and the user switches it off and on.
+  await view.becomes({ state: 'registered', connected: '' })
+  await view.switchData(false)
+  await view.switchData(true)
+  assert.deepEqual(sent, ['ipv4', 'disconnect_data', 'ipv4'])
+})
+
+test('the reason why mobile data could not be turned on stays on the page', async t => {
+  const view = await openDataSettings(t, { state: 'registered', on: false, connected: '' })
+  gateway.updateDeviceConfiguration = async () => {
+    throw new ApiError('the mobile network rejected APN "wrong"', 502, 'network_rejected')
+  }
+  const reason = translate('errors.network_rejected')
+  const shown = () => view.nodes(node => node.props?.role === 'alert').map(text).join(' ')
+  await view.switchData(true)
+  assert.ok(shown().includes(reason), shown())
+  // The state of the line follows the attempt.
+  await view.becomes({ state: 'connecting' })
+  await view.becomes({ state: 'registered' })
+  assert.ok(shown().includes(reason), 'the reason is gone')
+})

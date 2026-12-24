@@ -69,10 +69,6 @@ test('mobile data is unavailable while airplane mode or radio state prevents it'
   assert.match(networkSection, /type="radio" value="ipv4v6"/)
   assert.doesNotMatch(ipModeSection, /value="auto"/)
   assert.match(source, /const ipFamily = ref<IPFamily>\('ipv4v6'\)/)
-  assert.match(
-    source,
-    /connection\.ip_family\s*:\s*'ipv4v6'/
-  )
 })
 
 test('airplane mode and zero signal have distinct icons', () => {
