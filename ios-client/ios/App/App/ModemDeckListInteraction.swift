@@ -117,7 +117,7 @@ struct ModemDeckRouteContent: View {
                 )
             } else { missingDetail }
         case .recordings:
-            ModemDeckRecordingsView(controller: controller, showsBackButton: showsBackButton)
+            ModemDeckRecordingsView(controller: controller)
         case .recording(let id):
             if let recording = calls.recordings.first(where: { $0.id == id }) {
                 ModemDeckRecordingDetailView(
@@ -138,7 +138,6 @@ struct ModemDeckRouteContent: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.mdBackground)
-        .modemDeckInteractiveBack(showsBackButton)
     }
 }
 

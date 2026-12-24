@@ -129,10 +129,9 @@ final class CommunicationUXTests: XCTestCase {
             ?? app.buttons[label]
     }
 
-    /// The system navigation bar's back button.
+    /// The system's back button, or the one with which Recordings returns to Calls side by side.
     private func backButton(_ app: XCUIApplication) -> XCUIElement {
-        let named = app.navigationBars.buttons["BackButton"]
-        return named.exists ? named : app.navigationBars.buttons.element(boundBy: 0)
+        app.navigationBars.buttons.matching(NSPredicate(format: "identifier IN %@", ["BackButton", "recordings-close"])).firstMatch
     }
 
     private func capture(_ name: String, app: XCUIApplication) {
@@ -781,7 +780,8 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(back.exists, "Cancelling an interactive swipe must retain the conversation")
         let settled = NSPredicate { _, _ in abs(back.frame.minX - restingBackX) < 1 }
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: settled, object: back)], timeout: 3)
-        contentStart.press(forDuration: 0.05, thenDragTo: contentEnd)
+        // A quick swipe: a drag that stops before it lifts springs back at times, also in system apps.
+        contentStart.press(forDuration: 0, thenDragTo: contentEnd, withVelocity: 1_500, thenHoldForDuration: 0)
         let gone = NSPredicate(format: "exists == false")
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: gone, object: back)], timeout: 5)
         guard !back.exists else { return }
@@ -795,7 +795,7 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         XCTAssertFalse(section(app, "home").exists, "A conversation owns the bottom edge")
         let edgeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.45))
-        edgeStart.press(forDuration: 0.05, thenDragTo: contentEnd)
+        edgeStart.press(forDuration: 0, thenDragTo: contentEnd, withVelocity: 1_500, thenHoldForDuration: 0)
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: gone, object: back)], timeout: 5)
         XCTAssertTrue(row.isHittable, "Edge back must survive a retained tab disappearing and reappearing")
         capture("messages-swipe-back-and-tab-reentry", app: app)

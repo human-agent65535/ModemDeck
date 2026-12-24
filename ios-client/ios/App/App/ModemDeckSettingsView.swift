@@ -35,7 +35,6 @@ struct ModemDeckSettingsView: View {
                     titledDirectory
                 } detail: {
                     settingsDestination(selectedSection)
-                        .environment(\.modemDeckSettingsShowsBackButton, false)
                         .id(selectedSection)
                 }
             } else {
@@ -357,23 +356,10 @@ private extension View {
     }
 }
 
-private struct ModemDeckSettingsShowsBackButtonKey: EnvironmentKey {
-    static let defaultValue = true
-}
-
-private extension EnvironmentValues {
-    var modemDeckSettingsShowsBackButton: Bool {
-        get { self[ModemDeckSettingsShowsBackButtonKey.self] }
-        set { self[ModemDeckSettingsShowsBackButtonKey.self] = newValue }
-    }
-}
-
 private struct ModemDeckSettingsDetailScaffold<Content: View>: View {
     let title: String
     let backTitle: String
     let content: Content
-    @Environment(\.presentationMode) private var presentationMode
-    @Environment(\.modemDeckSettingsShowsBackButton) private var showsBackButton
 
     init(title: String, backTitle: String, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -392,7 +378,6 @@ private struct ModemDeckSettingsDetailScaffold<Content: View>: View {
         }
         .background(Color.mdBackground)
         .modemDeckDetailTitle(title)
-        .modemDeckInteractiveBack(showsBackButton)
     }
 }
 

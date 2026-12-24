@@ -1420,7 +1420,6 @@ struct ModemDeckCallRecordRow: View {
 
 struct ModemDeckRecordingsView: View {
     @ObservedObject var controller: ModemDeckSessionController
-    var showsBackButton = false
     @StateObject private var store: ModemDeckCallsStore
     @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
     @Environment(\.modemDeckNavigate) private var navigate
@@ -1438,9 +1437,8 @@ struct ModemDeckRecordingsView: View {
     /// detail column, and this returns to Calls.
     var close: (() -> Void)?
 
-    init(controller: ModemDeckSessionController, showsBackButton: Bool = false, close: (() -> Void)? = nil) {
+    init(controller: ModemDeckSessionController, close: (() -> Void)? = nil) {
         self.controller = controller
-        self.showsBackButton = showsBackButton
         self.close = close
         _store = StateObject(wrappedValue: controller.callsStore)
     }
@@ -1490,7 +1488,6 @@ struct ModemDeckRecordingsView: View {
             }
         }
         .background(Color.mdBackground)
-        .modemDeckInteractiveBack(showsBackButton)
         .overlay(alignment: .bottom) {
             ModemDeckInlineError(message: store.errorMessage)
                 .padding(.horizontal, ModemDeckSpacing.md)
@@ -2093,7 +2090,6 @@ struct ModemDeckCallDetailView: View {
             }
             .background(Color.mdBackground)
         }
-        .modemDeckInteractiveBack(showsBackButton)
         .onChange(of: call) { _, value in
             favorite = value.favorite
             isRead = value.read
@@ -2485,7 +2481,6 @@ struct ModemDeckRecordingDetailView: View {
             }
             .background(Color.mdBackground)
         }
-        .modemDeckInteractiveBack(showsBackButton)
         .onChange(of: recording) { favorite = $1.favorite }
         .alert(
             controller.text("删除录音？", "Delete Recording?"),

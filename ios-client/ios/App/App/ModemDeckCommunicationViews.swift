@@ -881,7 +881,6 @@ struct ModemDeckContactDetailView: View {
             }
         }
         .background(Color.mdBackground)
-        .modemDeckInteractiveBack(showsBackButton)
         .onChange(of: contact) { displayedContact = $1 }
         .sheet(isPresented: $editorOpen) {
             ModemDeckContactEditor(
@@ -1441,7 +1440,6 @@ struct ModemDeckDirectMessageView: View {
             }
         }
         .background(Color.mdBackground)
-        .modemDeckInteractiveBack()
         .modemDeckImmersiveScreen()
         .task {
             if messagesStore.threads.isEmpty { await messagesStore.load() }
@@ -2279,7 +2277,8 @@ private struct ModemDeckTimestampPan: UIGestureRecognizerRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-            let movement = ModemDeckPanDirection.movement(of: pan, in: pan.view)
+            let translation = pan.translation(in: pan.view)
+            let movement = translation == .zero ? pan.velocity(in: pan.view) : translation
             // Reject a rightward drag before recognition, so it remains
             // available to the navigation controller's native back gesture.
             return movement.x < 0 && abs(movement.x) > abs(movement.y) * 1.2
@@ -2608,7 +2607,6 @@ struct ModemDeckConversationView: View {
             }
         }
         .background(Color.mdBackground)
-        .modemDeckInteractiveBack(showsBackButton)
         .modemDeckImmersiveScreen(showsBackButton)
         .task {
             await store.load()

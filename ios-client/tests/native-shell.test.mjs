@@ -665,7 +665,7 @@ test('microphone permission is requested only by an explicit call or settings ac
   assert.match(settings, /requestMicrophonePermission/)
 })
 
-test('native phone detail screens enable the standard left-edge back gesture', async () => {
+test('the system alone decides when a swipe goes back', async () => {
   const [app, communication, calls, settings] = await Promise.all([
     source('ios/App/App/ModemDeckApp.swift'),
     source('ios/App/App/ModemDeckCommunicationViews.swift'),
@@ -673,21 +673,13 @@ test('native phone detail screens enable the standard left-edge back gesture', a
     source('ios/App/App/ModemDeckSettingsView.swift')
   ])
 
-  assert.match(app, /interactivePopGestureRecognizer/)
-  assert.match(app, /UIGestureRecognizerDelegate/)
-  assert.match(app, /viewControllers\.count[^\n]*> 1/)
-  // Slow swipes must not depend on a fast flick: direction comes from accumulated movement.
-  assert.match(app, /if gestureRecognizer === edgeGesture \{ return true \}/)
-  assert.match(app, /translation == \.zero \? pan\.velocity\(in: view\) : translation/)
-  assert.doesNotMatch(app, /return velocity\.x \* direction > abs\(velocity\.y\)/)
-  assert.match(communication, /let movement = ModemDeckPanDirection\.movement\(of: pan, in: pan\.view\)/)
+  // Our own delegate on the system's recognizers rejected quick swipes.
+  for (const views of [app, communication, calls, settings]) {
+    assert.doesNotMatch(views, /interactive(?:Content)?PopGestureRecognizer/)
+  }
+  assert.match(communication, /return movement\.x < 0 && abs\(movement\.x\) > abs\(movement\.y\)/)
   // A full-width message long-press target claimed back swipes that began with a pause.
   assert.match(communication, /\.clipShape\(bubbleShape\)\s*\.contentShape\(\.contextMenuPreview, bubbleShape\)[\s\S]{0,240}\.modemDeckCopyMenu\(/)
-  assert.match(app, /func modemDeckInteractiveBack/)
-  assert.match(communication, /\.modemDeckInteractiveBack\(showsBackButton\)/)
-  assert.match(communication, /\.modemDeckInteractiveBack\(\)/)
-  assert.match(calls, /\.modemDeckInteractiveBack\(showsBackButton\)/)
-  assert.match(settings, /ModemDeckSettingsDetailScaffold[\s\S]*\.modemDeckInteractiveBack\(showsBackButton\)/)
 })
 
 test('conversations and selection hide the system tab bar natively', async () => {
