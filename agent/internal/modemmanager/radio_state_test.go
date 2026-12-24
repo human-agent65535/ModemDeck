@@ -154,6 +154,10 @@ func TestAirplaneModeStaysWithTheModemOnAnotherUSBPort(t *testing.T) {
 func TestAirplaneModeSavedByLineIDStillCounts(t *testing.T) {
 	t.Parallel()
 	objects := configurationObjects()
+	plugInto := func(port string) {
+		objects[testModemPath][modemInterface]["Physdev"] = dbus.MakeVariant("/sys/devices/usb1/" + port)
+	}
+	plugInto("1-1")
 	lineID := parsedLineID(objects, newInstanceIDsForTest("boot"))
 	stateFile := filepath.Join(t.TempDir(), "radio-state.json")
 	if err := os.WriteFile(
@@ -167,13 +171,17 @@ func TestAirplaneModeSavedByLineIDStillCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.ReconcileRadioState(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if caller.methodCount(modemInterface+".Enable") != 0 {
-		t.Fatal("the update turned airplane mode off")
+	for _, port := range []string{"1-1", "1-9"} {
+		plugInto(port)
+		if err := provider.ReconcileRadioState(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if caller.methodCount(modemInterface+".Enable") != 0 {
+			t.Fatalf("after the update the modem left airplane mode on USB port %s", port)
+		}
 	}
 	setAirplaneMode(t, provider, objects, false)
+	lineID = parsedLineID(objects, newInstanceIDsForTest("boot"))
 	if configuration, err := provider.ReadDeviceConfiguration(t.Context(), lineID); err != nil || configuration.FlightMode {
 		t.Fatalf("airplane mode = %t, error %v", configuration.FlightMode, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -107,6 +108,32 @@ func (store *radioStateStore) setEnabled(lineID string, imei string, enabled boo
 	return nil
 }
 
+// adoptModems moves the entries written up to v1.27.6 from the line to the IMEI
+// of the modem on it.
+func (store *radioStateStore) adoptModems(lines []domain.Line) error {
+	if store == nil {
+		return nil
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	next := cloneDisabledLines(store.disabled)
+	for _, line := range lines {
+		imei := normalizeHardwareIdentifier(line.EquipmentIdentifier)
+		if _, found := next[line.ID]; found && imei != "" {
+			delete(next, line.ID)
+			next[imei] = struct{}{}
+		}
+	}
+	if maps.Equal(next, store.disabled) {
+		return nil
+	}
+	if err := store.persist(next); err != nil {
+		return err
+	}
+	store.disabled = next
+	return nil
+}
+
 func cloneDisabledLines(source map[string]struct{}) map[string]struct{} {
 	cloned := make(map[string]struct{}, len(source))
 	for lineID := range source {
@@ -192,6 +219,7 @@ func (p *Provider) ReconcileRadioState(ctx context.Context) error {
 	sort.Slice(parsed.Lines, func(i, j int) bool {
 		return parsed.Lines[i].ID < parsed.Lines[j].ID
 	})
+	adoptErr := p.radioStates.adoptModems(parsed.Lines)
 
 	// Enabling a modem can take until ctx ends when it does not answer, so no
 	// modem waits for another one.
@@ -238,5 +266,5 @@ func (p *Provider) ReconcileRadioState(ctx context.Context) error {
 		})
 	}
 	attempts.Wait()
-	return errors.Join(failures...)
+	return errors.Join(append(failures, adoptErr)...)
 }
