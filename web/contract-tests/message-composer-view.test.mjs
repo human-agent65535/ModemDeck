@@ -7,7 +7,7 @@ import { messageComposeRoute, messageThreadRoute } from '../src/router/messageRo
 import { gateway } from '../src/api/client.ts'
 import { feedbackState, resetFeedback } from '../src/state/feedback.ts'
 import { login, logout } from '../src/state/session.ts'
-import { bootstrapResource, messagesFor, refreshContactIndex, refreshThreads, refreshMessages } from '../src/state/workspace.ts'
+import { bootstrapResource, messagesFor, refreshContactIndex, refreshMessageWorkspace, refreshThreads, refreshMessages } from '../src/state/workspace.ts'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
 
 for (const preferred of ['original SIM', 'second SIM']) {
@@ -99,6 +99,33 @@ test('an automatic resend stops after one attempt and releases a second confirme
   assert.notEqual(c.sends[2].input.request_id, c.sends[1].input.request_id)
   c.sends[2].complete()
   await manual
+})
+
+test('repeating a send that had arrived does not show the old text over a newer reply', async t => {
+  const c = await mountMessagesView(t)
+  c.state.draft = 'my question'
+  const first = c.state.submit()
+  c.sends[0].reject(new ApiError('unavailable', 503))
+  await first
+
+  // The server had sent and stored it, and the reply came in before the person tried again.
+  const { line_id, peer } = c.threads[0]
+  const question = {
+    id: '10', line_id, peer, direction: 'outgoing', content: 'my question', timestamp: '2026-10-18T00:00:00Z'
+  }
+  const reply = { ...question, id: '12', direction: 'incoming', content: 'the reply', timestamp: '2026-10-18T00:05:00Z' }
+  c.messages.set(peer, [question, reply])
+  Object.assign(c.threads[0], {
+    last_message_id: reply.id, last_content: reply.content, last_timestamp: reply.timestamp
+  })
+  await refreshMessageWorkspace('A')
+  gateway.sendMessage = async () => question
+  await c.state.submit(); await flushView()
+
+  assert.equal(c.state.draft, '')
+  const [row] = c.state.filteredThreads
+  assert.deepEqual([row.last_content, row.last_timestamp], [reply.content, reply.timestamp])
+  assert.deepEqual(messagesFor('A').data.map(message => message.content), ['my question', 'the reply'])
 })
 
 test('only pending or indeterminate SMS conflicts show that the message was already submitted', async t => {

@@ -1502,10 +1502,6 @@ export async function sendMessage(
       target.data = [...target.data, sent]
     }
     target.status = 'ready'
-    thread.contact_name =
-      thread.contact_name || contactForNumber(sent.peer)?.display_name
-    thread.last_timestamp = sent.timestamp
-    thread.last_content = sent.content
   }
   return { message: sent, thread }
 }
