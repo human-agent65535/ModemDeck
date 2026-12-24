@@ -39,7 +39,7 @@ final class Session {
 final class API {
     let credentialStore = CredentialStore()
     let decoder = JSONDecoder()
-    let session = Session()
+    let session = Session(), downloads = Session()
 // INSERT_PRODUCT_METHODS
 }
 final class Counts { var auth = 0; var connectivity = 0 }

@@ -1156,6 +1156,9 @@ final class ModemDeckAPIClient: Sendable {
     let credentialStore: ModemDeckCredentialStore
 
     private let session: URLSession
+    /// For recordings: a long one takes minutes over a slow network, so only a transfer that
+    /// stands still is given up.
+    private let downloads: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
     private let offlineCache: ModemDeckOfflineCache
@@ -1169,6 +1172,9 @@ final class ModemDeckAPIClient: Sendable {
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
         session = ModemDeckDiagnostics.urlSession(configuration: configuration)
+        let downloadConfiguration = URLSessionConfiguration.ephemeral
+        downloadConfiguration.timeoutIntervalForRequest = 30
+        downloads = ModemDeckDiagnostics.urlSession(configuration: downloadConfiguration)
         decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         encoder = JSONEncoder()
@@ -1849,7 +1855,8 @@ final class ModemDeckAPIClient: Sendable {
         let encodedCallID = modemDeckPathSegment(callID)
         let encodedSegmentID = modemDeckPathSegment(segmentID)
         return try await data(
-            path: "/api/v1/calls/\(encodedCallID)/recordings/\(encodedSegmentID)/download"
+            path: "/api/v1/calls/\(encodedCallID)/recordings/\(encodedSegmentID)/download",
+            download: true
         )
     }
 
@@ -2015,7 +2022,8 @@ final class ModemDeckAPIClient: Sendable {
         headers suppliedHeaders: [String: String] = [:],
         body: Data? = nil,
         credential suppliedCredential: ModemDeckCredential? = nil,
-        pairingVerification: Bool = false
+        pairingVerification: Bool = false,
+        download: Bool = false
     ) async throws -> Data {
         let credential: ModemDeckCredential
         if let suppliedCredential {
@@ -2042,7 +2050,7 @@ final class ModemDeckAPIClient: Sendable {
         let payload: Data
         let response: URLResponse
         do {
-            (payload, response) = try await session.diagnosticData(for: request)
+            (payload, response) = try await (download ? downloads : session).diagnosticData(for: request)
         } catch {
             if let error = error as? URLError, error.code != .cancelled {
                 await reportConnectivity(false, credential: credential, verifying: pairingVerification)
