@@ -37,6 +37,11 @@ async function openDevices(t) {
   resetFeedback()
   const original = { ...gateway }
   Object.assign(gateway, createFixtureGateway())
+  gateway.getSession = async () => ({
+    authenticated: true, setup_required: false, setup_code_required: false, user_id: 'user_admin',
+    role: 'admin', ios_pairing_enabled: false, language: 'en-US'
+  })
+  await refreshSession()
   const Panel = await loadComponent(source('DeviceConfigurationPanel'), {
     components: {
       './ModuleCard.vue': await loadComponent(source('ModuleCard')),
@@ -52,6 +57,7 @@ async function openDevices(t) {
   t.after(() => {
     answerConfirmation(false)
     view.unmount()
+    clearSession()
     Object.assign(gateway, original)
     resetWorkspaceState()
     resetFeedback()
@@ -172,14 +178,6 @@ test('edits given up on the way back are gone when the same line opens again', a
 
 test('a renamed modem that was not saved has its old name when it opens again', async t => {
   const view = await openDevices(t)
-  // Only an administrator can rename a modem.
-  gateway.getSession = async () => ({
-    authenticated: true, setup_required: false, setup_code_required: false, user_id: 'user_admin',
-    role: 'admin', ios_pairing_enabled: false, language: 'en-US'
-  })
-  await refreshSession()
-  await settle()
-  t.after(() => clearSession())
   const [line] = bootstrapResource.data.lines.filter(item => !item.module_only)
   const nameField = () => view.nodes(node => node.props['aria-label'] === translate('device.moduleName'))[0]
   await view.open(line.id)
@@ -286,6 +284,27 @@ test('mobile data that is lost and comes back shows on the open device page', as
     connected = now
     line.state = state
     await settle()
+    assert.equal(shown(), words)
+  }
+})
+
+test('the USSD page says in words what the session is waiting for', async t => {
+  const view = await openDevices(t)
+  const [line, other] = bootstrapResource.data.lines.filter(item => !item.module_only)
+  const { getUSSDStatus } = gateway
+  const shown = () => text(view.nodes(node => node.props.class === 'ussd-status')[0].children.find(node => node.tag === 'strong'))
+  await view.open(line.id)
+  for (const [state, words] of [
+    ['idle', 'No session'],
+    ['active', 'Waiting for the network'],
+    ['user-response', 'Waiting for your reply'],
+    ['unknown', 'Unknown']
+  ]) {
+    gateway.getUSSDStatus = async id => ({ ...await getUSSDStatus(id), state })
+    // Another line and back: the page reads the state again.
+    await view.open(other.id)
+    await view.open(line.id)
+    await view.press('USSD')
     assert.equal(shown(), words)
   }
 })

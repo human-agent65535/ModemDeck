@@ -600,6 +600,19 @@ function simLockLabel(lock: string): string {
   }
 }
 
+function ussdStateLabel(state: string): string {
+  switch (state) {
+    case 'idle':
+      return t('device.ussdIdle')
+    case 'active':
+      return t('device.ussdActive')
+    case 'user-response':
+      return t('device.ussdUserResponse')
+    default:
+      return t('common.unknown')
+  }
+}
+
 function esimStatusLabel(value: SIMStatus['esim_status']): string {
   switch (value) {
     case 'with_profiles':
@@ -2614,7 +2627,7 @@ onMounted(() => {
               </template>
               <p v-if="ussdError" class="inline-error">{{ ussdError }}</p>
               <div v-else-if="ussdStatus" class="ussd-status">
-                <strong>{{ ussdStatus.state }}</strong>
+                <strong>{{ ussdStateLabel(ussdStatus.state) }}</strong>
                 <span v-if="ussdStatus.network_notification">{{ ussdStatus.network_notification }}</span>
                 <span v-if="ussdStatus.network_request">{{ ussdStatus.network_request }}</span>
               </div>
