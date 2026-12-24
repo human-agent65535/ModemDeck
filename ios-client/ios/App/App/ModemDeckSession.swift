@@ -589,12 +589,12 @@ final class ModemDeckSessionController: ObservableObject {
                     message: "This QR code is not a ModemDeck iOS pairing code."
                 )
             }
-            let credential = try validatedCredential(
+            let code = try validatedCredential(
                 serverURL: payload.serverURL,
                 token: payload.token
             )
-            let verifiedSession = try await api.verify(credential)
-            guard verifiedSession.authenticated else {
+            let pairing = try await api.pair(with: code)
+            guard pairing.session.authenticated else {
                 throw ModemDeckAPIError.server(
                     status: 401,
                     code: "pairing_rejected",
@@ -606,10 +606,10 @@ final class ModemDeckSessionController: ObservableObject {
             callsStore.clear()
             incomingCallMode.clear()
             api.clearCachedData()
-            try credentialStore.save(credential)
+            try credentialStore.save(pairing.credential)
             ModemDeckPushCoordinator.shared.configure(store: credentialStore)
             ModemDeckDiagnostics.shared.record(.pairing, "pairing_completed")
-            session = verifiedSession
+            session = pairing.session
             phase = .paired
             recovery.enable()
             await refresh()

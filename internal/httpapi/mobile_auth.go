@@ -92,20 +92,22 @@ func (api *API) authorizeMobileAPI(
 		)
 		return false
 	}
-	if _, err := api.repository.ConfirmIOSPairingCredential(
-		request.Context(),
-		digest,
-		mobileDeviceInfo(request),
-	); err != nil {
-		api.logger.Error("confirm iOS pairing credential", "error", err)
-		writeError(
-			response,
-			http.StatusServiceUnavailable,
-			"authentication_unavailable",
-			"Authentication is unavailable",
-			"",
-		)
-		return false
+	if request.URL.Path != mobilePairingRedeemPath {
+		if _, err := api.repository.ConfirmIOSPairingCredential(
+			request.Context(),
+			digest,
+			mobileDeviceInfo(request),
+		); err != nil {
+			api.logger.Error("confirm iOS pairing credential", "error", err)
+			writeError(
+				response,
+				http.StatusServiceUnavailable,
+				"authentication_unavailable",
+				"Authentication is unavailable",
+				"",
+			)
+			return false
+		}
 	}
 	ctx := context.WithValue(
 		request.Context(),
@@ -220,11 +222,15 @@ func (api *API) mobileSession(
 		)
 		return
 	}
+	writeJSON(response, http.StatusOK, api.mobileSessionResponse(request.Context(), principal))
+}
+
+func (api *API) mobileSessionResponse(ctx context.Context, principal auth.Principal) sessionResponse {
 	session := sessionResponse{
 		Authenticated: true,
 		SetupRequired: false,
-		Language:      api.sessionLanguage(request.Context()),
+		Language:      api.sessionLanguage(ctx),
 	}
 	applyPrincipalToSessionResponse(&session, principal)
-	writeJSON(response, http.StatusOK, session)
+	return session
 }

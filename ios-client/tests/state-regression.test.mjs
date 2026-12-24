@@ -348,10 +348,10 @@ const runtimeStoreFields = `
 `
 
 
-test('pinned collection requests cancel old pairing responses without revoking a replacement or changing verification semantics', { skip: process.platform !== 'darwin' }, async () => {
+test('pairing keeps only a credential made for this phone, and late responses of an old pairing change nothing', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckAPI.swift', import.meta.url), 'utf8')
   // The error body is read by the product's ModemDeckServerError.
-  await verify('pairing-request-stubs.swift', ['func verify(', 'private func decode<', 'private func data(',
+  await verify('pairing-request-stubs.swift', ['func pair(with', 'func verify(', 'private func decode<', 'private func data(',
     'private func isCurrentCredential(', 'private func reportConnectivity(', 'struct ModemDeckServerError:']
     .map(marker => declaration(source, marker).replace('private func', 'func')))
 })

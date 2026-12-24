@@ -12,17 +12,27 @@ extension Notification.Name {
 }
 func authorizedRequest(credential: ModemDeckCredential, path: String, method: String, headers: [String: String], body: Data?, timeout: Double) throws -> URLRequest {
     var request = URLRequest(url: URL(string: credential.serverURL + path)!)
+    request.httpMethod = method
     request.setValue("Bearer " + credential.token, forHTTPHeaderField: "Authorization")
     return request
+}
+func validatedCredential(serverURL: String, token: String) throws -> ModemDeckCredential {
+    ModemDeckCredential(serverURL: serverURL, token: token)
 }
 final class Session {
     var status = 200
     var requests: [URLRequest] = []
     var onRequest: (() -> Void)?
+    /// What a server says to an exchange of the pairing code; nil on a server that has none.
+    var exchange: (status: Int, body: String)?
     func diagnosticData(for request: URLRequest) async throws -> (Data, URLResponse) {
         requests.append(request)
         onRequest?()
-        let payload = status == 200 ? #"{"authenticated":true}"# : #"{"code":"authentication_required","message":"Denied"}"#
+        var status = status
+        var payload = status == 200 ? #"{"authenticated":true}"# : #"{"code":"authentication_required","message":"Denied"}"#
+        if request.url!.path == "/api/v1/mobile/pairing/redeem" {
+            (status, payload) = exchange ?? (404, #"{"code":"not_found","message":"API endpoint was not found"}"#)
+        }
         return (Data(payload.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 }
@@ -62,6 +72,35 @@ final class Counts { var auth = 0; var connectivity = 0 }
         catch ModemDeckAPIError.server {}
         for _ in 0..<20 { await Task.yield() }
         precondition(counts.auth == 0 && counts.connectivity == 1, "pair verification must not alter the current account")
+        let code = ModemDeckCredential(serverURL: "https://example.invalid", token: "code")
+        let sent = { (api: API) in api.session.requests.map { "\($0.httpMethod!) \($0.url!.path) \($0.value(forHTTPHeaderField: "Authorization")!)" } }
+
+        let phone = API()
+        phone.session.exchange = (200, #"{"token":"own","session":{"authenticated":true}}"#)
+        let pairing = try await phone.pair(with: code)
+        precondition(pairing.credential.token == "own" && pairing.credential.serverURL == code.serverURL && pairing.session.authenticated,
+                     "a paired phone must keep the credential made for it, not the code")
+        precondition(sent(phone) == ["POST /api/v1/mobile/pairing/redeem Bearer code"])
+
+        let earlierServer = API()
+        let earlierPairing = try await earlierServer.pair(with: code)
+        precondition(earlierPairing.credential.token == "code" && earlierPairing.session.authenticated,
+                     "a server without the exchange must still pair")
+        precondition(sent(earlierServer) == ["POST /api/v1/mobile/pairing/redeem Bearer code", "GET /api/v1/mobile/session Bearer code"])
+
+        for refusal in [(401, #"{"code":"authentication_required","message":"Authentication is required"}"#),
+                        (409, #"{"code":"pairing_code_used","message":"This pairing code has already been used"}"#)] {
+            let late = API()
+            late.session.exchange = refusal
+            do { _ = try await late.pair(with: code); preconditionFailure("a used code paired another phone") }
+            catch ModemDeckAPIError.server(_, let code, _) {
+                precondition(code == "pairing_rejected", "the user must read that the code is used, not that a session expired")
+            }
+            precondition(late.session.requests.count == 1)
+        }
+        for _ in 0..<20 { await Task.yield() }
+        precondition(counts.auth == 0 && counts.connectivity == 1, "pairing must not alter the current account")
+
         let revoked = API()
         revoked.session.status = 401
         do { _ = try await revoked.data(path: "/calls", credential: revoked.credentialStore.current); preconditionFailure("current 401 accepted") }

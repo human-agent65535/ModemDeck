@@ -259,6 +259,67 @@ func TestIOSPairingPermissionAndRevocationLifecycle(t *testing.T) {
 	}
 }
 
+func TestPairingCodeIsExchangedOnce(t *testing.T) {
+	t.Parallel()
+
+	repository, _ := newContactTestStore(t)
+	ctx := context.Background()
+	member, err := repository.CreateMember(ctx, CreateMemberInput{
+		Username: "member", PasswordHash: "member-hash", IOSPairingEnabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, phone, thief := mobilepairing.TokenDigest{1}, mobilepairing.TokenDigest{2}, mobilepairing.TokenDigest{3}
+	if _, err := repository.CreateIOSPairingCredential(ctx, member.ID, code); err != nil {
+		t.Fatal(err)
+	}
+	if redeemed, err := repository.RedeemIOSPairingCredential(
+		ctx, code, phone, mobilepairing.DeviceInfo{Name: "Phone"},
+	); err != nil || !redeemed {
+		t.Fatalf("first exchange = %t, %v", redeemed, err)
+	}
+	if redeemed, err := repository.RedeemIOSPairingCredential(
+		ctx, code, thief, mobilepairing.DeviceInfo{Name: "Other phone"},
+	); err != nil || redeemed {
+		t.Fatalf("second exchange = %t, %v", redeemed, err)
+	}
+
+	for _, credential := range []struct {
+		name   string
+		digest mobilepairing.TokenDigest
+		valid  bool
+	}{{"code", code, false}, {"phone", phone, true}, {"other phone", thief, false}} {
+		principal, found, err := repository.IOSPairingPrincipalByTokenDigest(ctx, credential.digest)
+		if err != nil || found != credential.valid || (found && principal.UserID != member.ID) {
+			t.Fatalf("%s authenticates = %t (%+v), %v", credential.name, found, principal, err)
+		}
+	}
+	status, err := repository.IOSPairingStatus(ctx, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Pending != nil || len(status.Devices) != 1 || status.Devices[0].Device.Name != "Phone" ||
+		status.Devices[0].PairedAt == "" || status.Devices[0].LastSeenAt == "" {
+		t.Fatalf("pairing status = %+v", status)
+	}
+
+	// A phone whose app does not exchange the code keeps it as its credential.
+	if _, err := repository.CreateIOSPairingCredential(ctx, member.ID, code); err != nil {
+		t.Fatal(err)
+	}
+	if confirmed, err := repository.ConfirmIOSPairingCredential(
+		ctx, code, mobilepairing.DeviceInfo{Name: "Earlier app"},
+	); err != nil || !confirmed {
+		t.Fatalf("ConfirmIOSPairingCredential() = %t, %v", confirmed, err)
+	}
+	if redeemed, err := repository.RedeemIOSPairingCredential(
+		ctx, code, thief, mobilepairing.DeviceInfo{Name: "Other phone"},
+	); err != nil || redeemed {
+		t.Fatalf("exchange of a credential in use = %t, %v", redeemed, err)
+	}
+}
+
 func TestIOSPairingPrincipalLookupFollowsCredentialAndPermission(t *testing.T) {
 	t.Parallel()
 

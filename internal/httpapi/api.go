@@ -90,6 +90,11 @@ type Repository interface {
 		mobilepairing.TokenDigest,
 		mobilepairing.DeviceInfo,
 	) (bool, error)
+	RedeemIOSPairingCredential(
+		ctx context.Context,
+		code, credential mobilepairing.TokenDigest,
+		device mobilepairing.DeviceInfo,
+	) (bool, error)
 }
 
 type Capabilities struct {
@@ -489,6 +494,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.cloudflareOriginTLS(response, request)
 	case "/api/v1/mobile/pairing":
 		api.mobilePairing(response, request)
+	case mobilePairingRedeemPath:
+		api.postOnly(response, request, api.redeemIOSPairing)
 	case "/api/v1/mobile/push":
 		api.mobilePush(response, request)
 	case "/api/v1/mobile/push/test-call":

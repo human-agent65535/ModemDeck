@@ -2956,7 +2956,7 @@ func authorizedRequest(
         }
         request.setValue(value, forHTTPHeaderField: name)
     }
-    if path.split(separator: "?", maxSplits: 1).first == "/api/v1/mobile/session" {
+    if ["/api/v1/mobile/session", "/api/v1/mobile/pairing/redeem"].contains(path) {
         for (name, value) in deviceInformationHeaders() {
             request.setValue(value, forHTTPHeaderField: name)
         }

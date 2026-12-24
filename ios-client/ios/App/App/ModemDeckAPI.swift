@@ -50,6 +50,8 @@ enum ModemDeckAPIError: LocalizedError {
     private static func knownMessage(code: String) -> String? {
         let text = ModemDeckErrorLanguage.text
         switch code {
+        case "pairing_rejected":
+            return text("这个配对码已失效，请在 Web 设置中重新生成。", "This pairing code no longer works. Create a new one in Web settings.")
         case "microphone_permission_denied":
             return text("拨打电话前需要允许麦克风访问。", "Microphone access is required before placing a call.")
         case "not_found", "contact_not_found", "message_thread_not_found", "call_not_found",
@@ -1164,6 +1166,30 @@ final class ModemDeckAPIClient: Sendable {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
+    }
+
+    /// Pairs this device. The server answers a pairing code with a credential made for this
+    /// device, and the code stops working. Servers before v1.27.5 do not know the request;
+    /// there the code itself is the credential.
+    func pair(with code: ModemDeckCredential) async throws -> (credential: ModemDeckCredential, session: ModemDeckMobileSession) {
+        struct Pairing: Decodable {
+            let token: String
+            let session: ModemDeckMobileSession
+        }
+        do {
+            let pairing = try await decode(
+                Pairing.self,
+                path: "/api/v1/mobile/pairing/redeem",
+                method: "POST",
+                credential: code,
+                pairingVerification: true
+            )
+            return (try validatedCredential(serverURL: code.serverURL, token: pairing.token), pairing.session)
+        } catch ModemDeckAPIError.server(404, _, _) {
+            return (code, try await verify(code))
+        } catch ModemDeckAPIError.server(let status, _, let message) where status == 401 || status == 409 {
+            throw ModemDeckAPIError.server(status: status, code: "pairing_rejected", message: message)
+        }
     }
 
     func verify(_ credential: ModemDeckCredential) async throws -> ModemDeckMobileSession {

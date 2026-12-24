@@ -91,10 +91,12 @@ slots.
 A pairing QR code is a bearer credential, so the two stages of its life differ.
 Until a device redeems it, the code is usable for 15 minutes after it was
 issued; an unscanned code or a screenshot of one does not become a permanent
-credential. A device confirms a code once; a confirmed code cannot be confirmed
-again by another device. Once paired, the credential has no time-based expiry
-and remains valid until that device is revoked or the account security
-lifecycle revokes all of them.
+credential. The device that redeems the code receives a credential of its own
+in exchange, and the code is worthless from then on. App builds before 50 make
+no exchange: the code itself stays their credential, so anyone who has a
+picture of it has access until that device is revoked. Once paired, the
+credential has no time-based expiry and remains valid until that device is
+revoked or the account security lifecycle revokes all of them.
 
 The client does not submit a separate browser or tab holder ID. A network
 reconnect, page reload, or browser restart that retains the same authenticated

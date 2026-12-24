@@ -490,6 +490,39 @@ func (s *Store) ConfirmIOSPairingCredential(
 	return false, nil
 }
 
+// RedeemIOSPairingCredential pairs the device that sent an unused code and
+// replaces the code with a credential that only this device has. It reports
+// false for a code that is already in use.
+func (s *Store) RedeemIOSPairingCredential(
+	ctx context.Context,
+	code, credential mobilepairing.TokenDigest,
+	device mobilepairing.DeviceInfo,
+) (bool, error) {
+	assignments, _, deviceArgs := iosDeviceSQL(device)
+	result, err := s.database.ExecContext(
+		ctx,
+		`UPDATE modemdeck_ios_pairing_credentials
+		 SET token_digest = ?,
+			`+assignments+`,
+			activated_at = CURRENT_TIMESTAMP,
+			last_seen_at = CURRENT_TIMESTAMP,
+			updated_at = CURRENT_TIMESTAMP
+		 WHERE token_digest = ?
+			AND activated_at IS NULL
+			AND `+iosPairingCredentialLive+`
+			AND `+iosPairingUserAllowed,
+		slices.Concat([]any{credential[:]}, deviceArgs, []any{code[:]})...,
+	)
+	if err != nil {
+		return false, fmt.Errorf("redeem iOS pairing code: %w", err)
+	}
+	redeemed, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("read redeemed iOS pairing code: %w", err)
+	}
+	return redeemed == 1, nil
+}
+
 func (s *Store) IOSPairingStatus(
 	ctx context.Context,
 	userID string,

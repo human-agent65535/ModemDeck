@@ -67,6 +67,7 @@ func TestMobileAPIAllowsAuthenticatedApplicationSurface(t *testing.T) {
 		{http.MethodPut, "/api/v1/settings/recording"},
 		{http.MethodDelete, "/api/v1/mobile/pairing"},
 		{http.MethodGet, "/api/v1/mobile/pairing"},
+		{http.MethodPost, "/api/v1/mobile/pairing/redeem"},
 		{http.MethodPut, "/api/v1/mobile/push"},
 		{http.MethodDelete, "/api/v1/mobile/push"},
 		{http.MethodPost, "/api/v1/mobile/push/test-call"},

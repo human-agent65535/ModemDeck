@@ -77,6 +77,13 @@ type createIOSPairingRequest struct {
 	ServerURL string `json:"server_url"`
 }
 
+const mobilePairingRedeemPath = "/api/v1/mobile/pairing/redeem"
+
+type redeemedIOSPairingResponse struct {
+	Token   mobilepairing.Token `json:"token"`
+	Session sessionResponse     `json:"session"`
+}
+
 type externalAccessStatusResponse struct {
 	Cloudflare mobilepairing.CloudflareStatus `json:"cloudflare"`
 	OriginTLS  CloudflareOriginTLSStatus      `json:"origin_tls"`
@@ -357,6 +364,57 @@ func (api *API) mobilePairing(
 			"",
 		)
 	}
+}
+
+// redeemIOSPairing gives the phone that scanned a pairing code a credential of
+// its own. The code, which others may have seen or photographed, is worthless
+// afterwards. App builds before 50 do not call this and keep using the code.
+func (api *API) redeemIOSPairing(
+	response http.ResponseWriter,
+	request *http.Request,
+) {
+	authentication, mobile := mobileAuthenticationFromContext(request.Context())
+	principal, authenticated := auth.PrincipalFromContext(request.Context())
+	if !mobile || !authenticated {
+		writeError(
+			response,
+			http.StatusUnauthorized,
+			"authentication_required",
+			"Authentication is required",
+			"",
+		)
+		return
+	}
+	token, digest, err := mobilepairing.NewToken()
+	if err != nil {
+		api.writeInternalError(response, request, "generate iOS device credential", err)
+		return
+	}
+	redeemed, err := api.repository.RedeemIOSPairingCredential(
+		request.Context(),
+		authentication.Digest,
+		digest,
+		mobileDeviceInfo(request),
+	)
+	if err != nil {
+		api.writeMobilePairingError(response, request, "redeem iOS pairing code", err)
+		return
+	}
+	if !redeemed {
+		writeError(
+			response,
+			http.StatusConflict,
+			"pairing_code_used",
+			"This pairing code has already been used",
+			"",
+		)
+		return
+	}
+	response.Header().Set("Cache-Control", "no-store")
+	writeJSON(response, http.StatusOK, redeemedIOSPairingResponse{
+		Token:   token,
+		Session: api.mobileSessionResponse(request.Context(), principal),
+	})
 }
 
 func (api *API) iosPairingStatus(

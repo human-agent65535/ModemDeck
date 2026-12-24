@@ -158,6 +158,15 @@ func (repository *fakeRepository) IOSPairingPrincipalByTokenDigest(
 	return repository.mobilePrincipal, repository.mobileFound, repository.mobileError
 }
 
+func (repository *fakeRepository) RedeemIOSPairingCredential(
+	context.Context,
+	mobilepairing.TokenDigest,
+	mobilepairing.TokenDigest,
+	mobilepairing.DeviceInfo,
+) (bool, error) {
+	return false, nil
+}
+
 func (repository *fakeRepository) ConfirmIOSPairingCredential(
 	_ context.Context,
 	digest mobilepairing.TokenDigest,

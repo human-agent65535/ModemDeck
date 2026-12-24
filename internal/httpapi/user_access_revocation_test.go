@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/human-agent65535/modemdeck/internal/auth"
 	"github.com/human-agent65535/modemdeck/internal/calllease"
@@ -113,6 +114,66 @@ func TestPairingRevocationInvalidatesLiveLease(t *testing.T) {
 	now = now.Add(time.Hour)
 	if err := leases.Require(ctx, "call-review", holder); err == nil {
 		t.Fatalf("credential is revoked but real call lease still accepts the former owner; media.closed=%q endedCall=%q", media.closed, communications.endCallID)
+	}
+}
+
+func TestPairingCodeIsWorthlessOnceItsPhoneIsPaired(t *testing.T) {
+	ctx := t.Context()
+	db, err := platformdb.Open(ctx, platformdb.Config{TargetPath: filepath.Join(t.TempDir(), "pairing.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repository, err := store.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := repository.CreateMember(ctx, store.CreateMemberInput{Username: "member", PasswordHash: "hash", IOSPairingEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, digest, err := mobilepairing.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.CreateIOSPairingCredential(ctx, member.ID, digest); err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(repository, Options{disableAuthentication: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path string, token mobilepairing.Token) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, path, nil)
+		request.Header.Set("Authorization", "Bearer "+string(token))
+		request.Header.Set(mobileDeviceNameHeader, "Phone")
+		response := httptest.NewRecorder()
+		api.ServeHTTP(response, request)
+		return response
+	}
+
+	paired := send(http.MethodPost, "/api/v1/mobile/pairing/redeem", code)
+	var pairing struct {
+		Token   mobilepairing.Token `json:"token"`
+		Session sessionResponse     `json:"session"`
+	}
+	if err := json.Unmarshal(paired.Body.Bytes(), &pairing); err != nil || paired.Code != http.StatusOK {
+		t.Fatalf("pair the phone = %d %s, %v", paired.Code, paired.Body, err)
+	}
+	if !pairing.Session.Authenticated || pairing.Session.UserID != member.ID {
+		t.Fatalf("session of the paired phone = %+v", pairing.Session)
+	}
+	if response := send(http.MethodGet, "/api/v1/contacts", pairing.Token); response.Code != http.StatusOK {
+		t.Fatalf("the paired phone reads contacts = %d %s", response.Code, response.Body)
+	}
+	for _, request := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/contacts"},
+		{http.MethodGet, "/api/v1/mobile/session"},
+		{http.MethodPost, "/api/v1/mobile/pairing/redeem"},
+	} {
+		if response := send(request.method, request.path, code); response.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s with the used code = %d %s", request.method, request.path, response.Code, response.Body)
+		}
 	}
 }
 
