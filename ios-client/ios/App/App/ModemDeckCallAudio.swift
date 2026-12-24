@@ -209,7 +209,6 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
     private var preparationCommitted = false
     private var boundCallID: String?
     private let ringback = ModemDeckRingbackRenderer()
-    private var remoteRinging = false
     private let credential: ModemDeckCredential
     private let testCall: Bool
     private let ownerToken = UUID().uuidString.lowercased()
@@ -340,8 +339,7 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
     func applyRuntimeState(phase: String) {
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
-            self.remoteRinging = phase == "ringing-out"
-            self.ringback.setEnabled(self.remoteRinging)
+            self.ringback.setEnabled(phase == "ringing-out")
             guard phase == "active", !self.reportedActive else { return }
             self.reportedActive = true
             DispatchQueue.main.async { [weak self] in self?.onBecameActive?() }
@@ -590,8 +588,8 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
         task.cancel(with: .goingAway, reason: nil)
         recordDroppedFrames(sendQueue.count, reason: .send)
         sendQueue.removeAll(); captureSamples.removeAll()
-        // The ringing tone is made here and needs no connection.
-        if !remoteRinging { stopAudio() }
+        // Until the other side answers there is only the ringing tone, which needs no connection.
+        if preparation == nil || reportedActive { stopAudio() }
         publishMediaState("reconnecting")
         if reconnectDeadline == .distantPast { allowReconnect() }
         let deadline = connectCompletion == nil ? reconnectDeadline : min(connectDeadline, reconnectDeadline)
@@ -645,6 +643,7 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
                 }
                 if call.phase == "active", call.mediaAvailable, Date() < deadline {
                     self.applyRuntimeState(phase: call.phase)
+                    self.stopAudio()
                     self.openSocket()
                     return
                 }

@@ -50,7 +50,6 @@ final class Owner {
     final class Ringback { var on = false; func setEnabled(_ enabled: Bool) { on = enabled } }
     var playing = true
     let ringback = Ringback()
-    var remoteRinging = false
     var reportedActive = false, shownAsConnected = 0
     lazy var onBecameActive: (@MainActor () -> Void)? = { [unowned self] in shownAsConnected += 1 }
     /// What the server lists: nil while it cannot be reached.
@@ -93,6 +92,15 @@ final class Owner {
             precondition(owner.failures.isEmpty && owner.opened == 1, "audio connects once the other side has answered")
             RunLoop.main.run(until: Foundation.Date().addingTimeInterval(0.05))
             precondition(owner.shownAsConnected == 1 && !owner.ringback.on, "the call is shown as connected and stops ringing")
+            precondition(!owner.playing, "the ringing has ended before the new connection starts its own audio")
+        }
+        // The network changes before it even rings.
+        do {
+            let owner = Owner(outgoing: true)
+            owner.applyRuntimeState(phase: "dialing")
+            owner.list("dialing"); owner.loseConnection(); owner.queue.advance(3)
+            owner.list("ringing-out"); owner.applyRuntimeState(phase: "ringing-out"); owner.queue.advance(5)
+            precondition(owner.failures.isEmpty && owner.playing && owner.ringback.on, "the caller must hear when it starts to ring")
         }
         // The server cannot be reached any more.
         do {
