@@ -58,7 +58,7 @@ test('call controls keep one layout and audio problems are a banner with the fix
 
   assert.match(surface, /const showMediaControls = computed\(\s*\(\) =>\s*!terminal\.value &&\s*owned\.value &&\s*!incoming\.value &&\s*!occupied\.value/)
   assert.doesNotMatch(controls, /v-if="mediaControllable"|v-if="keypadAvailable"|v-if="recordingAdjustable"/)
-  assert.equal((controls.match(/:disabled="!mediaControllable"/g) || []).length, 2)
+  assert.equal((controls.match(/:disabled="!mediaControllable/g) || []).length, 2)
   assert.doesNotMatch(controls, /playbackBlocked|retryActiveCallMedia/)
   assert.match(surface, /<div v-if="audioNotice" class="call-surface__audio-notice" role="alert">/)
   assert.match(surface, /if \(callMediaState\.playbackBlocked\) return \{ message: t\('calls\.audioBlockedNotice'\), action: 'resume' \}/)

@@ -14,6 +14,7 @@ import {
   selectForegroundSession,
   shutdownCallRuntime
 } from '../src/state/call.ts'
+import { callMediaState } from '../src/state/callMedia.ts'
 import { bootstrapResource } from '../src/state/workspace.ts'
 import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
@@ -212,6 +213,38 @@ test('a second call can be declined from the list without touching the call in p
   assert.equal(callState.session?.id, 'call-talking')
   assert.equal(callState.session?.phase, 'active')
   assert.equal(callState.busy, false)
+})
+
+test('another microphone can be chosen in a call whose audio could not start', async t => {
+  const original = { snapshot: gateway.getActiveCallSnapshot, lease: gateway.renewCallLease }
+  gateway.getActiveCallSnapshot = async () => ({
+    calls: [call({ id: 'call-silent', phase: 'active', control_state: 'owned' })], reservations: []
+  })
+  gateway.renewCallLease = async id => ({ call_id: id, expires_at: '' })
+  const window = { setInterval, clearInterval, addEventListener() {}, removeEventListener() {} }
+  const CallSurface = await loadComponent(
+    new URL('../src/components/CallSurface.vue', import.meta.url), { globals: { window } }
+  )
+  initializeCallRuntime()
+  await requestActiveCallRefresh()
+  // The headset that was chosen before is not connected.
+  Object.assign(callMediaState, { callID: 'call-silent', status: 'error', error: 'The selected microphone is currently unavailable' })
+  const view = mountComponent(CallSurface, { props: { session: callState.session }, plugins: [i18n] })
+  t.after(() => {
+    view.unmount()
+    shutdownCallRuntime()
+    Object.assign(callMediaState, { callID: '', status: 'idle', error: '' })
+    gateway.getActiveCallSnapshot = original.snapshot
+    gateway.renewCallLease = original.lease
+  })
+  const labelled = key => findNodes(view.container, node => node.props['aria-label'] === i18n.global.t(key))
+  const [devices] = labelled('calls.audioDevices')
+
+  assert.equal(devices.props.disabled, false)
+  assert.equal(labelled('calls.muteMicrophone')[0].props.disabled, true)
+  await devices.props.onClick()
+  assert.deepEqual(labelled('calls.audioDevices').map(node => node.props.role), ['group'], 'the microphones are listed')
+  assert.equal(findNodes(view.container, node => node.text === i18n.global.t('calls.retryAudio')).length, 1)
 })
 
 test('dial refuses a reserved line before invoking the gateway', async () => {

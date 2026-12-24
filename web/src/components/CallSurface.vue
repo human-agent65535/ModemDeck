@@ -569,7 +569,7 @@ onBeforeUnmount(() => {
             :title="t('calls.audioDevices')"
             :aria-label="t('calls.audioDevices')"
             :aria-expanded="devicesOpen"
-            :disabled="!mediaControllable"
+            :disabled="!mediaControllable && callMediaState.status !== 'error'"
             @click="dtmfOpen = false; devicesOpen = true"
           >
             <span class="call-control__icon"><Headphones :size="22" /></span>
