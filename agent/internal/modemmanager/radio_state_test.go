@@ -19,10 +19,10 @@ func TestRadioStateStorePersistsOnlyDisabledStableLines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newRadioStateStore() error = %v", err)
 	}
-	if !store.enabled("line-a") {
+	if !store.enabled("line-a", "") {
 		t.Fatal("new line did not default to enabled")
 	}
-	if err := store.setEnabled("line-a", false); err != nil {
+	if err := store.setEnabled("line-a", "", false); err != nil {
 		t.Fatalf("setEnabled(false) error = %v", err)
 	}
 	info, err := os.Stat(stateFile)
@@ -37,17 +37,17 @@ func TestRadioStateStorePersistsOnlyDisabledStableLines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload radio state: %v", err)
 	}
-	if reloaded.enabled("line-a") || !reloaded.enabled("line-b") {
+	if reloaded.enabled("line-a", "") || !reloaded.enabled("line-b", "") {
 		t.Fatalf("reloaded desired states are incorrect")
 	}
-	if err := reloaded.setEnabled("line-a", true); err != nil {
+	if err := reloaded.setEnabled("line-a", "", true); err != nil {
 		t.Fatalf("setEnabled(true) error = %v", err)
 	}
 	enabledAgain, err := newRadioStateStore(stateFile)
 	if err != nil {
 		t.Fatalf("reload enabled radio state: %v", err)
 	}
-	if !enabledAgain.enabled("line-a") {
+	if !enabledAgain.enabled("line-a", "") {
 		t.Fatal("enabled line remained disabled after reload")
 	}
 }
@@ -91,6 +91,91 @@ func TestRadioReconcilerEnablesNewDisabledLineByDefault(t *testing.T) {
 	state, _ := int32Property(caller.objects[testModemPath][modemInterface], "State")
 	if state < modemStateEnabled {
 		t.Fatalf("modem state = %d, want enabled or registered", state)
+	}
+}
+
+// setAirplaneMode switches it as the device page does.
+func setAirplaneMode(t *testing.T, provider *Provider, objects ManagedObjects, on bool) {
+	t.Helper()
+	lineID := parsedLineID(objects, provider.ids)
+	current, err := provider.ReadDeviceConfiguration(t.Context(), lineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	radioEnabled := !on
+	if _, err := provider.ApplyGenericDeviceConfiguration(t.Context(), domain.ApplyDeviceConfigurationRequest{
+		RequestID: "airplane-mode", LineID: lineID, ExpectedRevision: current.Revision,
+		Operation: domain.DeviceConfigurationSetRadioEnabled, RadioEnabled: &radioEnabled,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAirplaneModeStaysWithTheModemOnAnotherUSBPort(t *testing.T) {
+	t.Parallel()
+	objects := configurationObjects()
+	objects[testModemPath][modemInterface]["Physdev"] = dbus.MakeVariant("/sys/devices/usb1/1-1")
+	caller := &configurationCaller{objects: objects}
+	stateFile := filepath.Join(t.TempDir(), "radio-state.json")
+	open := func() *Provider {
+		t.Helper()
+		provider, err := newProviderWithOptions(caller, newInstanceIDsForTest("boot"), Options{RadioStateFile: stateFile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return provider
+	}
+	setAirplaneMode(t, open(), objects, true)
+	enabled := func() int {
+		t.Helper()
+		before := caller.methodCount(modemInterface + ".Enable")
+		if err := open().ReconcileRadioState(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return caller.methodCount(modemInterface+".Enable") - before
+	}
+
+	first := parsedLineID(objects, newInstanceIDsForTest("boot"))
+	objects[testModemPath][modemInterface]["Physdev"] = dbus.MakeVariant("/sys/devices/usb1/1-9")
+	if parsedLineID(objects, newInstanceIDsForTest("boot")) == first {
+		t.Fatal("the line ID does not depend on the USB port")
+	}
+	if enabled() != 0 {
+		t.Fatal("the modem left airplane mode on the other USB port")
+	}
+	setAirplaneMode(t, open(), objects, false)
+	objects[testModemPath][modemInterface]["Physdev"] = dbus.MakeVariant("/sys/devices/usb1/1-1")
+	objects[testModemPath][modemInterface]["State"] = dbus.MakeVariant(int32(modemStateDisabled))
+	if enabled() != 1 {
+		t.Fatal("the modem is back in airplane mode on the first USB port")
+	}
+}
+
+func TestAirplaneModeSavedByLineIDStillCounts(t *testing.T) {
+	t.Parallel()
+	objects := configurationObjects()
+	lineID := parsedLineID(objects, newInstanceIDsForTest("boot"))
+	stateFile := filepath.Join(t.TempDir(), "radio-state.json")
+	if err := os.WriteFile(
+		stateFile, []byte(`{"version":1,"disabled_lines":["`+lineID+`"]}`), 0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	objects[testModemPath][modemInterface]["State"] = dbus.MakeVariant(int32(modemStateDisabled))
+	caller := &configurationCaller{objects: objects}
+	provider, err := newProviderWithOptions(caller, newInstanceIDsForTest("boot"), Options{RadioStateFile: stateFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.ReconcileRadioState(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if caller.methodCount(modemInterface+".Enable") != 0 {
+		t.Fatal("the update turned airplane mode off")
+	}
+	setAirplaneMode(t, provider, objects, false)
+	if configuration, err := provider.ReadDeviceConfiguration(t.Context(), lineID); err != nil || configuration.FlightMode {
+		t.Fatalf("airplane mode = %t, error %v", configuration.FlightMode, err)
 	}
 }
 

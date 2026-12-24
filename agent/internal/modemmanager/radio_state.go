@@ -1,6 +1,7 @@
 package modemmanager
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,9 @@ type radioStateDocument struct {
 	DisabledLines []string `json:"disabled_lines"`
 }
 
+// radioStateStore remembers the modems in airplane mode by their IMEI, which
+// stays the same on another USB port. Modems without one, and entries written
+// up to v1.27.6, are known by their line ID.
 type radioStateStore struct {
 	mu       sync.Mutex
 	path     string
@@ -67,17 +71,18 @@ func newRadioStateStore(path string) (*radioStateStore, error) {
 	return store, nil
 }
 
-func (store *radioStateStore) enabled(lineID string) bool {
+func (store *radioStateStore) enabled(lineID string, imei string) bool {
 	if store == nil {
 		return true
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	_, disabled := store.disabled[strings.TrimSpace(lineID)]
-	return !disabled
+	_, lineDisabled := store.disabled[strings.TrimSpace(lineID)]
+	_, modemDisabled := store.disabled[normalizeHardwareIdentifier(imei)]
+	return !lineDisabled && !modemDisabled
 }
 
-func (store *radioStateStore) setEnabled(lineID string, enabled bool) error {
+func (store *radioStateStore) setEnabled(lineID string, imei string, enabled bool) error {
 	if store == nil {
 		return errors.New("radio state store is unavailable")
 	}
@@ -85,14 +90,15 @@ func (store *radioStateStore) setEnabled(lineID string, enabled bool) error {
 	if lineID == "" {
 		return errors.New("radio state line id is empty")
 	}
+	key := cmp.Or(normalizeHardwareIdentifier(imei), lineID)
 
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	next := cloneDisabledLines(store.disabled)
-	if enabled {
-		delete(next, lineID)
-	} else {
-		next[lineID] = struct{}{}
+	delete(next, lineID)
+	delete(next, key)
+	if !enabled {
+		next[key] = struct{}{}
 	}
 	if err := store.persist(next); err != nil {
 		return err
@@ -195,7 +201,7 @@ func (p *Provider) ReconcileRadioState(ctx context.Context) error {
 		if line.ID == "" {
 			continue
 		}
-		desiredEnabled := p.radioStates.enabled(line.ID)
+		desiredEnabled := p.radioStates.enabled(line.ID, line.EquipmentIdentifier)
 		currentEnabled, currentKnown := modemEnabled(line.StateCode)
 		if currentKnown && currentEnabled == desiredEnabled {
 			continue

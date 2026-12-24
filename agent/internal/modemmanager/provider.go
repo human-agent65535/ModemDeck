@@ -464,7 +464,7 @@ func (p *Provider) projectDesiredRadioState(lines []domain.Line) {
 		if !line.SavedPolicySupported || p.radioStates == nil {
 			continue
 		}
-		line.RadioDesiredEnabled = p.radioStates.enabled(line.ID)
+		line.RadioDesiredEnabled = p.radioStates.enabled(line.ID, line.EquipmentIdentifier)
 		line.RadioDesiredEnabledKnown = true
 	}
 }

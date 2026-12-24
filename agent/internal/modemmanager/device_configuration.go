@@ -97,6 +97,7 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 		if request.RadioEnabled == nil {
 			return domain.DeviceConfiguration{}, domain.InvalidArgument(operation, "radio_enabled is required")
 		}
+		imei := current.Identity.EquipmentIdentifier
 		radioAlreadySet :=
 			current.Radio.EnabledKnown &&
 				current.Radio.Enabled == *request.RadioEnabled
@@ -104,7 +105,7 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 			*request.RadioEnabled ||
 				!current.NetworkEnabled
 		if radioAlreadySet && radioStateConsistent {
-			if err := p.radioStates.setEnabled(request.LineID, *request.RadioEnabled); err != nil {
+			if err := p.radioStates.setEnabled(request.LineID, imei, *request.RadioEnabled); err != nil {
 				return domain.DeviceConfiguration{}, domain.Internal(
 					operation,
 					"radio preference could not be persisted",
@@ -158,8 +159,8 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 				return domain.DeviceConfiguration{}, err
 			}
 		}
-		previousDesired := p.radioStates.enabled(request.LineID)
-		if err := p.radioStates.setEnabled(request.LineID, *request.RadioEnabled); err != nil {
+		previousDesired := p.radioStates.enabled(request.LineID, imei)
+		if err := p.radioStates.setEnabled(request.LineID, imei, *request.RadioEnabled); err != nil {
 			return domain.DeviceConfiguration{}, domain.Internal(
 				operation,
 				"radio preference could not be persisted",
@@ -174,7 +175,7 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 			"ModemManager failed to change the modem radio state",
 			*request.RadioEnabled,
 		); err != nil {
-			if rollbackErr := p.radioStates.setEnabled(request.LineID, previousDesired); rollbackErr != nil {
+			if rollbackErr := p.radioStates.setEnabled(request.LineID, imei, previousDesired); rollbackErr != nil {
 				return domain.DeviceConfiguration{}, domain.Internal(
 					operation,
 					"radio state failed and its persisted preference could not be restored",
@@ -415,7 +416,7 @@ func (p *Provider) readDeviceConfiguration(
 	radioDesiredEnabled := false
 	radioDesiredEnabledKnown := line.SavedPolicySupported && p.radioStates != nil
 	if radioDesiredEnabledKnown {
-		radioDesiredEnabled = p.radioStates.enabled(line.ID)
+		radioDesiredEnabled = p.radioStates.enabled(line.ID, line.EquipmentIdentifier)
 	}
 	var accessTechnologies *uint32
 	if line.AccessTechnologiesKnown {
