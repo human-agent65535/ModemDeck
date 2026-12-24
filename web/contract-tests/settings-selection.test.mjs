@@ -6,6 +6,7 @@ import { gateway } from '../src/api/client.ts'
 import { createFixtureGateway } from '../src/api/fixture.ts'
 import { i18n, translate } from '../src/i18n/index.ts'
 import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
+import { clearSession, refreshSession } from '../src/state/session.ts'
 import { resetWorkspaceState } from '../src/state/workspace.ts'
 import { findNodes, hasClass, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
@@ -21,7 +22,7 @@ async function openPanel(t, { component, section, entry, row, field, create }) {
   // Text fields ask the page which of them has focus.
   const page = {
     window: Object.assign(new EventTarget(), { location: { search: '' } }),
-    document: { activeElement: null },
+    document: { activeElement: null, documentElement: {} },
     Document: class {},
     ShadowRoot: class {}
   }
@@ -30,6 +31,11 @@ async function openPanel(t, { component, section, entry, row, field, create }) {
   resetWorkspaceState()
   const original = { ...gateway }
   Object.assign(gateway, createFixtureGateway())
+  gateway.getSession = async () => ({
+    authenticated: true, setup_required: false, setup_code_required: false, user_id: 'user_admin',
+    role: 'admin', ios_pairing_enabled: false, language: 'en-US'
+  })
+  await refreshSession()
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{
@@ -45,6 +51,7 @@ async function openPanel(t, { component, section, entry, row, field, create }) {
   t.after(() => {
     while (confirmationState.request) answerConfirmation(false)
     view.unmount()
+    clearSession()
     Object.assign(gateway, original)
     resetWorkspaceState()
     for (const [name, descriptor] of previous) {
@@ -127,6 +134,17 @@ for (const panelUnderTest of [
     assert.equal(confirmationState.request, null)
     assert.ok(view.opened())
     assert.equal(view.text(), saved)
+  })
+
+  test(`${section}: a session that has ended leaves an entry that was begun without a question`, async t => {
+    const view = await openPanel(t, panelUnderTest)
+    await view.tapNew()
+    await view.type('Begun')
+    clearSession('Your session has expired.')
+    const leaving = view.back()
+    await settle()
+    assert.equal(confirmationState.request, null)
+    await leaving
   })
 
   test(`${section}: a new entry that was begun is only given up after a question`, async t => {
