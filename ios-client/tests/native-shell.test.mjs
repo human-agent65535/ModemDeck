@@ -488,7 +488,6 @@ test('native pairing and push retries preserve server ownership boundaries', asy
 
   assert.match(native, /didFailToRegisterForRemoteNotifications[\s\S]*scheduleAPNSRegistrationRetry/)
   assert.match(native, /status == 408 \|\| status == 429 \|\| status >= 500/)
-  assert.match(native, /didInvalidatePushTokenFor[\s\S]*syncTokens\(forceEmpty: true\)/)
   assert.match(session, /func disconnect\(\) async \{[\s\S]*try await api\.revokePairing\(\)[\s\S]*resetAfterRevocation/)
   assert.match(session, /refreshGeneration/)
   assert.match(api, /response\.statusCode == 401[\s\S]*modemDeckAuthenticationFailed/)

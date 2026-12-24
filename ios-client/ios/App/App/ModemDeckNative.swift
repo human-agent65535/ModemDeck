@@ -1274,7 +1274,6 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         guard type == .voIP else { return }
         ModemDeckDiagnostics.shared.record(.push, "voip_registration_invalidated")
         voipToken = nil
-        syncTokens(forceEmpty: true)
     }
 
     func pushRegistry(
@@ -1313,12 +1312,12 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         )
     }
 
-    private func syncTokens(forceEmpty: Bool = false) {
+    /// Reports the tokens Apple has handed out so far. The server keeps the one that is missing.
+    private func syncTokens() {
         dispatchPrecondition(condition: .onQueue(.main))
         let hasAPNSToken = !(apnsToken ?? "").isEmpty
         let hasVoIPToken = !(voipToken ?? "").isEmpty
-        guard let credentialStore,
-              forceEmpty || hasAPNSToken || hasVoIPToken else {
+        guard let credentialStore, hasAPNSToken || hasVoIPToken else {
             return
         }
 
@@ -1330,7 +1329,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
             // The Keychain can be unreadable when a push wakes the app before the first
             // unlock; without a retry the server would keep a stale token.
             ModemDeckDiagnostics.shared.record(.push, "registration_sync_failed", error: error)
-            scheduleTokenSyncRetry(forceEmpty: forceEmpty)
+            scheduleTokenSyncRetry()
             return
         }
 
@@ -1384,7 +1383,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
                 if let error {
                     guard (error as NSError).code != NSURLErrorCancelled else { return }
                     ModemDeckDiagnostics.shared.record(.push, "registration_sync_failed", error: error)
-                    self.scheduleTokenSyncRetry(forceEmpty: forceEmpty)
+                    self.scheduleTokenSyncRetry()
                     return
                 }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -1396,7 +1395,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
                             object: nil
                         )
                     } else if status == 408 || status == 429 || status >= 500 {
-                        self.scheduleTokenSyncRetry(forceEmpty: forceEmpty)
+                        self.scheduleTokenSyncRetry()
                     }
                     return
                 }
@@ -1420,7 +1419,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
-    private func scheduleTokenSyncRetry(forceEmpty: Bool) {
+    private func scheduleTokenSyncRetry() {
         dispatchPrecondition(condition: .onQueue(.main))
         tokenSyncRetryWorkItem?.cancel()
         let delay = ModemDeckBackoff.delay(ModemDeckBackoff.pushSeconds, attempt: tokenSyncRetryAttempt)
@@ -1428,7 +1427,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.tokenSyncRetryWorkItem = nil
-            self.syncTokens(forceEmpty: forceEmpty)
+            self.syncTokens()
         }
         tokenSyncRetryWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
