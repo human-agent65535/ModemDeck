@@ -4,11 +4,15 @@ import test from 'node:test'
 
 import { gateway } from '../src/api/client.ts'
 import { createFixtureGateway } from '../src/api/fixture.ts'
+import { i18n, translate } from '../src/i18n/index.ts'
+import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
+import { monitorRuntimeUpdateOperation } from '../src/state/runtimeEvents.ts'
 import {
   parseReleaseNotes,
   releaseNoteRemainder,
   releaseNoteSummary
 } from '../src/utils/releaseNotes.ts'
+import { findNodes, hasClass, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
 const fixtureApplicationVersion = 'v9.8.7'
 
@@ -219,6 +223,50 @@ test('release notes summarize their first three content lines and retain full se
     }
   ])
 })
+
+for (const [kind, update, warning, confirmHardware] of [
+  ['a software', true, 'about.restartWarning', false],
+  ['a Hardware', 'hardware', 'about.hardwareUpdateWarning', true]
+]) {
+  test(`${kind} update starts only after its interruption was accepted`, async t => {
+    const originalWindow = globalThis.window
+    const originalGateway = { ...gateway }
+    const applied = []
+    globalThis.window = { location: { search: '' } }
+    Object.assign(gateway, createFixtureGateway({ initialSoftwareUpdate: update }), {
+      applySoftwareUpdate: async (...input) => {
+        applied.push(input)
+        return { id: 'update-1', state: 'running', target_version: input[0], started_at: '', components: [] }
+      }
+    })
+    const view = mountComponent(
+      await loadComponent(new URL('../src/components/AboutSettingsPanel.vue', import.meta.url)),
+      { plugins: [i18n] }
+    )
+    t.after(() => {
+      view.unmount()
+      while (confirmationState.request) answerConfirmation(false)
+      monitorRuntimeUpdateOperation()
+      Object.assign(gateway, originalGateway)
+      globalThis.window = originalWindow
+    })
+    const settle = () => new Promise(resolve => setImmediate(resolve))
+    const press = async accepted => {
+      findNodes(view.container, node => hasClass(node, 'about-update__apply'))[0].props.onClick()
+      await settle()
+      assert.equal(confirmationState.request?.message, translate(warning))
+      assert.deepEqual(applied, [])
+      answerConfirmation(accepted)
+      await settle()
+    }
+    await settle()
+
+    await press(false)
+    assert.deepEqual(applied, [])
+    await press(true)
+    assert.deepEqual(applied.map(input => input.slice(0, 2)), [['v1.9.3', confirmHardware]])
+  })
+}
 
 test('about panel checks automatically and applies only through the updater', async () => {
   const [panel, settingsView, notices, zhCN] = await Promise.all([

@@ -252,20 +252,14 @@ function handleUpdateOperation(operation: UpdateOperation): void {
 async function applyUpdate(): Promise<void> {
   const current = update.value
   if (!current?.apply_available || !current.latest_version || applying.value) return
-  if (tunnel.value && (!current.tunnel_digest || !(await requestConfirmation({
-    title: 'Cloudflare Tunnel',
-    message: t('about.tunnelRestart'),
-    confirmLabel: t('about.confirmUpdate')
-  })))) return
-  let confirmHardware = false
-  if (current.hardware_confirmation_required) {
-    confirmHardware = await requestConfirmation({
-      title: t('about.hardwareUpdateTitle'),
-      message: t('about.hardwareUpdateWarning'),
-      confirmLabel: t('about.confirmUpdate')
-    })
-    if (!confirmHardware) return
-  }
+  if (tunnel.value && !current.tunnel_digest) return
+  const confirmHardware = current.hardware_confirmation_required
+  const [title, message] = confirmHardware
+    ? [t('about.hardwareUpdateTitle'), t('about.hardwareUpdateWarning')]
+    : tunnel.value
+      ? ['Cloudflare Tunnel', t('about.tunnelRestart')]
+      : [t('about.updateTitle'), t('about.restartWarning')]
+  if (!(await requestConfirmation({ title, message, confirmLabel: t('about.confirmUpdate') }))) return
   startingUpdate.value = true
   applying.value = true
   setApplicationUpdateNoticeSuppressed(true)
