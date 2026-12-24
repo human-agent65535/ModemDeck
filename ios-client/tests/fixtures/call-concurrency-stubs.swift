@@ -22,6 +22,7 @@ final class Coordinator {
     var callIDsByUUID: [UUID: String] = [:]
     var presentedCalls: [UUID: PresentedCall] = [:]
     var testCallUUIDs: Set<UUID> = []
+    var preparationCallUUIDs: Set<UUID> = []
     var answeredCallUUIDs: Set<UUID> = []
     var answerRequestedCallUUIDs: Set<UUID> = []
     var outgoingCallUUIDs: Set<UUID> = []

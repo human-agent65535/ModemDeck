@@ -631,6 +631,8 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
     private var runtimeCallGeneration = 0
     private var runtimeCallTargetID: String?
     private var runtimeCallRevision: Int64 = -1
+    /// Whether the current stream has reported its call. One that is still connecting may never.
+    private var runtimeCallReported = false
     private var callIDsByUUID: [UUID: String] = [:]
     private var answeredCallUUIDs: Set<UUID> = []
     private var answerRequestedCallUUIDs: Set<UUID> = []
@@ -870,6 +872,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         runtimeCallStream = nil
         runtimeCallTargetID = callID
         runtimeCallRevision = -1
+        runtimeCallReported = false
 
         var queryAllowed = CharacterSet.urlQueryAllowed
         queryAllowed.remove(charactersIn: "&=?+#")
@@ -924,6 +927,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         )
         runtimeCallStream = stream
         stream.start()
+        scheduleCallStatePoll(target)
     }
 
     private func acceptRuntimeCallState(_ state: ModemDeckRuntimeCallState, callID: String, generation: Int) {
@@ -932,6 +936,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         // Ownership is live lease state and can change without a database revision.
         runtimeCallRetryAttempt = 0
         runtimeCallRevision = state.revision
+        runtimeCallReported = true
         reconcileRuntimeCall(state)
     }
 
@@ -2422,8 +2427,12 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
 
     /// The call the app shows and its stream follows: the earliest one presented. A second
     /// call is declined while one exists, so this only decides a race between the two.
+    /// `realOnly` leaves out test calls and a call that is still being prepared, which the
+    /// server has no record of.
     private func primaryCallUUID(realOnly: Bool = false) -> UUID? {
-        callIDsByUUID.keys.filter { !realOnly || !testCallUUIDs.contains($0) }.min { lhs, rhs in
+        callIDsByUUID.keys.filter {
+            !realOnly || !(testCallUUIDs.contains($0) || preparationCallUUIDs.contains($0))
+        }.min { lhs, rhs in
             let left = presentedCalls[lhs]?.createdAt ?? .distantFuture
             let right = presentedCalls[rhs]?.createdAt ?? .distantFuture
             return left != right ? left < right : lhs.uuidString < rhs.uuidString
@@ -2736,7 +2745,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         guard let callID = callIDsByUUID[uuid], !testCallUUIDs.contains(uuid),
               !preparationCallUUIDs.contains(uuid) else { return false }
         let ringing = !outgoingCallUUIDs.contains(uuid) && !answeredCallUUIDs.contains(uuid)
-        let followed = runtimeCallStream != nil && runtimeCallTargetID == callID
+        let followed = runtimeCallStream != nil && runtimeCallReported && runtimeCallTargetID == callID
         return ringing || !followed
     }
 

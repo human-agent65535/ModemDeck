@@ -3,6 +3,7 @@ struct ModemDeckRuntimeCallState { let id: String; let revision: Int64; let cont
 final class Cursor {
     var runtimeCallGeneration = 2
     var runtimeCallRevision: Int64 = -1
+    var runtimeCallReported = false
     var runtimeCallRetryAttempt = 0
     var accepted: [String] = []
     func reconcileRuntimeCall(_ state: ModemDeckRuntimeCallState) { accepted.append(state.controlState) }

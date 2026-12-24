@@ -17,6 +17,9 @@ function declaration(source, marker) {
   assert.fail(`unclosed ${marker}`)
 }
 
+// Product types a fixture's own globals refer to; everything else goes where its methods belong.
+const productGlobals = /^(?:enum ModemDeckCallAudioError|struct ModemDeckAudioPacket|struct ModemDeckRuntimeCallState|struct ModemDeckActiveCallsResponse|private final class ModemDeckAudioRenderer)/
+
 async function verify(template, declarations) {
   const directory = await mkdtemp(path.join(tmpdir(), 'modemdeck-swift-regression-'))
   try {
@@ -27,7 +30,7 @@ async function verify(template, declarations) {
     const core = new URL('../../dist/audio-core/host/', import.meta.url).pathname
     const coreArguments = needsCore ? ['-I', path.join(core, 'include'), path.join(core, 'libmd_audio_core.a'),
       '-lc++', '-framework', 'CoreFoundation', '-Xlinker', '-dead_strip'] : []
-    await writeFile(file, (needsCore ? 'import ModemDeckAudioCore\n' : '') + stubs.replace('// INSERT_PRODUCT_GLOBALS', declarations.filter(value => /^(?:enum ModemDeckCallAudioError|struct ModemDeckAudioPacket|private final class ModemDeckAudioRenderer)/.test(value)).join('\n')).replace('// INSERT_PRODUCT_METHODS', declarations.filter(value => !stubs.includes('// INSERT_PRODUCT_GLOBALS') || !/^(?:enum ModemDeckCallAudioError|struct ModemDeckAudioPacket|private final class ModemDeckAudioRenderer)/.test(value)).join('\n')))
+    await writeFile(file, (needsCore ? 'import ModemDeckAudioCore\n' : '') + stubs.replace('// INSERT_PRODUCT_GLOBALS', declarations.filter(value => productGlobals.test(value)).join('\n')).replace('// INSERT_PRODUCT_METHODS', declarations.filter(value => !stubs.includes('// INSERT_PRODUCT_GLOBALS') || !productGlobals.test(value)).join('\n')))
     const compiled = spawnSync('xcrun', ['swiftc', '-parse-as-library', file,
       new URL('fixtures/diagnostics-stub.swift', import.meta.url).pathname, ...coreArguments, '-o', binary], {
       env: { ...process.env, DEVELOPER_DIR: process.env.DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }, encoding: 'utf8'
@@ -187,6 +190,18 @@ test('a ringing or unfollowed call is read from the server and an unanswered rin
   assert.match(cleanup, /ringTimeouts\.removeValue\(forKey: uuid\)\?\.cancel\(\)/)
   assert.match(cleanup, /callStatePolls\.removeValue\(forKey: uuid\)\?\.cancel\(\)/)
   assert.match(declaration(source, 'private func handleVoIPPush('), /payload\["modemdeck_call_end"\][\s\S]*reportTerminalCall/)
+})
+
+test('a call is followed from the moment it is placed until it has really ended', { skip: process.platform !== 'darwin' }, async () => {
+  const source = await readFile(new URL('../ios/App/App/ModemDeckNative.swift', import.meta.url), 'utf8')
+  const methods = ['func applicationDidBecomeActive()', 'func connectionMayBeAvailable()', 'private func startRuntimeCallStream(',
+    'private func acceptRuntimeCallState(', 'private func scheduleRuntimeCallReconnect()', 'private func stopRuntimeCallStream()',
+    'private func reconcileRuntimeCall(', 'private func primaryCallUUID(', 'private func isRingingIncomingCall(',
+    'private func needsCallStatePoll(', 'private func scheduleCallStatePoll(', 'private func pollCallState(']
+    .map(marker => declaration(source, marker).replace('private func', 'func'))
+  const reason = source.slice(source.indexOf('        from call: ModemDeckRuntimeCallState,\n        uuid: UUID\n    ) -> CXCallEndedReason {'))
+  methods.push('func callEndedReason(\n' + declaration(reason, '        from call: ModemDeckRuntimeCallState,'))
+  await verify('call-follow-stubs.swift', [declaration(source, 'struct ModemDeckRuntimeCallState:'), ...methods])
 })
 
 test('a second call is declined locally and the current call and stream target are deterministic', { skip: process.platform !== 'darwin' }, async () => {

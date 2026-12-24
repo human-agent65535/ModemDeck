@@ -22,6 +22,7 @@ final class Coordinator {
     var providerCallActions: [UUID: CXCallAction] = [:]
     var runtimeCallStream: Stream?
     var runtimeCallTargetID: String?
+    var runtimeCallReported = true
     var ringTimeouts: [UUID: DispatchWorkItem] = [:]
     var callStatePolls: [UUID: DispatchWorkItem] = [:]
     var credential: ModemDeckCredential? = ModemDeckCredential(token: "token")
