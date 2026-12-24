@@ -28,15 +28,10 @@ let initialized = false
 let lastEpoch = ''
 let lastRevision = -1
 let lastCommunication = ''
-let lastCalls = ''
 let monitoredUpdateOperationID = ''
 const updateOperationListeners = new Set<(operation: UpdateOperation) => void>()
 
 export const runtimeEventState = readonly(state)
-
-function stateSignature(value: unknown): string {
-  return value === undefined ? '' : JSON.stringify(value)
-}
 
 export function acceptRuntimeState(runtime: RuntimeState): void {
   if (runtime.epoch === lastEpoch && runtime.revision < lastRevision) return
@@ -54,7 +49,7 @@ export function acceptRuntimeState(runtime: RuntimeState): void {
   state.dataWatermark = `${runtime.epoch}:${runtime.data_revision}`
 
   if (runtime.communication) {
-    const signature = stateSignature(runtime.communication)
+    const signature = JSON.stringify(runtime.communication)
     if (signature !== lastCommunication) {
       lastCommunication = signature
       state.lineIDSignature = JSON.stringify([
@@ -72,13 +67,7 @@ export function acceptRuntimeState(runtime: RuntimeState): void {
       true
     )
   }
-  if (runtime.calls) {
-    const signature = stateSignature(runtime.calls)
-    if (signature !== lastCalls) {
-      lastCalls = signature
-      acceptRuntimeActiveCalls(runtime.calls)
-    }
-  }
+  if (runtime.calls) acceptRuntimeActiveCalls(runtime.calls)
   if (runtime.recordings) {
     acceptRuntimeCallRecordings(runtime.recordings)
   }
@@ -158,7 +147,6 @@ export function shutdownRuntimeEvents(): void {
   lastEpoch = ''
   lastRevision = -1
   lastCommunication = ''
-  lastCalls = ''
   state.connected = false
   state.lastHeartbeatAt = ''
   state.lastObservedAt = ''

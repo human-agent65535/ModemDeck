@@ -7,6 +7,7 @@ import {
   acceptRuntimeActiveCalls,
   callState,
   initializeCallRuntime,
+  refreshActiveCalls,
   shutdownCallRuntime
 } from '../src/state/call.ts'
 import {
@@ -375,6 +376,48 @@ test('runtime call truth supersedes an older in-flight REST read', async () => {
   } finally {
     gateway.getActiveCallSnapshot = originalSnapshot
     shutdownCallRuntime()
+  }
+})
+
+test('a call that ended while the stream was down stops ringing on reconnect', async () => {
+  const originalSnapshot = gateway.getActiveCallSnapshot
+  const ringing = {
+    id: 'call-1',
+    line_id: 'line-1',
+    direction: 'incoming',
+    remote_number: '+818012345678',
+    phase: 'ringing',
+    control_state: 'available',
+    media_available: false,
+    created_at: '2026-08-02T07:30:00Z'
+  }
+  const noCalls = revision => acceptRuntimeState({
+    epoch: 'process-a',
+    revision,
+    data_revision: 0,
+    observed_at: '2026-08-02T07:30:00Z',
+    calls: { calls: [], reservations: [] }
+  })
+
+  try {
+    shutdownCallRuntime()
+    gateway.getActiveCallSnapshot = async () => ({ calls: [], reservations: [] })
+    initializeCallRuntime()
+    await refreshActiveCalls()
+    noCalls(1)
+
+    // The page wakes up and reads the ringing call before its stream is back.
+    gateway.getActiveCallSnapshot = async () => ({ calls: [ringing], reservations: [] })
+    await refreshActiveCalls()
+    assert.equal(callState.session?.phase, 'ringing')
+
+    noCalls(2)
+    assert.equal(callState.session?.phase, 'ended')
+    assert.deepEqual(callState.sessions, [])
+  } finally {
+    gateway.getActiveCallSnapshot = originalSnapshot
+    shutdownCallRuntime()
+    shutdownRuntimeEvents()
   }
 })
 
