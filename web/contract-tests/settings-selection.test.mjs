@@ -140,7 +140,14 @@ for (const panelUnderTest of [
     const view = await openPanel(t, panelUnderTest)
     await view.tapNew()
     await view.type('Begun')
+    const closing = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    assert.equal(closing(), true, 'closing the tab asks while the input can be saved')
     clearSession('Your session has expired.')
+    assert.equal(closing(), false)
     const leaving = view.back()
     await settle()
     assert.equal(confirmationState.request, null)

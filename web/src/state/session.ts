@@ -72,6 +72,14 @@ async function applySession(session: SessionResponse, signedOutMessage = ''): Pr
     return false
   }
 
+  if (state.status === 'authenticated' && state.userID !== (session.user_id || '')) {
+    // Somebody else signed in in another tab. This page ends with its person, and starts
+    // again even if a form holds unsaved input.
+    clearSession()
+    window.location.reload()
+    return false
+  }
+
   await setSystemLanguage(session.language)
 
   const nextScope = {
@@ -90,11 +98,7 @@ async function applySession(session: SessionResponse, signedOutMessage = ''): Pr
       nextScope
     )
 
-  if (
-    state.status !== 'authenticated' ||
-    state.userID !== nextScope.userID ||
-    reloadForAuthorizationChange
-  ) {
+  if (state.status !== 'authenticated' || reloadForAuthorizationChange) {
     rotateAuthenticationRequestScope()
     resetDeviceConfigurationState()
   }

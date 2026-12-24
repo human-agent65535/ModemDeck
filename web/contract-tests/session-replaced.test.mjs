@@ -8,6 +8,7 @@ import {
   messageThreadRoute
 } from '../src/router/messageRoute.ts'
 import { confirmationState, requestConfirmation } from '../src/state/confirmation.ts'
+import { loadNetworkSelection, networkSelectionResource, scanMobileNetworks } from '../src/state/networkSelection.ts'
 import { clearSession, login, logout, sessionState } from '../src/state/session.ts'
 
 const json = (status, body) => new Response(JSON.stringify(body), {
@@ -94,6 +95,30 @@ test('a tab never acts as somebody else who signed in in another tab', async t =
   assert.equal(server.reloads, 1, 'the page starts again as the person who is signed in')
   assert.deepEqual(conversations(), [undefined, ''])
   assert.equal(server.stored.size, 0, 'the page finds nothing of Alice when it starts again')
+
+  // A browser can keep the page from starting again.
+  assert.equal(sessionState.userID, '')
+  await assert.rejects(gateway.callAction('call-1', 'answer'))
+  assert.deepEqual(server.accepted, [])
+})
+
+test('a tab that starts again belongs to the person who is signed in then', async t => {
+  const server = signedInServer(t)
+  await login('alice', 'password')
+  const { compose } = messageComposeRoute({ recipient: '+12025550188', name: 'Dr. Example', lineKey: 'line-1' }).query
+  const left = new Map(server.stored)
+  assert.equal(left.size, 1)
+  const startAgain = async username => {
+    clearSession()
+    await login(username, 'password')
+    server.stored = new Map(left)
+    const page = await import(`../src/router/messageRoute.ts?started=${username}`)
+    return page.messageComposeContextFromReference(compose)
+  }
+
+  assert.deepEqual(await startAgain('alice'), { recipient: '+12025550188', name: 'Dr. Example', lineKey: 'line-1' })
+  assert.equal(await startAgain('bob'), undefined)
+  assert.equal(server.stored.size, 0)
 })
 
 test('the next person at a tab gets nothing of the one who signed out', async t => {
@@ -111,6 +136,30 @@ test('the next person at a tab gets nothing of the one who signed out', async t 
   assert.equal(server.stored.size, 0)
   assert.equal(confirmationState.request, null)
   assert.equal(await deletion, false)
+})
+
+test('the next person at a tab does not see what the one before chose or searched for on a line', async t => {
+  signedInServer(t)
+  await login('alice', 'password')
+  const original = { ...gateway }
+  t.after(() => Object.assign(gateway, original))
+  gateway.getNetworkSelection = async line_id => ({ line_id, mode: 'manual', operator_code: '44010', revision: 1, applied: true })
+  gateway.scanMobileNetworks = async line_id => ({ line_id, networks: [{ operator_code: '44010', status: 'available' }] })
+  await loadNetworkSelection('line-1')
+  await scanMobileNetworks('line-1')
+  let fail
+  gateway.scanMobileNetworks = () => new Promise((_, reject) => { fail = reject })
+  const search = scanMobileNetworks('line-2')
+  assert.equal(networkSelectionResource('line-1').scan.networks.length, 1)
+
+  await logout()
+  fail(new Error('aborted'))
+  await search
+  await login('bob', 'password')
+  for (const line of ['line-1', 'line-2']) {
+    const { policyStatus, policy, scanStatus, scan, scanError } = networkSelectionResource(line)
+    assert.deepEqual([policyStatus, policy, scanStatus, scan, scanError], ['idle', null, 'idle', null, ''], line)
+  }
 })
 
 test('a request that stays refused is reported', async t => {

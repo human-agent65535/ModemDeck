@@ -88,9 +88,16 @@ function loadStoredReferences(): void {
   const storage = browserStorage()
   if (!storage) return
   try {
-    const value = JSON.parse(storage.getItem(storageKey) || '[]') as unknown
-    if (!Array.isArray(value)) return
-    for (const record of value) {
+    const stored = JSON.parse(storage.getItem(storageKey) || '{}') as {
+      userID?: string
+      records: unknown[]
+    }
+    // Somebody else may have signed in before the page started again.
+    if (stored.userID !== sessionState.userID) {
+      storage.removeItem(storageKey)
+      return
+    }
+    for (const record of stored.records) {
       if (!validRecord(record)) continue
       referenceRecords.set(record.reference, record)
       const storedIdentity = identity(record)
@@ -108,7 +115,7 @@ function saveReferences(): void {
     const records = [...referenceRecords.values()].slice(
       -maximumStoredReferences
     )
-    storage.setItem(storageKey, JSON.stringify(records))
+    storage.setItem(storageKey, JSON.stringify({ userID: sessionState.userID, records }))
   } catch {
     // In-memory references still keep navigation working for this page.
   }

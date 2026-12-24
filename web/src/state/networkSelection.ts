@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { gateway } from '../api/client'
 import type {
   MobileNetwork,
@@ -9,6 +9,7 @@ import type {
 } from '../api/types'
 import { translate } from '../i18n'
 import { errorResourceStatus, LocalizedError, userErrorMessage } from '../utils/errorMessage'
+import { sessionState } from './session'
 
 type ScanStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -40,6 +41,13 @@ type PendingNetworkScan = {
 }
 
 const pendingNetworkScans = new Map<string, PendingNetworkScan>()
+
+// The session does not reset this store itself: that would load it at startup.
+watch(() => sessionState.userID, () => {
+  networkSelectionState.activeLineID = ''
+  networkSelectionState.resources = {}
+  pendingNetworkScans.clear()
+}, { flush: 'sync' })
 
 /**
  * The modem can refuse a saved choice. Its own account of why is technical text for

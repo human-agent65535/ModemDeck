@@ -13,8 +13,10 @@ export function useUnsavedChangesGuard(
   dirty: MaybeRefOrGetter<boolean>,
   discard?: () => void
 ): () => Promise<boolean> {
+  const unsaved = () => toValue(dirty) && sessionState.status !== 'anonymous'
+
   async function confirmDiscard(): Promise<boolean> {
-    if (!toValue(dirty) || sessionState.status === 'anonymous') return true
+    if (!unsaved()) return true
     if (!(await requestDiscardConfirmation())) return false
     discard?.()
     return true
@@ -24,8 +26,7 @@ export function useUnsavedChangesGuard(
   onBeforeRouteUpdate(confirmDiscard)
 
   function onBeforeUnload(event: BeforeUnloadEvent): void {
-    if (!toValue(dirty)) return
-    event.preventDefault()
+    if (unsaved()) event.preventDefault()
   }
 
   onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))

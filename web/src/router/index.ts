@@ -66,6 +66,19 @@ const router = createRouter({
 })
 
 router.beforeEach(async to => {
+  // What the tab remembers belongs to one person, so the session comes first.
+  const authenticated = await ensureSession()
+
+  if (to.name === 'login') {
+    return authenticated ? { name: 'dashboard' } : true
+  }
+  if (!authenticated) {
+    return {
+      name: 'login',
+      query: { redirect: to.fullPath }
+    }
+  }
+
   if (to.name === 'messages') {
     const threadReference = to.params.threadRef
     const hasCompose = Object.prototype.hasOwnProperty.call(
@@ -93,18 +106,6 @@ router.beforeEach(async to => {
     const query = { ...to.query }
     delete query.item
     return { name: 'dashboard', query, replace: true }
-  }
-
-  const authenticated = await ensureSession()
-
-  if (to.name === 'login') {
-    return authenticated ? { name: 'dashboard' } : true
-  }
-  if (!authenticated) {
-    return {
-      name: 'login',
-      query: { redirect: to.fullPath }
-    }
   }
 
   // Section names from earlier releases keep working. The destination depends
