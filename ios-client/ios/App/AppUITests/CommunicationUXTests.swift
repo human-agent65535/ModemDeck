@@ -338,9 +338,15 @@ final class CommunicationUXTests: XCTestCase {
         app.buttons["dialer-collapse"].tap()
         section(app, "settings").tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "偏好设置")).firstMatch.tap()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "显示模式")).firstMatch.tap()
-        app.buttons["深色"].tap()
+        XCUIDevice.shared.appearance = .light
+        for (mode, dark) in [("深色", true), ("跟随系统", false), ("深色", true)] {
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "显示模式")).firstMatch.tap()
+            app.buttons[mode].tap()
+            try await Task.sleep(nanoseconds: 700_000_000)
+            XCTAssertEqual(backgroundBrightness(app: app) < 0.3, dark, "Settings itself must show the chosen mode: \(mode)")
+        }
         capture("refresh-settings-dark", app: app)
+        backButton(app).tap()
         section(app, "messages").tap()
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertLessThan(backgroundBrightness(app: app), 0.3, "The shell must actually adopt the selected dark appearance")

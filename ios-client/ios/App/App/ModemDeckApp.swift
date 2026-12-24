@@ -979,6 +979,7 @@ private struct ModemDeckWorkspaceShell: View {
     @State private var showingDialer: Bool
     @State private var shownDialRequest = 0
     @State private var showingSettings = false
+    @Environment(\.colorScheme) private var colorScheme
     private let badges: ModemDeckSectionBadgeSource
 
     init(controller: ModemDeckSessionController, callExpanded: Binding<Bool>) {
@@ -1074,6 +1075,9 @@ private struct ModemDeckWorkspaceShell: View {
         // A sheet is too narrow for two columns, and Settings returns with Done.
         .environment(\.modemDeckUsesSplitWorkspace, false)
         .environment(\.modemDeckCloseSettings, { showingSettings = false })
+        // The display mode is chosen in this sheet, and an open sheet does not follow the page below
+        // by itself. With nil for the system's mode it kept the mode chosen before.
+        .preferredColorScheme(colorScheme)
     }
 
     /// Settings is no longer a tab; a request for it, such as a test's initial section, opens the sheet.
