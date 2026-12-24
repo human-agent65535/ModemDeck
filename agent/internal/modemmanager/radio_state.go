@@ -187,8 +187,11 @@ func (p *Provider) ReconcileRadioState(ctx context.Context) error {
 		return parsed.Lines[i].ID < parsed.Lines[j].ID
 	})
 
-	var failures []error
-	for _, line := range parsed.Lines {
+	// Enabling a modem can take until ctx ends when it does not answer, so no
+	// modem waits for another one.
+	failures := make([]error, len(parsed.Lines))
+	var attempts sync.WaitGroup
+	for index, line := range parsed.Lines {
 		if line.ID == "" {
 			continue
 		}
@@ -205,29 +208,29 @@ func (p *Provider) ReconcileRadioState(ctx context.Context) error {
 		}
 		modemPath, found := parsed.LinePaths[line.ID]
 		if !found {
-			failures = append(
-				failures,
-				fmt.Errorf("line %s has no ModemManager path", line.ID),
+			failures[index] = fmt.Errorf("line %s has no ModemManager path", line.ID)
+			continue
+		}
+		attempts.Go(func() {
+			if _, err := p.call(
+				ctx,
+				modemPath,
+				modemInterface+".Enable",
+				operation,
+				"ModemManager failed to reconcile the modem radio state",
+				desiredEnabled,
+			); err != nil {
+				failures[index] = fmt.Errorf("line %s: %w", line.ID, err)
+				return
+			}
+			slog.Info(
+				"modem radio state reconciled",
+				"component", "modemmanager",
+				"line_id", line.ID,
+				"enabled", desiredEnabled,
 			)
-			continue
-		}
-		if _, err := p.call(
-			ctx,
-			modemPath,
-			modemInterface+".Enable",
-			operation,
-			"ModemManager failed to reconcile the modem radio state",
-			desiredEnabled,
-		); err != nil {
-			failures = append(failures, fmt.Errorf("line %s: %w", line.ID, err))
-			continue
-		}
-		slog.Info(
-			"modem radio state reconciled",
-			"component", "modemmanager",
-			"line_id", line.ID,
-			"enabled", desiredEnabled,
-		)
+		})
 	}
+	attempts.Wait()
 	return errors.Join(failures...)
 }

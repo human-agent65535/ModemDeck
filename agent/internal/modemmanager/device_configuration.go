@@ -23,6 +23,7 @@ const (
 	deviceConfigurationWriteTimeout = 45 * time.Second
 
 	modemStateDisabled = 3
+	modemStateEnabling = 5
 	modemStateEnabled  = 6
 
 	modemPowerStateUnknown = 0

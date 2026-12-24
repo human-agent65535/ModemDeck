@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
@@ -90,6 +91,48 @@ func TestRadioReconcilerEnablesNewDisabledLineByDefault(t *testing.T) {
 	state, _ := int32Property(caller.objects[testModemPath][modemInterface], "State")
 	if state < modemStateEnabled {
 		t.Fatalf("modem state = %d, want enabled or registered", state)
+	}
+}
+
+func TestRadioReconcilerDoesNotWaitForModemThatDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	const otherModemPath = dbus.ObjectPath("/org/freedesktop/ModemManager1/Modem/9")
+	for _, silentModem := range []dbus.ObjectPath{testModemPath, otherModemPath} {
+		t.Run(string(silentModem), func(t *testing.T) {
+			t.Parallel()
+			objects := emptyLineObjects(true, false)
+			objects[otherModemPath] = emptyLineObjects(true, false)[testModemPath]
+			objects[otherModemPath][modemInterface]["EquipmentIdentifier"] = dbus.MakeVariant("867530900000002")
+			objects[otherModemPath][modemInterface]["Physdev"] = dbus.MakeVariant("/sys/devices/usb1/1-9")
+			objects[testModemPath][modemInterface]["State"] = dbus.MakeVariant(int32(modemStateDisabled))
+			objects[otherModemPath][modemInterface]["State"] = dbus.MakeVariant(int32(modemStateDisabled))
+			enabled := make(chan dbus.ObjectPath, 1)
+			provider := newTestProvider(cleanupTestBus{newFakeCaller(objects), func(ctx context.Context, _ string, path dbus.ObjectPath, method string, _ []any) error {
+				if method != modemInterface+".Enable" {
+					return nil
+				}
+				if path == silentModem {
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				enabled <- path
+				return nil
+			}})
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			reconciled := make(chan error, 1)
+			go func() { reconciled <- provider.ReconcileRadioState(ctx) }()
+			select {
+			case <-enabled:
+			case err := <-reconciled:
+				t.Fatalf("the other modem was not enabled: %v", err)
+			}
+			cancel()
+			if err := <-reconciled; err == nil {
+				t.Fatal("the modem that does not answer was not reported")
+			}
+		})
 	}
 }
 

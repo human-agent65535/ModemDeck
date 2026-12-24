@@ -76,8 +76,8 @@ func (p *Provider) publishChange() {
 	p.changes.publish()
 }
 
-// SubscribeRadioLifecycle reports only provider and modem discovery boundaries
-// where persisted radio intent needs to be applied again.
+// SubscribeRadioLifecycle reports when persisted radio intent needs to be
+// applied again: ModemManager or a modem appeared, or a modem was disabled.
 func (p *Provider) SubscribeRadioLifecycle(ctx context.Context) (<-chan struct{}, error) {
 	if p == nil {
 		return nil, domain.Unavailable("subscribe_radio_lifecycle", "provider is unavailable", nil)
@@ -267,6 +267,16 @@ func systemBusSignalRequiresRadioReconcile(signal *dbus.Signal) bool {
 		}
 		_, modemAdded := interfaces[modemInterface]
 		return modemAdded
+	case modemInterface + ".StateChanged":
+		// ModemManager leaves a modem disabled after its SIM is unlocked, on the
+		// same object. Coming back from enabling means that enabling failed:
+		// trying again at once would never end.
+		var before, now int32
+		var reason uint32
+		if err := dbus.Store(signal.Body, &before, &now, &reason); err != nil {
+			return true
+		}
+		return now == modemStateDisabled && before != modemStateEnabling
 	default:
 		return false
 	}

@@ -196,11 +196,26 @@ func TestSystemBusSignalRequiresRadioReconcile(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "modem state changed",
+			name: "modem state property changed",
 			signal: propertyChangeSignal(modemInterface, map[string]dbus.Variant{
 				"State": dbus.MakeVariant(int32(modemStateDisabled)),
 			}),
 			want: false,
+		},
+		{
+			name:   "modem initialized after its SIM was unlocked",
+			signal: modemStateSignal(modemStateInitializing, modemStateDisabled),
+			want:   true,
+		},
+		{
+			name:   "modem could not be enabled",
+			signal: modemStateSignal(modemStateEnabling, modemStateDisabled),
+			want:   false,
+		},
+		{
+			name:   "modem enabled",
+			signal: modemStateSignal(modemStateEnabling, modemStateEnabled),
+			want:   false,
 		},
 		{
 			name: "nil",
@@ -286,5 +301,15 @@ func propertyChangeSignal(
 	return &dbus.Signal{
 		Name: propertiesInterface + ".PropertiesChanged",
 		Body: []any{interfaceName, changed, []string{}},
+	}
+}
+
+const modemStateInitializing = 1
+
+func modemStateSignal(before, now int32) *dbus.Signal {
+	return &dbus.Signal{
+		Path: testModemPath,
+		Name: modemInterface + ".StateChanged",
+		Body: []any{before, now, uint32(0)},
 	}
 }
