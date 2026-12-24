@@ -70,7 +70,11 @@ func (line *dataLine) start(epoch string) {
 	go provider.RunDataRecovery(ctx)
 }
 
-func (line *dataLine) id() string { return parsedLineID(line.caller.objects, line.provider.ids) }
+func (line *dataLine) id() string {
+	line.caller.mu.Lock()
+	defer line.caller.mu.Unlock()
+	return parsedLineID(line.caller.objects, line.provider.ids)
+}
 
 func (line *dataLine) read() domain.DeviceConfiguration {
 	line.t.Helper()
@@ -111,6 +115,13 @@ func (line *dataLine) set(path dbus.ObjectPath, iface, property string, value an
 	line.caller.mu.Lock()
 	defer line.caller.mu.Unlock()
 	line.caller.objects[path][iface][property] = dbus.MakeVariant(value)
+}
+
+// refuse makes the network answer connections with this error, or accept them.
+func (line *dataLine) refuse(err error) {
+	line.caller.mu.Lock()
+	defer line.caller.mu.Unlock()
+	line.caller.connectErr = err
 }
 
 // move plugs the modem into another USB port, where it is another object.
@@ -244,7 +255,7 @@ func TestMobileDataThatTheUserTurnedOffStaysOff(t *testing.T) {
 				line := newDataLine(t)
 				line.turnOn()
 				if reconnecting {
-					line.caller.connectErr = errors.New("no resources")
+					line.refuse(errors.New("no resources"))
 					line.loseConnection()
 					time.Sleep(time.Minute)
 					if shown := line.read(); !shown.NetworkEnabled || dataConnected(shown.DataConnections) {
@@ -254,7 +265,7 @@ func TestMobileDataThatTheUserTurnedOffStaysOff(t *testing.T) {
 				if line.turnOff().NetworkEnabled {
 					t.Fatal("the data is still shown as on")
 				}
-				line.caller.connectErr = nil
+				line.refuse(nil)
 				before := line.attempts()
 				// This attempt was already waiting while the data was turned off.
 				if _, err := line.provider.reconnectData(t.Context(), line.id()); err != nil {
@@ -274,7 +285,7 @@ func TestMobileDataThatNeverConnectedIsNotTriedAgain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		line := newDataLine(t)
-		line.caller.connectErr = errors.New("unknown APN")
+		line.refuse(errors.New("unknown APN"))
 		if _, err := line.apply(domain.ApplyDeviceConfigurationRequest{
 			Operation: domain.DeviceConfigurationConnectData, APN: "wrong.example",
 		}); err == nil {
@@ -292,14 +303,14 @@ func TestRefusedMobileDataIsTriedAgainAtIntervals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		line := newDataLine(t)
 		line.turnOn()
-		line.caller.connectErr = errors.New("no resources")
+		line.refuse(errors.New("no resources"))
 		line.loseConnection()
 		before := line.attempts()
 		time.Sleep(30 * time.Minute)
 		if attempts := line.attempts() - before; attempts < 10 || attempts > 16 {
 			t.Fatalf("%d attempts in half an hour", attempts)
 		}
-		line.caller.connectErr = nil
+		line.refuse(nil)
 		time.Sleep(3 * time.Minute)
 		if !line.connected() {
 			t.Fatal("the data did not come back")
