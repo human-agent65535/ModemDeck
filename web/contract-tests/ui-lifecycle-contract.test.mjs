@@ -231,23 +231,8 @@ test('microphone testing resumes AudioContext and stops after 30 seconds', async
   assert.match(microphoneTest, /window\.setTimeout\(\(\) => \{\s*stopMicrophoneTest\(\)/)
 })
 
-test('active calls apply output changes and replace input before stopping the old stream', async () => {
+test('active calls apply output and input changes and recover their connection', async () => {
   const callMedia = await source('../src/state/callMedia.ts')
-  const replaceInput = section(
-    callMedia,
-    'async function replaceCallInput(deviceID: string): Promise<void> {',
-    'function queueCallInputReplacement(deviceID: string): void {'
-  )
-
-  const replaceTrackIndex = replaceInput.indexOf('await createMicrophonePipeline(replacement)')
-  const commitStreamIndex = replaceInput.indexOf('localStream = replacement')
-  const stopOldStreamIndex = replaceInput.indexOf(
-    'stopMicrophonePipeline(pipeline)'
-  )
-
-  assert.ok(replaceTrackIndex >= 0)
-  assert.ok(commitStreamIndex > replaceTrackIndex)
-  assert.ok(stopOldStreamIndex > commitStreamIndex)
   assert.match(callMedia, /audioState\.selectedOutputID, audioState\.devicesRevision/)
   assert.match(callMedia, /if \(remoteAudio\) void playRemoteAudio\(\)/)
   assert.match(callMedia, /queueCallInputReplacement\(deviceID\)/)

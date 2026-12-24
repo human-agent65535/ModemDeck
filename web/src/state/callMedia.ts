@@ -591,7 +591,7 @@ async function connect(callID: string, token: number, ownership: MediaOwnership)
       return
     }
     mediaClaims?.cancelMuteRequest()
-    localStream = capture
+    setMicrophone(capture)
     setCallMute(callMediaState.muted)
     pendingContext = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })
     // Autoplay may need the existing Resume button; capture can still connect.
@@ -951,6 +951,16 @@ export function moveCallAudioHere(session: CallSession | null): void {
   startCallMedia(session.id, lineMediaScope(session.line_id), 'takeover')
 }
 
+function setMicrophone(capture: MediaStream): void {
+  localStream = capture
+  for (const track of capture.getAudioTracks()) {
+    // Only the device going away ends a track by itself; stopping one here stays silent.
+    track.addEventListener('ended', () => {
+      if (localStream === capture) queueCallInputReplacement(audioState.selectedInputID)
+    })
+  }
+}
+
 function setCallMute(muted: boolean): void {
   for (const track of localStream?.getAudioTracks() || []) track.enabled = !muted
   callMediaState.muted = muted
@@ -996,10 +1006,10 @@ async function replaceCallInput(deviceID: string): Promise<void> {
       stopMicrophonePipeline(replacementPipeline)
       return
     }
-    localStream = replacement
+    setMicrophone(replacement)
     microphonePipeline = replacementPipeline
     stopMicrophonePipeline(pipeline)
-    for (const track of localStream.getAudioTracks()) track.enabled = !callMediaState.muted
+    setCallMute(callMediaState.muted)
     replacement = undefined
     replacementPipeline = undefined
     markAudioInputActive()
@@ -1008,7 +1018,9 @@ async function replaceCallInput(deviceID: string): Promise<void> {
     if (replacementPipeline) stopMicrophonePipeline(replacementPipeline)
     else for (const track of replacement?.getTracks() || []) track.stop()
     if (token !== inputReplaceGeneration || callID !== currentCallID) return
-    markAudioInputError(mediaError(error))
+    // Without the one in use nobody would hear this side any more, so the call has to say so.
+    if (stream.getAudioTracks().some(track => track.readyState === 'live')) markAudioInputError(mediaError(error))
+    else failConnection(callID, generation, error)
   }
 }
 

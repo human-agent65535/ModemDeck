@@ -113,7 +113,9 @@ function captureTab(t, tabID, locks, hub, { beforeCapture, addModule = async () 
   const socketCreated = Promise.withResolvers()
   async function getUserMedia() {
     if (beforeCapture) await beforeCapture()
-    const track = { enabled: true, stops: 0, stop() { this.stops++ } }
+    const track = Object.assign(new EventTarget(), {
+      enabled: true, readyState: 'live', stops: 0, stop() { this.stops++; this.readyState = 'ended' }
+    })
     tracks.push(track)
     return { getAudioTracks: () => [track], getTracks: () => [track] }
   }
@@ -180,6 +182,11 @@ function captureTab(t, tabID, locks, hub, { beforeCapture, addModule = async () 
   return {
     media, get track() { return tracks.at(-1) }, atConnection, connected: connected.promise,
     failProcessor() { worklet.onprocessorerror() },
+    unplugMicrophone() {
+      const track = tracks.at(-1)
+      track.readyState = 'ended'
+      track.dispatchEvent(new Event('ended'))
+    },
     connectSocket,
     async readyOutgoingMedia() {
       const socket = await connectSocket()
@@ -239,6 +246,75 @@ for (const takeover of ['move muted', 'move unmuted', 'owner exit', 'different c
     assert.equal(b.media.callMediaState.muted, enabled)
   })
 }
+
+async function callWithMicrophones(t, open) {
+  const { audioState, setSelectedAudioInput } = imports.get('./audio')
+  let opened = 0
+  const tab = captureTab(t, 'tab-a', browserLocks(), broadcastHub(), { beforeCapture: () => open(++opened) })
+  const session = { id: 'call-1', line_id: '1', phase: 'active', media_available: true }
+  tab.media.claimCallMedia(session.line_id, session.id)
+  tab.media.syncCallMedia(session)
+  await tab.connected
+  await tab.connectSocket()
+  t.after(() => setSelectedAudioInput(''))
+  assert.equal(tab.media.callMediaState.status, 'active')
+  return { ...tab, get track() { return tab.track }, audioState, setSelectedAudioInput }
+}
+
+test('a call goes on with the next microphone when the one in use is unplugged', async t => {
+  const call = await callWithMicrophones(t, () => {})
+  const unplugged = call.track
+  call.media.toggleCallMute()
+  call.unplugMicrophone()
+  await tick()
+  assert.notEqual(call.track, unplugged)
+  assert.equal(call.media.callMediaState.status, 'active')
+  assert.equal(call.track.enabled, false, 'a muted call stays muted')
+  call.media.toggleCallMute()
+  assert.equal(call.track.enabled, true)
+  assert.equal(call.track.readyState, 'live')
+})
+
+test('a call reports that its microphone was unplugged when it cannot open one', async t => {
+  const call = await callWithMicrophones(t, opened => {
+    if (opened > 1) throw new DOMException('', 'NotFoundError')
+  })
+  call.unplugMicrophone()
+  await tick()
+  assert.equal(call.media.callMediaState.status, 'error')
+  assert.equal(call.media.callMediaState.error, imports.get('../i18n').translate('runtime.noMicrophone'))
+})
+
+for (const muted of [false, true]) {
+  test(`another microphone takes over once it is open, with mute ${muted ? 'pressed meanwhile' : 'off'}`, async t => {
+    const opening = Promise.withResolvers()
+    const call = await callWithMicrophones(t, opened => opened > 1 ? opening.promise : undefined)
+    const previous = call.track
+    call.setSelectedAudioInput('headset')
+    await tick()
+    assert.equal(previous.readyState, 'live', 'the call is still heard')
+    if (muted) call.media.toggleCallMute()
+    opening.resolve()
+    await tick()
+    assert.notEqual(call.track, previous)
+    assert.equal(call.atConnection.at(-1), false, 'silent until it is installed')
+    assert.equal(call.track.enabled, !muted)
+    assert.equal(previous.readyState, 'ended')
+  })
+}
+
+test('a call keeps its microphone when another one that was chosen does not open', async t => {
+  const call = await callWithMicrophones(t, opened => {
+    if (opened > 1) throw new DOMException('', 'OverconstrainedError')
+  })
+  const inUse = call.track
+  call.setSelectedAudioInput('headset')
+  await tick()
+  await tick()
+  assert.notEqual(call.audioState.inputRoutingError, '')
+  assert.equal(call.media.callMediaState.status, 'active')
+  assert.equal(inUse.readyState, 'live')
+})
 
 async function tabsWithAnsweredCall(t, hub, receiverOptions) {
   const locks = browserLocks()
