@@ -3,6 +3,8 @@ package modemmanager
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -11,6 +13,25 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
 )
+
+// interfaceDataPlane lets one line use an interface at a time, like the real one.
+type interfaceDataPlane struct {
+	recordingDataPlane
+	lines map[string]string
+}
+
+func (dataPlane *interfaceDataPlane) Configure(_ context.Context, lineID string, connection domain.DataConnection) error {
+	if owner, found := dataPlane.lines[connection.Interface]; found && owner != lineID {
+		return fmt.Errorf("bearer interface is already owned by line %q", owner)
+	}
+	dataPlane.lines[connection.Interface] = lineID
+	return nil
+}
+
+func (dataPlane *interfaceDataPlane) Release(_ context.Context, lineID string) error {
+	maps.DeleteFunc(dataPlane.lines, func(_, owner string) bool { return owner == lineID })
+	return nil
+}
 
 // dataLine is a modem whose mobile data is switched as on the device page.
 type dataLine struct {
@@ -36,9 +57,10 @@ func newDataLine(t *testing.T) *dataLine {
 func (line *dataLine) start(epoch string) {
 	line.t.Helper()
 	line.stop()
-	provider, err := newProviderWithOptions(
-		line.caller, newInstanceIDsForTest(epoch), Options{BearerStateFile: line.stateFile},
-	)
+	provider, err := newProviderWithOptions(line.caller, newInstanceIDsForTest(epoch), Options{
+		BearerStateFile: line.stateFile,
+		DataPlane:       &interfaceDataPlane{lines: map[string]string{}},
+	})
 	if err != nil {
 		line.t.Fatal(err)
 	}
@@ -91,6 +113,18 @@ func (line *dataLine) set(path dbus.ObjectPath, iface, property string, value an
 	line.caller.objects[path][iface][property] = dbus.MakeVariant(value)
 }
 
+// move plugs the modem into another USB port, where it is another object.
+func (line *dataLine) move() {
+	line.caller.mu.Lock()
+	defer line.caller.mu.Unlock()
+	line.caller.objects[testReenumeratedModemPath] = line.caller.objects[testModemPath]
+	delete(line.caller.objects, testModemPath)
+	delete(line.caller.objects, testOwnedBearerPath)
+	modem := line.caller.objects[testReenumeratedModemPath][modemInterface]
+	modem["Physdev"] = dbus.MakeVariant("/sys/devices/usb1/1-9")
+	modem["Bearers"] = dbus.MakeVariant([]dbus.ObjectPath{})
+}
+
 func (line *dataLine) loseConnection() {
 	line.set(testOwnedBearerPath, bearerInterface, "Connected", false)
 }
@@ -117,10 +151,7 @@ func TestMobileDataThatTheUserLeftOnComesBack(t *testing.T) {
 			line.loseConnection()
 			line.start("boot-2")
 		}},
-		"modem moved to another USB port": {lose: func(line *dataLine) {
-			line.loseConnection()
-			line.set(testModemPath, modemInterface, "Physdev", "/sys/devices/usb1/1-9")
-		}},
+		"modem moved to another USB port": {lose: (*dataLine).move},
 		"no coverage": {
 			lose: func(line *dataLine) {
 				line.loseConnection()
@@ -182,6 +213,10 @@ func TestMobileDataThatTheUserLeftOnComesBack(t *testing.T) {
 				test.lose(line)
 				if test.restore != nil {
 					before := line.attempts()
+					// This attempt was already waiting while things changed.
+					if _, err := line.provider.reconnectData(t.Context(), line.id()); err != nil {
+						t.Fatal(err)
+					}
 					time.Sleep(5 * time.Minute)
 					if attempts := line.attempts() - before; attempts != 0 || line.connected() {
 						t.Fatalf("%d attempts to connect, connected = %t", attempts, line.connected())
@@ -268,6 +303,22 @@ func TestRefusedMobileDataIsTriedAgainAtIntervals(t *testing.T) {
 		time.Sleep(3 * time.Minute)
 		if !line.connected() {
 			t.Fatal("the data did not come back")
+		}
+	})
+}
+
+func TestMobileDataStartsOnAnotherModemThatTookOverTheInterface(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		line := newDataLine(t)
+		line.turnOn()
+		// This modem is unplugged. Linux gives its interface name to the next one.
+		line.move()
+		line.set(testReenumeratedModemPath, modemInterface, "EquipmentIdentifier", "867530900000002")
+		line.set(testSIMPath, simInterface, "SimIdentifier", "8986019999999999999")
+		line.turnOn()
+		if !line.connected() {
+			t.Fatal("the data of the second modem did not connect")
 		}
 	})
 }

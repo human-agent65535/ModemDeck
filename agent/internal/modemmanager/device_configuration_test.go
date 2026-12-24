@@ -166,7 +166,7 @@ func (caller *configurationCaller) Call(
 			ipType = caller.negotiatedIPFamily
 		}
 		apnType, _ := uint32Property(settings, "apn-type")
-		caller.objects[testModemPath][modemInterface]["Bearers"] =
+		caller.objects[path][modemInterface]["Bearers"] =
 			dbus.MakeVariant([]dbus.ObjectPath{testOwnedBearerPath})
 		caller.objects[testOwnedBearerPath] = Interfaces{
 			bearerInterface: testBearerProperties(false, apn, apnType, ipType),
@@ -215,7 +215,7 @@ func (caller *configurationCaller) Call(
 			return nil, dbus.NewError(dbusErrorPrefix+"UnknownObject", nil)
 		}
 		delete(caller.objects, bearerPath)
-		caller.objects[testModemPath][modemInterface]["Bearers"] =
+		caller.objects[path][modemInterface]["Bearers"] =
 			dbus.MakeVariant([]dbus.ObjectPath{})
 		return []any{}, nil
 	case profileManagerInterface + ".List":
@@ -655,6 +655,7 @@ func TestApplyDeviceConfigurationWritesOnceAndVerifiesReadBack(t *testing.T) {
 	assertConfigurationMethods(
 		t,
 		caller.methods(),
+		objectManagerInterface+".GetManagedObjects",
 		objectManagerInterface+".GetManagedObjects",
 		objectManagerInterface+".GetManagedObjects",
 		modemInterface+".CreateBearer",
@@ -1774,6 +1775,7 @@ func TestApplyDeviceConfigurationReportsBearerActivationFailure(t *testing.T) {
 		caller.methods(),
 		objectManagerInterface+".GetManagedObjects",
 		objectManagerInterface+".GetManagedObjects",
+		objectManagerInterface+".GetManagedObjects",
 		modemInterface+".CreateBearer",
 		bearerInterface+".Connect",
 		propertiesInterface+".GetAll",
@@ -1825,6 +1827,7 @@ func TestApplyDeviceConfigurationReportsFailedBearerCleanup(t *testing.T) {
 		caller.methods(),
 		objectManagerInterface+".GetManagedObjects",
 		objectManagerInterface+".GetManagedObjects",
+		objectManagerInterface+".GetManagedObjects",
 		modemInterface+".CreateBearer",
 		bearerInterface+".Connect",
 		propertiesInterface+".GetAll",
@@ -1872,6 +1875,7 @@ func TestApplyDeviceConfigurationCleanupOutlivesCanceledRequest(t *testing.T) {
 	assertConfigurationMethods(
 		t,
 		caller.methods(),
+		objectManagerInterface+".GetManagedObjects",
 		objectManagerInterface+".GetManagedObjects",
 		objectManagerInterface+".GetManagedObjects",
 		modemInterface+".CreateBearer",

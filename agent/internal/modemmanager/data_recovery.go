@@ -34,12 +34,12 @@ func (p *Provider) recoverData(ctx context.Context, pausedUntil map[string]time.
 	if !p.ownedBearers.wantsAnyData() {
 		return
 	}
-	lineIDs, err := p.linesMissingData(ctx)
+	lines, err := p.linesMissingData(ctx)
 	if err != nil {
 		slog.Warn("mobile data could not be checked", "component", "modemmanager", "error", err)
 		return
 	}
-	for _, lineID := range lineIDs {
+	for lineID := range lines {
 		if p.now().Before(pausedUntil[lineID]) {
 			continue
 		}
@@ -55,10 +55,10 @@ func (p *Provider) recoverData(ctx context.Context, pausedUntil map[string]time.
 	}
 }
 
-// linesMissingData lists the lines that are registered without any connection,
-// although their SIM should have one. A line that is searching for networks is
-// left alone until it is done.
-func (p *Provider) linesMissingData(ctx context.Context) ([]string, error) {
+// linesMissingData returns the settings for each line that is registered without
+// any connection, although its SIM should have one. A line that is searching for
+// networks is left alone until it is done.
+func (p *Provider) linesMissingData(ctx context.Context) (map[string]wantedData, error) {
 	const operation = "recover_data"
 	identity, err := p.resolveProviderIdentity(ctx, operation)
 	if err != nil {
@@ -72,14 +72,14 @@ func (p *Provider) linesMissingData(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	lineIDs := []string{}
+	lines := make(map[string]wantedData)
 	for _, line := range ParseManagedObjects(objects, identity).Lines {
-		_, wanted := p.ownedBearers.wantsData(line.SIMIdentifier)
+		data, wanted := p.ownedBearers.wantsData(line.SIMIdentifier)
 		if wanted && line.StateCode == modemStateRegistered && !p.networkOperationRunning(line.ID) {
-			lineIDs = append(lineIDs, line.ID)
+			lines[line.ID] = data
 		}
 	}
-	return lineIDs, nil
+	return lines, nil
 }
 
 // reconnectData leaves a line alone while it is in a call: a modem may drop the
@@ -88,13 +88,18 @@ func (p *Provider) reconnectData(ctx context.Context, lineID string) (bool, erro
 	const operation = "recover_data"
 	p.configMu.Lock()
 	defer p.configMu.Unlock()
-	current, _, modemPath, err := p.readDeviceConfiguration(ctx, lineID, operation)
+	// The user may have changed something while this waited.
+	lines, err := p.linesMissingData(ctx)
 	if err != nil {
 		return false, err
 	}
-	data, wanted := p.ownedBearers.wantsData(current.SIMIdentifier)
-	if !wanted {
+	data, missing := lines[lineID]
+	if !missing {
 		return false, nil
+	}
+	current, _, modemPath, err := p.readDeviceConfiguration(ctx, lineID, operation)
+	if err != nil {
+		return false, err
 	}
 	p.callMu.Lock()
 	inCall, err := p.lineInCallLocked(ctx, operation, lineID)
