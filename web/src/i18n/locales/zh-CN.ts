@@ -669,15 +669,6 @@ export default {
     searchCountries: '搜索国家或区号',
     noCountries: '没有匹配的国家或地区',
     phone: '电话',
-    importFromIPhone: '导入 iPhone 通讯录',
-    importConfirmTitle: '导入 iPhone 联系人？',
-    importConfirmMessage:
-      '将 {count} 个含电话号码的联系人导入 ModemDeck？已存在的号码会跳过。',
-    importEmpty: 'iPhone 通讯录中没有可导入的电话号码。',
-    importSummary:
-      '导入完成：新增 {imported} 个，已有 {skipped} 个，失败 {failed} 个。',
-    importPermissionDenied: '请在 iPhone 设置中允许 ModemDeck 访问通讯录。',
-    importFailed: '无法导入 iPhone 通讯录',
     mobile: '手机',
     other: '其他',
     home: '住宅',

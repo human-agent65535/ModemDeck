@@ -689,16 +689,6 @@ export default {
     searchCountries: 'Search country or code',
     noCountries: 'No matching country',
     phone: 'Phone',
-    importFromIPhone: 'Import from iPhone',
-    importConfirmTitle: 'Import iPhone contacts?',
-    importConfirmMessage:
-      'Import {count} contacts with phone numbers into ModemDeck? Existing phone numbers will be skipped.',
-    importEmpty: 'No iPhone contacts with phone numbers are available to import.',
-    importSummary:
-      'Import finished: {imported} added, {skipped} already existed, {failed} failed.',
-    importPermissionDenied:
-      'Allow Contacts access in iPhone Settings to import your address book.',
-    importFailed: 'Unable to import iPhone contacts',
     mobile: 'Mobile',
     other: 'Other',
     home: 'Home',

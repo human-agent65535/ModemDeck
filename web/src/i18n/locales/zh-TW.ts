@@ -669,15 +669,6 @@ export default {
     searchCountries: '搜尋國家或區號',
     noCountries: '沒有匹配的國家或地區',
     phone: '電話',
-    importFromIPhone: '匯入 iPhone 通訊錄',
-    importConfirmTitle: '匯入 iPhone 聯絡人？',
-    importConfirmMessage:
-      '將 {count} 個含電話號碼的聯絡人匯入 ModemDeck？已存在的號碼會略過。',
-    importEmpty: 'iPhone 通訊錄中沒有可匯入的電話號碼。',
-    importSummary:
-      '匯入完成：新增 {imported} 個，已有 {skipped} 個，失敗 {failed} 個。',
-    importPermissionDenied: '請在 iPhone 設定中允許 ModemDeck 存取通訊錄。',
-    importFailed: '無法匯入 iPhone 通訊錄',
     mobile: '手機',
     other: '其他',
     home: '住家',
