@@ -47,8 +47,10 @@ final class Owner {
     var reconnectAttempts = 0, reconnectTimeout: DispatchWorkItem?
     var connectCompletion: (() -> Void)?
     var failures: [Error] = [], opened = 0, mediaStates: [String] = []
-    final class Ringback { var on = true; func setEnabled(_ enabled: Bool) { on = enabled } }
+    final class Ringback { var on = false; func setEnabled(_ enabled: Bool) { on = enabled } }
+    var playing = true
     let ringback = Ringback()
+    var remoteRinging = false
     var reportedActive = false, shownAsConnected = 0
     lazy var onBecameActive: (@MainActor () -> Void)? = { [unowned self] in shownAsConnected += 1 }
     /// What the server lists: nil while it cannot be reached.
@@ -60,7 +62,7 @@ final class Owner {
     }
     func recordConnectionEvent(_ event: String, error: Error? = nil) {}
     func recordDroppedFrames(_ count: Int, reason: Reason) {}
-    func stopAudio() {}
+    func stopAudio() { playing = false }
     func publishMediaState(_ state: String) { mediaStates.append(state) }
     func failMedia(_ error: Error) { failures.append(error); stopped = true }
     func releaseMedia(completion: @escaping (Bool) -> Void) { completion(calls != nil) }
@@ -78,8 +80,11 @@ final class Owner {
         // The network changes while the other side is still ringing, which can take a minute.
         do {
             let owner = Owner(outgoing: true)
+            owner.applyRuntimeState(phase: "ringing-out")
             owner.list("ringing-out"); owner.loseConnection()
+            precondition(owner.playing && owner.ringback.on, "the caller must go on hearing that it rings")
             owner.queue.advance(60)
+            precondition(owner.playing && owner.ringback.on)
             precondition(owner.failures.isEmpty && owner.opened == 0, "a call that still rings must go on without audio")
             precondition(owner.mediaStates.last == "connecting", "nothing is wrong while it rings")
             owner.list("active"); owner.queue.advance(1)
@@ -101,7 +106,9 @@ final class Owner {
         // The other side has hung up.
         do {
             let owner = Owner(outgoing: false)
+            owner.applyRuntimeState(phase: "active")
             owner.calls = ""; owner.loseConnection(); owner.queue.advance(1)
+            precondition(!owner.playing, "a conversation without a connection has nothing to play")
             precondition(owner.failures.count == 1 && owner.opened == 0, "a call that is over must not be waited for")
         }
         // Another device has taken the call.

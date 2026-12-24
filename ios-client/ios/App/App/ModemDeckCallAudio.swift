@@ -209,6 +209,7 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
     private var preparationCommitted = false
     private var boundCallID: String?
     private let ringback = ModemDeckRingbackRenderer()
+    private var remoteRinging = false
     private let credential: ModemDeckCredential
     private let testCall: Bool
     private let ownerToken = UUID().uuidString.lowercased()
@@ -339,7 +340,8 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
     func applyRuntimeState(phase: String) {
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
-            self.ringback.setEnabled(phase == "ringing-out")
+            self.remoteRinging = phase == "ringing-out"
+            self.ringback.setEnabled(self.remoteRinging)
             guard phase == "active", !self.reportedActive else { return }
             self.reportedActive = true
             DispatchQueue.main.async { [weak self] in self?.onBecameActive?() }
@@ -587,7 +589,9 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
         socket = nil; ready = false; sending = false; pingInFlight = false
         task.cancel(with: .goingAway, reason: nil)
         recordDroppedFrames(sendQueue.count, reason: .send)
-        sendQueue.removeAll(); captureSamples.removeAll(); stopAudio()
+        sendQueue.removeAll(); captureSamples.removeAll()
+        // The ringing tone is made here and needs no connection.
+        if !remoteRinging { stopAudio() }
         publishMediaState("reconnecting")
         if reconnectDeadline == .distantPast { allowReconnect() }
         let deadline = connectCompletion == nil ? reconnectDeadline : min(connectDeadline, reconnectDeadline)
