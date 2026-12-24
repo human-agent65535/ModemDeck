@@ -410,17 +410,18 @@ func TestRecordingErrorsAreTypedAndToggleIncludesState(t *testing.T) {
 	toggle.Header.Set("Content-Type", "application/json")
 	toggleResponse := httptest.NewRecorder()
 	api.ServeHTTP(toggleResponse, toggle)
-	if toggleResponse.Code != http.StatusServiceUnavailable {
-		t.Fatalf("toggle status = %d; body = %s", toggleResponse.Code, toggleResponse.Body.String())
+	assertAPIError(t, toggleResponse, http.StatusServiceUnavailable, "media_unavailable")
+	var payload struct {
+		Message string                   `json:"message"`
+		State   store.CallRecordingState `json:"state"`
 	}
-	var payload recordingMutationErrorResponse
 	if err := json.Unmarshal(toggleResponse.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Error.Code != "media_unavailable" ||
+	if payload.Message == "" ||
 		payload.State.CallID != "call-1" ||
 		payload.State.Status != store.RecordingStateFailed {
-		t.Fatalf("toggle error payload = %+v", payload)
+		t.Fatalf("toggle error payload = %s", toggleResponse.Body.String())
 	}
 }
 

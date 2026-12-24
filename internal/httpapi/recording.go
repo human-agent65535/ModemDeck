@@ -46,9 +46,11 @@ type recordingEntriesResponse struct {
 	Meta       responseMeta             `json:"meta"`
 }
 
+// recordingMutationErrorResponse is an error answer like every other one; the
+// recording state of the call is an extra field.
 type recordingMutationErrorResponse struct {
+	errorResponse
 	State store.CallRecordingState `json:"state"`
-	Error errorResponse            `json:"error"`
 }
 
 type recordingResourceKind uint8
@@ -529,7 +531,7 @@ func (api *API) writeRecordingError(
 	}
 	payload := errorResponse{Code: code, Message: message}
 	if state != nil && state.CallID != "" {
-		writeJSON(response, status, recordingMutationErrorResponse{State: *state, Error: payload})
+		writeJSON(response, status, recordingMutationErrorResponse{errorResponse: payload, State: *state})
 		return
 	}
 	writeJSON(response, status, payload)

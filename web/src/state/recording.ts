@@ -58,6 +58,7 @@ export const callRecordingState = reactive<{
   status: ActiveRecordingStatus
   enabled: boolean
   recordingStatus: CallRecordingStatus
+  failureCode: string
   activeSegmentID: string
   busy: boolean
   error: string
@@ -69,6 +70,7 @@ export const callRecordingState = reactive<{
   status: 'idle',
   enabled: false,
   recordingStatus: 'off',
+  failureCode: '',
   activeSegmentID: '',
   busy: false,
   error: '',
@@ -139,6 +141,7 @@ function acceptCallRecording(callID: string, state: CallRecordingState): void {
   callRecordingState.status = 'ready'
   callRecordingState.enabled = state.enabled
   callRecordingState.recordingStatus = state.status
+  callRecordingState.failureCode = state.last_error_code || ''
   callRecordingState.activeSegmentID = state.active_segment_id || ''
   callRecordingState.error = ''
 }
@@ -276,6 +279,7 @@ function clearActiveRecording(): void {
   callRecordingState.status = 'idle'
   callRecordingState.enabled = false
   callRecordingState.recordingStatus = 'off'
+  callRecordingState.failureCode = ''
   callRecordingState.activeSegmentID = ''
   callRecordingState.busy = false
   callRecordingState.error = ''
@@ -384,6 +388,7 @@ export function syncCallRecording(session: CallSession | null): void {
     callRecordingState.status = 'idle'
     callRecordingState.enabled = false
     callRecordingState.recordingStatus = 'off'
+    callRecordingState.failureCode = ''
     callRecordingState.activeSegmentID = ''
     callRecordingState.busy = false
     callRecordingState.error = ''
@@ -745,6 +750,7 @@ export function resetRecordingState(): void {
   callRecordingState.status = 'idle'
   callRecordingState.enabled = false
   callRecordingState.recordingStatus = 'off'
+  callRecordingState.failureCode = ''
   callRecordingState.activeSegmentID = ''
   callRecordingState.busy = false
   callRecordingState.error = ''

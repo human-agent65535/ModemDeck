@@ -3,6 +3,18 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { nextTick } from 'vue'
+import { gateway } from '../src/api/client.ts'
+import { i18n, translate } from '../src/i18n/index.ts'
+import {
+  callState,
+  initializeCallRuntime,
+  requestActiveCallRefresh,
+  shutdownCallRuntime
+} from '../src/state/call.ts'
+import { refreshRecordingWorkspace, resetRecordingState } from '../src/state/recording.ts'
+import { serverCodeMessage } from '../src/utils/errorMessage.ts'
+import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
 const source = readFileSync(new URL('../src/components/CallSurface.vue', import.meta.url), 'utf8').split('<script setup lang="ts">')[1].split('</script>')[0]
 const ast = ts.createSourceFile('surface.ts', source, ts.ScriptTarget.Latest, true)
@@ -22,6 +34,7 @@ function harness() {
     callState: { owned: true, busy: false, pendingAction: '', outgoingRecordingEnabled: undefined },
     callRecordingState: { callID: 'call-1', status: 'ready', segmentsStatus: 'ready', enabled: false, recordingStatus: 'off', busy: false },
     t: key => key,
+    serverCodeMessage,
     setCallRecordingEnabled: enabled => changes.push(enabled)
   })
   vm.runInContext(code, ctx)
@@ -115,4 +128,57 @@ test('diagnostics use the shared call surface without exposing real recording co
   assert.equal(h.value('recordingLabel'), '')
   h.toggle()
   assert.deepEqual(h.changes, [])
+})
+
+test('a recording that does not start says why', async t => {
+  const original = { fetch: globalThis.fetch, gateway: { ...gateway } }
+  const json = (status, body) => new Response(JSON.stringify(body), {
+    status, headers: { 'Content-Type': 'application/json' }
+  })
+  const server = { call_id: 'call-1', enabled: false, status: 'off' }
+  globalThis.fetch = async (path, init) => init.method === 'PUT'
+    ? json(503, { code: 'media_unavailable', message: 'The modem media endpoint is unavailable', state: server })
+    : json(200, path.startsWith('/api/v1/recordings')
+      ? { recordings: [], meta: { limit: 50, next_cursor: '', has_more: false } }
+      : { state: server, segments: [] })
+  gateway.getActiveCallSnapshot = async () => ({
+    calls: [{
+      id: 'call-1', line_id: 'line-main', direction: 'outgoing', remote_number: '+12025550101', phase: 'active',
+      control_state: 'owned', media_available: false, created_at: '2026-12-24T00:00:00Z', active_at: '2026-12-24T00:00:02Z'
+    }],
+    reservations: []
+  })
+  gateway.renewCallLease = async id => ({ call_id: id, expires_at: '' })
+  const window = { setInterval, clearInterval, addEventListener() {}, removeEventListener() {} }
+  const CallSurface = await loadComponent(
+    new URL('../src/components/CallSurface.vue', import.meta.url), { globals: { window } }
+  )
+  const settle = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await nextTick() }
+  initializeCallRuntime()
+  await requestActiveCallRefresh()
+  await settle()
+  const view = mountComponent(CallSurface, { props: { session: callState.session }, plugins: [i18n] })
+  t.after(() => {
+    view.unmount()
+    shutdownCallRuntime()
+    resetRecordingState()
+    globalThis.fetch = original.fetch
+    Object.assign(gateway, original.gateway)
+  })
+  const shown = role => findNodes(view.container, node => node.tag === 'p' && node.props.role === role)
+    .map(node => node.text)
+
+  const [record] = findNodes(view.container, node => node.props['aria-label'] === translate('calls.record'))
+  assert.equal(record.props.disabled, false)
+  record.props.onClick()
+  await settle()
+  assert.deepEqual(shown('alert'), ['Call audio from the modem isn\'t available right now.'])
+
+  // The server starts most recordings after its answer, and reports a failure with the state.
+  Object.assign(server, { enabled: true, status: 'failed', last_error_code: 'storage_io' })
+  await refreshRecordingWorkspace()
+  await settle()
+  assert.deepEqual(shown('status'), [
+    'Recording failed · The server can\'t write to its storage. Check its free space.'
+  ])
 })

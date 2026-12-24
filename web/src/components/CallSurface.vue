@@ -45,6 +45,7 @@ import {
   CONTACT_NAME_FIRST
 } from '../state/workspace'
 import { knownCallBearerLabel } from '../callBearer'
+import { serverCodeMessage } from '../utils/errorMessage'
 import { formatCallElapsed } from '../utils/format'
 import { lineTone } from '../utils/lineTone'
 import { phoneKeypad } from '../utils/phoneKeypad'
@@ -179,7 +180,10 @@ const recordingLabel = computed(() => {
       : ''
   }
   if (callRecordingState.busy || callRecordingState.status === 'initializing') return t('calls.applyingRecording')
-  if (callRecordingState.recordingStatus === 'failed') return t('calls.recordingFailed')
+  if (callRecordingState.recordingStatus === 'failed') {
+    const reason = serverCodeMessage(callRecordingState.failureCode, '')
+    return [t('calls.recordingFailed'), reason].filter(Boolean).join(' · ')
+  }
   if (callRecordingState.recordingStatus === 'recording') return t('calls.recordingActive')
   if (callRecordingState.enabled) return t('calls.recordingPending')
   return ''
