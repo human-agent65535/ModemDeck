@@ -188,6 +188,8 @@ func (m *Manager) Run(ctx context.Context) error {
 type desiredUnitRuntime struct {
 	id     string
 	config telegram.Config
+	// configErr is why config could not be loaded.
+	configErr error
 }
 
 func (m *Manager) reconcile(
@@ -213,13 +215,11 @@ func (m *Manager) reconcile(
 			continue
 		}
 		config, err := m.settings.RuntimeConfig(ctx, unit.ID)
-		if err != nil {
-			return current, fmt.Errorf("load Telegram runtime config: %w", err)
-		}
 		desiredUnitIDs[unit.ID] = struct{}{}
 		desired = append(desired, desiredUnitRuntime{
-			id:     unit.ID,
-			config: cloneTelegramConfig(config),
+			id:        unit.ID,
+			config:    cloneTelegramConfig(config),
+			configErr: err,
 		})
 	}
 
@@ -260,7 +260,7 @@ func (m *Manager) reconcile(
 		}
 		if exists {
 			handledCurrent[unit.id] = struct{}{}
-			if unitRuntimeActive(existing) &&
+			if unit.configErr == nil && unitRuntimeActive(existing) &&
 				telegramConfigsEqual(existing.config, unit.config) {
 				next[unit.id] = existing
 				delete(retryDeadlines, unit.id)
@@ -274,7 +274,7 @@ func (m *Manager) reconcile(
 			delete(m.transientFailures, unit.id)
 		}
 
-		runtime, err := m.startUnit(ctx, unit.id, unit.config)
+		runtime, err := m.startUnit(ctx, unit)
 		if err != nil {
 			m.recordFailure(unit.id, err)
 			m.scheduleRetry(unit.id, err, retryDeadlines)
@@ -293,11 +293,11 @@ func (m *Manager) reconcile(
 	return next, nil
 }
 
-func (m *Manager) startUnit(
-	parent context.Context,
-	unitID string,
-	config telegram.Config,
-) (unitRuntime, error) {
+func (m *Manager) startUnit(parent context.Context, unit desiredUnitRuntime) (unitRuntime, error) {
+	if unit.configErr != nil {
+		return unitRuntime{}, fmt.Errorf("load Telegram runtime config: %w", unit.configErr)
+	}
+	unitID, config := unit.id, unit.config
 	runtimeParent := parent
 	if config.Principal != nil {
 		runtimeParent = auth.ContextWithPrincipal(parent, *config.Principal)

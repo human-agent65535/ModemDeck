@@ -13,10 +13,35 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/platform/database"
 	"github.com/human-agent65535/modemdeck/internal/secretbox"
 	"github.com/human-agent65535/modemdeck/internal/store"
+	"github.com/human-agent65535/modemdeck/internal/telegram"
 )
 
 const testBotToken = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
 const testOwnerUserID = "user_admin"
+
+func TestTokenThatCannotBeReadWaitsForANewOne(t *testing.T) {
+	t.Parallel()
+
+	service, repository, _ := newTestServiceWithRepository(t)
+	created, err := service.Create(t.Context(), CreateInput{
+		DisplayName: "Primary", Enabled: true, BotToken: testBotToken,
+		ChatID: "-100123", AdminID: "42", AssignedUserID: testOwnerUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, err := secretbox.New([]byte(strings.Repeat("x", secretbox.KeySize)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := New(repository, otherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restored.RuntimeConfig(t.Context(), created.ID); !telegram.NeedsNewSettings(err) {
+		t.Fatalf("RuntimeConfig() error = %v, want one that only new settings end", err)
+	}
+}
 
 func TestServiceNotifiesCommittedAccessChanges(t *testing.T) {
 	t.Parallel()

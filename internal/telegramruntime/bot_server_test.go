@@ -17,6 +17,7 @@ import (
 	"time"
 
 	platformdb "github.com/human-agent65535/modemdeck/internal/platform/database"
+	"github.com/human-agent65535/modemdeck/internal/secretbox"
 	"github.com/human-agent65535/modemdeck/internal/store"
 	"github.com/human-agent65535/modemdeck/internal/telegram"
 	"github.com/human-agent65535/modemdeck/internal/telegramsettings"
@@ -243,7 +244,7 @@ func (s *botSettings) disable(unitID string) {
 }
 
 // runBots runs the bots in the background until the test ends.
-func runBots(t *testing.T, settings *botSettings, repository *store.Store, servers ...*telegramServer) {
+func runBots(t *testing.T, settings Settings, repository *store.Store, servers ...*telegramServer) {
 	t.Helper()
 	manager, err := New(settings, fakeCommunications{}, repository, Options{
 		BotFactory: func(token string) (telegram.BotAPI, error) {
@@ -289,6 +290,68 @@ func TestBotAnswersAfterTelegramStartsNumberingLower(t *testing.T) {
 		}
 		if next, err := repository.TelegramNextOffset(t.Context(), "unit-1"); err != nil || next != 7 {
 			t.Fatalf("position = %d, error = %v, want 7", next, err)
+		}
+	})
+}
+
+// The key that encrypts the tokens is kept outside the database, so a database
+// restored without it holds tokens nobody can read.
+func TestBotWhoseTokenCannotBeReadStopsAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const lostToken, newToken = "100002:abcdefghijklmnopqrstuvwxyz", "100002:zyxwvutsrqponmlkjihgfedcba"
+		repository := newBotStore(t)
+		owner, err := repository.CreateMember(t.Context(), store.CreateMemberInput{Username: "owner", PasswordHash: "hash"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		settingsWithKey := func(key string) *telegramsettings.Service {
+			box, err := secretbox.New([]byte(strings.Repeat(key, secretbox.KeySize)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings, err := telegramsettings.New(repository, box)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return settings
+		}
+		create := func(settings *telegramsettings.Service, token string) telegramsettings.Unit {
+			unit, err := settings.Create(t.Context(), telegramsettings.CreateInput{
+				DisplayName: token, Enabled: true, BotToken: token,
+				ChatID: "10", AdminID: "20", AssignedUserID: owner.ID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return unit
+		}
+		lost := create(settingsWithKey("a"), lostToken)
+		settings := settingsWithKey("b")
+		create(settings, botToken)
+
+		working, repaired := newTelegramServer(t, botToken), newTelegramServer(t, newToken)
+		working.queue(helpCommand(1))
+		repaired.queue(helpCommand(1))
+		runBots(t, settings, repository, working, repaired)
+		time.Sleep(10 * time.Second)
+		if answers, _ := working.received(); len(answers) != 1 {
+			t.Fatalf("the other bot answered %q", answers)
+		}
+		if unit, err := repository.TelegramUnit(t.Context(), lost.ID); err != nil || unit.LastErrorClass == "" {
+			t.Fatalf("bot with the lost token = %+v, %v, want an error on it", unit, err)
+		}
+
+		token := newToken
+		if _, err := settings.Update(t.Context(), lost.ID, telegramsettings.UpdateInput{
+			Revision: lost.Revision, DisplayName: "repaired", Enabled: true, BotToken: &token,
+			ChatID: "10", AdminID: "20", AssignedUserID: owner.ID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Second)
+		if answers, _ := repaired.received(); len(answers) != 1 {
+			t.Fatalf("the repaired bot answered %q", answers)
 		}
 	})
 }

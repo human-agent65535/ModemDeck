@@ -441,7 +441,7 @@ func (s *Service) openToken(record store.TelegramUnitRecord) (string, error) {
 			CodeUnavailable,
 			"bot_token",
 			"Stored Bot token could not be decrypted",
-			err,
+			&telegram.ConfigError{Field: "bot_token", Reason: err.Error()},
 		)
 	}
 	return string(plaintext), nil
