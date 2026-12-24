@@ -35,8 +35,8 @@ await cp(path.join(native, 'include/md_neteq.h'), path.join(headers, 'md_neteq.h
 await writeFile(path.join(headers, 'module.modulemap'), 'module ModemDeckAudioCore {\n  header "md_neteq.h"\n  export *\n}\n')
 await cp(path.join(root, 'third_party/audio/LICENSES.txt'), path.join(output, 'AudioCoreNotices.txt'))
 const configurations = mode === 'host' ? [['host', []]] : [
-  ['device', ['-DCMAKE_SYSTEM_NAME=iOS', '-DCMAKE_OSX_SYSROOT=iphoneos', '-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_SYSTEM_PROCESSOR=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0']],
-  ['simulator', ['-DCMAKE_SYSTEM_NAME=iOS', '-DCMAKE_OSX_SYSROOT=iphonesimulator', '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0']],
+  ['device', ['-DCMAKE_SYSTEM_NAME=iOS', '-DCMAKE_OSX_SYSROOT=iphoneos', '-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_SYSTEM_PROCESSOR=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0']],
+  ['simulator', ['-DCMAKE_SYSTEM_NAME=iOS', '-DCMAKE_OSX_SYSROOT=iphonesimulator', '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0']],
 ]
 const libraries = []
 for (const [name, args] of configurations) {

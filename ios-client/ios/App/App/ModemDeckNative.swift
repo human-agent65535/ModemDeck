@@ -1154,36 +1154,19 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         completion: @escaping @MainActor (Bool) -> Void
     ) {
         DispatchQueue.main.async {
-            if #available(iOS 17.0, *) {
-                switch AVAudioApplication.shared.recordPermission {
-                case .granted:
-                    completion(true)
-                case .denied:
-                    completion(false)
-                case .undetermined:
-                    // Like the iOS 16 block below: not @Sendable in the SDK, called off-main.
-                    AVAudioApplication.requestRecordPermission { @Sendable granted in
-                        DispatchQueue.main.async { completion(granted) }
-                    }
-                @unknown default:
-                    completion(false)
+            switch AVAudioApplication.shared.recordPermission {
+            case .granted:
+                completion(true)
+            case .denied:
+                completion(false)
+            case .undetermined:
+                // The SDK does not mark this block @Sendable; without the annotation it
+                // would inherit main-actor isolation, but the system calls it off-main.
+                AVAudioApplication.requestRecordPermission { @Sendable granted in
+                    DispatchQueue.main.async { completion(granted) }
                 }
-            } else {
-                let session = AVAudioSession.sharedInstance()
-                switch session.recordPermission {
-                case .granted:
-                    completion(true)
-                case .denied:
-                    completion(false)
-                case .undetermined:
-                    // The SDK does not mark this block @Sendable; without the annotation it
-                    // would inherit main-actor isolation, but the system calls it off-main.
-                    session.requestRecordPermission { @Sendable granted in
-                        DispatchQueue.main.async { completion(granted) }
-                    }
-                @unknown default:
-                    completion(false)
-                }
+            @unknown default:
+                completion(false)
             }
         }
     }
@@ -1318,7 +1301,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         metadata: PKVoIPPushMetadata,
         withCompletionHandler completion: @escaping () -> Void
     ) {
-        // See the iOS 16 variant: the handler is only invoked on the main actor.
+        // As in the variant above, the handler is only invoked on the main actor.
         nonisolated(unsafe) let completion = completion
         handleVoIPPush(
             payload.dictionaryPayload,
@@ -3182,33 +3165,20 @@ final class ModemDeckQRScannerViewController: UIViewController,
         super.viewDidLayoutSubviews()
         previewLayer.frame = view.bounds
         if let connection = previewLayer.connection {
-            let orientation = view.window?.windowScene?.interfaceOrientation ?? .portrait
-            if #available(iOS 17.0, *) {
-                let angle: CGFloat
-                switch orientation {
-                case .landscapeLeft:
-                    angle = 0
-                case .landscapeRight:
-                    angle = 180
-                case .portraitUpsideDown:
-                    angle = 270
-                default:
-                    angle = 90
-                }
-                if connection.isVideoRotationAngleSupported(angle) {
-                    connection.videoRotationAngle = angle
-                }
-            } else if connection.isVideoOrientationSupported {
-                switch orientation {
-                case .landscapeLeft:
-                    connection.videoOrientation = .landscapeRight
-                case .landscapeRight:
-                    connection.videoOrientation = .landscapeLeft
-                case .portraitUpsideDown:
-                    connection.videoOrientation = .portraitUpsideDown
-                default:
-                    connection.videoOrientation = .portrait
-                }
+            let orientation = view.window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .portrait
+            let angle: CGFloat
+            switch orientation {
+            case .landscapeLeft:
+                angle = 0
+            case .landscapeRight:
+                angle = 180
+            case .portraitUpsideDown:
+                angle = 270
+            default:
+                angle = 90
+            }
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
             }
         }
         let path = UIBezierPath(rect: view.bounds)

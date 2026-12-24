@@ -760,9 +760,6 @@ final class CommunicationUXTests: XCTestCase {
 
     func testMessageSwipeBackAfterSwitchingTabs() async throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
-        guard #available(iOS 26.0, *) else {
-            throw XCTSkip("Full-content interactive back requires iOS 26; edge back is covered separately")
-        }
         let app = try await launch()
         section(app, "messages").tap()
         let row = app.buttons["message-\(threadID)"]
@@ -956,7 +953,7 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertFalse(app.buttons["call-uat-call-example"].exists)
         let after = try await fixture("/__uat/state")
         XCTAssertEqual((after["threads"] as? [Any])?.count, 2)
-        XCTAssertEqual((after["calls"] as? [Any])?.count, 0)
+        XCTAssertEqual((after["calls"] as? [[String: Any]])?.map { $0["id"] as? String }, ["uat-call-screened"])
         XCTAssertEqual((after["recordings"] as? [Any])?.count, 0)
         XCTAssertEqual((after["operations"] as? [Any])?.count, 1)
     }

@@ -267,7 +267,7 @@ test('tracked iOS configuration contains no personal signing identity', async ()
     ['"$(MODEMDECK_BUNDLE_IDENTIFIER)"', '"$(MODEMDECK_BUNDLE_IDENTIFIER).UITests"']
   )
   // The UI tests must install wherever the app does.
-  assert.deepEqual([...new Set(project.match(/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+/g))], ['IPHONEOS_DEPLOYMENT_TARGET = 16.0'])
+  assert.deepEqual([...new Set(project.match(/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+/g))], ['IPHONEOS_DEPLOYMENT_TARGET = 26.0'])
 })
 
 test('SwiftUI is the universal iPhone and iPad application root', async () => {
@@ -285,9 +285,8 @@ test('SwiftUI is the universal iPhone and iPad application root', async () => {
   assert.doesNotMatch(scene, /CAPBridgeViewController|SceneDelegateProxy/)
   assert.match(app, /ModemDeckWorkspaceShell/)
   // The system tab view: a tab bar on iPhone, a sidebar on iPad and the status-column tab bar on
-  // iPhone Duo; iOS 17 falls back to the classic tab items.
-  assert.match(app, /if #available\(iOS 18\.0, \*\) \{\s*TabView\(selection: selection\) \{[\s\S]*Tab\(section\.title\(controller\), systemImage: section\.systemImage, value: section\)[\s\S]*\.tabViewStyle\(\.sidebarAdaptable\)/)
-  assert.match(app, /\.tabItem \{ Label\(section\.title\(controller\), systemImage: section\.systemImage\) \}/)
+  // iPhone Duo.
+  assert.match(app, /private var tabs: some View \{\s*TabView\(selection: selection\) \{[\s\S]*Tab\(section\.title\(controller\), systemImage: section\.systemImage, value: section\)[\s\S]*\.tabViewStyle\(\.sidebarAdaptable\)/)
   assert.match(app, /\.badge\(badges\.count\(for: section\)\)/)
   assert.doesNotMatch(app, /ModemDeckPhoneTabBar|ModemDeckPadNavigationRail|ModemDeckStatusColumnNavigation|ModemDeckLazySectionHost/)
   assert.match(app, /case dial/)
@@ -495,15 +494,15 @@ test('native collection stores coalesce refreshes that arrive during an active r
   assert.ok((session.match(/while reloadRequested/g) || []).length >= 4)
 })
 
-test('native app targets iOS 16 and supports expanding message composers', async () => {
+test('native app targets iOS 26 and supports expanding message composers', async () => {
   const [project, communication] = await Promise.all([
     source('ios/App/App.xcodeproj/project.pbxproj'),
     source('ios/App/App/ModemDeckCommunicationViews.swift')
   ])
 
   // The project, the app and its UI tests, in both configurations.
-  assert.equal((project.match(/IPHONEOS_DEPLOYMENT_TARGET = 16\.0;/g) || []).length, 6)
-  assert.doesNotMatch(project, /IPHONEOS_DEPLOYMENT_TARGET = (?!16\.0;)/)
+  assert.equal((project.match(/IPHONEOS_DEPLOYMENT_TARGET = 26\.0;/g) || []).length, 6)
+  assert.doesNotMatch(project, /IPHONEOS_DEPLOYMENT_TARGET = (?!26\.0;)/)
   assert.ok((communication.match(/axis: \.vertical/g) || []).length >= 2)
   assert.ok((communication.match(/\.lineLimit\(1\.\.\.5\)/g) || []).length >= 2)
 })
@@ -520,7 +519,7 @@ test('native tabs retain an independent NavigationStack per module', async () =>
   // Only the section being left resets its open swipes, while it is hidden.
   // Every section change, including ones the app makes, resets swipes after the switch settles,
   // and only if the user has not already returned.
-  assert.match(app, /\.onChange\(of: controller\.selectedSection\) \{ section in[\s\S]{0,240}closeSwipesInSectionLeft\(for: tabSection\(section\)\)/)
+  assert.match(app, /\.onChange\(of: controller\.selectedSection\) \{ _, section in[\s\S]{0,240}closeSwipesInSectionLeft\(for: tabSection\(section\)\)/)
   assert.match(app, /guard tabSection\(controller\.selectedSection\) != left else \{ return \}\s*leftNavigation\.swipeResetRevision &\+= 1/)
   // The side-by-side selection lives on the section, so layout changes carry it across.
   // Short scenes (iPhone Duo held wide, phones in landscape) keep page titles inline.
@@ -535,7 +534,7 @@ test('native tabs retain an independent NavigationStack per module', async () =>
   assert.match(app, /\.environment\(\\\.modemDeckSwipeResetRevision, navigation\.swipeResetRevision\)/)
   // Side-by-side columns each own a navigation bar, so one column's scroll doesn't move the other.
   assert.match(app, /struct ModemDeckSplitColumns[\s\S]*NavigationSplitView\(columnVisibility: \.constant\(\.all\)\)/)
-  assert.match(app, /\.onChange\(of: detailID\) \{ _ in navigation\?\.path\.removeAll\(\) \}/)
+  assert.match(app, /\.onChange\(of: detailID\) \{ navigation\?\.path\.removeAll\(\) \}/)
   assert.match(app, /\.onChange\(of: controller\.selectedSection\)[\s\S]{0,200}resignFirstResponder/)
   assert.doesNotMatch(app, /NavigationView \{\s*destination\(for: controller\.selectedSection\)/)
 })
@@ -640,7 +639,7 @@ test('native communication density keeps compact visuals and full touch targets'
   assert.match(app, /static let controlVisualSize: CGFloat = 36/)
   assert.match(app, /static let listRowMinHeight: CGFloat = 80/)
   // Search is the system field, sized and styled by the platform.
-  assert.match(app, /\.searchable\(\s*text: \$query,\s*placement: \.navigationBarDrawer\(displayMode: \.automatic\)/)
+  assert.match(app, /\.searchable\(\s*text: \$query,\s*isPresented: \$presented,\s*placement: \.navigationBarDrawer\(/)
   assert.match(app, /struct ModemDeckSegmentPicker[\s\S]*\.font\(\.caption\.weight/)
   assert.match(app, /accessibilityAddTraits\(active \? \.isSelected : \[\]\)/)
   assert.ok((communication.match(/ModemDeckCollectionHeader\(/g) || []).length >= 2)

@@ -63,7 +63,7 @@ struct ModemDeckContactsView: View {
                 .padding(.horizontal, ModemDeckSpacing.md)
         }
         .task { await store.load() }
-        .onChange(of: filteredContacts.map(\.id)) { visibleIDs in
+        .onChange(of: filteredContacts.map(\.id)) { _, visibleIDs in
             guard selecting else { return }
             selectedIDs.formIntersection(Set(visibleIDs))
         }
@@ -882,7 +882,7 @@ struct ModemDeckContactDetailView: View {
         }
         .background(Color.mdBackground)
         .modemDeckInteractiveBack(showsBackButton)
-        .onChange(of: contact) { displayedContact = $0 }
+        .onChange(of: contact) { displayedContact = $1 }
         .sheet(isPresented: $editorOpen) {
             ModemDeckContactEditor(
                 controller: controller,
@@ -1447,7 +1447,7 @@ struct ModemDeckDirectMessageView: View {
             if messagesStore.threads.isEmpty { await messagesStore.load() }
             resolveExistingThread()
         }
-        .onChange(of: messagesStore.threads.map(\.id)) { _ in resolveExistingThread() }
+        .onChange(of: messagesStore.threads.map(\.id)) { resolveExistingThread() }
     }
 
     private func resolveExistingThread() {
@@ -1651,10 +1651,10 @@ struct ModemDeckNewMessageView: View {
             .disabled(!valid || sending || !controller.isOnline)
         }
         .onAppear { chooseLine() }
-        .onChange(of: lines.map(\.id)) { _ in chooseLine() }
+        .onChange(of: lines.map(\.id)) { chooseLine() }
         // An edited draft is a new message; an unedited one is a retry.
         // Another line, recipient or text is another SMS; an unchanged form is a retry.
-        .onChange(of: [selectedLineID, recipient, content]) { _ in
+        .onChange(of: [selectedLineID, recipient, content]) {
             sendAttempt = ModemDeckOutgoingMessage.newAttempt()
         }
         .interactiveDismissDisabled(sending)
@@ -1804,17 +1804,17 @@ struct ModemDeckMessagesView: View {
             await store.load()
             applyRequestedThread()
         }
-        .onChange(of: controller.requestedMessageThreadKey) { _ in
+        .onChange(of: controller.requestedMessageThreadKey) {
             applyRequestedThread()
         }
-        .onChange(of: store.threads.map(\.id)) { _ in
+        .onChange(of: store.threads.map(\.id)) {
             applyRequestedThread()
         }
-        .onChange(of: filteredThreads.map(\.id)) { visibleIDs in
+        .onChange(of: filteredThreads.map(\.id)) { _, visibleIDs in
             guard selecting else { return }
             selectedIDs.formIntersection(Set(visibleIDs))
         }
-        .onChange(of: controller.requestedComposeRecipient) { _ in
+        .onChange(of: controller.requestedComposeRecipient) {
             applyRequestedCompose()
         }
         .sheet(isPresented: $composeOpen, onDismiss: { composeRecipient = "" }) {
@@ -2263,46 +2263,16 @@ struct ModemDeckMessageThreadRow: View {
 }
 
 private extension View {
-    @ViewBuilder func modemDeckConversationAnchor(_ anchor: UnitPoint) -> some View {
-        if #available(iOS 18.0, *) {
-            defaultScrollAnchor(anchor, for: .initialOffset)
-        } else if #available(iOS 17.0, *) {
-            defaultScrollAnchor(anchor)
-        } else {
-            self
-        }
-    }
-
     /// Focusing the composer means replying, so once the keyboard is up the newest message sits
-    /// just above it, as in Messages. iOS 18 also anchors composer growth to the bottom natively.
+    /// just above it, as in Messages. The system anchors composer growth to the bottom.
     func modemDeckKeepsBottomOnResize(composerFocused: Bool, scrollToBottom: @escaping () -> Void) -> some View {
-        modemDeckBottomSizeAnchor()
+        defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                 if composerFocused { scrollToBottom() }
             }
     }
-
-    @ViewBuilder func modemDeckBottomSizeAnchor() -> some View {
-        if #available(iOS 18.0, *) {
-            defaultScrollAnchor(.bottom, for: .sizeChanges)
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder func modemDeckTimestampReveal<Legacy: Gesture>(
-        offset: Binding<CGFloat>,
-        fallback: Legacy
-    ) -> some View {
-        if #available(iOS 18.0, *) {
-            gesture(ModemDeckTimestampPan(offset: offset))
-        } else {
-            simultaneousGesture(fallback)
-        }
-    }
 }
 
-@available(iOS 18.0, *)
 private struct ModemDeckTimestampPan: UIGestureRecognizerRepresentable {
     @Binding var offset: CGFloat
 
@@ -2345,7 +2315,6 @@ struct ModemDeckConversationView: View {
     let onDeleted: (String) -> Void
     @StateObject private var store: ModemDeckConversationStore
     @Environment(\.presentationMode) private var presentationMode
-    @GestureState private var timestampDrag: CGFloat = 0
     @State private var timestampPan: CGFloat = 0
     @StateObject private var draft: ModemDeckMessageDraft
     @State private var favorite: Bool
@@ -2480,7 +2449,7 @@ struct ModemDeckConversationView: View {
                                     ModemDeckMessageBubble(
                                         message: message,
                                         controller: controller,
-                                        timestampReveal: timestampReveal,
+                                        timestampReveal: -timestampPan,
                                         showsDeliveryStatus: message.id == lastOutgoingMessageID ||
                                             message.deliveryStatus?.lowercased() == "failed",
                                         joinsPrevious: joinsPrevious,
@@ -2521,7 +2490,7 @@ struct ModemDeckConversationView: View {
                         .frame(maxWidth: ModemDeckLayout.readableContentWidth)
                         .frame(maxWidth: .infinity)
                     }
-                    .modemDeckConversationAnchor(initialUnreadMessageID == nil ? .bottom : .top)
+                    .defaultScrollAnchor(initialUnreadMessageID == nil ? .bottom : .top, for: .initialOffset)
                     // A lazy stack needs a layout pass to resolve message heights.
                     // Keep its initial offset correction out of the visible UI.
                     .opacity(initialViewportReady || store.messages.isEmpty ? 1 : 0)
@@ -2530,19 +2499,19 @@ struct ModemDeckConversationView: View {
                         if !initialViewportReady && !store.messages.isEmpty { ProgressView() }
                     }
                     .background(Color.mdBackground)
-                    .modemDeckTimestampReveal(offset: $timestampPan, fallback: timestampRevealGesture)
+                    .gesture(ModemDeckTimestampPan(offset: $timestampPan))
                     .onAppear {
                         applyInitialPosition(using: proxy)
                     }
-                    .onChange(of: store.authoritativeLoadCompleted) { completed in
+                    .onChange(of: store.authoritativeLoadCompleted) { _, completed in
                         guard completed else { return }
                         applyInitialPosition(using: proxy)
                         acknowledgeInitialSnapshotIfNeeded()
                     }
-                    .onChange(of: store.messages.isEmpty) { empty in
+                    .onChange(of: store.messages.isEmpty) { _, empty in
                         if !empty { applyInitialPosition(using: proxy) }
                     }
-                    .onChange(of: scrollToBottomRequest) { _ in
+                    .onChange(of: scrollToBottomRequest) {
                         scrollToBottom(using: proxy, animated: true)
                     }
                     // The keyboard and a growing composer shrink the viewport; keep the newest
@@ -2645,7 +2614,7 @@ struct ModemDeckConversationView: View {
             await store.load()
             initialLoadFinished = true
         }
-        .onChange(of: thread) { value in
+        .onChange(of: thread) { _, value in
             favorite = value.favorite
             unread = value.unreadCount > 0 || value.markedUnread
         }
@@ -2700,20 +2669,6 @@ struct ModemDeckConversationView: View {
 
     private var lastOutgoingMessageID: Int64? {
         store.messages.last(where: { !$0.incoming })?.id
-    }
-
-    private var timestampReveal: CGFloat {
-        min(max(-min(timestampDrag, timestampPan), 0), 72)
-    }
-
-    private var timestampRevealGesture: some Gesture {
-        DragGesture(minimumDistance: 14)
-            .updating($timestampDrag) { value, state, _ in
-                let horizontal = value.translation.width
-                let vertical = value.translation.height
-                guard horizontal < 0, abs(horizontal) > abs(vertical) * 1.2 else { return }
-                state = max(horizontal, -72)
-            }
     }
 
     /// True when the message at `index` continues the previous one: same side, same day, no unread break.
@@ -3003,17 +2958,18 @@ private struct ModemDeckMessageBubble: View {
     var joinsPrevious = false
     var joinsNext = false
 
-    private var bubbleShape: ModemDeckBubbleShape {
+    private var bubbleShape: UnevenRoundedRectangle {
         let tight: CGFloat = 6
         let round: CGFloat = 18
         return message.incoming
-            ? ModemDeckBubbleShape(
-                topLeading: joinsPrevious ? tight : round, topTrailing: round,
-                bottomLeading: joinsNext ? tight : round, bottomTrailing: round
+            ? UnevenRoundedRectangle(
+                topLeadingRadius: joinsPrevious ? tight : round, bottomLeadingRadius: joinsNext ? tight : round,
+                bottomTrailingRadius: round, topTrailingRadius: round, style: .circular
             )
-            : ModemDeckBubbleShape(
-                topLeading: round, topTrailing: joinsPrevious ? tight : round,
-                bottomLeading: round, bottomTrailing: joinsNext ? tight : round
+            : UnevenRoundedRectangle(
+                topLeadingRadius: round, bottomLeadingRadius: round,
+                bottomTrailingRadius: joinsNext ? tight : round, topTrailingRadius: joinsPrevious ? tight : round,
+                style: .circular
             )
     }
 
@@ -3090,35 +3046,5 @@ private struct ModemDeckMessageBubble: View {
             controller.dateText(message.timestamp),
             deliveryText
         ].compactMap { $0 }.joined(separator: ", "))
-    }
-}
-
-/// A rounded rectangle with independent corner radii (iOS 16 has no UnevenRoundedRectangle).
-struct ModemDeckBubbleShape: Shape {
-    var topLeading: CGFloat
-    var topTrailing: CGFloat
-    var bottomLeading: CGFloat
-    var bottomTrailing: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let limit = min(rect.width, rect.height) / 2
-        let tl = min(topLeading, limit), tr = min(topTrailing, limit)
-        let bl = min(bottomLeading, limit), br = min(bottomTrailing, limit)
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + tl, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - tr, y: rect.minY))
-        path.addArc(center: CGPoint(x: rect.maxX - tr, y: rect.minY + tr), radius: tr,
-                    startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - br))
-        path.addArc(center: CGPoint(x: rect.maxX - br, y: rect.maxY - br), radius: br,
-                    startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
-        path.addLine(to: CGPoint(x: rect.minX + bl, y: rect.maxY))
-        path.addArc(center: CGPoint(x: rect.minX + bl, y: rect.maxY - bl), radius: bl,
-                    startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + tl))
-        path.addArc(center: CGPoint(x: rect.minX + tl, y: rect.minY + tl), radius: tl,
-                    startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        path.closeSubpath()
-        return path
     }
 }

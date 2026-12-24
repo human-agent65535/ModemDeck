@@ -798,20 +798,11 @@ final class ModemDeckSessionController: ObservableObject {
     }
 
     func refreshMicrophoneStatus() {
-        if #available(iOS 17.0, *) {
-            switch AVAudioApplication.shared.recordPermission {
-            case .granted: microphoneStatus = "authorized"
-            case .denied: microphoneStatus = "denied"
-            case .undetermined: microphoneStatus = "not_determined"
-            @unknown default: microphoneStatus = "unknown"
-            }
-        } else {
-            switch AVAudioSession.sharedInstance().recordPermission {
-            case .granted: microphoneStatus = "authorized"
-            case .denied: microphoneStatus = "denied"
-            case .undetermined: microphoneStatus = "not_determined"
-            @unknown default: microphoneStatus = "unknown"
-            }
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: microphoneStatus = "authorized"
+        case .denied: microphoneStatus = "denied"
+        case .undetermined: microphoneStatus = "not_determined"
+        @unknown default: microphoneStatus = "unknown"
         }
     }
 

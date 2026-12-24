@@ -24,7 +24,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     /// landscape there lets a launch made while unfolded start in the wide layout.
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return .all }
-        let bounds = (window?.windowScene?.screen ?? UIScreen.main).bounds
+        guard let bounds = window?.windowScene?.screen.bounds else { return .portrait }
         return min(bounds.width, bounds.height) >= ModemDeckLayout.landscapePhoneMinimumShortSide
             ? .allButUpsideDown : .portrait
     }

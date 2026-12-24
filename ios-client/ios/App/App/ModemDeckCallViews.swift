@@ -581,8 +581,8 @@ struct ModemDeckDialerView: View {
         }
         .background(Color.mdSurface)
         .onAppear { chooseLine() }
-        .onChange(of: lines.map(\.id)) { _ in chooseLine() }
-        .onChange(of: draft.number) { _ in
+        .onChange(of: lines.map(\.id)) { chooseLine() }
+        .onChange(of: draft.number) {
             validationAttempted = false
             chooseLine()
         }
@@ -591,7 +591,7 @@ struct ModemDeckDialerView: View {
             await loadRecordingPreference()
         }
         // A call asked for in the conversation opened from here comes back to the dialer.
-        .onChange(of: controller.dialRequestRevision) { _ in messagingNumber = false }
+        .onChange(of: controller.dialRequestRevision) { messagingNumber = false }
         .sheet(isPresented: $showingContacts) { contactPicker }
         .sheet(isPresented: $messagingNumber) {
             NavigationStack {
@@ -1031,7 +1031,7 @@ struct ModemDeckCallsView: View {
                 .padding(.horizontal, ModemDeckSpacing.md)
         }
         .task { await store.load() }
-        .onChange(of: filteredCalls.map(\.id)) { visibleIDs in
+        .onChange(of: filteredCalls.map(\.id)) { _, visibleIDs in
             if let selectedCallID, !visibleIDs.contains(selectedCallID) { self.selectedCallID = nil }
             if selecting { selectedIDs.formIntersection(Set(visibleIDs)) }
         }
@@ -1496,7 +1496,7 @@ struct ModemDeckRecordingsView: View {
                 .padding(.horizontal, ModemDeckSpacing.md)
         }
         .task { await store.load() }
-        .onChange(of: filteredRecordings.map(\.id)) { visibleIDs in
+        .onChange(of: filteredRecordings.map(\.id)) { _, visibleIDs in
             guard selecting else { return }
             selectedIDs.formIntersection(Set(visibleIDs))
         }
@@ -2094,7 +2094,7 @@ struct ModemDeckCallDetailView: View {
             .background(Color.mdBackground)
         }
         .modemDeckInteractiveBack(showsBackButton)
-        .onChange(of: call) { value in
+        .onChange(of: call) { _, value in
             favorite = value.favorite
             isRead = value.read
         }
@@ -2486,7 +2486,7 @@ struct ModemDeckRecordingDetailView: View {
             .background(Color.mdBackground)
         }
         .modemDeckInteractiveBack(showsBackButton)
-        .onChange(of: recording) { favorite = $0.favorite }
+        .onChange(of: recording) { favorite = $1.favorite }
         .alert(
             controller.text("删除录音？", "Delete Recording?"),
             isPresented: $confirmDelete
@@ -2649,7 +2649,7 @@ struct ModemDeckMiniCallBar: View {
                     Image(systemName: endedCall == nil ? "waveform" : "phone.down.fill")
                         .font(.body.weight(.semibold))
                         .foregroundColor(endedCall == nil ? .mdAccent : .mdMuted)
-                        .modemDeckVariableColor(isLive && !reduceMotion)
+                        .symbolEffect(.variableColor.iterative, isActive: isLive && !reduceMotion)
                         .frame(width: ModemDeckLayout.callBarIconWidth)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(name)
@@ -2704,7 +2704,7 @@ struct ModemDeckMiniCallBar: View {
                 .accessibilityLabel(controller.text("静音", "Mute"))
                 .accessibilityValue(call.muted ? controller.text("已开启", "On") : controller.text("已关闭", "Off"))
                 .accessibilityAddTraits(call.muted ? .isSelected : [])
-                .modemDeckSelectionFeedback(call.muted)
+                .sensoryFeedback(.selection, trigger: call.muted)
                 .accessibilityIdentifier("call-mini-mute")
             }
             Button(action: endOrClose) {
@@ -2725,7 +2725,7 @@ struct ModemDeckMiniCallBar: View {
             .padding(.trailing, ModemDeckSpacing.xs)
         }
         .buttonStyle(.plain)
-        .modemDeckCallBarSurface()
+        .glassEffect(.regular, in: RoundedRectangle.modemDeck(ModemDeckRadius.large))
         .overlay(alignment: .leading) {
             Rectangle()
                 .fill(endedCall == nil ? Color.mdAccent : Color.mdBorder)
@@ -2853,7 +2853,7 @@ struct ModemDeckActiveCallView: View {
             }
             #endif
         }
-        .onChange(of: canSendDTMF) { available in
+        .onChange(of: canSendDTMF) { _, available in
             if !available { showingKeypad = false }
         }
     }
@@ -3388,7 +3388,7 @@ private struct ModemDeckCallControlFace: View {
                 // A status glyph on the inverted fill resolves in the opposite
                 // appearance, so it keeps its contrast against that fill.
                 .environment(\.colorScheme, isOn && onGlyph != nil ? (colorScheme == .dark ? .light : .dark) : colorScheme)
-                .modemDeckPulse(pulse && !reduceMotion)
+                .symbolEffect(.pulse, isActive: pulse && !reduceMotion)
                 .frame(width: ModemDeckLayout.callControlSize, height: ModemDeckLayout.callControlSize)
                 .background(Circle().fill(isOn ? Color.mdText : Color.mdSurfaceHover))
                 .overlay {
@@ -3436,7 +3436,7 @@ private struct ModemDeckCallControl: View {
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityValue(value)
         .accessibilityHint(unavailableHint ?? hint ?? "")
-        .modemDeckSelectionFeedback(isOn)
+        .sensoryFeedback(.selection, trigger: isOn)
     }
 }
 
@@ -3492,7 +3492,7 @@ private struct ModemDeckCallPrimaryAction: View {
         .buttonStyle(ModemDeckCallFooterStyle())
         .disabled(disabled)
         .opacity(disabled && !busy ? 0.5 : 1)
-        .modemDeckImpactFeedback(taps)
+        .sensoryFeedback(.impact(weight: .medium), trigger: taps)
     }
 }
 
@@ -3530,33 +3530,6 @@ private struct ModemDeckInCallKeypad: View {
 
     private var columnSpacing: CGFloat { (keySize * 0.32).rounded() }
     private var gridWidth: CGFloat { 3 * keySize + 2 * columnSpacing }
-}
-
-// iOS 17+ effects. Haptics are not motion; symbol effects are gated by callers on Reduce Motion.
-extension View {
-    @ViewBuilder func modemDeckSelectionFeedback<Trigger: Equatable>(_ trigger: Trigger) -> some View {
-        if #available(iOS 17.0, *) { sensoryFeedback(.selection, trigger: trigger) } else { self }
-    }
-
-    @ViewBuilder func modemDeckImpactFeedback<Trigger: Equatable>(_ trigger: Trigger) -> some View {
-        if #available(iOS 17.0, *) { sensoryFeedback(.impact(weight: .medium), trigger: trigger) } else { self }
-    }
-
-    @ViewBuilder func modemDeckPulse(_ active: Bool) -> some View {
-        if #available(iOS 17.0, *) { symbolEffect(.pulse, isActive: active) } else { self }
-    }
-
-    @ViewBuilder func modemDeckVariableColor(_ active: Bool) -> some View {
-        if #available(iOS 17.0, *) { symbolEffect(.variableColor.iterative, isActive: active) } else { self }
-    }
-
-    @ViewBuilder func modemDeckCallBarSurface() -> some View {
-        if #available(iOS 26.0, *) {
-            glassEffect(.regular, in: RoundedRectangle.modemDeck(ModemDeckRadius.large))
-        } else {
-            background(.thickMaterial, in: RoundedRectangle.modemDeck(ModemDeckRadius.large))
-        }
-    }
 }
 
 /// Play/pause with elapsed time, a scrubber once audio is loaded, and 15-second skips.

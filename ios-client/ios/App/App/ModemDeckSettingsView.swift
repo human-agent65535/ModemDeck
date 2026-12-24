@@ -707,7 +707,7 @@ private struct ModemDeckPreferencesSettingsView: View {
             }
         }
         .onAppear { synchronize() }
-        .onChange(of: controller.bootstrap) { _ in synchronize() }
+        .onChange(of: controller.bootstrap) { synchronize() }
         .task { await contactsStore.load() }
     }
 
@@ -2129,7 +2129,7 @@ private struct ModemDeckContactImportSettingsView: View {
                     .padding(.horizontal, 18)
             }
         }
-        .onChange(of: importer.pendingCount) { count in
+        .onChange(of: importer.pendingCount) { _, count in
             showingImportConfirmation = count > 0
         }
         .alert(

@@ -44,6 +44,8 @@ sudo ./install.sh
 
 ### 原生 iOS 客户端
 
+需要 iOS 26 或 iPadOS 26 及以上版本。
+
 | iPhone 消息 | iPhone 拨号：呼叫或发短信 | iPhone Duo 外屏 |
 | --- | --- | --- |
 | ![iPhone 消息列表与底部标签栏](docs/images/readme-ios-messages.jpg) | ![iPhone 拨号盘匹配联系人并可发短信](docs/images/readme-ios-keypad.jpg) | ![iPhone Duo 外屏，按钮位于右侧栏](docs/images/readme-ios-duo-cover.jpg) |
@@ -256,6 +258,8 @@ covered in the [deployment guide](deploy/README.md).
 | Concurrent calls: two busy lines and call switching | ![Desktop concurrent-call line switcher](docs/images/readme-multi-call.jpg) | ![Mobile concurrent-call line switcher](docs/images/readme-multi-call-mobile.jpg) |
 
 ### Native iOS client
+
+Requires iOS 26 or iPadOS 26 or later.
 
 | iPhone messages | iPhone keypad: call or text | iPhone Duo outer screen |
 | --- | --- | --- |

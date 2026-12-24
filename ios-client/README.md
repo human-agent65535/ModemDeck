@@ -1,8 +1,8 @@
 # ModemDeck iOS
 
-Universal SwiftUI client for iPhone and iPad. The app uses the same authenticated
-ModemDeck API as Web, while Keychain pairing, APNs, PushKit, CallKit, and WSS/Opus
-call audio remain native platform services.
+Universal SwiftUI client for iPhone and iPad with iOS 26 or later. The app uses
+the same authenticated ModemDeck API as Web, while Keychain pairing, APNs,
+PushKit, CallKit, and WSS/Opus call audio remain native platform services.
 
 ## UAT milestone
 
@@ -223,9 +223,7 @@ shared read/favorite state, delete confirmation and recording cleanup,
 foreground refresh, edge-back navigation, and automatic recovery with cached
 history. No UI-test code or fixture credential is included in the app target.
 
-Use a disposable Pro Max or iPad Pro simulator running iOS 17 or later, as
-required by Xcode's UI-test framework; the app's deployment target is
-unchanged. Generate the temporary TLS
+Use a disposable Pro Max or iPad Pro simulator. Generate the temporary TLS
 certificate as above and trust it on that simulator only, using its explicit
 UUID instead of `booted`. Start this opt-in fixture server in another terminal:
 

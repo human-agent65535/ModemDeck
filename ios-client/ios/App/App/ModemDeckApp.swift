@@ -198,8 +198,7 @@ private struct ModemDeckInteractivePopSupport: UIViewControllerRepresentable {
             edgeGesture = gesture
             gesture.delegate = self
             gesture.isEnabled = true
-            if #available(iOS 26.0, *),
-               let gesture = navigationController.interactiveContentPopGestureRecognizer {
+            if let gesture = navigationController.interactiveContentPopGestureRecognizer {
                 if gesture.delegate !== self { previousContentDelegate = gesture.delegate }
                 contentGesture = gesture
                 gesture.delegate = self
@@ -785,7 +784,7 @@ struct ModemDeckRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .modemDeckAuthenticationFailed)) { _ in
             Task { await controller.handleAuthenticationFailure() }
         }
-        .onChange(of: callController.call?.id) { callID in
+        .onChange(of: callController.call?.id) { _, callID in
             guard callID != nil else { return }
             callExpanded = true
             UIApplication.shared.sendAction(
@@ -1015,7 +1014,7 @@ private struct ModemDeckSectionRoot: View {
         .environment(\.modemDeckSwipeResetRevision, navigation.swipeResetRevision)
         // Unfolding a Duo, rotating or resizing an iPad keeps what was open: a pushed detail
         // becomes the side-by-side selection, and the selection becomes a push again on the way back.
-        .onChange(of: usesSplitWorkspace) { split in
+        .onChange(of: usesSplitWorkspace) { _, split in
             if split {
                 if let index = navigation.path.firstIndex(of: .recordings) {
                     navigation.path.removeSubrange(index...)
@@ -1038,7 +1037,7 @@ private struct ModemDeckSectionRoot: View {
             }
         }
         .environment(\.modemDeckOpenSettings, openSettings)
-        .onChange(of: controller.callsNavigationRevision) { _ in
+        .onChange(of: controller.callsNavigationRevision) {
             if section == .calls {
                 navigation.path.removeAll()
                 navigation.page = nil
@@ -1132,8 +1131,8 @@ private struct ModemDeckWorkspaceShell: View {
             presentRequestedSettings()
             presentRequestedDialer()
         }
-        .onChange(of: controller.dialRequestRevision) { _ in presentRequestedDialer() }
-        .onChange(of: controller.selectedSection) { section in
+        .onChange(of: controller.dialRequestRevision) { presentRequestedDialer() }
+        .onChange(of: controller.selectedSection) { _, section in
             presentRequestedSettings()
             UIApplication.shared.sendAction(
                 #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
@@ -1172,36 +1171,21 @@ private struct ModemDeckWorkspaceShell: View {
         )
     }
 
-    @ViewBuilder
     private var tabs: some View {
-        if #available(iOS 18.0, *) {
-            TabView(selection: selection) {
-                ForEach(ModemDeckSection.tabSections) { section in
-                    Tab(section.title(controller), systemImage: section.systemImage, value: section) {
-                        tabContent(section)
-                    }
-                    .badge(badges.count(for: section))
-                }
-                // The system sets this one button apart at the end of the tab bar.
-                Tab(controller.text("拨号", "Dial"), systemImage: "circle.grid.3x3.fill",
-                    value: ModemDeckSection.dial, role: .search) {
-                    Color.mdBackground
-                }
-            }
-            .tabViewStyle(.sidebarAdaptable)
-        } else {
-            TabView(selection: selection) {
-                ForEach(ModemDeckSection.tabSections) { section in
+        TabView(selection: selection) {
+            ForEach(ModemDeckSection.tabSections) { section in
+                Tab(section.title(controller), systemImage: section.systemImage, value: section) {
                     tabContent(section)
-                        .tabItem { Label(section.title(controller), systemImage: section.systemImage) }
-                        .badge(badges.count(for: section))
-                        .tag(section)
                 }
+                .badge(badges.count(for: section))
+            }
+            // The system sets this one button apart at the end of the tab bar.
+            Tab(controller.text("拨号", "Dial"), systemImage: "circle.grid.3x3.fill",
+                value: ModemDeckSection.dial, role: .search) {
                 Color.mdBackground
-                    .tabItem { Label(controller.text("拨号", "Dial"), systemImage: "circle.grid.3x3.fill") }
-                    .tag(ModemDeckSection.dial)
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
     }
 
     private var settingsSheet: some View {
@@ -1330,21 +1314,15 @@ struct ModemDeckSplitColumns<ListColumn: View, DetailColumn: View>: View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             list()
                 .navigationSplitViewColumnWidth(listWidth)
-                .modemDeckRemovingSidebarToggle()
+                // The list column always shows; there is nothing for a sidebar toggle to hide.
+                .toolbar(removing: .sidebarToggle)
         } detail: {
             ModemDeckSplitDetailStack(controller: controller, navigation: navigation ?? ModemDeckSectionNavigation()) {
                 detail().modifier(ModemDeckDetailSettingsButton(controller: controller))
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .onChange(of: detailID) { _ in navigation?.path.removeAll() }
-    }
-}
-
-private extension View {
-    /// The list column always shows; there is nothing for a sidebar toggle to hide.
-    @ViewBuilder func modemDeckRemovingSidebarToggle() -> some View {
-        if #available(iOS 17.0, *) { toolbar(removing: .sidebarToggle) } else { self }
+        .onChange(of: detailID) { navigation?.path.removeAll() }
     }
 }
 
@@ -1808,7 +1786,7 @@ struct ModemDeckCollectionHeader<Actions: View>: View {
                 page
             }
         }
-        .onChange(of: selecting) { selecting in
+        .onChange(of: selecting) { _, selecting in
             guard !selecting else { return }
             barButtonsSettling = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { barButtonsSettling = false }
@@ -1858,7 +1836,7 @@ struct ModemDeckCollectionHeader<Actions: View>: View {
                     }
                 }
             }
-            .onChange(of: controller.selectedSection) { _ in
+            .onChange(of: controller.selectedSection) {
                 UIApplication.shared.sendAction(
                     #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
                 )
@@ -1866,8 +1844,7 @@ struct ModemDeckCollectionHeader<Actions: View>: View {
     }
 
     private var showsSearchButton: Bool {
-        guard #available(iOS 17.0, *) else { return false }
-        return minimizedSearch && !searchOpen && query.isEmpty
+        minimizedSearch && !searchOpen && query.isEmpty
     }
 }
 
@@ -1882,23 +1859,19 @@ private struct ModemDeckCollectionSearch: ViewModifier {
     @Binding var presented: Bool
 
     func body(content: Content) -> some View {
-        if #available(iOS 17.0, *) {
-            if minimized && !open && query.isEmpty {
-                content
-            } else {
-                content
-                    .searchable(
-                        text: $query,
-                        isPresented: $presented,
-                        placement: .navigationBarDrawer(displayMode: minimized ? .always : .automatic),
-                        prompt: prompt
-                    )
-                    .onChange(of: presented) { active in
-                        if !active && query.isEmpty { open = false }
-                    }
-            }
+        if minimized && !open && query.isEmpty {
+            content
         } else {
-            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
+            content
+                .searchable(
+                    text: $query,
+                    isPresented: $presented,
+                    placement: .navigationBarDrawer(displayMode: minimized ? .always : .automatic),
+                    prompt: prompt
+                )
+                .onChange(of: presented) { _, active in
+                    if !active && query.isEmpty { open = false }
+                }
         }
     }
 }
