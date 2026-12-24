@@ -48,12 +48,10 @@ func (api *API) browserCallTest(response http.ResponseWriter, request *http.Requ
 }
 
 // browserCallTestUser groups every login session of one account with its iOS
-// tests. Single-administrator installs have no principal.
+// tests.
 func browserCallTestUser(request *http.Request) string {
-	if principal, ok := auth.PrincipalFromContext(request.Context()); ok && principal.UserID != "" {
-		return calltest.UserKey(principal.UserID)
-	}
-	return calltest.LegacyAdminUser
+	principal, _ := auth.PrincipalFromContext(request.Context())
+	return calltest.UserKey(principal.UserID)
 }
 
 // callTestLanguage maps a locale to the prompt languages bundled with tests.

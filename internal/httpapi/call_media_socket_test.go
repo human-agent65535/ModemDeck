@@ -188,7 +188,7 @@ func TestMediaSocketLeaseAndMobileHeaderAuthentication(t *testing.T) {
 	}
 	defer core.Close(context.Background())
 	repository := &fakeRepository{mobileFound: true, mobilePrincipal: auth.Principal{UserID: "member", Role: auth.RoleMember, IOSPairingEnabled: true, AllowedLineIDs: []string{"line"}}, callLineID: "line"}
-	api, err := New(repository, Options{disableAuthentication: true, CallMedia: &httpSocketMedia{core: core}, CallLeases: &fakeCallLeases{err: calllease.ErrNotOwner}})
+	api, err := New(repository, Options{testPrincipal: testAdmin, CallMedia: &httpSocketMedia{core: core}, CallLeases: &fakeCallLeases{err: calllease.ErrNotOwner}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestMobileTestSocketUsesSharedRuntimeWithoutTURN(t *testing.T) {
 		t.Fatal(err)
 	}
 	repository := &fakeRepository{mobileFound: true, mobilePrincipal: auth.Principal{UserID: "user", Role: auth.RoleMember, IOSPairingEnabled: true}, iosCurrentCredentialID: "phone"}
-	api, err := New(repository, Options{CallTests: service, disableAuthentication: true})
+	api, err := New(repository, Options{CallTests: service, testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestMediaSocketRevalidatesRevocationDuringHandshakeAndAttach(t *testing.T) 
 			if !duringAttach {
 				close(media.release)
 			}
-			api, err := New(&fakeRepository{}, Options{CallMedia: media, CallLeases: leases, disableAuthentication: true})
+			api, err := New(&fakeRepository{}, Options{CallMedia: media, CallLeases: leases, testPrincipal: testAdmin})
 			if err != nil {
 				t.Fatal(err)
 			}

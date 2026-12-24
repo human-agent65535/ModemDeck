@@ -64,6 +64,9 @@ type UserCredentials struct {
 	Enabled      bool
 }
 
+// UserSessionRecord is the complete session representation exposed to the
+// persistence layer. It deliberately contains digests rather than either
+// plaintext token.
 type UserSessionRecord struct {
 	UserID             string
 	SessionTokenDigest SessionTokenDigest
@@ -73,67 +76,4 @@ type UserSessionRecord struct {
 	UserAgent          string
 	AccessIP           string
 	AccessHost         string
-}
-
-// SessionMetadataRepository updates the non-authoritative client facts that
-// are shown in account security. They describe the most recent observation of
-// a session and must never be used as an authentication binding.
-type SessionMetadataRepository interface {
-	UpdateSessionMetadata(
-		ctx context.Context,
-		digest SessionTokenDigest,
-		client SessionClient,
-		lastSeenAt time.Time,
-	) error
-}
-
-// UserSessionMetadataRepository is the multi-user equivalent of
-// SessionMetadataRepository.
-type UserSessionMetadataRepository interface {
-	UpdateUserSessionMetadata(
-		ctx context.Context,
-		userID string,
-		digest SessionTokenDigest,
-		client SessionClient,
-		lastSeenAt time.Time,
-	) error
-}
-
-type MultiUserRepository interface {
-	UserCredentialsByUsername(
-		ctx context.Context,
-		username string,
-	) (credentials UserCredentials, found bool, err error)
-	UserCredentialsByID(
-		ctx context.Context,
-		userID string,
-	) (credentials UserCredentials, found bool, err error)
-	CreateUserSessionIfPasswordHash(
-		ctx context.Context,
-		expectedPasswordHash string,
-		session UserSessionRecord,
-	) (created bool, err error)
-	UserSessionByTokenDigest(
-		ctx context.Context,
-		digest SessionTokenDigest,
-	) (session UserSessionRecord, principal Principal, found bool, err error)
-	ReplaceUserPasswordHashIfCurrentAndRevokeSessions(
-		ctx context.Context,
-		userID, expectedPasswordHash, replacementPasswordHash string,
-	) (replaced bool, err error)
-}
-
-type SessionManagementRepository interface {
-	MultiUserRepository
-	UserSessions(ctx context.Context, userID string) ([]UserSessionRecord, error)
-	DeleteUserSession(
-		ctx context.Context,
-		userID string,
-		digest SessionTokenDigest,
-	) (deleted bool, err error)
-	DeleteOtherUserSessions(
-		ctx context.Context,
-		userID string,
-		currentDigest SessionTokenDigest,
-	) ([]SessionTokenDigest, error)
 }

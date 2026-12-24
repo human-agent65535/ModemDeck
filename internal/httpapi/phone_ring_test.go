@@ -114,7 +114,7 @@ func TestPhoneRingsOncePerCall(t *testing.T) {
 				}
 				api, err := New(repository, Options{
 					Communications: &fakeCommunications{}, RuntimeEvents: state, CallLeases: leases, CallFollowers: push,
-					disableAuthentication: true,
+					testPrincipal: testAdmin,
 				})
 				if err != nil {
 					t.Fatal(err)

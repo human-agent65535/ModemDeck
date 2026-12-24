@@ -297,36 +297,36 @@ type NetworkService interface {
 }
 
 type Options struct {
-	HealthProbe           HealthProbe
-	Capabilities          CapabilitySource
-	Communications        CommunicationService
-	DeviceConfigurations  DeviceConfigurationService
-	LineServices          LineService
-	CallPolicies          CallPolicyService
-	MessagePolicies       MessagePolicyService
-	CallMedia             CallMediaService
-	CallLeases            CallLeaseService
-	Recording             RecordingService
-	Network               NetworkService
-	TelegramSettings      TelegramSettingsService
-	TLSSettings           TLSSettingsService
-	CloudflareOriginTLS   CloudflareOriginTLSService
-	MobilePairing         mobilepairing.Availability
-	IOSCallTests          IOSCallTestService
-	CallTests             *calltest.Service
-	MessageBadgeSync      MessageBadgeSyncService
-	CallFollowers         CallFollowerService
-	Authenticator         Authenticator
-	SetupCodeFile         string
-	SecureCookies         bool
-	Logger                *slog.Logger
-	DiagnosticLogs        diagnostics.LogSource
-	MessageEvents         messageevents.Source
-	RuntimeEvents         runtimeevents.Source
-	UpdateChecker         UpdateChecker
-	UpdateManager         UpdateManager
-	ApplicationVersion    string
-	disableAuthentication bool
+	HealthProbe          HealthProbe
+	Capabilities         CapabilitySource
+	Communications       CommunicationService
+	DeviceConfigurations DeviceConfigurationService
+	LineServices         LineService
+	CallPolicies         CallPolicyService
+	MessagePolicies      MessagePolicyService
+	CallMedia            CallMediaService
+	CallLeases           CallLeaseService
+	Recording            RecordingService
+	Network              NetworkService
+	TelegramSettings     TelegramSettingsService
+	TLSSettings          TLSSettingsService
+	CloudflareOriginTLS  CloudflareOriginTLSService
+	MobilePairing        mobilepairing.Availability
+	IOSCallTests         IOSCallTestService
+	CallTests            *calltest.Service
+	MessageBadgeSync     MessageBadgeSyncService
+	CallFollowers        CallFollowerService
+	Authenticator        Authenticator
+	SetupCodeFile        string
+	SecureCookies        bool
+	Logger               *slog.Logger
+	DiagnosticLogs       diagnostics.LogSource
+	MessageEvents        messageevents.Source
+	RuntimeEvents        runtimeevents.Source
+	UpdateChecker        UpdateChecker
+	UpdateManager        UpdateManager
+	ApplicationVersion   string
+	testPrincipal        auth.Principal
 }
 
 type API struct {
@@ -361,6 +361,7 @@ type API struct {
 	streamsClosed              context.Context
 	closeStreams               context.CancelFunc
 	streamAuthInterval         time.Duration
+	testPrincipal              auth.Principal
 	logger                     *slog.Logger
 	diagnosticLogs             diagnostics.LogSource
 	messageEvents              messageevents.Source
@@ -375,7 +376,7 @@ func New(repository Repository, options Options) (*API, error) {
 	if repository == nil {
 		return nil, ErrRepositoryRequired
 	}
-	if options.Authenticator == nil && !options.disableAuthentication {
+	if options.Authenticator == nil && options.testPrincipal.UserID == "" {
 		return nil, ErrAuthenticatorRequired
 	}
 	logger := options.Logger
@@ -417,6 +418,7 @@ func New(repository Repository, options Options) (*API, error) {
 		streamsClosed:              streamsClosed,
 		closeStreams:               closeStreams,
 		streamAuthInterval:         eventStreamAuthenticationInterval,
+		testPrincipal:              options.testPrincipal,
 		logger:                     logger,
 		diagnosticLogs:             options.DiagnosticLogs,
 		messageEvents:              options.MessageEvents,
@@ -689,12 +691,10 @@ func (api *API) bootstrap(response http.ResponseWriter, request *http.Request) {
 		api.writeInternalError(response, request, "load line settings", err)
 		return
 	}
-	if principal, exists := auth.PrincipalFromContext(request.Context()); exists {
-		if !principal.CanAccessLine(lineSettings.DefaultLineID) {
-			lineSettings.DefaultLineID = ""
-			if len(lines) > 0 {
-				lineSettings.DefaultLineID = lines[0].ID
-			}
+	if !canAccessLine(request.Context(), lineSettings.DefaultLineID) {
+		lineSettings.DefaultLineID = ""
+		if len(lines) > 0 {
+			lineSettings.DefaultLineID = lines[0].ID
 		}
 	}
 	systemSettings, err := api.repository.SystemSettings(request.Context())
@@ -786,15 +786,12 @@ func (api *API) projectCommunicationProjection(
 	lines := filterLinesForPrincipal(request.Context(), projection.Lines)
 	lineCatalog := filterLinesForPrincipal(request.Context(), projection.LineCatalog)
 	capabilities := projection.Capabilities
-	if _, scoped := auth.PrincipalFromContext(request.Context()); scoped &&
-		api.communications != nil &&
-		capabilities.AgentConnected {
+	if api.communications != nil && capabilities.AgentConnected {
 		mediaAvailable := capabilities.WSSAudio
 		capabilities = capabilitiesForLines(lines)
 		capabilities.WSSAudio = capabilities.WSSAudio && mediaAvailable
 	}
-	if principal, exists := auth.PrincipalFromContext(request.Context()); !exists ||
-		isMobileRequest(request) ||
+	if principal, _ := auth.PrincipalFromContext(request.Context()); isMobileRequest(request) ||
 		!principal.IsAdmin() {
 		projection.LineCatalog = lineCatalog
 	}
@@ -1010,9 +1007,8 @@ func (api *API) contactIndex(response http.ResponseWriter, request *http.Request
 	// Stable-line merges can change a preferred line without advancing the
 	// durable watermark, so validate the representation itself.
 	digest := sha256.New()
-	if principal, ok := auth.PrincipalFromContext(request.Context()); ok {
-		_, _ = io.WriteString(digest, principal.UserID)
-	}
+	principal, _ := auth.PrincipalFromContext(request.Context())
+	_, _ = io.WriteString(digest, principal.UserID)
 	_, _ = digest.Write([]byte{0})
 	_, _ = digest.Write(body)
 	etag := fmt.Sprintf(`W/"%x"`, digest.Sum(nil))

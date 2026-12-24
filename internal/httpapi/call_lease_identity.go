@@ -60,11 +60,11 @@ func (api *API) callLeaseOwner(ctx context.Context) (calllease.Owner, error) {
 	if err != nil {
 		return calllease.Owner{}, err
 	}
-	subjectID := holderID
-	if principal, ok := auth.PrincipalFromContext(ctx); ok {
-		subjectID = principal.UserID
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok {
+		return calllease.Owner{}, errCallLeaseSessionUnavailable
 	}
-	return calllease.Owner{HolderID: holderID, SubjectID: subjectID}, nil
+	return calllease.Owner{HolderID: holderID, SubjectID: principal.UserID}, nil
 }
 
 func callLeaseHolderForSessionToken(token auth.SessionToken) string {

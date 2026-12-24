@@ -39,7 +39,7 @@ func TestLivenessDoesNotDependOnDatabaseOrHardware(t *testing.T) {
 	probe := &fakeHealthProbe{err: errors.New("agent socket unavailable")}
 	api, err := New(
 		&fakeRepository{pingError: errors.New("database unavailable")},
-		Options{HealthProbe: probe, disableAuthentication: true},
+		Options{HealthProbe: probe, testPrincipal: testAdmin},
 	)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -74,7 +74,7 @@ func TestReadinessUsesCommunicationServiceHealthProbe(t *testing.T) {
 	}
 	api, err := New(
 		&fakeRepository{},
-		Options{Communications: communications, disableAuthentication: true},
+		Options{Communications: communications, testPrincipal: testAdmin},
 	)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -101,7 +101,7 @@ func TestReadinessAllowsNoPhysicalModems(t *testing.T) {
 	probe := &fakeHealthProbe{health: readyAgentHealth()}
 	api, err := New(
 		&fakeRepository{},
-		Options{HealthProbe: probe, disableAuthentication: true},
+		Options{HealthProbe: probe, testPrincipal: testAdmin},
 	)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -217,7 +217,7 @@ func TestReadinessReportsDependencyFailures(t *testing.T) {
 
 			api, err := New(
 				test.repository,
-				Options{HealthProbe: test.probe, disableAuthentication: true},
+				Options{HealthProbe: test.probe, testPrincipal: testAdmin},
 			)
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
@@ -247,7 +247,7 @@ func TestReadinessReportsDependencyFailures(t *testing.T) {
 func TestHealthEndpointsOnlyAllowGET(t *testing.T) {
 	t.Parallel()
 
-	api, err := New(&fakeRepository{}, Options{disableAuthentication: true})
+	api, err := New(&fakeRepository{}, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

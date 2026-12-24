@@ -115,7 +115,7 @@ func (api *API) runtimeEventStream(response http.ResponseWriter, request *http.R
 		writeError(response, http.StatusInternalServerError, "stream_unavailable", "Streaming is unavailable", "")
 		return
 	}
-	principal, scoped, authorized := api.authorizeEventStream(response, request, false)
+	principal, authorized := api.authorizeEventStream(response, request, false)
 	if !authorized {
 		return
 	}
@@ -135,7 +135,6 @@ func (api *API) runtimeEventStream(response http.ResponseWriter, request *http.R
 			request,
 			flusher,
 			principal,
-			scoped,
 			expectedCallID,
 		)
 		return
@@ -163,7 +162,6 @@ func (api *API) runtimeEventStream(response http.ResponseWriter, request *http.R
 		flusher,
 		request,
 		principal,
-		scoped,
 		current,
 		runtimeevents.AllSections,
 	) {
@@ -185,7 +183,7 @@ func (api *API) runtimeEventStream(response http.ResponseWriter, request *http.R
 	defer stopUpdateMonitoring()
 	writeCurrentUpdate := func() (bool, bool, bool) {
 		if api.updateManager == nil || expectedUpdateID == "" ||
-			(scoped && !principal.IsAdmin()) {
+			!principal.IsAdmin() {
 			return true, false, true
 		}
 		ctx, cancel := context.WithTimeout(request.Context(), runtimeUpdateStatusTimeout)
@@ -208,7 +206,7 @@ func (api *API) runtimeEventStream(response http.ResponseWriter, request *http.R
 	}
 	syncUpdateMonitoring := func() bool {
 		if api.updateManager == nil || expectedUpdateID == "" ||
-			(scoped && !principal.IsAdmin()) {
+			!principal.IsAdmin() {
 			stopUpdateMonitoring()
 			return true
 		}
@@ -249,7 +247,6 @@ func (api *API) runtimeEventStream(response http.ResponseWriter, request *http.R
 				flusher,
 				request,
 				principal,
-				scoped,
 				signal,
 				signal.Sections,
 			) {
@@ -268,21 +265,19 @@ func (api *API) runtimeEventStream(response http.ResponseWriter, request *http.R
 				stopUpdateMonitoring()
 			}
 		case <-authentication.C:
-			refreshedPrincipal, refreshedScoped, err := api.currentStreamAccess(request, false)
+			refreshedPrincipal, err := api.currentStreamAccess(request, false)
 			if err != nil {
 				return
 			}
-			if sameStreamAccess(principal, scoped, refreshedPrincipal, refreshedScoped) {
+			if reflect.DeepEqual(principal, refreshedPrincipal) {
 				continue
 			}
 			principal = refreshedPrincipal
-			scoped = refreshedScoped
 			if !api.writeRuntimeState(
 				response,
 				flusher,
 				request,
 				principal,
-				scoped,
 				current,
 				runtimeevents.AllSections,
 			) {
@@ -309,7 +304,6 @@ func (api *API) runtimeCallEventStream(
 	request *http.Request,
 	flusher http.Flusher,
 	principal auth.Principal,
-	scoped bool,
 	callID string,
 ) {
 	repository, ok := api.repository.(runtimeCallStateRepository)
@@ -317,9 +311,7 @@ func (api *API) runtimeCallEventStream(
 		writeError(response, http.StatusServiceUnavailable, "call_state_unavailable", "Call state is unavailable", "")
 		return
 	}
-	if scoped {
-		request = request.WithContext(auth.ContextWithPrincipal(request.Context(), principal))
-	}
+	request = request.WithContext(auth.ContextWithPrincipal(request.Context(), principal))
 	_, updates, cancel := api.runtimeEvents.Subscribe()
 	defer cancel()
 	state, err := api.currentRuntimeCallState(request, repository, callID)
@@ -376,15 +368,11 @@ func (api *API) runtimeCallEventStream(
 				return
 			}
 		case <-authentication.C:
-			refreshedPrincipal, refreshedScoped, err := api.currentStreamAccess(request, false)
+			refreshedPrincipal, err := api.currentStreamAccess(request, false)
 			if err != nil {
 				return
 			}
-			principal = refreshedPrincipal
-			scoped = refreshedScoped
-			if scoped {
-				request = request.WithContext(auth.ContextWithPrincipal(request.Context(), principal))
-			}
+			request = request.WithContext(auth.ContextWithPrincipal(request.Context(), refreshedPrincipal))
 			state, err = api.currentRuntimeCallState(request, repository, callID)
 			if err != nil {
 				return
@@ -500,13 +488,10 @@ func (api *API) writeRuntimeState(
 	flusher http.Flusher,
 	request *http.Request,
 	principal auth.Principal,
-	scoped bool,
 	signal runtimeevents.Signal,
 	sections runtimeevents.Section,
 ) bool {
-	if scoped {
-		request = request.WithContext(auth.ContextWithPrincipal(request.Context(), principal))
-	}
+	request = request.WithContext(auth.ContextWithPrincipal(request.Context(), principal))
 	current := api.currentRuntimeState(signal, sections)
 	state := runtimeStateResponse{
 		Epoch:        current.Signal.Epoch,
@@ -540,13 +525,10 @@ func (api *API) writeRuntimeState(
 	}
 
 	if sections&runtimeevents.SectionNetwork != 0 && current.Network != nil {
-		status := current.Network.Status
-		proxies := current.Network.Proxies
-		if _, scoped := auth.PrincipalFromContext(request.Context()); scoped {
-			status = filterNetworkStatusForPrincipal(request, status, proxies)
+		state.Network = &runtimeNetworkState{
+			Status:  filterNetworkStatusForPrincipal(request, current.Network.Status, current.Network.Proxies),
+			Proxies: filterProxiesForPrincipal(request, current.Network.Proxies),
 		}
-		proxies = filterProxiesForPrincipal(request, proxies)
-		state.Network = &runtimeNetworkState{Status: status, Proxies: proxies}
 	}
 
 	if sections&runtimeevents.SectionCalls != 0 && current.CallsReady {

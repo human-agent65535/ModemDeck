@@ -16,7 +16,7 @@ func TestCallHistoryResponseAlwaysReportsRecordings(t *testing.T) {
 		{ID: "call-recorded", LineID: "line-main", HasRecordings: true},
 		{ID: "call-plain", LineID: "line-main"},
 	}}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

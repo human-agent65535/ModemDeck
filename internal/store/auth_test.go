@@ -39,7 +39,8 @@ func TestAuthStorePasswordAndSessionLifecycle(t *testing.T) {
 	}
 
 	createdAt := time.Date(2026, 7, 23, 1, 2, 3, 0, time.UTC)
-	session := auth.SessionRecord{
+	session := auth.UserSessionRecord{
+		UserID:             auth.InitialAdminUserID,
 		SessionTokenDigest: auth.SessionTokenDigest{1, 2, 3},
 		CSRFTokenDigest:    auth.CSRFTokenDigest{4, 5, 6},
 		CreatedAt:          createdAt,
@@ -48,17 +49,20 @@ func TestAuthStorePasswordAndSessionLifecycle(t *testing.T) {
 		AccessIP:           "192.0.2.7",
 		AccessHost:         "call.example.test",
 	}
-	created, err = repository.CreateSessionIfPasswordHash(ctx, "wrong-hash", session)
+	created, err = repository.CreateUserSessionIfPasswordHash(ctx, "wrong-hash", session)
 	if err != nil || created {
-		t.Fatalf("CreateSessionIfPasswordHash(wrong) = %v, %v", created, err)
+		t.Fatalf("CreateUserSessionIfPasswordHash(wrong) = %v, %v", created, err)
 	}
-	created, err = repository.CreateSessionIfPasswordHash(ctx, "hash-1", session)
+	created, err = repository.CreateUserSessionIfPasswordHash(ctx, "hash-1", session)
 	if err != nil || !created {
-		t.Fatalf("CreateSessionIfPasswordHash() = %v, %v", created, err)
+		t.Fatalf("CreateUserSessionIfPasswordHash() = %v, %v", created, err)
 	}
-	stored, found, err := repository.SessionByTokenDigest(ctx, session.SessionTokenDigest)
+	stored, principal, found, err := repository.UserSessionByTokenDigest(ctx, session.SessionTokenDigest)
 	if err != nil || !found {
-		t.Fatalf("SessionByTokenDigest() = %+v, %v, %v", stored, found, err)
+		t.Fatalf("UserSessionByTokenDigest() = %+v, %v, %v", stored, found, err)
+	}
+	if principal.UserID != auth.InitialAdminUserID || principal.Username != "owner" || !principal.IsAdmin() {
+		t.Fatalf("user of the session = %+v", principal)
 	}
 	if stored.CSRFTokenDigest != session.CSRFTokenDigest ||
 		!stored.CreatedAt.Equal(session.CreatedAt) ||
@@ -69,14 +73,14 @@ func TestAuthStorePasswordAndSessionLifecycle(t *testing.T) {
 		t.Fatalf("stored session = %+v, want %+v", stored, session)
 	}
 	updatedAt := createdAt.Add(6 * time.Minute)
-	if err := repository.UpdateSessionMetadata(ctx, session.SessionTokenDigest, auth.SessionClient{
+	if err := repository.UpdateUserSessionMetadata(ctx, session.UserID, session.SessionTokenDigest, auth.SessionClient{
 		UserAgent:  "Updated Browser",
 		AccessIP:   "198.51.100.7",
 		AccessHost: "updated.example.test",
 	}, updatedAt); err != nil {
-		t.Fatalf("UpdateSessionMetadata() error = %v", err)
+		t.Fatalf("UpdateUserSessionMetadata() error = %v", err)
 	}
-	stored, found, err = repository.SessionByTokenDigest(ctx, session.SessionTokenDigest)
+	stored, _, found, err = repository.UserSessionByTokenDigest(ctx, session.SessionTokenDigest)
 	if err != nil || !found ||
 		!stored.LastSeenAt.Equal(updatedAt) ||
 		stored.UserAgent != "Updated Browser" ||
@@ -85,25 +89,27 @@ func TestAuthStorePasswordAndSessionLifecycle(t *testing.T) {
 		t.Fatalf("updated session = %+v, found %t, err %v", stored, found, err)
 	}
 
-	if replaced, err := repository.ReplaceAdminPasswordHashIfCurrentAndRevokeSessions(
+	if replaced, err := repository.ReplaceUserPasswordHashIfCurrentAndRevokeSessions(
 		ctx,
+		session.UserID,
 		"wrong-hash",
 		"hash-2",
 	); err != nil || replaced {
 		t.Fatalf("conditional replacement with stale hash = %v, %v", replaced, err)
 	}
-	if _, found, err := repository.SessionByTokenDigest(ctx, session.SessionTokenDigest); err != nil || !found {
+	if _, _, found, err := repository.UserSessionByTokenDigest(ctx, session.SessionTokenDigest); err != nil || !found {
 		t.Fatalf("stale replacement revoked session; found = %v, err = %v", found, err)
 	}
-	if replaced, err := repository.ReplaceAdminPasswordHashIfCurrentAndRevokeSessions(
+	if replaced, err := repository.ReplaceUserPasswordHashIfCurrentAndRevokeSessions(
 		ctx,
+		session.UserID,
 		"hash-1",
 		"hash-2",
 	); err != nil || !replaced {
 		t.Fatalf("conditional replacement = %v, %v", replaced, err)
 	}
-	if _, found, err := repository.SessionByTokenDigest(ctx, session.SessionTokenDigest); err != nil || found {
-		t.Fatalf("revoked SessionByTokenDigest() found = %v, err = %v", found, err)
+	if _, _, found, err := repository.UserSessionByTokenDigest(ctx, session.SessionTokenDigest); err != nil || found {
+		t.Fatalf("revoked UserSessionByTokenDigest() found = %v, err = %v", found, err)
 	}
 	if err := repository.DeleteSessionByTokenDigest(ctx, session.SessionTokenDigest); err != nil {
 		t.Fatalf("idempotent DeleteSessionByTokenDigest() error = %v", err)
@@ -114,49 +120,11 @@ func TestAuthStoreRejectsInvalidSession(t *testing.T) {
 	t.Parallel()
 
 	repository, _ := newContactTestStore(t)
-	_, err := repository.CreateSessionIfPasswordHash(context.Background(), "hash", auth.SessionRecord{})
+	_, err := repository.CreateUserSessionIfPasswordHash(
+		context.Background(), "hash", auth.UserSessionRecord{UserID: auth.InitialAdminUserID},
+	)
 	if !errors.Is(err, ErrInvalidAuthSession) {
 		t.Fatalf("error = %v, want ErrInvalidAuthSession", err)
-	}
-}
-
-func TestAuthStoreRotatesSessions(t *testing.T) {
-	t.Parallel()
-
-	repository, database := newContactTestStore(t)
-	ctx := context.Background()
-	if created, err := repository.CreateAdminIfAbsent(ctx, auth.AdminCredentials{
-		Username:     "admin",
-		PasswordHash: "hash",
-	}); err != nil || !created {
-		t.Fatalf("configure administrator = %v, %v", created, err)
-	}
-	base := time.Date(2026, 7, 23, 2, 0, 0, 0, time.UTC)
-	var first auth.SessionTokenDigest
-	for index := 0; index < maxSessionsPerUser+3; index++ {
-		digest := auth.SessionTokenDigest{byte(index + 1)}
-		if index == 0 {
-			first = digest
-		}
-		record := auth.SessionRecord{
-			SessionTokenDigest: digest,
-			CSRFTokenDigest:    auth.CSRFTokenDigest{byte(index + 101)},
-			CreatedAt:          base.Add(time.Duration(index) * time.Second),
-		}
-		created, err := repository.CreateSessionIfPasswordHash(ctx, "hash", record)
-		if err != nil || !created {
-			t.Fatalf("create session %d = %v, %v", index, created, err)
-		}
-	}
-	var count int
-	if err := database.QueryRowContext(ctx, "SELECT COUNT(*) FROM modemdeck_auth_sessions").Scan(&count); err != nil {
-		t.Fatalf("count sessions: %v", err)
-	}
-	if count != maxSessionsPerUser {
-		t.Fatalf("session count = %d, want %d", count, maxSessionsPerUser)
-	}
-	if _, found, err := repository.SessionByTokenDigest(ctx, first); err != nil || found {
-		t.Fatalf("oldest session found = %v, err = %v", found, err)
 	}
 }
 

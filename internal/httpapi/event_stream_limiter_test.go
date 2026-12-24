@@ -170,8 +170,8 @@ func TestEventStreamConnectionLimitReleasesOnCancel(t *testing.T) {
 	t.Parallel()
 
 	api, err := New(&fakeRepository{}, Options{
-		RuntimeEvents:         runtimeevents.NewHub(),
-		disableAuthentication: true,
+		RuntimeEvents: runtimeevents.NewHub(),
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)

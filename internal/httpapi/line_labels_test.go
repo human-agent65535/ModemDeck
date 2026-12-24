@@ -21,7 +21,7 @@ func TestLineLabelResourceUpdatesByStableLineID(t *testing.T) {
 		LineColor:  store.LineColorViolet,
 		DeviceName: "机房模组",
 	}}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -115,7 +115,7 @@ func TestLineLabelResourceRejectsInvalidRequests(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			repository := &fakeRepository{updateLineError: test.storeError}
-			api, err := New(repository, Options{disableAuthentication: true})
+			api, err := New(repository, Options{testPrincipal: testAdmin})
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
 			}

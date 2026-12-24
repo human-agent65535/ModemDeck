@@ -107,9 +107,9 @@ func (api *API) accountSessions(response http.ResponseWriter, request *http.Requ
 			})
 		}
 	}
-	principal, hasPrincipal := auth.PrincipalFromContext(request.Context())
+	principal, _ := auth.PrincipalFromContext(request.Context())
 	pairingRepository, supportsPairing := api.repository.(accountSessionRepository)
-	if hasPrincipal && supportsPairing {
+	if supportsPairing {
 		currentCredentialID := ""
 		if isMobile {
 			var found bool
@@ -239,9 +239,9 @@ func (api *API) revokeOtherAccountSessions(
 		api.endRevokedWebSessionCall(request.Context(), digest)
 	}
 
-	principal, hasPrincipal := auth.PrincipalFromContext(request.Context())
+	principal, _ := auth.PrincipalFromContext(request.Context())
 	pairingRepository, supportsPairing := api.repository.(accountSessionRepository)
-	if hasPrincipal && supportsPairing {
+	if supportsPairing {
 		digests, err := pairingRepository.RevokeAllIOSPairingCredentials(
 			request.Context(),
 			principal.UserID,

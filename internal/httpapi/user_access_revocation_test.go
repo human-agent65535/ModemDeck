@@ -32,7 +32,7 @@ func TestAccessReductionClosesExistingMedia(t *testing.T) {
 			leases := &fakeCallLeases{revokedCallIDs: []string{"call-member"}}
 			media := &fakeCallMedia{}
 			communications := &fakeCommunications{}
-			api, err := New(repository, Options{disableAuthentication: true, CallLeases: leases, Communications: communications, CallMedia: media})
+			api, err := New(repository, Options{testPrincipal: testAdmin, CallLeases: leases, Communications: communications, CallMedia: media})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +97,7 @@ func TestPairingRevocationInvalidatesLiveLease(t *testing.T) {
 	}
 	leases.MediaConnected("call-review")
 	media := &fakeCallMedia{}
-	api, err := New(repository, Options{disableAuthentication: true, CallLeases: leases, Communications: communications, CallMedia: media})
+	api, err := New(repository, Options{testPrincipal: testAdmin, CallLeases: leases, Communications: communications, CallMedia: media})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestPairingCodeIsWorthlessOnceItsPhoneIsPaired(t *testing.T) {
 	if _, err := repository.CreateIOSPairingCredential(ctx, member.ID, digest); err != nil {
 		t.Fatal(err)
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestAccessChangeReportsCallsThatCouldNotBeEnded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repository := &fakeUserRepository{fakeRepository: &fakeRepository{}, users: []store.User{{ID: "member-1", Username: "alice", Role: auth.RoleMember, Enabled: true, IOSPairingEnabled: true, LineIDs: []string{"line-1"}, Revision: 1}}, updateUser: store.User{ID: "member-1", Username: "alice", Role: auth.RoleMember, Enabled: true, Revision: 2}}
 			leases := &fakeCallLeases{err: errors.New("lease store unavailable")}
-			api, err := New(repository, Options{disableAuthentication: true, CallLeases: leases, Communications: &fakeCommunications{}, CallMedia: &fakeCallMedia{}})
+			api, err := New(repository, Options{testPrincipal: testAdmin, CallLeases: leases, Communications: &fakeCommunications{}, CallMedia: &fakeCallMedia{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -205,7 +205,7 @@ func TestAccessChangeReportsCallsThatCouldNotBeEnded(t *testing.T) {
 
 func TestRevocationReportsPreparationThatCouldNotBeReleased(t *testing.T) {
 	leases := cancelFailingCallLeases{fakeCallLeases: &fakeCallLeases{}}
-	api, err := New(&fakeRepository{}, Options{disableAuthentication: true, CallLeases: leases, Communications: &fakeCommunications{}, CallMedia: &fakeCallMedia{}})
+	api, err := New(&fakeRepository{}, Options{testPrincipal: testAdmin, CallLeases: leases, Communications: &fakeCommunications{}, CallMedia: &fakeCallMedia{}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -76,14 +76,14 @@ func TestSetupValidatesCredentials(t *testing.T) {
 }
 
 func TestChangePasswordReplacesHashAndRevokesSessions(t *testing.T) {
-	ctx := context.Background()
+	ctx := ContextWithPrincipal(context.Background(), Principal{UserID: testUserID})
 	currentHash := mustPasswordHash(t, "current password", 0x10)
 	existingDigest := mustSessionDigest(t, 0x20)
 	repository := newMemoryRepository()
 	repository.configured = true
 	repository.username = "admin"
 	repository.passwordHash = currentHash
-	repository.sessions[existingDigest] = SessionRecord{SessionTokenDigest: existingDigest}
+	repository.sessions[existingDigest] = UserSessionRecord{UserID: testUserID, SessionTokenDigest: existingDigest}
 
 	service := mustService(t, repository)
 	service.random = bytes.NewReader(bytes.Repeat([]byte{0x31}, PasswordHashSaltBytes))
@@ -104,7 +104,7 @@ func TestChangePasswordReplacesHashAndRevokesSessions(t *testing.T) {
 }
 
 func TestChangePasswordValidationAndFailures(t *testing.T) {
-	ctx := context.Background()
+	ctx := ContextWithPrincipal(context.Background(), Principal{UserID: testUserID})
 	currentHash := mustPasswordHash(t, "current password", 0x41)
 
 	tests := []struct {
@@ -149,6 +149,13 @@ func TestChangePasswordValidationAndFailures(t *testing.T) {
 			current:     "current password",
 			replacement: "current password",
 			want:        ErrPasswordUnchanged,
+		},
+		{
+			name:        "account disabled",
+			current:     "current password",
+			replacement: "a new secure password",
+			configure:   func(repository *memoryRepository) { repository.disabled = true },
+			want:        ErrInvalidCredentials,
 		},
 		{
 			name:        "password changed concurrently",
@@ -202,6 +209,19 @@ func TestChangePasswordValidationAndFailures(t *testing.T) {
 	}
 }
 
+func TestChangePasswordNeedsASignedInUser(t *testing.T) {
+	repository := newMemoryRepository()
+	repository.configured = true
+	repository.username = "admin"
+	repository.passwordHash = mustPasswordHash(t, "current password", 0x10)
+	service := mustService(t, repository)
+
+	err := service.ChangePassword(context.Background(), "current password", "a new secure password")
+	if !errors.Is(err, ErrUnauthenticated) || repository.conditionalReplaceCalls != 0 {
+		t.Fatalf("ChangePassword() error = %v, replacements = %d", err, repository.conditionalReplaceCalls)
+	}
+}
+
 func TestValidateNewPasswordCountsCharacters(t *testing.T) {
 	t.Parallel()
 
@@ -248,6 +268,9 @@ func TestLoginCreatesIndependentTokensAndDigestOnlyRecord(t *testing.T) {
 	if result.SessionToken == "" || result.CSRFToken == "" {
 		t.Fatal("Login() returned an empty token")
 	}
+	if result.Principal.UserID != testUserID {
+		t.Fatalf("Login() user = %+v", result.Principal)
+	}
 	if string(result.SessionToken) == string(result.CSRFToken) {
 		t.Fatal("session and CSRF tokens are not independent")
 	}
@@ -260,7 +283,7 @@ func TestLoginCreatesIndependentTokensAndDigestOnlyRecord(t *testing.T) {
 		t.Fatalf("create calls = %d, want 1", repository.createCalls)
 	}
 	if repository.createExpectedHash != passwordHash {
-		t.Fatal("CreateSessionIfPasswordHash did not receive the verified hash")
+		t.Fatal("CreateUserSessionIfPasswordHash did not receive the verified hash")
 	}
 
 	sessionDigest := SessionTokenDigest(sha256.Sum256([]byte(result.SessionToken)))
@@ -287,11 +310,11 @@ func TestLoginCreatesIndependentTokensAndDigestOnlyRecord(t *testing.T) {
 }
 
 func TestSessionRecordCannotCarryPlaintextTokens(t *testing.T) {
-	recordType := reflect.TypeFor[SessionRecord]()
+	recordType := reflect.TypeFor[UserSessionRecord]()
 	for index := range recordType.NumField() {
 		field := recordType.Field(index)
 		if strings.Contains(field.Name, "Token") && field.Type.Kind() == reflect.String {
-			t.Fatalf("SessionRecord field %s has string type and could persist a plaintext token", field.Name)
+			t.Fatalf("UserSessionRecord field %s has string type and could persist a plaintext token", field.Name)
 		}
 	}
 }
@@ -317,7 +340,7 @@ func TestLoginFailures(t *testing.T) {
 			want:     ErrInvalidCredentials,
 		},
 		{
-			name:     "admin not configured",
+			name:     "unknown user",
 			password: "password",
 			want:     ErrInvalidCredentials,
 		},
@@ -332,6 +355,17 @@ func TestLoginFailures(t *testing.T) {
 			want: ErrInvalidCredentials,
 		},
 		{
+			name:     "disabled account",
+			password: "password",
+			configure: func(repository *memoryRepository) {
+				repository.configured = true
+				repository.username = "admin"
+				repository.passwordHash = passwordHash
+				repository.disabled = true
+			},
+			want: ErrInvalidCredentials,
+		},
+		{
 			name:     "malformed hash",
 			password: "password",
 			configure: func(repository *memoryRepository) {
@@ -342,10 +376,10 @@ func TestLoginFailures(t *testing.T) {
 			want: ErrInvalidPasswordHash,
 		},
 		{
-			name:     "admin read failure",
+			name:     "user read failure",
 			password: "password",
 			configure: func(repository *memoryRepository) {
-				repository.adminReadErr = storageFailure
+				repository.userReadErr = storageFailure
 			},
 			want:      ErrRepository,
 			wantCause: storageFailure,
@@ -424,7 +458,7 @@ func TestLoginFailures(t *testing.T) {
 			if test.wantCause != nil && !errors.Is(err, test.wantCause) {
 				t.Fatalf("Login() error = %v, want cause %v", err, test.wantCause)
 			}
-			if result != (LoginResult{}) {
+			if !reflect.DeepEqual(result, LoginResult{}) {
 				t.Fatalf("Login() result = %#v, want zero value", result)
 			}
 			if repository.createCalls != test.wantCreates {
@@ -443,7 +477,8 @@ func TestAuthenticateAndVerifyCSRF(t *testing.T) {
 	sessionToken, sessionDigest := mustSessionToken(t, 0xb1)
 	csrfToken, csrfDigest := mustCSRFToken(t, 0xc1)
 	repository := newMemoryRepository()
-	repository.sessions[sessionDigest] = SessionRecord{
+	repository.sessions[sessionDigest] = UserSessionRecord{
+		UserID:             testUserID,
 		SessionTokenDigest: sessionDigest,
 		CSRFTokenDigest:    csrfDigest,
 		CreatedAt:          createdAt,
@@ -460,6 +495,9 @@ func TestAuthenticateAndVerifyCSRF(t *testing.T) {
 	}
 	if !authentication.CreatedAt.Equal(createdAt) {
 		t.Fatalf("CreatedAt = %s, want %s", authentication.CreatedAt, createdAt)
+	}
+	if authentication.Principal().UserID != testUserID {
+		t.Fatalf("user = %+v", authentication.Principal())
 	}
 	if err := authentication.VerifyCSRF(csrfToken); err != nil {
 		t.Fatalf("VerifyCSRF(correct) error = %v", err)
@@ -482,7 +520,8 @@ func TestAuthenticateRefreshesLatestSessionMetadata(t *testing.T) {
 	sessionToken, sessionDigest := mustSessionToken(t, 0xb7)
 	_, csrfDigest := mustCSRFToken(t, 0xc7)
 	repository := newMemoryRepository()
-	repository.sessions[sessionDigest] = SessionRecord{
+	repository.sessions[sessionDigest] = UserSessionRecord{
+		UserID:             testUserID,
 		SessionTokenDigest: sessionDigest,
 		CSRFTokenDigest:    csrfDigest,
 		CreatedAt:          createdAt,
@@ -542,7 +581,8 @@ func TestAuthenticateExpiresOnlyIdleSessions(t *testing.T) {
 	sessionToken, sessionDigest := mustSessionToken(t, 0xe1)
 	_, csrfDigest := mustCSRFToken(t, 0xe2)
 	repository := newMemoryRepository()
-	repository.sessions[sessionDigest] = SessionRecord{
+	repository.sessions[sessionDigest] = UserSessionRecord{
+		UserID:             testUserID,
 		SessionTokenDigest: sessionDigest,
 		CSRFTokenDigest:    csrfDigest,
 		CreatedAt:          createdAt,
@@ -567,7 +607,8 @@ func TestAuthenticateExpiresOnlyIdleSessions(t *testing.T) {
 		t.Fatal("Authenticate() kept the idle session among the signed-in devices")
 	}
 
-	repository.sessions[sessionDigest] = SessionRecord{
+	repository.sessions[sessionDigest] = UserSessionRecord{
+		UserID:             testUserID,
 		SessionTokenDigest: sessionDigest,
 		CSRFTokenDigest:    csrfDigest,
 	}
@@ -606,6 +647,16 @@ func TestAuthenticateFailures(t *testing.T) {
 		}
 	})
 
+	t.Run("session of another user", func(t *testing.T) {
+		repository := newMemoryRepository()
+		repository.sessions[validDigest] = UserSessionRecord{
+			UserID: "user-2", SessionTokenDigest: validDigest, CreatedAt: time.Now(),
+		}
+		if _, err := mustService(t, repository).Authenticate(ctx, validToken); !errors.Is(err, ErrInvalidSessionRecord) {
+			t.Fatalf("Authenticate() error = %v, want ErrInvalidSessionRecord", err)
+		}
+	})
+
 	t.Run("repository failure", func(t *testing.T) {
 		cause := errors.New("lookup failed")
 		repository := newMemoryRepository()
@@ -621,7 +672,7 @@ func TestLogoutUsesOnlyDigestAndIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	token, digest := mustSessionToken(t, 0x33)
 	repository := newMemoryRepository()
-	repository.sessions[digest] = SessionRecord{SessionTokenDigest: digest}
+	repository.sessions[digest] = UserSessionRecord{UserID: testUserID, SessionTokenDigest: digest}
 	service := mustService(t, repository)
 
 	if err := service.Logout(ctx, token); err != nil {
@@ -685,13 +736,18 @@ func TestErrorSupportsCodeMatchingAndConcreteInspection(t *testing.T) {
 	}
 }
 
+const testUserID = "user-1"
+
+// memoryRepository holds one account.
 type memoryRepository struct {
+	Repository
 	configured   bool
+	disabled     bool
 	username     string
 	passwordHash string
-	sessions     map[SessionTokenDigest]SessionRecord
+	sessions     map[SessionTokenDigest]UserSessionRecord
 
-	adminReadErr             error
+	userReadErr              error
 	metadataErr              error
 	createAdminErr           error
 	replaceErr               error
@@ -701,7 +757,6 @@ type memoryRepository struct {
 	rejectCreate             bool
 	rejectConditionalReplace bool
 
-	adminReadCalls          int
 	createAdminCalls        int
 	conditionalReplaceCalls int
 	createCalls             int
@@ -715,17 +770,13 @@ type memoryRepository struct {
 
 func newMemoryRepository() *memoryRepository {
 	return &memoryRepository{
-		sessions: make(map[SessionTokenDigest]SessionRecord),
+		sessions: make(map[SessionTokenDigest]UserSessionRecord),
 	}
 }
 
 func (r *memoryRepository) AdminCredentials(
 	context.Context,
 ) (AdminCredentials, bool, error) {
-	r.adminReadCalls++
-	if r.adminReadErr != nil {
-		return AdminCredentials{}, false, r.adminReadErr
-	}
 	if !r.configured {
 		return AdminCredentials{}, false, nil
 	}
@@ -752,54 +803,73 @@ func (r *memoryRepository) CreateAdminIfAbsent(
 	return true, nil
 }
 
-func (r *memoryRepository) ReplaceAdminPasswordHashIfCurrentAndRevokeSessions(
+func (r *memoryRepository) UserCredentialsByUsername(
 	_ context.Context,
-	expectedPasswordHash, replacementPasswordHash string,
+	username string,
+) (UserCredentials, bool, error) {
+	if r.userReadErr != nil {
+		return UserCredentials{}, false, r.userReadErr
+	}
+	return r.credentials(), r.configured && username == r.username, nil
+}
+
+func (r *memoryRepository) UserCredentialsByID(
+	_ context.Context,
+	userID string,
+) (UserCredentials, bool, error) {
+	return r.credentials(), r.configured && userID == testUserID, nil
+}
+
+func (r *memoryRepository) credentials() UserCredentials {
+	return UserCredentials{
+		ID: testUserID, Username: r.username, PasswordHash: r.passwordHash, Role: RoleAdmin, Enabled: !r.disabled,
+	}
+}
+
+func (r *memoryRepository) ReplaceUserPasswordHashIfCurrentAndRevokeSessions(
+	_ context.Context,
+	userID, expectedPasswordHash, replacementPasswordHash string,
 ) (bool, error) {
 	r.conditionalReplaceCalls++
 	if r.replaceErr != nil {
 		return false, r.replaceErr
 	}
-	if r.rejectConditionalReplace || r.passwordHash != expectedPasswordHash {
+	if r.rejectConditionalReplace || userID != testUserID || r.passwordHash != expectedPasswordHash {
 		return false, nil
 	}
 	r.passwordHash = replacementPasswordHash
-	r.configured = true
-	if r.username == "" {
-		r.username = "admin"
-	}
 	clear(r.sessions)
 	return true, nil
 }
 
-func (r *memoryRepository) CreateSessionIfPasswordHash(
+func (r *memoryRepository) CreateUserSessionIfPasswordHash(
 	_ context.Context,
 	expectedPasswordHash string,
-	session SessionRecord,
+	session UserSessionRecord,
 ) (bool, error) {
 	r.createCalls++
 	r.createExpectedHash = expectedPasswordHash
 	if r.createErr != nil {
 		return false, r.createErr
 	}
-	if r.rejectCreate || !r.configured || r.passwordHash != expectedPasswordHash {
+	if r.rejectCreate || session.UserID != testUserID || r.passwordHash != expectedPasswordHash {
 		return false, nil
 	}
 	r.sessions[session.SessionTokenDigest] = session
 	return true, nil
 }
 
-func (r *memoryRepository) SessionByTokenDigest(
+func (r *memoryRepository) UserSessionByTokenDigest(
 	_ context.Context,
 	digest SessionTokenDigest,
-) (SessionRecord, bool, error) {
+) (UserSessionRecord, Principal, bool, error) {
 	r.sessionReadCalls++
 	r.lastLookupDigest = digest
 	if r.sessionReadErr != nil {
-		return SessionRecord{}, false, r.sessionReadErr
+		return UserSessionRecord{}, Principal{}, false, r.sessionReadErr
 	}
 	session, found := r.sessions[digest]
-	return session, found, nil
+	return session, Principal{UserID: testUserID, Role: RoleAdmin}, found, nil
 }
 
 func (r *memoryRepository) DeleteSessionByTokenDigest(_ context.Context, digest SessionTokenDigest) error {
@@ -812,8 +882,9 @@ func (r *memoryRepository) DeleteSessionByTokenDigest(_ context.Context, digest 
 	return nil
 }
 
-func (r *memoryRepository) UpdateSessionMetadata(
+func (r *memoryRepository) UpdateUserSessionMetadata(
 	_ context.Context,
+	_ string,
 	digest SessionTokenDigest,
 	client SessionClient,
 	lastSeenAt time.Time,
@@ -911,7 +982,8 @@ func TestFailedSessionActivityWriteIsReportedOncePerMinute(t *testing.T) {
 	_, csrfDigest := mustCSRFToken(t, 0xc8)
 	repository := newMemoryRepository()
 	repository.metadataErr = errors.New("database is read-only")
-	repository.sessions[sessionDigest] = SessionRecord{
+	repository.sessions[sessionDigest] = UserSessionRecord{
+		UserID:             testUserID,
 		SessionTokenDigest: sessionDigest,
 		CSRFTokenDigest:    csrfDigest,
 		CreatedAt:          createdAt,

@@ -36,10 +36,10 @@ func (repository *slowUnreadSummaryRepository) MessageUnreadSummary(
 func serveStreamShutdownTest(t *testing.T, repository Repository) (*API, *http.Server, string, chan error) {
 	t.Helper()
 	api, err := New(repository, Options{
-		MessageEvents:         messageevents.NewBuffer(8),
-		RuntimeEvents:         runtimeevents.NewHub(),
-		DiagnosticLogs:        diagnostics.NewLogBuffer(8),
-		disableAuthentication: true,
+		MessageEvents:  messageevents.NewBuffer(8),
+		RuntimeEvents:  runtimeevents.NewHub(),
+		DiagnosticLogs: diagnostics.NewLogBuffer(8),
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)

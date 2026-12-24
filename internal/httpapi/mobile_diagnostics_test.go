@@ -22,7 +22,7 @@ func TestMobileDiagnosticsAuthenticateValidateAndLog(t *testing.T) {
 	repository := &fakeRepository{mobileFound: true,
 		mobilePrincipal:        auth.Principal{UserID: "owner", Role: auth.RoleMember, IOSPairingEnabled: true},
 		iosCurrentCredentialID: "paired-phone"}
-	api, err := New(repository, Options{disableAuthentication: true, Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
+	api, err := New(repository, Options{testPrincipal: testAdmin, Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestMobileDiagnosticsAcceptsSwiftWSSContract(t *testing.T) {
 	repository := &fakeRepository{mobileFound: true,
 		mobilePrincipal:        auth.Principal{UserID: "owner", Role: auth.RoleMember, IOSPairingEnabled: true},
 		iosCurrentCredentialID: "paired-phone"}
-	api, err := New(repository, Options{disableAuthentication: true, Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
+	api, err := New(repository, Options{testPrincipal: testAdmin, Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

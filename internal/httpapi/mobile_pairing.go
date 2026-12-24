@@ -178,10 +178,8 @@ func (api *API) mobilePairing(
 		)
 		return
 	}
-	userID := auth.InitialAdminUserID
-	if principal, exists := auth.PrincipalFromContext(request.Context()); exists {
-		userID = principal.UserID
-	}
+	principal, _ := auth.PrincipalFromContext(request.Context())
+	userID := principal.UserID
 	response.Header().Set("Cache-Control", "no-store")
 	switch request.Method {
 	case http.MethodGet:

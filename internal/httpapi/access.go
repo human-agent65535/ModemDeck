@@ -27,8 +27,8 @@ func (api *API) requireLineAccess(
 }
 
 func canAccessLine(ctx context.Context, lineID string) bool {
-	principal, exists := auth.PrincipalFromContext(ctx)
-	return !exists || principal.CanAccessLine(strings.TrimSpace(lineID))
+	principal, _ := auth.PrincipalFromContext(ctx)
+	return principal.CanAccessLine(strings.TrimSpace(lineID))
 }
 
 func (api *API) requireCallAccess(
@@ -36,10 +36,7 @@ func (api *API) requireCallAccess(
 	request *http.Request,
 	callID string,
 ) bool {
-	principal, exists := auth.PrincipalFromContext(request.Context())
-	if !exists {
-		return true
-	}
+	principal, _ := auth.PrincipalFromContext(request.Context())
 	repository, ok := api.repository.(callLineRepository)
 	if !ok {
 		writeError(response, http.StatusNotFound, "call_not_found", "Call was not found", "")
@@ -61,10 +58,7 @@ func filterLinesForPrincipal(
 	ctx context.Context,
 	lines []store.LineSummary,
 ) []store.LineSummary {
-	principal, exists := auth.PrincipalFromContext(ctx)
-	if !exists {
-		return lines
-	}
+	principal, _ := auth.PrincipalFromContext(ctx)
 	result := make([]store.LineSummary, 0, len(lines))
 	for _, line := range lines {
 		if !principal.CanAccessLine(line.ID) {
@@ -79,10 +73,7 @@ func filterDevicesForPrincipal(
 	ctx context.Context,
 	devices []store.Device,
 ) []store.Device {
-	principal, exists := auth.PrincipalFromContext(ctx)
-	if !exists {
-		return devices
-	}
+	principal, _ := auth.PrincipalFromContext(ctx)
 	result := make([]store.Device, 0, len(devices))
 	for _, device := range devices {
 		if device.SIM == nil || !principal.CanAccessLine(device.SIM.LineID) {

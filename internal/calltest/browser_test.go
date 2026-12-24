@@ -162,8 +162,8 @@ func TestIOSAndBrowserTestsShareTheAccountLimit(t *testing.T) {
 	if _, err := service.StartBrowser("tab-2", UserKey("user")); !errors.Is(err, ErrBusy) {
 		t.Fatalf("third live test across iOS and browser = %v", err)
 	}
-	if _, err := service.StartBrowser("legacy", LegacyAdminUser); err != nil {
-		t.Fatalf("legacy administrator test = %v", err)
+	if _, err := service.StartBrowser("tab-2", UserKey("other")); err != nil {
+		t.Fatalf("another account's test = %v", err)
 	}
 }
 

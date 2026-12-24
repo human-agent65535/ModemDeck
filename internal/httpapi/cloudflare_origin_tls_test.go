@@ -208,8 +208,8 @@ func newCloudflareOriginTLSAPI(
 ) *API {
 	t.Helper()
 	api, err := New(&fakeRepository{}, Options{
-		CloudflareOriginTLS:   settings,
-		disableAuthentication: true,
+		CloudflareOriginTLS: settings,
+		testPrincipal:       testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)

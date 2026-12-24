@@ -166,7 +166,7 @@ func TestExternalAccessStatusReportsInstallationAndConnectorState(t *testing.T) 
 		},
 	}
 	api, err := New(repository, Options{
-		disableAuthentication: true,
+		testPrincipal: testAdmin,
 		MobilePairing: fakeMobilePairingAvailability{status: mobilepairing.CloudflareStatus{
 			Enabled:   true,
 			Connected: false,
@@ -243,7 +243,7 @@ func TestIOSPairingStatusReturnsReadinessAndVerifiedPairingAddresses(
 		},
 	}
 	api, err := New(repository, Options{
-		disableAuthentication: true,
+		testPrincipal: testAdmin,
 		MobilePairing: fakeMobilePairingAvailability{
 			status: mobilepairing.CloudflareStatus{
 				Enabled:            true,
@@ -315,7 +315,7 @@ func TestIOSPairingCreatesOnlyCurrentUsersCredentialThroughCloudflare(
 	}
 	const publicURL = "https://phone.example.com"
 	api, err := New(repository, Options{
-		disableAuthentication: true,
+		testPrincipal: testAdmin,
 		MobilePairing: fakeMobilePairingAvailability{status: mobilepairing.CloudflareStatus{
 			Enabled:   true,
 			Connected: true,
@@ -385,7 +385,7 @@ func TestIOSPairingSelectsOneVerifiedAddressFromMultipleIngresses(
 		},
 	}
 	api, err := New(repository, Options{
-		disableAuthentication: true,
+		testPrincipal: testAdmin,
 		MobilePairing: fakeMobilePairingAvailability{
 			status: mobilepairing.CloudflareStatus{
 				Enabled:            true,
@@ -454,7 +454,7 @@ func TestIOSPairingRequiresAValidSelectionForMultipleIngresses(
 				},
 			}
 			api, err := New(repository, Options{
-				disableAuthentication: true,
+				testPrincipal: testAdmin,
 				MobilePairing: fakeMobilePairingAvailability{
 					status: mobilepairing.CloudflareStatus{
 						Enabled:   true,
@@ -502,7 +502,7 @@ func TestExternalAccessRefreshRunsACloudflareScan(t *testing.T) {
 		VerifiedAPIURLs:    []string{"https://phone.example.com"},
 	}
 	api, err := New(&fakeRepository{}, Options{
-		disableAuthentication: true,
+		testPrincipal: testAdmin,
 		MobilePairing: fakeMobilePairingAvailability{
 			status:        mobilepairing.CloudflareStatus{Enabled: true},
 			refreshStatus: &refreshed,
@@ -568,7 +568,7 @@ func TestIOSPairingRequiresEnabledAndConnectedCloudflare(t *testing.T) {
 				},
 			}
 			api, err := New(repository, Options{
-				disableAuthentication: true,
+				testPrincipal: testAdmin,
 				MobilePairing: fakeMobilePairingAvailability{
 					status: testCase.status,
 				},
@@ -611,7 +611,7 @@ func TestIOSPairingCanBeRevokedWhileCloudflareIsDisabled(t *testing.T) {
 			}},
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

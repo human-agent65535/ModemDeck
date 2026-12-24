@@ -142,7 +142,7 @@ func TestCreateContact(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{contact: store.Contact{ID: "contact-1", DisplayName: "Aiko", Revision: 1}}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -182,7 +182,7 @@ func TestUpdateAndDeleteContactCarryRevision(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{contact: store.Contact{ID: "contact-1", Revision: 8}}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -217,7 +217,7 @@ func TestDeleteContactsCarriesEveryRevision(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -275,7 +275,7 @@ func TestContactWriteValidationAndErrors(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			api, err := New(test.repository, Options{disableAuthentication: true})
+			api, err := New(test.repository, Options{testPrincipal: testAdmin})
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
 			}

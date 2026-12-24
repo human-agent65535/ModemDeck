@@ -119,7 +119,7 @@ func TestMobileBearerReturnsPrincipalSession(t *testing.T) {
 			AllowedLineIDs:    []string{"line-1"},
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestMobileBearerRegistersAndClearsApplePushTokens(t *testing.T) {
 			IOSPairingEnabled: true,
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestMobileBearerAllowsCallAPIWithoutCSRF(t *testing.T) {
 			AllowedLineIDs:    []string{"line-1"},
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestMobileBearerCanAccessRoleCheckedSettingsAPI(t *testing.T) {
 			IOSPairingEnabled: true,
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestMobileBearerConfirmationFailureRejectsTheRequest(t *testing.T) {
 		},
 		mobileConfirmError: errors.New("database unavailable"),
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestMobileBearerCanRevokeItsOwnPairingCredential(t *testing.T) {
 			},
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestRevokedMobileBearerIsRejected(t *testing.T) {
 	}
 	api, err := New(
 		&fakeRepository{},
-		Options{disableAuthentication: true},
+		Options{testPrincipal: testAdmin},
 	)
 	if err != nil {
 		t.Fatal(err)

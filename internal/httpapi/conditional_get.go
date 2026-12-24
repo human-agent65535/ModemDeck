@@ -21,11 +21,8 @@ func (api *API) prepareConditionalCollectionRead(
 		return "", false
 	}
 	signal := api.runtimeEvents.Current()
-	principalID := "anonymous"
-	if principal, ok := auth.PrincipalFromContext(request.Context()); ok {
-		principalID = principal.UserID
-	}
-	identity := principalID + "\x00" + request.URL.RequestURI()
+	principal, _ := auth.PrincipalFromContext(request.Context())
+	identity := principal.UserID + "\x00" + request.URL.RequestURI()
 	digest := sha256.Sum256([]byte(identity))
 	etag := fmt.Sprintf(
 		`W/"%s-%d-%x"`,

@@ -62,8 +62,7 @@ func (api *API) telegramCollection(response http.ResponseWriter, request *http.R
 			token = *input.BotToken
 		}
 		assignedUserID := input.AssignedUserID
-		if principal, exists := auth.PrincipalFromContext(request.Context()); exists &&
-			!principal.IsAdmin() {
+		if principal, _ := auth.PrincipalFromContext(request.Context()); !principal.IsAdmin() {
 			assignedUserID = principal.UserID
 		}
 		unit, err := api.telegram.Create(request.Context(), telegramsettings.CreateInput{
@@ -109,8 +108,7 @@ func (api *API) telegramResource(response http.ResponseWriter, request *http.Req
 			return
 		}
 		assignedUserID := input.AssignedUserID
-		if principal, exists := auth.PrincipalFromContext(request.Context()); exists &&
-			!principal.IsAdmin() {
+		if principal, _ := auth.PrincipalFromContext(request.Context()); !principal.IsAdmin() {
 			assignedUserID = principal.UserID
 		}
 		unit, err := api.telegram.Update(request.Context(), id, telegramsettings.UpdateInput{
@@ -155,13 +153,13 @@ func telegramUnitsVisibleToPrincipal(
 	request *http.Request,
 	units []telegramsettings.Unit,
 ) []telegramsettings.Unit {
-	principal, exists := auth.PrincipalFromContext(request.Context())
-	if !exists || principal.IsAdmin() {
+	principal, signedIn := auth.PrincipalFromContext(request.Context())
+	if principal.IsAdmin() {
 		return units
 	}
 	visible := make([]telegramsettings.Unit, 0, len(units))
 	for _, unit := range units {
-		if unit.AssignedUserID == principal.UserID {
+		if signedIn && unit.AssignedUserID == principal.UserID {
 			visible = append(visible, unit)
 		}
 	}
@@ -173,8 +171,8 @@ func (api *API) requireTelegramUnitAccess(
 	request *http.Request,
 	id string,
 ) bool {
-	principal, exists := auth.PrincipalFromContext(request.Context())
-	if !exists || principal.IsAdmin() {
+	principal, signedIn := auth.PrincipalFromContext(request.Context())
+	if principal.IsAdmin() {
 		return true
 	}
 	units, err := api.telegram.List(request.Context())
@@ -183,7 +181,7 @@ func (api *API) requireTelegramUnitAccess(
 		return false
 	}
 	for _, unit := range units {
-		if unit.ID == id && unit.AssignedUserID == principal.UserID {
+		if signedIn && unit.ID == id && unit.AssignedUserID == principal.UserID {
 			return true
 		}
 	}

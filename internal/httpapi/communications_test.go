@@ -127,8 +127,8 @@ func TestMessageCommandForwardsExplicitLineAndIdempotencyKey(t *testing.T) {
 		State:     "sending",
 	}}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		disableAuthentication: true,
+		Communications: communications,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -162,8 +162,8 @@ func TestHTTPCommandRequestIDCannotUseInternalNamespace(t *testing.T) {
 	t.Parallel()
 	communications := &fakeCommunications{}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		disableAuthentication: true,
+		Communications: communications,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -196,7 +196,7 @@ func TestMessageReadUsesExactLineAndPeer(t *testing.T) {
 		UnreadMessageCount: 4,
 		UnreadThreadCount:  2,
 	}}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -230,8 +230,8 @@ func TestMessageThreadDeleteUsesExactIdentityAndPublishesDurableRevision(t *test
 	repository := &fakeRepository{}
 	events := runtimeevents.NewHub()
 	api, err := New(repository, Options{
-		RuntimeEvents:         events,
-		disableAuthentication: true,
+		RuntimeEvents: events,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -266,8 +266,8 @@ func TestMessageThreadStateUpdatesMultipleExactIdentities(t *testing.T) {
 	repository := &fakeRepository{}
 	events := runtimeevents.NewHub()
 	api, err := New(repository, Options{
-		RuntimeEvents:         events,
-		disableAuthentication: true,
+		RuntimeEvents: events,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -313,7 +313,7 @@ func TestMissedCallsReadPersistsThroughRepository(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -334,7 +334,7 @@ func TestMissedCallsReadRejectsOtherMethods(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -359,8 +359,8 @@ func TestSingleMissedCallReadAndCallDeletionUseExactCallID(t *testing.T) {
 	repository := &fakeRepository{}
 	recordings := &fakeRecordingService{}
 	api, err := New(repository, Options{
-		Recording:             recordings,
-		disableAuthentication: true,
+		Recording:     recordings,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -400,7 +400,7 @@ func TestCallsBatchMarksUnreadAndDeduplicatesIDs(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -430,7 +430,7 @@ func TestCallsBatchFavoritesDeduplicateIDsAndPersistTheRequestedState(t *testing
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -466,8 +466,8 @@ func TestCallsBatchDeleteCascadesThroughRecordingService(t *testing.T) {
 
 	recordings := &fakeRecordingService{}
 	api, err := New(&fakeRepository{}, Options{
-		Recording:             recordings,
-		disableAuthentication: true,
+		Recording:     recordings,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -498,7 +498,7 @@ func TestMessagesUseStableLineIdentity(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -525,7 +525,7 @@ func TestMessageReadRejectsLegacyHardwareIdentity(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -566,7 +566,7 @@ func TestMessageReadReportsIdentityFailures(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			repository := &fakeRepository{messageReadError: test.storeError}
-			api, err := New(repository, Options{disableAuthentication: true})
+			api, err := New(repository, Options{testPrincipal: testAdmin})
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
 			}
@@ -590,10 +590,10 @@ func TestCommandRejectsConflictingRequestIdentities(t *testing.T) {
 
 	communications := &fakeCommunications{}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		CallLeases:            &fakeCallLeases{},
-		CallMedia:             &httpSocketMedia{},
-		disableAuthentication: true,
+		Communications: communications,
+		CallLeases:     &fakeCallLeases{},
+		CallMedia:      &httpSocketMedia{},
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -630,9 +630,9 @@ func TestCallControlAndActiveCallRoutes(t *testing.T) {
 	communications := &fakeCommunications{call: call, active: []store.Call{call}}
 	leases := &fakeCallLeases{control: calllease.ControlOwned}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		CallLeases:            leases,
-		disableAuthentication: true,
+		Communications: communications,
+		CallLeases:     leases,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -712,9 +712,9 @@ func TestActiveCallReportsOccupiedToAnotherBrowser(t *testing.T) {
 	}
 	leases := &fakeCallLeases{control: calllease.ControlOccupied}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        &fakeCommunications{active: []store.Call{call}},
-		CallLeases:            leases,
-		disableAuthentication: true,
+		Communications: &fakeCommunications{active: []store.Call{call}},
+		CallLeases:     leases,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -760,9 +760,9 @@ func TestActiveCallsOmitRingingCallHeldByDoNotDisturb(t *testing.T) {
 	offered.ID = "call-offered"
 	offered.DoNotDisturb = false
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        &fakeCommunications{active: []store.Call{screened, offered}},
-		CallLeases:            &fakeCallLeases{control: calllease.ControlAvailable},
-		disableAuthentication: true,
+		Communications: &fakeCommunications{active: []store.Call{screened, offered}},
+		CallLeases:     &fakeCallLeases{control: calllease.ControlAvailable},
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -794,9 +794,9 @@ func TestActiveCallsIncludeOutgoingLineReservations(t *testing.T) {
 		ControlState: calllease.ControlOccupied,
 	}}}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        &fakeCommunications{},
-		CallLeases:            leases,
-		disableAuthentication: true,
+		Communications: &fakeCommunications{},
+		CallLeases:     leases,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -841,9 +841,9 @@ func TestSecondBrowserCannotAnswerClaimedIncomingCall(t *testing.T) {
 	communications := &fakeCommunications{}
 	leases := &fakeCallLeases{err: calllease.ErrCallOwned}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		CallLeases:            leases,
-		disableAuthentication: true,
+		Communications: communications,
+		CallLeases:     leases,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -884,7 +884,7 @@ func TestLegacyDirectOutgoingCallRequiresPreparedMedia(t *testing.T) {
 			case "holder busy":
 				leases.reserveErr = calllease.ErrHolderBusy
 			}
-			api, err := New(&fakeRepository{}, Options{Communications: communications, CallLeases: leases, disableAuthentication: true})
+			api, err := New(&fakeRepository{}, Options{Communications: communications, CallLeases: leases, testPrincipal: testAdmin})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -929,7 +929,7 @@ func callControlHTTP(t *testing.T, calls leaseTestCalls) (*fakeCommunications, *
 	if err := leases.ReconcileAuthoritativeCalls(t.Context(), slices.Collect(maps.Values(calls))); err != nil {
 		t.Fatal(err)
 	}
-	api, err := New(&fakeRepository{}, Options{Communications: communications, CallLeases: leases, disableAuthentication: true})
+	api, err := New(&fakeRepository{}, Options{Communications: communications, CallLeases: leases, testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -997,9 +997,9 @@ func TestIncomingAnswerIsFirstClaimWins(t *testing.T) {
 	communications := &fakeCommunications{}
 	leases := &fakeCallLeases{err: calllease.ErrCallOwned}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		CallLeases:            leases,
-		disableAuthentication: true,
+		Communications: communications,
+		CallLeases:     leases,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1123,9 +1123,9 @@ func TestNonOwnerCannotControlActiveCall(t *testing.T) {
 	communications := &fakeCommunications{}
 	leases := &fakeCallLeases{err: calllease.ErrNotOwner}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		CallLeases:            leases,
-		disableAuthentication: true,
+		Communications: communications,
+		CallLeases:     leases,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1165,9 +1165,9 @@ func TestCompletedCallActionReplayBypassesEphemeralOwnership(t *testing.T) {
 	}
 	leases := &fakeCallLeases{err: calllease.ErrNotOwner}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		CallLeases:            leases,
-		disableAuthentication: true,
+		Communications: communications,
+		CallLeases:     leases,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1251,9 +1251,9 @@ func TestCommunicationErrorsHaveStableHTTPMapping(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			communications := &fakeCommunications{startError: test.err}
 			api, err := New(&fakeRepository{}, Options{
-				Communications:        communications,
-				CallLeases:            &fakeCallLeases{},
-				disableAuthentication: true,
+				Communications: communications,
+				CallLeases:     &fakeCallLeases{},
+				testPrincipal:  testAdmin,
 			})
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
@@ -1276,7 +1276,7 @@ func TestCommunicationErrorsHaveStableHTTPMapping(t *testing.T) {
 }
 
 func TestNetworkErrorsFromTheAgentKeepTheirHTTPStatus(t *testing.T) {
-	api, err := New(&fakeRepository{}, Options{disableAuthentication: true})
+	api, err := New(&fakeRepository{}, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

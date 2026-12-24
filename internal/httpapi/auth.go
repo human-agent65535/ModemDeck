@@ -131,12 +131,8 @@ func (api *API) getSession(response http.ResponseWriter, request *http.Request) 
 		CSRFToken:     csrfCookie.Value,
 		Language:      language,
 	}
-	if principal, exists := authentication.Principal(); exists {
-		applyPrincipalToSessionResponse(&session, principal)
-		session.Language = api.sessionLanguage(
-			auth.ContextWithPrincipal(request.Context(), principal),
-		)
-	}
+	applyPrincipalToSessionResponse(&session, authentication.Principal())
+	session.Language = api.sessionLanguageForPrincipal(request.Context(), authentication.Principal())
 	api.setAuthCookieValues(
 		response,
 		sessionToken,
@@ -243,9 +239,7 @@ func (api *API) setup(response http.ResponseWriter, request *http.Request) {
 		CSRFToken:     string(result.CSRFToken),
 		Language:      api.sessionLanguageForPrincipal(request.Context(), result.Principal),
 	}
-	if result.Principal != nil {
-		applyPrincipalToSessionResponse(&session, *result.Principal)
-	}
+	applyPrincipalToSessionResponse(&session, result.Principal)
 	writeJSON(response, http.StatusCreated, session)
 }
 
@@ -298,9 +292,7 @@ func (api *API) login(response http.ResponseWriter, request *http.Request) {
 		CSRFToken:     string(result.CSRFToken),
 		Language:      api.sessionLanguageForPrincipal(request.Context(), result.Principal),
 	}
-	if result.Principal != nil {
-		applyPrincipalToSessionResponse(&session, *result.Principal)
-	}
+	applyPrincipalToSessionResponse(&session, result.Principal)
 	writeJSON(response, http.StatusOK, session)
 }
 
@@ -352,13 +344,9 @@ func (api *API) sessionLanguage(ctx context.Context) string {
 
 func (api *API) sessionLanguageForPrincipal(
 	ctx context.Context,
-	principal *auth.Principal,
+	principal auth.Principal,
 ) string {
-	if principal == nil {
-		return string(store.SystemLanguageAuto)
-	}
-	ctx = auth.ContextWithPrincipal(ctx, *principal)
-	return api.sessionLanguage(ctx)
+	return api.sessionLanguage(auth.ContextWithPrincipal(ctx, principal))
 }
 
 func (api *API) logout(response http.ResponseWriter, request *http.Request) {
@@ -409,14 +397,9 @@ func (api *API) accountPassword(response http.ResponseWriter, request *http.Requ
 	)
 	switch {
 	case err == nil:
-		var revokeErr error
-		if principal, ok := auth.PrincipalFromContext(request.Context()); ok {
-			revokeErr = api.revokeCallSubject(request.Context(), principal.UserID)
-		} else if holderID, holderErr := api.callLeaseHolder(request.Context()); holderErr == nil {
-			revokeErr = api.revokeCallHolder(request.Context(), holderID)
-		}
-		if revokeErr != nil {
-			api.logger.Error("end calls after password change", "error", revokeErr)
+		principal, _ := auth.PrincipalFromContext(request.Context())
+		if err := api.revokeCallSubject(request.Context(), principal.UserID); err != nil {
+			api.logger.Error("end calls after password change", "error", err)
 		}
 		api.publishDurableChange()
 		api.clearAuthCookies(response)
@@ -443,6 +426,7 @@ func (api *API) authorizeAPI(response http.ResponseWriter, request *http.Request
 		return api.authorizeMobileAPI(response, request)
 	}
 	if api.authenticator == nil {
+		*request = *request.WithContext(api.withTestPrincipal(request.Context()))
 		return true
 	}
 	sessionToken, authentication, ok, _ := api.requestAuthentication(
@@ -454,17 +438,7 @@ func (api *API) authorizeAPI(response http.ResponseWriter, request *http.Request
 		return false
 	}
 	ctx := contextWithCallLeaseSession(request.Context(), sessionToken)
-	principal, exists := authentication.Principal()
-	if exists {
-		ctx = auth.ContextWithPrincipal(ctx, principal)
-	} else if api.authenticatorRequiresPrincipal() {
-		// Handlers treat a missing principal as unrestricted single-admin
-		// access. A multi-user session must never reach them without one.
-		api.logger.Error("authenticated session has no user principal")
-		writeError(response, http.StatusUnauthorized, "authentication_required", "Authentication is required", "")
-		return false
-	}
-	*request = *request.WithContext(ctx)
+	*request = *request.WithContext(auth.ContextWithPrincipal(ctx, authentication.Principal()))
 	if request.Method == http.MethodGet || request.Method == http.MethodHead || request.Method == http.MethodOptions {
 		return true
 	}
@@ -475,13 +449,14 @@ func (api *API) authorizeAPI(response http.ResponseWriter, request *http.Request
 	return true
 }
 
-type principalRequirement interface {
-	RequiresPrincipal() bool
-}
-
-func (api *API) authenticatorRequiresPrincipal() bool {
-	requirement, ok := api.authenticator.(principalRequirement)
-	return ok && requirement.RequiresPrincipal()
+// withTestPrincipal signs a request in where a test runs without an
+// authenticator: as the user that the test put into the context, or else as the
+// one from the options.
+func (api *API) withTestPrincipal(ctx context.Context) context.Context {
+	if _, exists := auth.PrincipalFromContext(ctx); exists {
+		return ctx
+	}
+	return auth.ContextWithPrincipal(ctx, api.testPrincipal)
 }
 
 func (api *API) requestAuthentication(

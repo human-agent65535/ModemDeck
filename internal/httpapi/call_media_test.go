@@ -16,9 +16,9 @@ func TestCallMediaDeleteReleasesMatchingOwner(t *testing.T) {
 
 	media := &fakeCallMedia{}
 	api, err := New(&fakeRepository{}, Options{
-		CallMedia:             media,
-		CallLeases:            &fakeCallLeases{},
-		disableAuthentication: true,
+		CallMedia:     media,
+		CallLeases:    &fakeCallLeases{},
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -44,9 +44,9 @@ func TestCallMediaDeleteReportsInvalidOwnerAsMediaRequest(t *testing.T) {
 
 	media := &fakeCallMedia{err: mediaapp.ErrInvalidArgument}
 	api, err := New(&fakeRepository{}, Options{
-		CallMedia:             media,
-		CallLeases:            &fakeCallLeases{},
-		disableAuthentication: true,
+		CallMedia:     media,
+		CallLeases:    &fakeCallLeases{},
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -84,7 +84,7 @@ func (f *fakeCallMedia) CloseCall(_ context.Context, callID string) error {
 }
 
 func TestLegacyMediaNegotiationRoutesAreRemoved(t *testing.T) {
-	api, err := New(&fakeRepository{}, Options{CallMedia: &fakeCallMedia{}, CallLeases: &fakeCallLeases{}, disableAuthentication: true})
+	api, err := New(&fakeRepository{}, Options{CallMedia: &fakeCallMedia{}, CallLeases: &fakeCallLeases{}, testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestWSSCapabilityHasOnlyDerivedLegacyBooleanAlias(t *testing.T) {
 }
 func TestCallMediaDeleteRejectsForeignLease(t *testing.T) {
 	media := &fakeCallMedia{}
-	api, err := New(&fakeRepository{}, Options{CallMedia: media, CallLeases: &fakeCallLeases{err: calllease.ErrNotOwner}, disableAuthentication: true})
+	api, err := New(&fakeRepository{}, Options{CallMedia: media, CallLeases: &fakeCallLeases{err: calllease.ErrNotOwner}, testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}

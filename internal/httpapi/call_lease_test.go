@@ -211,8 +211,8 @@ func TestRenewCallLease(t *testing.T) {
 		ExpiresAt: expiresAt,
 	}}
 	api, err := New(&fakeRepository{}, Options{
-		CallLeases:            leases,
-		disableAuthentication: true,
+		CallLeases:    leases,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestRenewCallLeaseRequiresConfiguredService(t *testing.T) {
 	t.Parallel()
 	api, err := New(
 		&fakeRepository{},
-		Options{disableAuthentication: true},
+		Options{testPrincipal: testAdmin},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -270,8 +270,10 @@ func TestCallLeaseHolderIsBoundToAuthenticatedSession(t *testing.T) {
 			Username:     "admin",
 			PasswordHash: "test-password-hash",
 		},
-		found: true,
-		session: auth.SessionRecord{
+		found:     true,
+		principal: testAdmin,
+		session: auth.UserSessionRecord{
+			UserID:             testAdmin.UserID,
 			SessionTokenDigest: auth.SessionTokenDigest(sessionDigest),
 			CSRFTokenDigest:    auth.CSRFTokenDigest(csrfDigest),
 			CreatedAt:          now.Add(-time.Minute),

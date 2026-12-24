@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/human-agent65535/modemdeck/internal/auth"
+	"github.com/human-agent65535/modemdeck/internal/networkruntime"
 	"github.com/human-agent65535/modemdeck/internal/store"
+	"github.com/human-agent65535/modemdeck/internal/telegramsettings"
 )
 
 func TestCommunicationDeletionUsesAssignedLineScopeForMembers(t *testing.T) {
@@ -109,8 +111,8 @@ func TestCommunicationDeletionUsesAssignedLineScopeForMembers(t *testing.T) {
 					repository := &fakeRepository{callLineID: scope.lineID}
 					recordings := &fakeRecordingService{}
 					api, err := New(repository, Options{
-						Recording:             recordings,
-						disableAuthentication: true,
+						Recording:     recordings,
+						testPrincipal: testAdmin,
 					})
 					if err != nil {
 						t.Fatalf("New() error = %v", err)
@@ -240,8 +242,8 @@ func TestMemberIsRefusedOnEveryAdministratorRoute(t *testing.T) {
 	t.Parallel()
 
 	api, err := New(&fakeUserRepository{fakeRepository: &fakeRepository{}}, Options{
-		DeviceConfigurations:  &fakeDeviceConfigurations{},
-		disableAuthentication: true,
+		DeviceConfigurations: &fakeDeviceConfigurations{},
+		testPrincipal:        testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -308,6 +310,42 @@ func TestMemberIsRefusedOnEveryAdministratorRoute(t *testing.T) {
 				response.Code,
 				response.Body.String(),
 			)
+		}
+	}
+}
+
+func TestARequestWithoutAUserHasNoAccess(t *testing.T) {
+	t.Parallel()
+
+	api, err := New(&fakeRepository{}, Options{
+		TelegramSettings: &fakeTelegramSettings{units: []telegramsettings.Unit{{ID: "unit-1"}}},
+		testPrincipal:    testAdmin,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	if canAccessLine(request.Context(), "line-1") {
+		t.Error("the line is open")
+	}
+	if lines := filterLinesForPrincipal(request.Context(), []store.LineSummary{{ID: "line-1"}}); len(lines) != 0 {
+		t.Errorf("lines = %+v", lines)
+	}
+	devices := []store.Device{{SIM: &store.SIMCard{LineID: "line-1"}}}
+	if visible := filterDevicesForPrincipal(request.Context(), devices); len(visible) != 0 {
+		t.Errorf("devices = %+v", visible)
+	}
+	if proxies := filterProxiesForPrincipal(request, []networkruntime.Proxy{{ID: "proxy-1", LineID: "line-1"}}); len(proxies) != 0 {
+		t.Errorf("proxies = %+v", proxies)
+	}
+	for name, allowed := range map[string]func(http.ResponseWriter) bool{
+		"administration": func(w http.ResponseWriter) bool { return api.requireAdmin(w, request) },
+		"call":           func(w http.ResponseWriter) bool { return api.requireCallAccess(w, request, "call-1") },
+		"Telegram unit":  func(w http.ResponseWriter) bool { return api.requireTelegramUnitAccess(w, request, "unit-1") },
+	} {
+		response := httptest.NewRecorder()
+		if allowed(response) || response.Code < http.StatusBadRequest {
+			t.Errorf("%s is open: status %d", name, response.Code)
 		}
 	}
 }

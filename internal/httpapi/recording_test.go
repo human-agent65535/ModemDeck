@@ -38,9 +38,9 @@ func TestRecordingSettingsAndToggleReturnAuthoritativeState(t *testing.T) {
 		},
 	}
 	api, err := New(&fakeRepository{}, Options{
-		Recording:             recordings,
-		CallLeases:            &fakeCallLeases{},
-		disableAuthentication: true,
+		Recording:     recordings,
+		CallLeases:    &fakeCallLeases{},
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -93,9 +93,9 @@ func TestRecordingToggleRejectsNonOwner(t *testing.T) {
 
 	recordings := &fakeRecordingService{}
 	api, err := New(&fakeRepository{}, Options{
-		Recording:             recordings,
-		CallLeases:            &fakeCallLeases{err: calllease.ErrNotOwner},
-		disableAuthentication: true,
+		Recording:     recordings,
+		CallLeases:    &fakeCallLeases{err: calllease.ErrNotOwner},
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -123,8 +123,8 @@ func TestRecordingDownloadMayTakeLongerThanAnOrdinaryResponse(t *testing.T) {
 			Segment: store.RecordingSegment{ID: "segment-1", CallID: "call-1", Status: store.RecordingSegmentReady, SizeBytes: size},
 			File:    &recordingReadSeekCloser{Reader: bytes.NewReader(make([]byte, size))},
 		}},
-		CallLeases:            &fakeCallLeases{},
-		disableAuthentication: true,
+		CallLeases:    &fakeCallLeases{},
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -168,9 +168,9 @@ func TestRecordingMetadataDoesNotLeakPathAndDownloadIsOgg(t *testing.T) {
 		},
 	}
 	api, err := New(&fakeRepository{}, Options{
-		Recording:             recordings,
-		CallLeases:            &fakeCallLeases{},
-		disableAuthentication: true,
+		Recording:     recordings,
+		CallLeases:    &fakeCallLeases{},
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -221,9 +221,9 @@ func TestRecordingDeleteUsesExactCallAndSegment(t *testing.T) {
 
 	recordings := &fakeRecordingService{}
 	api, err := New(&fakeRepository{}, Options{
-		Recording:             recordings,
-		CallLeases:            &fakeCallLeases{},
-		disableAuthentication: true,
+		Recording:     recordings,
+		CallLeases:    &fakeCallLeases{},
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -255,8 +255,8 @@ func TestRecordingBatchDeleteUsesExactCallAndSegment(t *testing.T) {
 
 	recordings := &fakeRecordingService{}
 	api, err := New(&fakeRepository{}, Options{
-		Recording:             recordings,
-		disableAuthentication: true,
+		Recording:     recordings,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +290,7 @@ func TestRecordingBatchFavoriteUsesEntryIdentityWithoutRecordingService(t *testi
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestRecordingCollectionIsBoundedSearchableAndDoesNotLeakPaths(t *testing.T)
 			Playable: true,
 		}},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,9 +385,9 @@ func TestRecordingErrorsAreTypedAndToggleIncludesState(t *testing.T) {
 		toggleError: recording.ErrMediaUnavailable,
 	}
 	api, err := New(&fakeRepository{}, Options{
-		Recording:             recordings,
-		CallLeases:            &fakeCallLeases{},
-		disableAuthentication: true,
+		Recording:     recordings,
+		CallLeases:    &fakeCallLeases{},
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -427,8 +427,8 @@ func TestRecordingErrorsAreTypedAndToggleIncludesState(t *testing.T) {
 func TestRecordingRoutesRejectPathTraversalBeforeService(t *testing.T) {
 	recordings := &fakeRecordingService{}
 	api, err := New(&fakeRepository{}, Options{
-		Recording:             recordings,
-		disableAuthentication: true,
+		Recording:     recordings,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -500,10 +500,10 @@ func TestIncomingAnswerPersistsRecordingChoiceBeforeModemAnswer(t *testing.T) {
 			recordings.toggleCallID == "call-incoming" && !recordings.toggleEnabled
 	}}
 	api, err := New(&fakeRepository{}, Options{
-		Communications:        communications,
-		Recording:             recordings,
-		CallLeases:            &fakeCallLeases{},
-		disableAuthentication: true,
+		Communications: communications,
+		Recording:      recordings,
+		CallLeases:     &fakeCallLeases{},
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatal(err)

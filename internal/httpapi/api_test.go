@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,19 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/mobilepairing"
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
+
+// testAdmin signs in the tests that are not about access.
+var testAdmin = auth.Principal{
+	UserID:            auth.InitialAdminUserID,
+	Username:          "admin",
+	Role:              auth.RoleAdmin,
+	IOSPairingEnabled: true,
+	AllowedLineIDs: []string{
+		"line", "line-1", "line-2", "line-main", "line-allowed", "line-stable", "line-hidden", "line-other",
+		"line-attached", "line-alpha", "line-beta", "line-travel", "line-orphaned", "line-roaming",
+		"line-persisted", "line-without-iccid",
+	},
+}
 
 type fakeRepository struct {
 	pingError              error
@@ -198,7 +212,7 @@ func (repository *fakeRepository) CallLineID(
 	context.Context,
 	string,
 ) (string, error) {
-	return repository.callLineID, repository.callLineError
+	return cmp.Or(repository.callLineID, "line-1"), repository.callLineError
 }
 
 func (repository *fakeRepository) Ping(context.Context) error {
@@ -447,7 +461,7 @@ func TestContactLimitIsClamped(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -474,7 +488,7 @@ func TestBootstrapGatesCapabilitiesUntilAgentConnected(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{lines: []store.LineSummary{}}
-	api, err := New(repository, Options{disableAuthentication: true, Capabilities: fixedCapabilities{value: Capabilities{
+	api, err := New(repository, Options{testPrincipal: testAdmin, Capabilities: fixedCapabilities{value: Capabilities{
 		AgentConnected: false,
 		Dial:           true,
 		Message:        true,
@@ -523,9 +537,9 @@ func TestBootstrapPreservesConnectedCapabilities(t *testing.T) {
 		},
 	}
 	api, err := New(repository, Options{
-		disableAuthentication: true,
-		Capabilities:          fixedCapabilities{value: want},
-		CallMedia:             &fakeCallMedia{},
+		testPrincipal: testAdmin,
+		Capabilities:  fixedCapabilities{value: want},
+		CallMedia:     &fakeCallMedia{},
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -600,13 +614,14 @@ func TestBootstrapRequiresHostMediaCapabilityAndCallMediaService(t *testing.T) {
 							Media: test.hostMedia,
 						},
 						Lines: []store.LineSummary{{
+							ID: "line-1",
 							Capabilities: store.LineCapabilities{
 								Media: test.lineMedia,
 							},
 						}},
 					}},
-					CallMedia:             test.callMedia,
-					disableAuthentication: true,
+					CallMedia:     test.callMedia,
+					testPrincipal: testAdmin,
 				},
 			)
 			if err != nil {
@@ -662,8 +677,8 @@ func TestBootstrapMergesPersistedIdentityIntoLiveLines(t *testing.T) {
 		}},
 	}}
 	api, err := New(repository, Options{
-		Communications:        communications,
-		disableAuthentication: true,
+		Communications: communications,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -715,7 +730,7 @@ func TestBootstrapDisconnectedFallbackHidesOrphanedStableLines(t *testing.T) {
 		Communications: &fakeCommunications{
 			statusError: errors.New("live hardware state is unavailable"),
 		},
-		disableAuthentication: true,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -754,6 +769,7 @@ func TestDevicesExposeLiveServingNetworkWithoutReplacingHomeOperator(t *testing.
 			IMSI:             "452040000000001",
 			Operator:         "Viettel Mobile",
 			HomeOperatorName: "Viettel Mobile",
+			LineID:           "line-roaming",
 		},
 	}}}
 	communications := &fakeCommunications{status: communication.Status{
@@ -774,8 +790,8 @@ func TestDevicesExposeLiveServingNetworkWithoutReplacingHomeOperator(t *testing.
 		}},
 	}}
 	api, err := New(repository, Options{
-		Communications:        communications,
-		disableAuthentication: true,
+		Communications: communications,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -832,8 +848,8 @@ func TestBootstrapDoesNotMergePersistedLineLabelByIMSI(t *testing.T) {
 		}},
 	}}
 	api, err := New(repository, Options{
-		Communications:        communications,
-		disableAuthentication: true,
+		Communications: communications,
+		testPrincipal:  testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -863,7 +879,7 @@ func TestStructuredErrors(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{pingError: errors.New("database down")}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

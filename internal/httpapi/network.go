@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
-	"github.com/human-agent65535/modemdeck/internal/auth"
 	"github.com/human-agent65535/modemdeck/internal/networkruntime"
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
@@ -63,15 +62,12 @@ func (api *API) networkStatus(response http.ResponseWriter, request *http.Reques
 		api.writeNetworkError(response, request, "load network status", err)
 		return
 	}
-	if _, scoped := auth.PrincipalFromContext(request.Context()); scoped {
-		proxies, proxyErr := api.network.Proxies(request.Context())
-		if proxyErr != nil {
-			api.writeNetworkError(response, request, "load network proxy scope", proxyErr)
-			return
-		}
-		status = filterNetworkStatusForPrincipal(request, status, proxies)
+	proxies, err := api.network.Proxies(request.Context())
+	if err != nil {
+		api.writeNetworkError(response, request, "load network proxy scope", err)
+		return
 	}
-	writeJSON(response, http.StatusOK, status)
+	writeJSON(response, http.StatusOK, filterNetworkStatusForPrincipal(request, status, proxies))
 }
 
 func (api *API) proxyCollection(response http.ResponseWriter, request *http.Request) {
@@ -237,9 +233,6 @@ func (api *API) authorizedProxy(
 	request *http.Request,
 	id string,
 ) (networkruntime.Proxy, bool) {
-	if _, scoped := auth.PrincipalFromContext(request.Context()); !scoped {
-		return networkruntime.Proxy{}, true
-	}
 	proxies, err := api.network.Proxies(request.Context())
 	if err != nil {
 		api.writeNetworkError(response, request, "load proxy settings", err)
@@ -262,9 +255,6 @@ func filterProxiesForPrincipal(
 	request *http.Request,
 	proxies []networkruntime.Proxy,
 ) []networkruntime.Proxy {
-	if _, scoped := auth.PrincipalFromContext(request.Context()); !scoped {
-		return proxies
-	}
 	result := make([]networkruntime.Proxy, 0, len(proxies))
 	for _, proxy := range proxies {
 		if canAccessLine(request.Context(), proxy.LineID) {

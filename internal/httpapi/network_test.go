@@ -137,9 +137,9 @@ func TestNetworkStatusIncludesCurrentAndAggregatedUsage(t *testing.T) {
 		}},
 		Proxies:        []agentclient.NetworkProxy{},
 		TodayTotal:     networkruntime.UsageTotal{RXBytes: 10, TXBytes: 20},
-		TodayUsage:     []networkruntime.Usage{{ScopeID: "line-1", RXBytes: 10, TXBytes: 20}},
+		TodayUsage:     []networkruntime.Usage{{ScopeKind: store.NetworkScopeLine, ScopeID: "line-1", RXBytes: 10, TXBytes: 20}},
 		MonthTotal:     networkruntime.UsageTotal{RXBytes: 30, TXBytes: 40},
-		MonthUsage:     []networkruntime.Usage{{ScopeID: "line-1", RXBytes: 30, TXBytes: 40}},
+		MonthUsage:     []networkruntime.Usage{{ScopeKind: store.NetworkScopeLine, ScopeID: "line-1", RXBytes: 30, TXBytes: 40}},
 		ApplyPending:   true,
 		ApplyStatus:    networkruntime.ApplyStatusAgentUnavailable,
 		ApplyAttempts:  2,
@@ -375,6 +375,7 @@ func TestProxyCollectionKeepsPendingDeleteVisible(t *testing.T) {
 
 	network := &fakeNetworkService{proxies: []networkruntime.Proxy{{
 		ID:              "proxy-1",
+		LineID:          "line-1",
 		Name:            "Removing",
 		Revision:        3,
 		AppliedRevision: 2,
@@ -399,6 +400,7 @@ func TestProxyPatchAndDeleteRequireRevision(t *testing.T) {
 	t.Parallel()
 
 	network := &fakeNetworkService{
+		proxies: []networkruntime.Proxy{{ID: "proxy-1", LineID: "line-1", Revision: 2}},
 		updateResult: networkruntime.ProxyMutation{
 			Proxy: networkruntime.Proxy{ID: "proxy-1", Revision: 3},
 			ApplyResult: networkruntime.ApplyResult{
@@ -463,6 +465,7 @@ func TestProxyErrorsMapWithoutLeakingInternalDetails(t *testing.T) {
 	t.Parallel()
 
 	network := &fakeNetworkService{
+		proxies: []networkruntime.Proxy{{ID: "proxy-1", LineID: "line-1", Revision: 2}},
 		updateError: &networkruntime.Error{
 			Code:    networkruntime.CodeConflict,
 			Field:   "revision",
@@ -715,8 +718,8 @@ func (recorder *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 func newNetworkTestAPI(t *testing.T, network NetworkService) *API {
 	t.Helper()
 	api, err := New(&fakeRepository{}, Options{
-		Network:               network,
-		disableAuthentication: true,
+		Network:       network,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)

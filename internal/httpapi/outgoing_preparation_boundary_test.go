@@ -128,7 +128,10 @@ func TestPreparedCallOwnershipExcludesAnotherRequestAndBrowser(t *testing.T) {
 	f := outgoingHTTP(t)
 	id := f.prepare(t, "owned-request")
 	f.request(t, http.MethodPost, "/api/v1/calls/prepare", `{"request_id":"second","line_id":"line","number":"+81000000002"}`, http.StatusConflict)
-	foreignContext := contextWithCallLeaseSession(context.Background(), auth.SessionToken("different-browser"))
+	foreignContext := contextWithCallLeaseSession(
+		auth.ContextWithPrincipal(context.Background(), testAdmin),
+		auth.SessionToken("different-browser"),
+	)
 	for _, operation := range []struct{ method, suffix, body string }{
 		{http.MethodPost, "/commit", `{"audio_running":true}`},
 		{http.MethodPut, "/lease", `{}`},

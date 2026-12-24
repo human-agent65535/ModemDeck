@@ -87,7 +87,7 @@ func TestCreateMemberAcceptsEightCharacterFinalPassword(t *testing.T) {
 			LineIDs:  []string{},
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -147,10 +147,10 @@ func TestAdministratorPasswordResetImmediatelyRevokesUserCalls(t *testing.T) {
 	communications := &fakeCommunications{}
 	media := &fakeCallMedia{}
 	api, err := New(repository, Options{
-		disableAuthentication: true,
-		CallLeases:            leases,
-		Communications:        communications,
-		CallMedia:             media,
+		testPrincipal:  testAdmin,
+		CallLeases:     leases,
+		Communications: communications,
+		CallMedia:      media,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -197,8 +197,8 @@ func TestMemberAccessUpdateReloadsTelegramRuntimeAfterCommit(t *testing.T) {
 	}
 	settings := &fakeTelegramSettings{}
 	api, err := New(repository, Options{
-		TelegramSettings:      settings,
-		disableAuthentication: true,
+		TelegramSettings: settings,
+		testPrincipal:    testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -254,7 +254,7 @@ func TestUpdateMemberHashesOptionalPassword(t *testing.T) {
 			LineIDs:  []string{"line-1"},
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -294,7 +294,7 @@ func TestUpdateMemberRejectsShortOptionalPasswordBeforeWrite(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeUserRepository{fakeRepository: &fakeRepository{}}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -331,8 +331,8 @@ func TestFailedMemberAccessUpdateDoesNotReloadTelegramRuntime(t *testing.T) {
 	}
 	settings := &fakeTelegramSettings{}
 	api, err := New(repository, Options{
-		TelegramSettings:      settings,
-		disableAuthentication: true,
+		TelegramSettings: settings,
+		testPrincipal:    testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -364,7 +364,7 @@ func TestAdministratorCanRevokeMemberIOSPairingWithoutChangingPermission(t *test
 	t.Parallel()
 
 	repository := &fakeUserRepository{fakeRepository: &fakeRepository{}}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

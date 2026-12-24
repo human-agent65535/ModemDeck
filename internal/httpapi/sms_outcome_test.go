@@ -93,7 +93,9 @@ func TestSMSCommandReplaysAgentOutcomesWithoutResubmitting(t *testing.T) {
 			if err != nil || len(status.Lines) != 1 {
 				t.Fatalf("live status = %+v, error = %v", status, err)
 			}
-			api, err := New(repository, Options{Communications: service, disableAuthentication: true})
+			sender := testAdmin.Copy()
+			sender.AllowedLineIDs = []string{status.Lines[0].ID}
+			api, err := New(repository, Options{Communications: service, testPrincipal: sender})
 			if err != nil {
 				t.Fatal(err)
 			}

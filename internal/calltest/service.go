@@ -43,9 +43,6 @@ const (
 	// account too, so restarting quickly cannot fill the shared limit.
 	maxRetainedTests   = 64
 	maxRetainedPerUser = 6
-	// LegacyAdminUser groups tests from single-administrator sessions, which have
-	// no user ID. It cannot collide with UserKey values.
-	LegacyAdminUser = "admin"
 )
 
 // UserKey groups an account's iOS and browser tests under one limit.
@@ -84,7 +81,7 @@ func (s *Service) Start(userID, credentialID string, language ...string) (Status
 
 // StartBrowser connects a session-scoped test directly, without Apple push or
 // modem access. It shares the same leases, audio endpoint and lifetime as iOS.
-// The user key (UserKey or LegacyAdminUser) bounds one account's tests.
+// The user key (UserKey) bounds one account's tests.
 func (s *Service) StartBrowser(owner, user string, language ...string) (Status, error) {
 	if user == "" {
 		return Status{}, ErrUnavailable

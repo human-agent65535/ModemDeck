@@ -127,7 +127,7 @@ func outgoingHTTPWith(t *testing.T, options calllease.Options) *outgoingHTTPFixt
 		t.Fatal(err)
 	}
 	ownerLeases = leases
-	api, err := New(&fakeRepository{}, Options{Communications: communications, CallLeases: leases, CallMedia: &httpSocketMedia{core: core}, disableAuthentication: true})
+	api, err := New(&fakeRepository{}, Options{Communications: communications, CallLeases: leases, CallMedia: &httpSocketMedia{core: core}, testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func TestMediaFailureWhileCommitWaitsNeverDispatches(t *testing.T) {
 }
 
 func TestFinishedPreparationsDoNotFillThePreparationTable(t *testing.T) {
-	api, err := New(&fakeRepository{}, Options{disableAuthentication: true})
+	api, err := New(&fakeRepository{}, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +514,7 @@ func TestFinishedPreparationsDoNotFillThePreparationTable(t *testing.T) {
 }
 
 func TestPreparationsBelowTheLimitAreKeptForReplayUntilRetentionEnds(t *testing.T) {
-	api, err := New(&fakeRepository{}, Options{disableAuthentication: true})
+	api, err := New(&fakeRepository{}, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}

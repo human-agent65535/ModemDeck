@@ -31,7 +31,7 @@ func TestMobileAudioTestUsesSharedActiveAndLeaseContracts(t *testing.T) {
 		mobilePrincipal:        auth.Principal{UserID: "user", Role: auth.RoleMember, IOSPairingEnabled: true},
 		iosCurrentCredentialID: "phone",
 	}
-	api, err := New(repository, Options{CallTests: service, disableAuthentication: true})
+	api, err := New(repository, Options{CallTests: service, testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}

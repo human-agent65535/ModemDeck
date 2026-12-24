@@ -19,7 +19,7 @@ func TestContactsCursorRoundTripsAndIsBoundToSearch(t *testing.T) {
 			{ID: "contact-c", DisplayName: "Casey"},
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestMessagePageDropsTheOldestLookaheadRow(t *testing.T) {
 			},
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}

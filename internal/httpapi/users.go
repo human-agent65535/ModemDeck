@@ -292,10 +292,7 @@ func (api *API) accountContact(response http.ResponseWriter, request *http.Reque
 }
 
 func (api *API) requireAdmin(response http.ResponseWriter, request *http.Request) bool {
-	principal, exists := auth.PrincipalFromContext(request.Context())
-	if !exists {
-		return true
-	}
+	principal, _ := auth.PrincipalFromContext(request.Context())
 	if principal.IsAdmin() {
 		return true
 	}

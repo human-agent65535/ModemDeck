@@ -21,28 +21,6 @@ type streamAuthRepository struct {
 	lookups   int
 }
 
-func (*streamAuthRepository) UserCredentialsByUsername(
-	context.Context,
-	string,
-) (auth.UserCredentials, bool, error) {
-	return auth.UserCredentials{}, false, nil
-}
-
-func (*streamAuthRepository) UserCredentialsByID(
-	context.Context,
-	string,
-) (auth.UserCredentials, bool, error) {
-	return auth.UserCredentials{}, false, nil
-}
-
-func (*streamAuthRepository) CreateUserSessionIfPasswordHash(
-	context.Context,
-	string,
-	auth.UserSessionRecord,
-) (bool, error) {
-	return false, nil
-}
-
 func (repository *streamAuthRepository) UserSessionByTokenDigest(
 	_ context.Context,
 	digest auth.SessionTokenDigest,
@@ -66,15 +44,6 @@ func (repository *streamAuthRepository) DeleteSessionByTokenDigest(
 ) error {
 	repository.setFound(false)
 	return nil
-}
-
-func (*streamAuthRepository) ReplaceUserPasswordHashIfCurrentAndRevokeSessions(
-	context.Context,
-	string,
-	string,
-	string,
-) (bool, error) {
-	return false, nil
 }
 
 func (repository *streamAuthRepository) setFound(found bool) {
@@ -106,8 +75,8 @@ func TestMessageEventStreamOnlyForwardsLiveMessages(t *testing.T) {
 		LineID:    "line-main",
 	})
 	api, err := New(&fakeRepository{}, Options{
-		MessageEvents:         events,
-		disableAuthentication: true,
+		MessageEvents: events,
+		testPrincipal: testAdmin,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -179,21 +148,21 @@ func TestMessageEventStreamRechecksSessionAndLineAccess(t *testing.T) {
 		Value: opaqueTestToken(21),
 	})
 
-	allowed, err := api.currentStreamCanAccessLine(request, "line-alpha")
-	if err != nil || !allowed {
-		t.Fatalf("assigned line access = %t, %v", allowed, err)
+	principal, err := api.currentStreamAccess(request, false)
+	if err != nil || !principal.CanAccessLine("line-alpha") {
+		t.Fatalf("assigned line access of %+v, %v", principal, err)
 	}
 	repository.setPrincipal(auth.Principal{
 		UserID:         "user-member",
 		Role:           auth.RoleMember,
 		AllowedLineIDs: []string{"line-beta"},
 	})
-	allowed, err = api.currentStreamCanAccessLine(request, "line-alpha")
-	if err != nil || allowed {
-		t.Fatalf("revoked line access = %t, %v", allowed, err)
+	principal, err = api.currentStreamAccess(request, false)
+	if err != nil || principal.CanAccessLine("line-alpha") {
+		t.Fatalf("revoked line access of %+v, %v", principal, err)
 	}
 	repository.setFound(false)
-	if _, err := api.currentStreamCanAccessLine(request, "line-beta"); err == nil {
+	if _, err := api.currentStreamAccess(request, false); err == nil {
 		t.Fatal("revoked session retained message stream access")
 	}
 }

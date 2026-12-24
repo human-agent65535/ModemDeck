@@ -23,9 +23,11 @@ import (
 )
 
 type apiAuthRepository struct {
+	auth.Repository
 	credentials auth.AdminCredentials
 	configured  bool
-	session     auth.SessionRecord
+	session     auth.UserSessionRecord
+	principal   auth.Principal
 	found       bool
 	err         error
 }
@@ -52,26 +54,23 @@ func (repository *apiAuthRepository) CreateAdminIfAbsent(
 	return true, nil
 }
 
-func (*apiAuthRepository) ReplaceAdminPasswordHashIfCurrentAndRevokeSessions(
-	context.Context,
-	string,
-	string,
-) (bool, error) {
-	return false, nil
-}
-
-func (*apiAuthRepository) CreateSessionIfPasswordHash(context.Context, string, auth.SessionRecord) (bool, error) {
-	return false, nil
-}
-
-func (repository *apiAuthRepository) SessionByTokenDigest(_ context.Context, digest auth.SessionTokenDigest) (auth.SessionRecord, bool, error) {
+func (repository *apiAuthRepository) UserSessionByTokenDigest(
+	_ context.Context,
+	digest auth.SessionTokenDigest,
+) (auth.UserSessionRecord, auth.Principal, bool, error) {
 	if repository.err != nil {
-		return auth.SessionRecord{}, false, repository.err
+		return auth.UserSessionRecord{}, auth.Principal{}, false, repository.err
 	}
 	if !repository.found || digest != repository.session.SessionTokenDigest {
-		return auth.SessionRecord{}, false, nil
+		return auth.UserSessionRecord{}, auth.Principal{}, false, nil
 	}
-	return repository.session, true, nil
+	return repository.session, repository.principal, true, nil
+}
+
+func (*apiAuthRepository) UpdateUserSessionMetadata(
+	context.Context, string, auth.SessionTokenDigest, auth.SessionClient, time.Time,
+) error {
+	return nil
 }
 
 func (repository *apiAuthRepository) DeleteSessionByTokenDigest(_ context.Context, digest auth.SessionTokenDigest) error {
@@ -237,20 +236,22 @@ func TestSessionAndProtectedAPI(t *testing.T) {
 	}
 }
 
-type principalRequiringAuthenticator struct {
-	*apiTestAuthenticator
-}
-
-func (principalRequiringAuthenticator) RequiresPrincipal() bool { return true }
-
-func TestMultiUserSessionWithoutPrincipalIsRejected(t *testing.T) {
+func TestSessionWithoutItsUserIsRejected(t *testing.T) {
 	t.Parallel()
 
-	authenticator, sessionToken, _ := newAPIAuthenticator(t)
-	repository := &fakeRepository{lines: []store.LineSummary{}}
-	api, err := New(repository, Options{
-		Authenticator: principalRequiringAuthenticator{authenticator},
+	sessionToken := opaqueTestToken(1)
+	service, err := auth.NewService(&apiAuthRepository{
+		configured: true,
+		found:      true,
+		session: auth.UserSessionRecord{
+			SessionTokenDigest: auth.SessionTokenDigest(sha256.Sum256([]byte(sessionToken))),
+			CreatedAt:          time.Now().Add(-time.Minute),
+		},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(&fakeRepository{lines: []store.LineSummary{}}, Options{Authenticator: service})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -479,7 +480,7 @@ func TestMobileAccountSessionsListsCurrentIPhoneWithoutWebCookie(t *testing.T) {
 		},
 		iosCurrentCredentialID: "ios-device-example",
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +598,7 @@ func TestLoginAndLogoutCookies(t *testing.T) {
 	authenticator.loginResult = auth.LoginResult{
 		SessionToken: auth.SessionToken(sessionToken),
 		CSRFToken:    auth.CSRFToken(csrfToken),
-		Principal: &auth.Principal{
+		Principal: auth.Principal{
 			UserID:         "user_member",
 			Username:       "owner",
 			Role:           auth.RoleMember,
@@ -1017,8 +1018,10 @@ func newAPIAuthenticator(t *testing.T) (*apiTestAuthenticator, string, string) {
 			Username:     "admin",
 			PasswordHash: "test-password-hash",
 		},
-		found: true,
-		session: auth.SessionRecord{
+		found:     true,
+		principal: testAdmin,
+		session: auth.UserSessionRecord{
+			UserID:             testAdmin.UserID,
 			SessionTokenDigest: auth.SessionTokenDigest(sessionHash),
 			CSRFTokenDigest:    auth.CSRFTokenDigest(csrfHash),
 			CreatedAt:          now.Add(-time.Minute),
@@ -1046,7 +1049,7 @@ func newAPIUserAuthenticator(t *testing.T) (*apiTestAuthenticator, string, strin
 				PasswordHash: "test-password-hash",
 			},
 			found: true,
-			session: auth.SessionRecord{
+			session: auth.UserSessionRecord{
 				SessionTokenDigest: auth.SessionTokenDigest(sessionHash),
 				CSRFTokenDigest:    auth.CSRFTokenDigest(csrfHash),
 				CreatedAt:          time.Now().UTC().Add(-time.Minute),

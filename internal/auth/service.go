@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -14,8 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 )
-
-var errSessionManagementUnavailable = errors.New("session management repository is unavailable")
 
 const (
 	MinimumPasswordRunes   = 8
@@ -82,50 +79,51 @@ func sessionClientFromContext(ctx context.Context) SessionClient {
 	return client
 }
 
-// SessionRecord is the complete session representation exposed to the
-// persistence layer. It deliberately contains digests rather than either
-// plaintext token.
-type SessionRecord struct {
-	SessionTokenDigest SessionTokenDigest
-	CSRFTokenDigest    CSRFTokenDigest
-	CreatedAt          time.Time
-	LastSeenAt         time.Time
-	UserAgent          string
-	AccessIP           string
-	AccessHost         string
-}
-
-// Repository owns persistence and transaction boundaries for the single admin.
+// Repository owns persistence and transaction boundaries for users and their
+// sessions.
 type Repository interface {
 	AdminCredentials(ctx context.Context) (credentials AdminCredentials, configured bool, err error)
+	CreateAdminIfAbsent(ctx context.Context, credentials AdminCredentials) (created bool, err error)
 
-	CreateAdminIfAbsent(
+	UserCredentialsByUsername(ctx context.Context, username string) (credentials UserCredentials, found bool, err error)
+	UserCredentialsByID(ctx context.Context, userID string) (credentials UserCredentials, found bool, err error)
+	// ReplaceUserPasswordHashIfCurrentAndRevokeSessions must atomically replace
+	// the hash and delete every session of the user only when the persisted
+	// hash still matches expectedPasswordHash.
+	ReplaceUserPasswordHashIfCurrentAndRevokeSessions(
 		ctx context.Context,
-		credentials AdminCredentials,
-	) (created bool, err error)
-
-	// ReplaceAdminPasswordHashIfCurrentAndRevokeSessions must atomically replace
-	// the hash and delete every session only when the persisted hash still
-	// matches expectedPasswordHash.
-	ReplaceAdminPasswordHashIfCurrentAndRevokeSessions(
-		ctx context.Context,
-		expectedPasswordHash, replacementPasswordHash string,
+		userID, expectedPasswordHash, replacementPasswordHash string,
 	) (replaced bool, err error)
 
-	// CreateSessionIfPasswordHash must atomically compare the current admin
-	// hash with expectedPasswordHash and insert session only when they match.
-	// It returns false without inserting when the hash changed.
-	CreateSessionIfPasswordHash(
+	// CreateUserSessionIfPasswordHash must atomically compare the user's
+	// current hash with expectedPasswordHash and insert session only when they
+	// match. It returns false without inserting when the hash changed.
+	CreateUserSessionIfPasswordHash(
 		ctx context.Context,
 		expectedPasswordHash string,
-		session SessionRecord,
+		session UserSessionRecord,
 	) (created bool, err error)
-
-	SessionByTokenDigest(
+	UserSessionByTokenDigest(
 		ctx context.Context,
 		digest SessionTokenDigest,
-	) (session SessionRecord, found bool, err error)
-
+	) (session UserSessionRecord, principal Principal, found bool, err error)
+	UserSessions(ctx context.Context, userID string) ([]UserSessionRecord, error)
+	// UpdateUserSessionMetadata stores the client facts that are shown in
+	// account security. They describe the most recent observation of a session
+	// and must never be used as an authentication binding.
+	UpdateUserSessionMetadata(
+		ctx context.Context,
+		userID string,
+		digest SessionTokenDigest,
+		client SessionClient,
+		lastSeenAt time.Time,
+	) error
+	DeleteUserSession(ctx context.Context, userID string, digest SessionTokenDigest) (deleted bool, err error)
+	DeleteOtherUserSessions(
+		ctx context.Context,
+		userID string,
+		currentDigest SessionTokenDigest,
+	) ([]SessionTokenDigest, error)
 	// DeleteSessionByTokenDigest is idempotent when the digest is absent.
 	DeleteSessionByTokenDigest(ctx context.Context, digest SessionTokenDigest) error
 }
@@ -133,7 +131,7 @@ type Repository interface {
 type LoginResult struct {
 	SessionToken SessionToken
 	CSRFToken    CSRFToken
-	Principal    *Principal
+	Principal    Principal
 }
 
 type WebSession struct {
@@ -155,11 +153,8 @@ type Authentication struct {
 	authenticated bool
 }
 
-func (a Authentication) Principal() (Principal, bool) {
-	if !a.authenticated || a.principal.UserID == "" {
-		return Principal{}, false
-	}
-	return a.principal.Copy(), true
+func (a Authentication) Principal() Principal {
+	return a.principal.Copy()
 }
 
 func (a Authentication) VerifyCSRF(token CSRFToken) error {
@@ -241,14 +236,6 @@ func (s *Service) reportSessionMetadataFailure(err error) {
 	)
 }
 
-// RequiresPrincipal reports whether every valid session carries a user
-// principal. Callers use it to reject a session without one instead of
-// treating a missing principal as unrestricted access.
-func (s *Service) RequiresPrincipal() bool {
-	_, multiUser := s.repository.(MultiUserRepository)
-	return multiUser
-}
-
 func (s *Service) Status(ctx context.Context) (AdminStatus, error) {
 	const op = "read admin status"
 
@@ -310,59 +297,11 @@ func (s *Service) ChangePassword(ctx context.Context, currentPassword, newPasswo
 		return newError(op, CodePasswordUnchanged, nil)
 	}
 
-	if repository, ok := s.repository.(MultiUserRepository); ok {
-		if principal, authenticated := PrincipalFromContext(ctx); authenticated {
-			return s.changeUserPassword(
-				ctx,
-				repository,
-				principal.UserID,
-				currentPassword,
-				newPassword,
-			)
-		}
+	principal, authenticated := PrincipalFromContext(ctx)
+	if !authenticated {
+		return newError(op, CodeUnauthenticated, nil)
 	}
-
-	credentials, configured, err := s.repository.AdminCredentials(ctx)
-	if err != nil {
-		return repositoryError(op, err)
-	}
-	if !configured {
-		return newError(op, CodeInvalidCredentials, nil)
-	}
-	matches, err := VerifyPassword(currentPassword, credentials.PasswordHash)
-	if err != nil {
-		return err
-	}
-	if !matches {
-		return newError(op, CodeInvalidCredentials, nil)
-	}
-
-	replacement, err := hashPassword(newPassword, s.random)
-	if err != nil {
-		return err
-	}
-	replaced, err := s.repository.ReplaceAdminPasswordHashIfCurrentAndRevokeSessions(
-		ctx,
-		credentials.PasswordHash,
-		replacement,
-	)
-	if err != nil {
-		return repositoryError(op, err)
-	}
-	if !replaced {
-		return newError(op, CodeInvalidCredentials, nil)
-	}
-	return nil
-}
-
-func (s *Service) changeUserPassword(
-	ctx context.Context,
-	repository MultiUserRepository,
-	userID, currentPassword, newPassword string,
-) error {
-	const op = "change password"
-
-	credentials, found, err := repository.UserCredentialsByID(ctx, userID)
+	credentials, found, err := s.repository.UserCredentialsByID(ctx, principal.UserID)
 	if err != nil {
 		return repositoryError(op, err)
 	}
@@ -380,9 +319,9 @@ func (s *Service) changeUserPassword(
 	if err != nil {
 		return err
 	}
-	replaced, err := repository.ReplaceUserPasswordHashIfCurrentAndRevokeSessions(
+	replaced, err := s.repository.ReplaceUserPasswordHashIfCurrentAndRevokeSessions(
 		ctx,
-		userID,
+		principal.UserID,
 		credentials.PasswordHash,
 		replacement,
 	)
@@ -407,88 +346,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (LoginRe
 		return LoginResult{}, newError(op, CodeInvalidCredentials, nil)
 	}
 
-	if repository, ok := s.repository.(MultiUserRepository); ok {
-		return s.loginUser(ctx, repository, normalizedUsername, password)
-	}
-
-	credentials, configured, err := s.repository.AdminCredentials(ctx)
-	if err != nil {
-		return LoginResult{}, repositoryError(op, err)
-	}
-	usableCredentials := configured && subtle.ConstantTimeCompare(
-		[]byte(normalizedUsername),
-		[]byte(credentials.Username),
-	) == 1
-
-	matches, err := verifyLoginPassword(
-		password,
-		credentials.PasswordHash,
-		usableCredentials,
-	)
-	if err != nil {
-		return LoginResult{}, err
-	}
-	if !usableCredentials || !matches {
-		return LoginResult{}, newError(op, CodeInvalidCredentials, nil)
-	}
-
-	sessionTokenValue, err := newOpaqueToken(s.random)
-	if err != nil {
-		return LoginResult{}, newError(op, CodeRandomSource, err)
-	}
-	csrfTokenValue, err := newOpaqueToken(s.random)
-	if err != nil {
-		return LoginResult{}, newError(op, CodeRandomSource, err)
-	}
-
-	sessionToken := SessionToken(sessionTokenValue)
-	sessionDigest, err := sessionTokenDigest(sessionToken)
-	if err != nil {
-		return LoginResult{}, err
-	}
-	csrfToken := CSRFToken(csrfTokenValue)
-	csrfDigest, err := csrfTokenDigest(csrfToken)
-	if err != nil {
-		return LoginResult{}, err
-	}
-
-	createdAt := s.now().UTC()
-	client := sessionClientFromContext(ctx)
-	record := SessionRecord{
-		SessionTokenDigest: sessionDigest,
-		CSRFTokenDigest:    csrfDigest,
-		CreatedAt:          createdAt,
-		LastSeenAt:         createdAt,
-		UserAgent:          client.UserAgent,
-		AccessIP:           client.AccessIP,
-		AccessHost:         client.AccessHost,
-	}
-	created, err := s.repository.CreateSessionIfPasswordHash(
-		ctx,
-		credentials.PasswordHash,
-		record,
-	)
-	if err != nil {
-		return LoginResult{}, repositoryError(op, err)
-	}
-	if !created {
-		return LoginResult{}, newError(op, CodeInvalidCredentials, nil)
-	}
-
-	return LoginResult{
-		SessionToken: sessionToken,
-		CSRFToken:    csrfToken,
-	}, nil
-}
-
-func (s *Service) loginUser(
-	ctx context.Context,
-	repository MultiUserRepository,
-	username, password string,
-) (LoginResult, error) {
-	const op = "login"
-
-	credentials, found, err := repository.UserCredentialsByUsername(ctx, username)
+	credentials, found, err := s.repository.UserCredentialsByUsername(ctx, normalizedUsername)
 	if err != nil {
 		return LoginResult{}, repositoryError(op, err)
 	}
@@ -535,7 +393,7 @@ func (s *Service) loginUser(
 		AccessIP:           client.AccessIP,
 		AccessHost:         client.AccessHost,
 	}
-	created, err := repository.CreateUserSessionIfPasswordHash(
+	created, err := s.repository.CreateUserSessionIfPasswordHash(
 		ctx,
 		credentials.PasswordHash,
 		record,
@@ -546,7 +404,7 @@ func (s *Service) loginUser(
 	if !created {
 		return LoginResult{}, newError(op, CodeInvalidCredentials, nil)
 	}
-	_, principal, found, err := repository.UserSessionByTokenDigest(ctx, sessionDigest)
+	_, principal, found, err := s.repository.UserSessionByTokenDigest(ctx, sessionDigest)
 	if err != nil {
 		return LoginResult{}, repositoryError(op, err)
 	}
@@ -556,7 +414,7 @@ func (s *Service) loginUser(
 	return LoginResult{
 		SessionToken: sessionToken,
 		CSRFToken:    csrfToken,
-		Principal:    &principal,
+		Principal:    principal,
 	}, nil
 }
 
@@ -610,26 +468,7 @@ func (s *Service) Authenticate(ctx context.Context, token SessionToken) (Authent
 		return Authentication{}, newError(op, CodeInvalidSessionToken, nil)
 	}
 
-	if repository, ok := s.repository.(MultiUserRepository); ok {
-		record, principal, found, err := repository.UserSessionByTokenDigest(ctx, digest)
-		if err != nil {
-			return Authentication{}, repositoryError(op, err)
-		}
-		if !found {
-			return Authentication{}, newError(op, CodeUnauthenticated, nil)
-		}
-		if s.sessionIdleExpired(record.CreatedAt, record.LastSeenAt) {
-			return Authentication{}, s.endIdleSession(ctx, op, digest)
-		}
-		authentication, err := s.authenticationFromUserSession(record, principal)
-		if err != nil {
-			return Authentication{}, err
-		}
-		s.refreshUserSessionMetadata(ctx, repository, record)
-		return authentication, nil
-	}
-
-	record, found, err := s.repository.SessionByTokenDigest(ctx, digest)
+	record, principal, found, err := s.repository.UserSessionByTokenDigest(ctx, digest)
 	if err != nil {
 		return Authentication{}, repositoryError(op, err)
 	}
@@ -639,15 +478,16 @@ func (s *Service) Authenticate(ctx context.Context, token SessionToken) (Authent
 	if s.sessionIdleExpired(record.CreatedAt, record.LastSeenAt) {
 		return Authentication{}, s.endIdleSession(ctx, op, digest)
 	}
-
 	createdAt := record.CreatedAt.UTC()
-	if createdAt.IsZero() {
+	if record.UserID == "" ||
+		principal.UserID != record.UserID ||
+		createdAt.IsZero() {
 		return Authentication{}, newError(op, CodeInvalidSessionRecord, nil)
 	}
 	s.refreshSessionMetadata(ctx, record)
-
 	return Authentication{
 		CreatedAt:     createdAt,
+		principal:     principal.Copy(),
 		csrfDigest:    record.CSRFTokenDigest,
 		authenticated: true,
 	}, nil
@@ -666,26 +506,6 @@ func (s *Service) endIdleSession(ctx context.Context, op string, digest SessionT
 		return repositoryError(op, err)
 	}
 	return newError(op, CodeUnauthenticated, nil)
-}
-
-func (s *Service) authenticationFromUserSession(
-	record UserSessionRecord,
-	principal Principal,
-) (Authentication, error) {
-	const op = "authenticate"
-
-	createdAt := record.CreatedAt.UTC()
-	if record.UserID == "" ||
-		principal.UserID != record.UserID ||
-		createdAt.IsZero() {
-		return Authentication{}, newError(op, CodeInvalidSessionRecord, nil)
-	}
-	return Authentication{
-		CreatedAt:     createdAt,
-		principal:     principal.Copy(),
-		csrfDigest:    record.CSRFTokenDigest,
-		authenticated: true,
-	}, nil
 }
 
 func (s *Service) Logout(ctx context.Context, token SessionToken) error {
@@ -707,11 +527,11 @@ func (s *Service) WebSessions(
 ) ([]WebSession, error) {
 	const op = "list web sessions"
 
-	repository, digest, current, err := s.currentUserSession(ctx, currentToken)
+	digest, current, err := s.currentUserSession(ctx, currentToken)
 	if err != nil {
 		return nil, err
 	}
-	records, err := repository.UserSessions(ctx, current.UserID)
+	records, err := s.repository.UserSessions(ctx, current.UserID)
 	if err != nil {
 		return nil, repositoryError(op, err)
 	}
@@ -730,7 +550,7 @@ func (s *Service) WebSessions(
 	return result, nil
 }
 
-func (s *Service) refreshSessionMetadata(ctx context.Context, record SessionRecord) {
+func (s *Service) refreshSessionMetadata(ctx context.Context, record UserSessionRecord) {
 	client := sessionClientFromContext(ctx)
 	client = mergeSessionClient(
 		client,
@@ -742,36 +562,7 @@ func (s *Service) refreshSessionMetadata(ctx context.Context, record SessionReco
 	if !sessionMetadataNeedsRefresh(record.LastSeenAt, record.UserAgent, record.AccessIP, record.AccessHost, client, now) {
 		return
 	}
-	repository, ok := s.repository.(SessionMetadataRepository)
-	if !ok {
-		return
-	}
-	s.reportSessionMetadataFailure(
-		repository.UpdateSessionMetadata(ctx, record.SessionTokenDigest, client, now),
-	)
-}
-
-func (s *Service) refreshUserSessionMetadata(
-	ctx context.Context,
-	repository MultiUserRepository,
-	record UserSessionRecord,
-) {
-	client := sessionClientFromContext(ctx)
-	client = mergeSessionClient(
-		client,
-		record.UserAgent,
-		record.AccessIP,
-		record.AccessHost,
-	)
-	now := s.now().UTC()
-	if !sessionMetadataNeedsRefresh(record.LastSeenAt, record.UserAgent, record.AccessIP, record.AccessHost, client, now) {
-		return
-	}
-	metadataRepository, ok := repository.(UserSessionMetadataRepository)
-	if !ok {
-		return
-	}
-	s.reportSessionMetadataFailure(metadataRepository.UpdateUserSessionMetadata(
+	s.reportSessionMetadataFailure(s.repository.UpdateUserSessionMetadata(
 		ctx,
 		record.UserID,
 		record.SessionTokenDigest,
@@ -819,7 +610,7 @@ func (s *Service) RevokeWebSession(
 ) (SessionTokenDigest, error) {
 	const op = "revoke web session"
 
-	repository, currentDigest, current, err := s.currentUserSession(ctx, currentToken)
+	currentDigest, current, err := s.currentUserSession(ctx, currentToken)
 	if err != nil {
 		return SessionTokenDigest{}, err
 	}
@@ -827,7 +618,7 @@ func (s *Service) RevokeWebSession(
 	if sessionID == "" {
 		return SessionTokenDigest{}, newError(op, CodeSessionNotFound, nil)
 	}
-	records, err := repository.UserSessions(ctx, current.UserID)
+	records, err := s.repository.UserSessions(ctx, current.UserID)
 	if err != nil {
 		return SessionTokenDigest{}, repositoryError(op, err)
 	}
@@ -838,7 +629,7 @@ func (s *Service) RevokeWebSession(
 		if record.SessionTokenDigest == currentDigest {
 			return SessionTokenDigest{}, newError(op, CodeCurrentSession, nil)
 		}
-		deleted, err := repository.DeleteUserSession(
+		deleted, err := s.repository.DeleteUserSession(
 			ctx,
 			current.UserID,
 			record.SessionTokenDigest,
@@ -860,11 +651,11 @@ func (s *Service) RevokeOtherWebSessions(
 ) ([]SessionTokenDigest, error) {
 	const op = "revoke other web sessions"
 
-	repository, currentDigest, current, err := s.currentUserSession(ctx, currentToken)
+	currentDigest, current, err := s.currentUserSession(ctx, currentToken)
 	if err != nil {
 		return nil, err
 	}
-	digests, err := repository.DeleteOtherUserSessions(
+	digests, err := s.repository.DeleteOtherUserSessions(
 		ctx,
 		current.UserID,
 		currentDigest,
@@ -878,36 +669,21 @@ func (s *Service) RevokeOtherWebSessions(
 func (s *Service) currentUserSession(
 	ctx context.Context,
 	token SessionToken,
-) (SessionManagementRepository, SessionTokenDigest, UserSessionRecord, error) {
+) (SessionTokenDigest, UserSessionRecord, error) {
 	const op = "read current web session"
 
-	repository, ok := s.repository.(SessionManagementRepository)
-	if !ok {
-		return nil, SessionTokenDigest{}, UserSessionRecord{}, repositoryError(
-			op,
-			errSessionManagementUnavailable,
-		)
-	}
 	digest, err := sessionTokenDigest(token)
 	if err != nil {
-		return nil, SessionTokenDigest{}, UserSessionRecord{}, newError(
-			op,
-			CodeInvalidSessionToken,
-			nil,
-		)
+		return SessionTokenDigest{}, UserSessionRecord{}, newError(op, CodeInvalidSessionToken, nil)
 	}
-	record, _, found, err := repository.UserSessionByTokenDigest(ctx, digest)
+	record, _, found, err := s.repository.UserSessionByTokenDigest(ctx, digest)
 	if err != nil {
-		return nil, SessionTokenDigest{}, UserSessionRecord{}, repositoryError(op, err)
+		return SessionTokenDigest{}, UserSessionRecord{}, repositoryError(op, err)
 	}
 	if !found {
-		return nil, SessionTokenDigest{}, UserSessionRecord{}, newError(
-			op,
-			CodeUnauthenticated,
-			nil,
-		)
+		return SessionTokenDigest{}, UserSessionRecord{}, newError(op, CodeUnauthenticated, nil)
 	}
-	return repository, digest, record, nil
+	return digest, record, nil
 }
 
 func webSessionID(digest SessionTokenDigest) string {

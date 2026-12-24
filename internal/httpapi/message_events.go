@@ -19,7 +19,7 @@ func (api *API) messageEventStream(response http.ResponseWriter, request *http.R
 		writeError(response, http.StatusInternalServerError, "stream_unavailable", "Streaming is unavailable", "")
 		return
 	}
-	principal, scoped, authorized := api.authorizeEventStream(response, request, false)
+	principal, authorized := api.authorizeEventStream(response, request, false)
 	if !authorized {
 		return
 	}
@@ -54,17 +54,16 @@ func (api *API) messageEventStream(response http.ResponseWriter, request *http.R
 		case <-request.Context().Done():
 			return
 		case <-authentication.C:
-			refreshedPrincipal, refreshedScoped, err := api.currentStreamAccess(request, false)
+			refreshedPrincipal, err := api.currentStreamAccess(request, false)
 			if err != nil {
 				return
 			}
 			principal = refreshedPrincipal
-			scoped = refreshedScoped
 		case event, open := <-updates:
 			if !open {
 				return
 			}
-			if !streamCanAccessLine(principal, scoped, event.LineID) {
+			if !principal.CanAccessLine(event.LineID) {
 				continue
 			}
 			if !writeSSE(response, flusher, "sms", incomingMessageEvent(event)) {

@@ -32,7 +32,7 @@ func TestDeviceResourceRenamesPersistedDeviceName(t *testing.T) {
 	t.Parallel()
 
 	repository := &deviceNameRepository{fakeRepository: &fakeRepository{}}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -68,7 +68,7 @@ func TestDeviceResourceDeletesAbsentInventoryRecord(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -93,7 +93,7 @@ func TestDeviceResourceRejectsDeletingPresentDevice(t *testing.T) {
 	t.Parallel()
 
 	repository := &fakeRepository{deleteDeviceError: store.ErrDevicePresent}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -122,7 +122,7 @@ func TestDeviceResourceRequiresNameInsteadOfAlias(t *testing.T) {
 	t.Parallel()
 
 	repository := &deviceNameRepository{fakeRepository: &fakeRepository{}}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

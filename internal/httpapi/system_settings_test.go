@@ -23,7 +23,7 @@ func TestSystemSettingsGetAndPatch(t *testing.T) {
 			Revision: 5,
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -84,7 +84,7 @@ func TestSessionFollowsBrowserLanguageBeforeAuthentication(t *testing.T) {
 			Revision: 2,
 		},
 	}
-	api, err := New(repository, Options{disableAuthentication: true})
+	api, err := New(repository, Options{testPrincipal: testAdmin})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

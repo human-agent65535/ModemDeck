@@ -178,7 +178,7 @@ func (api *API) diagnosticLogStream(response http.ResponseWriter, request *http.
 		writeError(response, http.StatusInternalServerError, "stream_unavailable", "Streaming is unavailable", "")
 		return
 	}
-	_, _, authorized := api.authorizeEventStream(response, request, true)
+	_, authorized := api.authorizeEventStream(response, request, true)
 	if !authorized {
 		return
 	}
@@ -226,7 +226,7 @@ func (api *API) diagnosticLogStream(response http.ResponseWriter, request *http.
 		case <-request.Context().Done():
 			return
 		case <-authentication.C:
-			if _, _, err := api.currentStreamAccess(request, true); err != nil {
+			if _, err := api.currentStreamAccess(request, true); err != nil {
 				return
 			}
 		case entry, open := <-updates:
