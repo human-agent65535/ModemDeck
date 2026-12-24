@@ -59,16 +59,24 @@ func (s *Store) UpdateIOSPushRegistration(
 		return fmt.Errorf("begin iOS push registration: %w", err)
 	}
 	defer transaction.Rollback()
+	// A phone that starts learns its two tokens one after the other and reports the first
+	// alone. The other one stays valid as long as it is still the same build of the app.
 	result, err := transaction.ExecContext(
 		ctx,
 		`UPDATE modemdeck_ios_pairing_credentials
-		 SET apns_token = ?,
-			 voip_token = ?,
-			 push_environment = ?,
-			 push_bundle_id = ?,
+		 SET apns_token = CASE
+				WHEN ?1 = '' AND push_environment = ?3 AND push_bundle_id = ?4 THEN apns_token
+				ELSE ?1
+			 END,
+			 voip_token = CASE
+				WHEN ?2 = '' AND push_environment = ?3 AND push_bundle_id = ?4 THEN voip_token
+				ELSE ?2
+			 END,
+			 push_environment = ?3,
+			 push_bundle_id = ?4,
 			 push_updated_at = CURRENT_TIMESTAMP,
 			 updated_at = CURRENT_TIMESTAMP
-		 WHERE token_digest = ?
+		 WHERE token_digest = ?5
 			AND activated_at IS NOT NULL
 			AND EXISTS (
 				SELECT 1

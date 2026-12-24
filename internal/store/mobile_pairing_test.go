@@ -581,6 +581,31 @@ func TestIOSPushTargetsAreScopedByLineAndTokenKind(t *testing.T) {
 	assertTarget(IOSPushTokenAPNS, apnsToken)
 	assertTarget(IOSPushTokenVoIP, voipToken)
 
+	// Apple hands out the two tokens one after the other, so a phone that starts reports
+	// one of them without the other.
+	for _, first := range []mobilepairing.PushRegistration{{APNSToken: apnsToken}, {VoIPToken: voipToken}} {
+		first.Environment, first.BundleID = "production", "com.example.modemdeck"
+		if err := repository.UpdateIOSPushRegistration(ctx, digest, first); err != nil {
+			t.Fatalf("UpdateIOSPushRegistration(%+v) error = %v", first, err)
+		}
+		assertTarget(IOSPushTokenAPNS, apnsToken)
+		assertTarget(IOSPushTokenVoIP, voipToken)
+	}
+	// Another build of the app has other tokens; the ones of the earlier build do not work with it.
+	if err := repository.UpdateIOSPushRegistration(ctx, digest, mobilepairing.PushRegistration{
+		APNSToken: apnsToken, Environment: "development", BundleID: "com.example.modemdeck",
+	}); err != nil {
+		t.Fatalf("UpdateIOSPushRegistration(other build) error = %v", err)
+	}
+	if targets, err := repository.IOSPushTargetsForLine(ctx, lineID, IOSPushTokenVoIP); err != nil || len(targets) != 0 {
+		t.Fatalf("VoIP targets of another build = %+v, %v", targets, err)
+	}
+	if err := repository.UpdateIOSPushRegistration(ctx, digest, mobilepairing.PushRegistration{
+		APNSToken: apnsToken, VoIPToken: voipToken, Environment: "production", BundleID: "com.example.modemdeck",
+	}); err != nil {
+		t.Fatalf("UpdateIOSPushRegistration(both) error = %v", err)
+	}
+
 	secondDigest := mobilepairing.TokenDigest{6, 5, 4}
 	if _, err := repository.CreateIOSPairingCredential(
 		ctx,
