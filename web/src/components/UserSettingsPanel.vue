@@ -151,11 +151,12 @@ function applyUser(user?: UserAccount): void {
 
 async function selectUser(id: string): Promise<void> {
   if (saving.value || pairingRevoking.value) return
-  if (!creating.value && selectedID.value === id) return
-  if (!(await confirmDiscardChanges())) return
-  creating.value = false
-  selectedID.value = id
-  applyUser(users.value.find(user => user.id === id))
+  if (creating.value || selectedID.value !== id) {
+    if (!(await confirmDiscardChanges())) return
+    creating.value = false
+    selectedID.value = id
+    applyUser(users.value.find(user => user.id === id))
+  } else if (formChanged.value) return
   void router.push({
     name: 'settings',
     params: { section: 'users' },
@@ -377,9 +378,12 @@ function syncSelectionFromRoute(): void {
     }
     return
   }
-  if (typeof route.query.user !== 'string') return
+  if (typeof route.query.user !== 'string') {
+    if (!creating.value) applyUser(selectedUser.value)
+    return
+  }
   const user = users.value.find(candidate => candidate.id === route.query.user)
-  if (!user || (!creating.value && selectedID.value === user.id)) return
+  if (!user) return
   creating.value = false
   selectedID.value = user.id
   applyUser(user)

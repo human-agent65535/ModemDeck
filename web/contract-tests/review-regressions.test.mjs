@@ -100,16 +100,6 @@ test('switching APN devices clears the draft and an outstanding confirmation can
   await pending
 })
 
-test('reselecting the current user or bot leaves unsaved fields intact', () => {
-  for (const [file, name] of [['UserSettingsPanel.vue', 'selectUser'], ['TelegramSettingsForm.vue', 'selectUnit']]) {
-    const context = evaluate(functions('components/' + file, [name]), {
-      saving: ref(false), deleting: ref(false), pairingRevoking: ref(false), creating: ref(false), selectedID: ref('selected'),
-      applyUser() { assert.fail('reselection discarded user draft') }, discardDraft() { assert.fail('reselection discarded bot draft') }
-    })
-    context[name]('selected')
-  }
-})
-
 test('Escape is consumed by the inner selector and an already handled key never closes the dialog', async () => {
   const { useListbox } = await import('../src/composables/useListbox.ts')
   const event = { key: 'Escape', defaultPrevented: false, stopped: false,

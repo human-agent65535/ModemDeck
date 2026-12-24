@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { h, nextTick } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { gateway } from '../src/api/client.ts'
+import { createFixtureGateway } from '../src/api/fixture.ts'
+import { i18n, translate } from '../src/i18n/index.ts'
+import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
+import { resetWorkspaceState } from '../src/state/workspace.ts'
+import { findNodes, hasClass, loadComponent, mountComponent } from './helpers/component-harness.mjs'
+
+const panel = name => new URL(`../src/components/${name}.vue`, import.meta.url)
+const masterDetail = await loadComponent(panel('settings/SettingsMasterDetail'))
+
+async function settle() {
+  for (let turn = 0; turn < 5; turn += 1) await new Promise(resolve => setImmediate(resolve))
+  await nextTick()
+}
+
+async function openPanel(t, { component, section, entry, row, field }) {
+  // Text fields ask the page which of them has focus.
+  const page = {
+    window: Object.assign(new EventTarget(), { location: { search: '' } }),
+    document: { activeElement: null },
+    Document: class {},
+    ShadowRoot: class {}
+  }
+  const previous = Object.keys(page).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)])
+  Object.assign(globalThis, page)
+  resetWorkspaceState()
+  const original = { ...gateway }
+  Object.assign(gateway, createFixtureGateway())
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{
+      name: 'settings',
+      path: '/settings/:section?',
+      component: await loadComponent(panel(component), {
+        components: { './settings/SettingsMasterDetail.vue': masterDetail }
+      })
+    }]
+  })
+  await router.push(`/settings/${section}`)
+  const view = mountComponent({ render: () => h(RouterView) }, { plugins: [router, i18n] })
+  t.after(() => {
+    while (confirmationState.request) answerConfirmation(false)
+    view.unmount()
+    Object.assign(gateway, original)
+    resetWorkspaceState()
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete globalThis[name]
+    }
+  })
+  await settle()
+
+  const rows = () => findNodes(view.container, node => node.tag === 'button' && hasClass(node, row))
+  const input = () => findNodes(view.container, node =>
+    node.tag === 'label' && node.children.some(child => child.text === translate(field))
+  )[0].children.find(child => child.tag === 'input')
+  return {
+    // Phones show the entry that the address names, and the list when it names none.
+    opened: () => router.currentRoute.value.query[entry],
+    async tapSelected() {
+      rows().find(node => hasClass(node, 'is-selected')).props.onClick()
+      await settle()
+    },
+    async back() {
+      const leaving = router.push({ query: {} })
+      await settle()
+      return leaving
+    },
+    text: () => input().value,
+    async type(value) {
+      const node = input()
+      node.value = value
+      node.dispatchEvent({ type: 'input', target: node })
+      await settle()
+    }
+  }
+}
+
+for (const panelUnderTest of [
+  { component: 'TelegramSettingsForm', section: 'telegram', entry: 'bot', row: 'telegram-unit-row', field: 'telegram.name' },
+  { component: 'UserSettingsPanel', section: 'users', entry: 'user', row: 'user-row', field: 'common.username' }
+]) {
+  const { section } = panelUnderTest
+
+  test(`${section}: the entry selected from the start opens, and opens again after going back`, async t => {
+    const view = await openPanel(t, panelUnderTest)
+    assert.equal(view.opened(), undefined)
+    await view.tapSelected()
+    const first = view.opened()
+    assert.ok(first)
+    await view.back()
+    assert.equal(view.opened(), undefined)
+    await view.tapSelected()
+    assert.equal(view.opened(), first)
+  })
+
+  test(`${section}: edits given up on the way back are gone when the entry opens again`, async t => {
+    const view = await openPanel(t, panelUnderTest)
+    await view.tapSelected()
+    const saved = view.text()
+    await view.type('Edited')
+    const leaving = view.back()
+    await settle()
+    assert.ok(confirmationState.request, 'leaving an edited entry asks first')
+    answerConfirmation(true)
+    await leaving
+    await view.tapSelected()
+    assert.equal(confirmationState.request, null)
+    assert.ok(view.opened())
+    assert.equal(view.text(), saved)
+  })
+
+  test(`${section}: selecting the entry being edited keeps the edits without a question`, async t => {
+    const view = await openPanel(t, panelUnderTest)
+    await view.type('Edited')
+    await view.tapSelected()
+    assert.equal(confirmationState.request, null)
+    assert.equal(view.text(), 'Edited')
+  })
+}

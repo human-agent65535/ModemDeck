@@ -326,9 +326,10 @@ function changeAssignedUser(userID: string): void {
 
 async function selectUnit(id: string): Promise<void> {
   if (saving.value || deleting.value) return
-  if (!creating.value && selectedID.value === id) return
-  if (!(await confirmDiscardChanges())) return
-  discardDraft(id)
+  if (creating.value || selectedID.value !== id) {
+    if (!(await confirmDiscardChanges())) return
+    discardDraft(id)
+  } else if (formChanged.value) return
   void router.push({
     name: 'settings',
     params: { section: 'telegram' },
@@ -469,7 +470,7 @@ function syncSelectionFromRoute(): void {
   }
   if (typeof route.query.bot === 'string') {
     const unit = telegramResource.data.find(candidate => candidate.id === route.query.bot)
-    if (!unit || (!creating.value && selectedID.value === unit.id)) return
+    if (!unit) return
     creating.value = false
     draftReturnID.value = ''
     selectedID.value = unit.id
@@ -477,6 +478,7 @@ function syncSelectionFromRoute(): void {
     return
   }
   if (creating.value) discardDraft()
+  else applyUnit(selectedUnit.value)
 }
 
 watch(
