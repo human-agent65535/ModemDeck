@@ -80,20 +80,7 @@ test('explicit-save settings keep Save in reach and ask before discarding edits'
 })
 
 test('every explicit-save settings panel with drafts is guarded by the shared check', async () => {
-  const [devices, contactSync] = await Promise.all([
-    source('../src/components/DeviceConfigurationPanel.vue'),
-    source('../src/components/ContactSyncSettings.vue')
-  ])
-  // Device workbench: module name, line identity and the connection profile.
-  assert.match(
-    devices,
-    /const deviceDraftsDirty = computed\(\s*\(\) => moduleNameDirty\.value \|\| lineIdentityDirty\.value \|\| profileDirty\.value\s*\)/
-  )
-  assert.match(devices, /useUnsavedChangesGuard\(\s*\(\) => !discardAlreadyConfirmed && deviceDraftsDirty\.value\s*\)/)
-  assert.match(
-    devices,
-    /async function chooseLine[\s\S]*?if \(!\(await confirmDiscardDeviceDrafts\(\)\)\) return[\s\S]*?selectLine\(line\)/
-  )
+  const contactSync = await source('../src/components/ContactSyncSettings.vue')
   // Contact sync: the Google Client ID is saved explicitly.
   assert.match(contactSync, /const clientIDDirty = computed\(\(\) => clientID\.value\.trim\(\) !== savedClientID\.value\)/)
   assert.match(contactSync, /useUnsavedChangesGuard\(clientIDDirty\)/)

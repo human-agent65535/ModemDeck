@@ -8,7 +8,8 @@ import { ApiError } from '../src/api/types.ts'
 import { i18n, translate } from '../src/i18n/index.ts'
 import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
 import { feedbackState, resetFeedback } from '../src/state/feedback.ts'
-import { bootstrapResource, resetWorkspaceState } from '../src/state/workspace.ts'
+import { clearSession, refreshSession } from '../src/state/session.ts'
+import { bootstrapResource, lineLabel, resetWorkspaceState } from '../src/state/workspace.ts'
 import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
 const source = path => new URL(`../src/components/${path}.vue`, import.meta.url)
@@ -24,7 +25,9 @@ async function openDevices(t) {
   // Text fields ask the page which of them has focus.
   const page = {
     window: Object.assign(new EventTarget(), { location: { search: '' } }),
-    document: Object.assign(new EventTarget(), { activeElement: null, visibilityState: 'visible' }),
+    document: Object.assign(new EventTarget(), {
+      activeElement: null, visibilityState: 'visible', documentElement: {}
+    }),
     Document: class {},
     ShadowRoot: class {}
   }
@@ -36,6 +39,7 @@ async function openDevices(t) {
   Object.assign(gateway, createFixtureGateway())
   const Panel = await loadComponent(source('DeviceConfigurationPanel'), {
     components: {
+      './ModuleCard.vue': await loadComponent(source('ModuleCard')),
       './settings/DeviceWorkspace.vue': await loadComponent(source('settings/DeviceWorkspace'))
     }
   })
@@ -61,12 +65,31 @@ async function openDevices(t) {
   return {
     button,
     async open(lineID) {
-      await router.push({ query: { device: lineID } })
+      void router.push({ query: { device: lineID } })
       await settle()
+      assert.equal(confirmationState.request, null, 'opening a line has nothing to ask')
     },
     async press(label) {
       assert.ok(button(label), `no button ${label}`)
       button(label).props.onClick()
+      await settle()
+    },
+    // Goes back to the list of modems, and gives `answer` if that question comes up.
+    async back(answer) {
+      const leaving = router.push({ query: {} })
+      await settle()
+      const asked = confirmationState.request !== null
+      answerConfirmation(answer)
+      await leaving
+      await settle()
+      return asked
+    },
+    field: label => findNodes(view.container, node =>
+      node.tag === 'label' && text(node).includes(label)
+    )[0].children.find(child => child.tag === 'input'),
+    async type(input, value) {
+      input.value = value
+      input.dispatchEvent({ type: 'input', target: input })
       await settle()
     },
     pin: () => findNodes(view.container, node => node.tag === 'input' && node.props.type === 'password')[0],
@@ -81,9 +104,7 @@ test('a PIN typed for one SIM is not left in the form of another line', async t 
   const [first, second] = bootstrapResource.data.lines.filter(line => !line.module_only)
   await view.open(first.id)
   await view.press('SIM')
-  view.pin().value = '1234'
-  view.pin().dispatchEvent({ type: 'input', target: view.pin() })
-  await settle()
+  await view.type(view.pin(), '1234')
   await view.open(second.id)
   assert.equal(view.pin().value, '')
 })
@@ -126,4 +147,74 @@ test('the SIM page says in words whether the SIM is locked and how many attempts
   view.nodes(node => node.tag === 'form' && node.props.class === 'sim-form')[0].props.onSubmit({ preventDefault() {} })
   await settle()
   assert.equal(confirmationState.request.title, 'Submit PIN')
+})
+
+test('edits given up on the way back are gone when the same line opens again', async t => {
+  const view = await openDevices(t)
+  const [line] = bootstrapResource.data.lines.filter(item => !item.module_only)
+  const profileName = () => view.field(translate('device.name'))
+  const label = () => view.field(translate('device.lineLabel'))
+  const edits = {
+    'the line label': [label, line.line_label],
+    'a new connection profile': [
+      async () => { await view.press(translate('device.network')); return profileName() }, ''
+    ]
+  }
+  for (const [what, [field, saved]] of Object.entries(edits)) {
+    await view.open(line.id)
+    await view.type(await field(), 'Changed')
+    assert.equal(await view.back(true), true, what)
+    await view.open(line.id)
+    assert.equal((await field()).value, saved, what)
+    assert.equal(await view.back(true), false, `${what} is not asked about again`)
+  }
+})
+
+test('a renamed modem that was not saved has its old name when it opens again', async t => {
+  const view = await openDevices(t)
+  // Only an administrator can rename a modem.
+  gateway.getSession = async () => ({
+    authenticated: true, setup_required: false, setup_code_required: false, user_id: 'user_admin',
+    role: 'admin', ios_pairing_enabled: false, language: 'en-US'
+  })
+  await refreshSession()
+  await settle()
+  t.after(() => clearSession())
+  const [line] = bootstrapResource.data.lines.filter(item => !item.module_only)
+  const nameField = () => view.nodes(node => node.props['aria-label'] === translate('device.moduleName'))[0]
+  await view.open(line.id)
+  view.nodes(node => node.props['aria-label'] === translate('device.editModuleName'))[0].props.onClick()
+  await settle()
+  await view.type(nameField(), 'Changed')
+  assert.equal(await view.back(true), true)
+  await view.open(line.id)
+  assert.equal(nameField(), undefined)
+  assert.equal(view.nodes(node => node.text === 'Changed').length, 0)
+})
+
+test('choosing another line asks once before the edits go, choosing the same one keeps them', async t => {
+  const view = await openDevices(t)
+  const [first, second] = bootstrapResource.data.lines.filter(line => !line.module_only)
+  const label = () => view.field(translate('device.lineLabel')).value
+  const choose = async line => {
+    const name = translate('lines.configureModule', { label: lineLabel(line) })
+    view.nodes(node => node.props['aria-label'] === name)[0].props.onClick()
+    await settle()
+    return confirmationState.request !== null
+  }
+  await view.open(first.id)
+  await view.type(view.field(translate('device.lineLabel')), 'Changed')
+  assert.equal(await choose(first), false)
+  assert.equal(label(), 'Changed')
+
+  assert.equal(await choose(second), true)
+  answerConfirmation(false)
+  await settle()
+  assert.equal(label(), 'Changed')
+
+  assert.equal(await choose(second), true)
+  answerConfirmation(true)
+  await settle()
+  assert.equal(confirmationState.request, null)
+  assert.equal(label(), second.line_label)
 })

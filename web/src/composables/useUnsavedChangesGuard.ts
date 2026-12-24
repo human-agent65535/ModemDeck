@@ -1,21 +1,21 @@
 import { onBeforeUnmount, onMounted, toValue, type MaybeRefOrGetter } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { translate } from '../i18n'
-import { requestConfirmation } from '../state/confirmation'
+import { requestDiscardConfirmation } from '../state/confirmation'
 
 /**
  * Asks before navigation or a tab close throws away an edited, unsaved form, as GitHub and
  * Stripe settings do. Route updates count too, since choosing another resource is a query change.
+ * A form that is still there after the navigation passes `discard`, which undoes its edits.
  */
-export function useUnsavedChangesGuard(dirty: MaybeRefOrGetter<boolean>): () => Promise<boolean> {
+export function useUnsavedChangesGuard(
+  dirty: MaybeRefOrGetter<boolean>,
+  discard?: () => void
+): () => Promise<boolean> {
   async function confirmDiscard(): Promise<boolean> {
     if (!toValue(dirty)) return true
-    return requestConfirmation({
-      title: translate('common.discardChangesTitle'),
-      message: translate('common.discardChangesMessage'),
-      confirmLabel: translate('common.discard'),
-      tone: 'danger'
-    })
+    if (!(await requestDiscardConfirmation())) return false
+    discard?.()
+    return true
   }
 
   onBeforeRouteLeave(confirmDiscard)

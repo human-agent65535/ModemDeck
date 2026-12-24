@@ -45,6 +45,15 @@ export function requestConfirmation(options: ConfirmationOptions): Promise<boole
   })
 }
 
+export function requestDiscardConfirmation(): Promise<boolean> {
+  return requestConfirmation({
+    title: translate('common.discardChangesTitle'),
+    message: translate('common.discardChangesMessage'),
+    confirmLabel: translate('common.discard'),
+    tone: 'danger'
+  })
+}
+
 export function answerConfirmation(confirmed: boolean): void {
   const resolve = resolveRequest
   if (!state.request || !resolve) return

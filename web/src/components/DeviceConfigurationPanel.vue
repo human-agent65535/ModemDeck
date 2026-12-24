@@ -741,11 +741,7 @@ watch(
     () => selectedLine.value?.line_label,
     () => selectedLine.value?.line_color
   ],
-  () => {
-    lineLabelDraft.value = selectedLine.value?.line_label || ''
-    lineColorDraft.value = selectedLineColor.value
-    lineLabelError.value = ''
-  },
+  resetLineIdentity,
   { immediate: true }
 )
 
@@ -755,11 +751,7 @@ watch(
     () => selectedDevice.value?.name,
     () => selectedLine.value?.device_name
   ],
-  () => {
-    moduleNameEditing.value = false
-    moduleNameDraft.value = selectedStoredModuleName.value
-    moduleNameError.value = ''
-  },
+  resetModuleName,
   { immediate: true }
 )
 
@@ -983,11 +975,14 @@ async function beginModuleNameEdit(): Promise<void> {
   moduleNameInput.value?.select()
 }
 
-function cancelModuleNameEdit(): void {
-  if (moduleNamePending.value) return
+function resetModuleName(): void {
+  moduleNameEditing.value = false
   moduleNameDraft.value = selectedStoredModuleName.value
   moduleNameError.value = ''
-  moduleNameEditing.value = false
+}
+
+function cancelModuleNameEdit(): void {
+  if (!moduleNamePending.value) resetModuleName()
 }
 
 async function saveModuleName(): Promise<void> {
@@ -1038,6 +1033,12 @@ async function saveLineLabel(): Promise<void> {
   } finally {
     lineLabelPending.value = false
   }
+}
+
+function resetLineIdentity(): void {
+  lineLabelDraft.value = selectedLine.value?.line_label || ''
+  lineColorDraft.value = selectedLineColor.value
+  lineLabelError.value = ''
 }
 
 function lineColorLabel(color: LineColorPresetID): string {
@@ -1270,7 +1271,12 @@ const deviceDraftsDirty = computed(
 )
 let discardAlreadyConfirmed = false
 const confirmDiscardDeviceDrafts = useUnsavedChangesGuard(
-  () => !discardAlreadyConfirmed && deviceDraftsDirty.value
+  () => !discardAlreadyConfirmed && deviceDraftsDirty.value,
+  () => {
+    resetModuleName()
+    resetLineIdentity()
+    editProfile()
+  }
 )
 
 async function chooseLine(line: LineSummary): Promise<void> {
