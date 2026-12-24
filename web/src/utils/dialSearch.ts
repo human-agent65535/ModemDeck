@@ -90,6 +90,11 @@ export function matchesNameKeypad(keys: NameSearchKeys, digits: string): boolean
   )
 }
 
+/** Letters look a contact up by name; anything else is a number being typed. */
+export function searchesByName(value: string): boolean {
+  return /\p{L}/u.test(value)
+}
+
 export type DialSuggestion<Contact, Phone> = { contact: Contact; phone: Phone }
 
 /**
@@ -107,7 +112,7 @@ export function dialSuggestions<
 ): DialSuggestion<Contact, Phone>[] {
   const text = value.trim()
   if (!text || options.limit <= 0) return []
-  const searchesName = /\p{L}/u.test(text)
+  const searchesName = searchesByName(text)
   const digits = text.replace(/\D/g, '')
   const keypadEntry = options.spellsNames && !searchesName && !/[+*#]/.test(text)
   if (!searchesName && digits.length < Math.min(2, options.minimumNumberDigits)) return []

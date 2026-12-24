@@ -952,6 +952,43 @@ test('a selected contact dials with the indexed preferred line after detail fail
   assert.deepEqual(prepared, [{ line: preferred, number: target.phones[0].normalized_number }])
 })
 
+test('Enter dials the number that was typed, not a contact whose number contains it', async t => {
+  const prepared = []
+  const { view } = await mountDialer(t, {
+    listContactIndex: async () => [{
+      ...target, phones: [{ number: '138 1101 2345', normalized_number: '+8613811012345' }]
+    }],
+    prepareCall: async (line, number) => {
+      prepared.push(number)
+      throw new Error('synthetic preparation failure before dialing')
+    }
+  })
+  const [input] = visibleNodes(view, node => node.props.role === 'combobox')
+  const press = async key => {
+    input.props.onKeydown({ key, preventDefault() {} })
+    await flush()
+  }
+  input.props.onFocus({})
+  input.props.onInput({ target: { value: '110' } })
+  await nextTick()
+  assert.equal(options(view).length, 1, 'the contact is offered')
+  await press('Enter')
+  assert.deepEqual(prepared, ['110'])
+
+  // Choosing the contact takes an arrow key first.
+  await press('ArrowDown')
+  await press('Enter')
+  assert.equal(input.props.value.replace(/\s/g, ''), '+8613811012345')
+
+  // A name cannot be dialled, so Enter takes its first match.
+  input.props.onFocus({})
+  input.props.onInput({ target: { value: 'zhangwei' } })
+  await nextTick()
+  await press('Enter')
+  assert.equal(input.props.value.replace(/\s/g, ''), '+8613811012345')
+  assert.deepEqual(prepared, ['110'])
+})
+
 test('dialing a French national number on an automatically selected Swiss line sends the matched E.164', async t => {
   const prepared = []
   const { view } = await mountDialer(t, {

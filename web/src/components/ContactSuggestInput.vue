@@ -5,7 +5,7 @@ import { Search } from '@lucide/vue'
 import type { ContactIndexEntry, ContactIndexPhone } from '../api/types'
 import { contactDetailResource, contactIndexResource, loadContactIndex, searchableContactIndex } from '../state/workspace'
 import { phoneDestination } from '../utils/format'
-import { dialSuggestions, type DialSuggestion } from '../utils/dialSearch'
+import { dialSuggestions, searchesByName, type DialSuggestion } from '../utils/dialSearch'
 import BaseAvatar from './BaseAvatar.vue'
 import PopoverTransition from './PopoverTransition.vue'
 
@@ -47,7 +47,8 @@ const emit = defineEmits<{
 
 const input = ref<HTMLInputElement | null>(null)
 const focused = ref(false)
-const activeIndex = ref(0)
+// Enter takes a typed number as it is; only a name needs its first match.
+const activeIndex = ref(-1)
 const inputId = `contact-suggest-${useId()}`
 const listboxId = `${inputId}-listbox`
 const resolvedPlaceholder = computed(() => props.placeholder || t('dialer.numberOrContact'))
@@ -71,7 +72,9 @@ const showSuggestions = computed(
   () => focused.value && !props.menuHidden && suggestions.value.length > 0
 )
 const activeDescendant = computed(() =>
-  showSuggestions.value ? `${listboxId}-option-${activeIndex.value}` : undefined
+  showSuggestions.value && activeIndex.value >= 0
+    ? `${listboxId}-option-${activeIndex.value}`
+    : undefined
 )
 
 watch(
@@ -82,9 +85,13 @@ watch(
   { immediate: true }
 )
 
-watch(suggestions, () => {
-  activeIndex.value = 0
-})
+watch(
+  suggestions,
+  () => {
+    activeIndex.value = searchesByName(props.modelValue) ? 0 : -1
+  },
+  { immediate: true }
+)
 
 function choose(suggestion: Suggestion): void {
   if (!suggestions.value.includes(suggestion)) return
@@ -112,7 +119,7 @@ function onKeydown(event: KeyboardEvent): void {
     activeIndex.value = (activeIndex.value + 1) % suggestions.value.length
   } else if (event.key === 'ArrowUp') {
     event.preventDefault()
-    activeIndex.value = (activeIndex.value - 1 + suggestions.value.length) % suggestions.value.length
+    activeIndex.value = (activeIndex.value > 0 ? activeIndex.value : suggestions.value.length) - 1
   } else if (event.key === 'Escape') {
     focused.value = false
   }
