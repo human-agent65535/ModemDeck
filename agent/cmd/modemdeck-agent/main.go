@@ -273,6 +273,7 @@ func run(diagnosticLogs diagnostics.LogSource) error {
 	}
 	go controlLease.Run(ctx)
 	go provider.RunModemRecovery(ctx)
+	go provider.RunDataRecovery(ctx)
 	go provider.RunATCallObserver(ctx)
 
 	server := &http.Server{

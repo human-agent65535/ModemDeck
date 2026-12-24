@@ -111,14 +111,17 @@ type DeviceConfigurationCapabilities struct {
 }
 
 type DeviceConfiguration struct {
-	LineID            string                          `json:"line_id"`
-	Revision          string                          `json:"revision"`
-	ObservedAt        time.Time                       `json:"observed_at"`
-	Identity          DeviceIdentity                  `json:"identity"`
-	Details           DeviceHardwareDetails           `json:"details"`
-	Radio             RadioConfiguration              `json:"radio"`
-	FlightMode        bool                            `json:"flight_mode"`
-	FlightModeKnown   bool                            `json:"flight_mode_known"`
+	LineID          string                `json:"line_id"`
+	SIMIdentifier   string                `json:"-"`
+	Revision        string                `json:"revision"`
+	ObservedAt      time.Time             `json:"observed_at"`
+	Identity        DeviceIdentity        `json:"identity"`
+	Details         DeviceHardwareDetails `json:"details"`
+	Radio           RadioConfiguration    `json:"radio"`
+	FlightMode      bool                  `json:"flight_mode"`
+	FlightModeKnown bool                  `json:"flight_mode_known"`
+	// NetworkEnabled is set while mobile data is connected, or is being
+	// connected again because the user left it on.
 	NetworkEnabled    bool                            `json:"network_enabled"`
 	AutomaticAPN      string                          `json:"automatic_apn,omitempty"`
 	DataConnections   []DataConnection                `json:"data_connections"`

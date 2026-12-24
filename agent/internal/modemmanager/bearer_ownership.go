@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,21 +35,33 @@ func (bearer ownedBearer) valid() bool {
 		bearer.BearerPath != "/"
 }
 
+// wantedData is mobile data that the user turned on and did not turn off again.
+// It belongs to the SIM, so that another SIM in the same modem never uses data
+// without being asked.
+type wantedData struct {
+	SIM      string `json:"sim"`
+	APN      string `json:"apn,omitempty"`
+	IPFamily string `json:"ip_family,omitempty"`
+}
+
 type bearerOwnershipDocument struct {
 	Version int           `json:"version"`
 	Bearers []ownedBearer `json:"bearers"`
+	Wanted  []wantedData  `json:"wanted,omitempty"`
 }
 
 type bearerOwnershipStore struct {
 	mu     sync.Mutex
 	path   string
 	byLine map[string]ownedBearer
+	wanted map[string]wantedData
 }
 
 func newBearerOwnershipStore(path string) (*bearerOwnershipStore, error) {
 	store := &bearerOwnershipStore{
 		path:   strings.TrimSpace(path),
 		byLine: make(map[string]ownedBearer),
+		wanted: make(map[string]wantedData),
 	}
 	if store.path == "" {
 		return store, nil
@@ -83,7 +97,52 @@ func newBearerOwnershipStore(path string) (*bearerOwnershipStore, error) {
 		}
 		store.byLine[bearer.LineID] = bearer
 	}
+	for _, data := range document.Wanted {
+		if strings.TrimSpace(data.SIM) == "" {
+			return nil, fmt.Errorf("decode %s: wanted mobile data has no SIM", store.path)
+		}
+		store.wanted[data.SIM] = data
+	}
 	return store, nil
+}
+
+func (store *bearerOwnershipStore) wantsData(sim string) (wantedData, bool) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	data, found := store.wanted[sim]
+	return data, found
+}
+
+func (store *bearerOwnershipStore) wantsAnyData() bool {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	return len(store.wanted) > 0
+}
+
+func (store *bearerOwnershipStore) wantData(data wantedData) error {
+	if data.SIM == "" {
+		return nil
+	}
+	return store.updateWanted(func(wanted map[string]wantedData) { wanted[data.SIM] = data })
+}
+
+func (store *bearerOwnershipStore) forgetData(sim string) error {
+	return store.updateWanted(func(wanted map[string]wantedData) { delete(wanted, sim) })
+}
+
+func (store *bearerOwnershipStore) updateWanted(update func(map[string]wantedData)) error {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	next := maps.Clone(store.wanted)
+	update(next)
+	if maps.Equal(next, store.wanted) {
+		return nil
+	}
+	if err := store.persist(store.byLine, next); err != nil {
+		return err
+	}
+	store.wanted = next
+	return nil
 }
 
 func (store *bearerOwnershipStore) get(
@@ -134,7 +193,7 @@ func (store *bearerOwnershipStore) put(bearer ownedBearer) error {
 	defer store.mu.Unlock()
 	next := cloneOwnedBearers(store.byLine)
 	next[bearer.LineID] = bearer
-	if err := store.persist(next); err != nil {
+	if err := store.persist(next, store.wanted); err != nil {
 		return err
 	}
 	store.byLine = next
@@ -153,7 +212,7 @@ func (store *bearerOwnershipStore) remove(lineID string) error {
 	}
 	next := cloneOwnedBearers(store.byLine)
 	delete(next, lineID)
-	if err := store.persist(next); err != nil {
+	if err := store.persist(next, store.wanted); err != nil {
 		return err
 	}
 	store.byLine = next
@@ -168,7 +227,10 @@ func cloneOwnedBearers(source map[string]ownedBearer) map[string]ownedBearer {
 	return cloned
 }
 
-func (store *bearerOwnershipStore) persist(bearers map[string]ownedBearer) error {
+func (store *bearerOwnershipStore) persist(
+	bearers map[string]ownedBearer,
+	wanted map[string]wantedData,
+) error {
 	if store.path == "" {
 		return nil
 	}
@@ -182,6 +244,9 @@ func (store *bearerOwnershipStore) persist(bearers map[string]ownedBearer) error
 	sort.Slice(document.Bearers, func(i, j int) bool {
 		return document.Bearers[i].LineID < document.Bearers[j].LineID
 	})
+	for _, sim := range slices.Sorted(maps.Keys(wanted)) {
+		document.Wanted = append(document.Wanted, wanted[sim])
+	}
 	content, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,9 +23,10 @@ const (
 	deviceConfigurationReadTimeout  = 5 * time.Second
 	deviceConfigurationWriteTimeout = 45 * time.Second
 
-	modemStateDisabled = 3
-	modemStateEnabling = 5
-	modemStateEnabled  = 6
+	modemStateDisabled   = 3
+	modemStateEnabling   = 5
+	modemStateEnabled    = 6
+	modemStateRegistered = 8
 
 	modemPowerStateUnknown = 0
 	modemPowerStateOff     = 1
@@ -103,7 +105,7 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 				current.Radio.Enabled == *request.RadioEnabled
 		radioStateConsistent :=
 			*request.RadioEnabled ||
-				!current.NetworkEnabled
+				!dataConnected(current.DataConnections)
 		if radioAlreadySet && radioStateConsistent {
 			if err := p.radioStates.setEnabled(request.LineID, imei, *request.RadioEnabled); err != nil {
 				return domain.DeviceConfiguration{}, domain.Internal(
@@ -123,29 +125,11 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 			p.callMu.Lock()
 			defer p.callMu.Unlock()
 
-			objects, err = p.managedObjects(bounded, operation)
+			inCall, err := p.lineInCallLocked(bounded, operation, request.LineID)
 			if err != nil {
 				return domain.DeviceConfiguration{}, err
 			}
-			objects, err = p.hydrateCalls(bounded, operation, objects)
-			if err != nil {
-				return domain.DeviceConfiguration{}, err
-			}
-			parsed := ParseManagedObjects(objects, p.ids)
-			for lineIndex := range parsed.Lines {
-				if parsed.Lines[lineIndex].ID != request.LineID {
-					continue
-				}
-				if err := p.refreshAuthoritativeATLineCalls(
-					bounded,
-					operation,
-					&parsed,
-					&parsed.Lines[lineIndex],
-				); err != nil {
-					return domain.DeviceConfiguration{}, err
-				}
-			}
-			if lineHasCall(parsed.Calls, request.LineID, "") {
+			if inCall {
 				return domain.DeviceConfiguration{}, domain.Conflict(
 					operation,
 					"the cellular radio cannot be disabled while this line has an ongoing call",
@@ -212,63 +196,17 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 				nil,
 			)
 		}
-		requestedFamily, err := bearerIPFamilyValue(request.IPFamily)
+		verified, err := p.connectData(bounded, current, modemPath, request.APN, request.IPFamily)
 		if err != nil {
-			return domain.DeviceConfiguration{}, domain.InvalidArgument(operation, err.Error())
-		}
-		requestedAPN := strings.TrimSpace(request.APN)
-		if invalidAPN(requestedAPN) {
-			return domain.DeviceConfiguration{}, domain.InvalidArgument(
-				operation,
-				"apn must be empty for automatic selection or contain only ASCII letters, digits, dots, and hyphens",
-			)
-		}
-		effectiveAPN := requestedAPN
-		if effectiveAPN == "" {
-			effectiveAPN = strings.TrimSpace(current.AutomaticAPN)
-		}
-		reuseExisting := matchingConnectedData(
-			current.DataConnections,
-			effectiveAPN,
-			requestedFamily,
-		)
-		if _, err := p.activateOwnedBearerData(
-			bounded,
-			modemPath,
-			request.LineID,
-			requestedAPN,
-			current.AutomaticAPN,
-			requestedFamily,
-			reuseExisting,
-		); err != nil {
 			return domain.DeviceConfiguration{}, err
 		}
-		verified, _, _, err := p.readDeviceConfiguration(bounded, request.LineID, operation)
-		if err != nil {
-			if rollbackErr := p.cleanupOwnedBearerData(modemPath, request.LineID); rollbackErr != nil {
-				return domain.DeviceConfiguration{}, domain.VerificationFailed(
-					operation,
-					"cellular data state could not be verified and bearer rollback failed",
-					errors.Join(err, rollbackErr),
-				)
-			}
-			return domain.DeviceConfiguration{}, err
-		}
-		if !matchingConnectedData(verified.DataConnections, effectiveAPN, requestedFamily) {
-			verificationErr := errors.New(
-				"ModemManager activated the modem but no matching connected Internet bearer was reported",
-			)
-			if rollbackErr := p.cleanupOwnedBearerData(modemPath, request.LineID); rollbackErr != nil {
-				return domain.DeviceConfiguration{}, domain.VerificationFailed(
-					operation,
-					"cellular data verification failed and bearer rollback failed",
-					errors.Join(verificationErr, rollbackErr),
-				)
-			}
-			return domain.DeviceConfiguration{}, domain.VerificationFailed(
+		if err := p.ownedBearers.wantData(wantedData{
+			SIM: current.SIMIdentifier, APN: request.APN, IPFamily: request.IPFamily,
+		}); err != nil {
+			return domain.DeviceConfiguration{}, domain.Internal(
 				operation,
-				verificationErr.Error(),
-				verificationErr,
+				"mobile data is connected, but its setting could not be persisted",
+				err,
 			)
 		}
 		return verified, nil
@@ -279,6 +217,13 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 				current.Capabilities.DataConnection.Reason,
 			)
 		}
+		if err := p.ownedBearers.forgetData(current.SIMIdentifier); err != nil {
+			return domain.DeviceConfiguration{}, domain.Internal(
+				operation,
+				"mobile data setting could not be persisted",
+				err,
+			)
+		}
 		deactivated, err := p.deactivateOwnedBearerData(
 			bounded,
 			modemPath,
@@ -287,14 +232,11 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 		if err != nil {
 			return domain.DeviceConfiguration{}, err
 		}
-		if !deactivated {
-			if current.NetworkEnabled {
-				return domain.DeviceConfiguration{}, domain.Conflict(
-					operation,
-					"the connected cellular bearer is not owned by ModemDeck",
-				)
-			}
-			return current, nil
+		if !deactivated && dataConnected(current.DataConnections) {
+			return domain.DeviceConfiguration{}, domain.Conflict(
+				operation,
+				"the connected cellular bearer is not owned by ModemDeck",
+			)
 		}
 	case domain.DeviceConfigurationRestartModem:
 		if !current.Capabilities.Radio.Writable {
@@ -351,7 +293,7 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 				nil,
 			)
 		}
-		if !*request.RadioEnabled && verified.NetworkEnabled {
+		if !*request.RadioEnabled && dataConnected(verified.DataConnections) {
 			return domain.DeviceConfiguration{}, domain.VerificationFailed(
 				operation,
 				"packet data remained connected after airplane mode was enabled",
@@ -359,13 +301,83 @@ func (p *Provider) ApplyGenericDeviceConfiguration(
 			)
 		}
 	case domain.DeviceConfigurationDisconnectData:
-		if verified.NetworkEnabled {
+		if dataConnected(verified.DataConnections) {
 			return domain.DeviceConfiguration{}, domain.VerificationFailed(
 				operation,
 				"packet data remained connected after disconnect",
 				nil,
 			)
 		}
+	}
+	return verified, nil
+}
+
+func (p *Provider) connectData(
+	ctx context.Context,
+	current domain.DeviceConfiguration,
+	modemPath dbus.ObjectPath,
+	apn string,
+	ipFamily string,
+) (domain.DeviceConfiguration, error) {
+	const operation = "apply_device_configuration"
+	requestedFamily, err := bearerIPFamilyValue(ipFamily)
+	if err != nil {
+		return domain.DeviceConfiguration{}, domain.InvalidArgument(operation, err.Error())
+	}
+	requestedAPN := strings.TrimSpace(apn)
+	if invalidAPN(requestedAPN) {
+		return domain.DeviceConfiguration{}, domain.InvalidArgument(
+			operation,
+			"apn must be empty for automatic selection or contain only ASCII letters, digits, dots, and hyphens",
+		)
+	}
+	effectiveAPN := requestedAPN
+	if effectiveAPN == "" {
+		effectiveAPN = strings.TrimSpace(current.AutomaticAPN)
+	}
+	reuseExisting := matchingConnectedData(
+		current.DataConnections,
+		effectiveAPN,
+		requestedFamily,
+	)
+	if _, err := p.activateOwnedBearerData(
+		ctx,
+		modemPath,
+		current.LineID,
+		requestedAPN,
+		current.AutomaticAPN,
+		requestedFamily,
+		reuseExisting,
+	); err != nil {
+		return domain.DeviceConfiguration{}, err
+	}
+	verified, _, _, err := p.readDeviceConfiguration(ctx, current.LineID, operation)
+	if err != nil {
+		if rollbackErr := p.cleanupOwnedBearerData(modemPath, current.LineID); rollbackErr != nil {
+			return domain.DeviceConfiguration{}, domain.VerificationFailed(
+				operation,
+				"cellular data state could not be verified and bearer rollback failed",
+				errors.Join(err, rollbackErr),
+			)
+		}
+		return domain.DeviceConfiguration{}, err
+	}
+	if !matchingConnectedData(verified.DataConnections, effectiveAPN, requestedFamily) {
+		verificationErr := errors.New(
+			"ModemManager activated the modem but no matching connected Internet bearer was reported",
+		)
+		if rollbackErr := p.cleanupOwnedBearerData(modemPath, current.LineID); rollbackErr != nil {
+			return domain.DeviceConfiguration{}, domain.VerificationFailed(
+				operation,
+				"cellular data verification failed and bearer rollback failed",
+				errors.Join(verificationErr, rollbackErr),
+			)
+		}
+		return domain.DeviceConfiguration{}, domain.VerificationFailed(
+			operation,
+			verificationErr.Error(),
+			verificationErr,
+		)
 	}
 	return verified, nil
 }
@@ -384,6 +396,10 @@ func (p *Provider) readDeviceConfiguration(
 		return domain.DeviceConfiguration{}, nil, "", err
 	}
 	objects, err := p.managedObjects(ctx, operation)
+	if err != nil {
+		return domain.DeviceConfiguration{}, nil, "", err
+	}
+	objects, err = p.hydrateReferencedSIMs(ctx, operation, objects)
 	if err != nil {
 		return domain.DeviceConfiguration{}, nil, "", err
 	}
@@ -424,8 +440,9 @@ func (p *Provider) readDeviceConfiguration(
 		accessTechnologies = &value
 	}
 	configuration := domain.DeviceConfiguration{
-		LineID:     line.ID,
-		ObservedAt: p.now().UTC(),
+		LineID:        line.ID,
+		SIMIdentifier: line.SIMIdentifier,
+		ObservedAt:    p.now().UTC(),
 		Identity: domain.DeviceIdentity{
 			Manufacturer:        line.Manufacturer,
 			Model:               line.Model,
@@ -477,9 +494,9 @@ func (p *Provider) readDeviceConfiguration(
 	if err != nil {
 		return domain.DeviceConfiguration{}, nil, "", err
 	}
-	for _, connection := range configuration.DataConnections {
-		configuration.NetworkEnabled = configuration.NetworkEnabled || connection.Connected
-	}
+	_, dataWanted := p.ownedBearers.wantsData(line.SIMIdentifier)
+	configuration.NetworkEnabled = dataConnected(configuration.DataConnections) ||
+		dataWanted && !configuration.FlightMode
 	configuration.Revision, err = domain.RevisionDeviceConfiguration(configuration)
 	if err != nil {
 		return domain.DeviceConfiguration{}, nil, "", domain.Internal(
@@ -489,6 +506,43 @@ func (p *Provider) readDeviceConfiguration(
 		)
 	}
 	return configuration, objects, modemPath, nil
+}
+
+func dataConnected(connections []domain.DataConnection) bool {
+	return slices.ContainsFunc(connections, func(connection domain.DataConnection) bool {
+		return connection.Connected
+	})
+}
+
+// lineInCallLocked asks the modem itself, and needs callMu.
+func (p *Provider) lineInCallLocked(
+	ctx context.Context,
+	operation string,
+	lineID string,
+) (bool, error) {
+	objects, err := p.managedObjects(ctx, operation)
+	if err != nil {
+		return false, err
+	}
+	objects, err = p.hydrateCalls(ctx, operation, objects)
+	if err != nil {
+		return false, err
+	}
+	parsed := ParseManagedObjects(objects, p.ids)
+	for index := range parsed.Lines {
+		if parsed.Lines[index].ID != lineID {
+			continue
+		}
+		if err := p.refreshAuthoritativeATLineCalls(
+			ctx,
+			operation,
+			&parsed,
+			&parsed.Lines[index],
+		); err != nil {
+			return false, err
+		}
+	}
+	return lineHasCall(parsed.Calls, lineID, ""), nil
 }
 
 func modemManagerVoLTEProvisioning(properties Properties) domain.VoLTEProvisioning {

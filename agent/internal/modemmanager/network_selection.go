@@ -224,6 +224,13 @@ func (p *Provider) claimNetworkOperation(lineID string) bool {
 	return true
 }
 
+func (p *Provider) networkOperationRunning(lineID string) bool {
+	p.networkOperationMu.Lock()
+	defer p.networkOperationMu.Unlock()
+	_, found := p.networkOperations[lineID]
+	return found
+}
+
 func (p *Provider) releaseNetworkOperation(lineID string) {
 	p.networkOperationMu.Lock()
 	defer p.networkOperationMu.Unlock()
