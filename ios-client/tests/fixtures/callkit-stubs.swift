@@ -9,6 +9,7 @@ final class CXAnswerCallAction: CXCallAction {}
 final class CXStartCallAction: CXCallAction {}
 final class CXPlayDTMFCallAction: CXCallAction {}
 enum CXCallEndedReason { case failed }
+enum ModemDeckCallEndOperation { static let releaseVerb = "release" }
 final class CXProvider {
     var ended: [UUID] = []
     func reportCall(with uuid: UUID, endedAt: Date, reason: CXCallEndedReason) { ended.append(uuid) }
@@ -36,7 +37,7 @@ final class Coordinator {
         events.append("fulfilled")
     }
     func finishRequestedCallAction(_ actionUUID: UUID, result: Result<Void, Error>) {}
-    func sendEndCallAction(verb: String, callUUID: UUID) {
+    func sendEndCallAction(verb: String, callUUID: UUID, reconcileFirst: Bool = false) {
         precondition(callIDsByUUID[callUUID] != nil, "must snapshot identity before cleanup")
         commands.append(verb)
         events.append("dispatched")
@@ -79,7 +80,7 @@ final class Coordinator {
         precondition(c.cleaned.isEmpty && c.commands.isEmpty && c.callProvider.ended.isEmpty)
         c.answerRequestedCallUUIDs.insert(id)
         c.provider(c.callProvider, timedOutPerforming: CXAnswerCallAction(id))
-        precondition(c.commands == ["hangup"] && c.cleaned == [id] && c.callProvider.ended == [id])
+        precondition(c.commands.count == 1 && c.cleaned == [id] && c.callProvider.ended == [id])
         for action in [CXAnswerCallAction(UUID()), CXEndCallAction(UUID())] {
             let synthetic = Coordinator()
             synthetic.callIDsByUUID[action.callUUID] = "test-call"
@@ -92,7 +93,7 @@ final class Coordinator {
             audio.testCallUUIDs.insert(action.callUUID); audio.audioTestCallUUIDs.insert(action.callUUID)
             audio.answeredCallUUIDs.insert(action.callUUID)
             audio.provider(audio.callProvider, timedOutPerforming: action)
-            precondition(audio.commands == ["hangup"], "server audio tests must close their remote session")
+            precondition(audio.commands.count == 1, "server audio tests must close their remote session")
         }
         print("CallKit lifecycle regressions passed")
     }

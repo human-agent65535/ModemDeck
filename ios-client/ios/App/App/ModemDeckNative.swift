@@ -2106,7 +2106,8 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
             return
         }
         if audioTestCallUUIDs.contains(callUUID) {
-            sendCallAction(verb: verb, callUUID: callUUID) { result in
+            // It rings on this device only, so there is nobody to leave it to.
+            sendCallAction(verb: "hangup", callUUID: callUUID) { result in
                 if case .failure(let error) = result {
                     ModemDeckDiagnostics.shared.record(.callkit, "test_cleanup_failed", error: error)
                 }
@@ -2422,7 +2423,9 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
             action is CXEndCallAction
         if endsCall, callIDsByUUID[uuid] != nil {
             if !isLocalTestCall(uuid) {
-                sendEndCallAction(verb: endCallVerb(uuid), callUUID: uuid)
+                let answering = action is CXAnswerCallAction
+                sendEndCallAction(verb: answering ? ModemDeckCallEndOperation.releaseVerb : endCallVerb(uuid),
+                                  callUUID: uuid, reconcileFirst: answering)
             }
             reportCallEnded(with: uuid, endedAt: Date(), reason: .failed)
             cleanupCall(uuid)

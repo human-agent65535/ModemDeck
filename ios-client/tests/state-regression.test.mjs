@@ -170,6 +170,17 @@ test('call termination survives answer races, ambiguous responses and background
   await verify('call-end-operation-stubs.swift', [declaration(source, '@MainActor\nprivate final class ModemDeckCallEndOperation')])
 })
 
+test('an answer that fails on this phone leaves the call to the other devices', { skip: process.platform !== 'darwin' }, async () => {
+  const source = await readFile(new URL('../ios/App/App/ModemDeckNative.swift', import.meta.url), 'utf8')
+  const methods = ['func provider(_ provider: CXProvider, perform action: CXAnswerCallAction)', 'private func performAnswer(',
+    'func provider(_ provider: CXProvider, perform action: CXEndCallAction)', 'func provider(_ provider: CXProvider, timedOutPerforming action: CXAction)',
+    'private func endCallVerb(', 'private func sendEndCallAction(', 'private func installPendingCallEnd(', 'private func isLocalTestCall(',
+    'private func finishProviderCallAction(']
+  await verify('answer-failure-stubs.swift', ['struct ModemDeckCredential:', 'private struct ModemDeckCallEndIntent:',
+    '@MainActor\nprivate final class ModemDeckCallEndOperation'].map(marker => declaration(source, marker)),
+  { '// INSERT_COORDINATOR_METHODS': methods.map(marker => declaration(source, marker).replace('private func', 'func')).join('\n') })
+})
+
 test('in-app hangup interrupts answering and ignores errors for an ended call', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckSession.swift', import.meta.url), 'utf8')
   await verify('call-controller-stubs.swift', ['func end() async', 'private func perform(']
