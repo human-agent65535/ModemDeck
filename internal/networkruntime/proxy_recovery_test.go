@@ -11,13 +11,15 @@ import (
 )
 
 // deviceService treats proxies as the real device service does: it connects
-// them only while they are applied, and forgets them when it restarts.
+// them, with the name servers of the line, only while they are applied, and
+// forgets them when it restarts.
 type deviceService struct {
 	*fakeAgent
 	unreachable bool
 	epoch       string
 	line        agentclient.NetworkLine
 	proxies     []agentclient.NetworkProxy
+	proxyDNS    []string
 	applied     int
 }
 
@@ -49,7 +51,7 @@ func (device *deviceService) PutProxies(
 		return device.answer()
 	}
 	device.applied++
-	device.proxies = nil
+	device.proxies, device.proxyDNS = nil, device.line.DNS
 	for _, proxy := range desired {
 		state := agentclient.NetworkProxy{
 			ID: proxy.ID, LineID: proxy.LineID, State: agentclient.ProxyStateWaitingForBearer,
@@ -88,6 +90,13 @@ func TestProxyFollowsItsLine(t *testing.T) {
 			before:    connected,
 			change:    func(device *deviceService) { device.line = networkLine("line-1", true, "wwan1", 1) },
 			wantState: agentclient.ProxyStateRunning, wantInterface: "wwan1",
+		},
+		"the line comes back with other name servers before anybody noticed": {
+			before: connected,
+			change: func(device *deviceService) {
+				device.line.DNS = []string{"192.0.2.53"}
+			},
+			wantState: agentclient.ProxyStateRunning, wantInterface: "wwan0",
 		},
 		"the line loses its connection": {
 			before:    connected,
@@ -176,7 +185,9 @@ func awaitProxy(
 		if err != nil {
 			t.Fatal(err)
 		}
-		return status.BootEpoch == device.epoch && len(status.Proxies) == 1 && status.Proxies[0].State == state &&
+		namesCurrent := false
+		device.change(func() { namesCurrent = slices.Equal(device.proxyDNS, device.line.DNS) })
+		return namesCurrent && status.BootEpoch == device.epoch && len(status.Proxies) == 1 && status.Proxies[0].State == state &&
 			status.Proxies[0].Interface == interfaceName && !status.ApplyPending
 	}
 	deadline := time.Now().Add(5 * time.Second)

@@ -531,10 +531,11 @@ func proxyBasis(
 	basis := []string{snapshot.BootEpoch}
 	for _, line := range snapshot.Lines {
 		basis = append(basis, fmt.Sprintf(
-			"%s %s %s %t",
+			"%s %s %s %s %t",
 			line.LineID,
 			endpointIDs[line.LineID],
 			line.Interface,
+			line.DNS,
 			line.Connected && line.Error == "",
 		))
 	}
