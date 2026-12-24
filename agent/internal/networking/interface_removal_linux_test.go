@@ -50,6 +50,7 @@ func TestReleaseDoesNotTouchReusedInterfaceName(t *testing.T) {
 	if err := dataPlane.Configure(context.Background(), "line-review", slaacConnection("wwan-review", "")); err != nil {
 		t.Fatal(err)
 	}
+	fake.deletedAddrs = nil
 	// Original USB netdev disappears; another owner brings up a newly enumerated netdev with the same name.
 	replacement := newFakeNetlink("wwan-review", 99).link
 	replacement.Attrs().Flags = net.FlagUp

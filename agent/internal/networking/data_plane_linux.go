@@ -1561,6 +1561,9 @@ func (dataPlane *linuxDataPlane) apply(
 			return err
 		}
 	}
+	if err := dataPlane.dropAcceptedAdvertisements(link); err != nil {
+		return err
+	}
 	linkWasUp := link.Attrs().Flags&net.FlagUp != 0
 	if err := dataPlane.netlink.LinkSetUp(link); err != nil {
 		return fmt.Errorf("set bearer interface %q up: %w", network.Interface, err)
@@ -1576,6 +1579,13 @@ func (dataPlane *linuxDataPlane) apply(
 	}
 	for _, value := range network.AuxiliaryAddrs {
 		replace := ownsAddress(owned, value)
+		if !replace {
+			// Linux gives an Ethernet interface that goes up the same address, but
+			// holds it back until duplicate address detection is done.
+			if err := dataPlane.deleteAddress(link, value); err != nil {
+				return fmt.Errorf("replace link-local address %s: %w", value, err)
+			}
+		}
 		if err := dataPlane.addAddress(link, network, value, replace); err != nil {
 			return fmt.Errorf("configure bearer auxiliary address %s: %w", value, err)
 		}
@@ -1640,6 +1650,55 @@ func (dataPlane *linuxDataPlane) ignoreRouterAdvertisements(interfaceName string
 		}
 	}
 	return nil
+}
+
+// dropAcceptedAdvertisements removes what Linux took from router advertisements
+// while it still accepted them. Up to v1.27.6 it did so on every line but those
+// with automatic IPv6.
+func (dataPlane *linuxDataPlane) dropAcceptedAdvertisements(link netlink.Link) error {
+	addresses, err := dataPlane.netlink.AddrList(link, netlink.FAMILY_V6)
+	if err != nil {
+		return fmt.Errorf("list addresses from router advertisements: %w", err)
+	}
+	for _, address := range addresses {
+		if !fromRouterAdvertisement(address) {
+			continue
+		}
+		if err := dataPlane.netlink.AddrDel(link, &address); err != nil && !isMissingAddress(err) {
+			return fmt.Errorf("remove address %s from a router advertisement: %w", address.IPNet, err)
+		}
+	}
+	routes, err := dataPlane.netlink.RouteListFiltered(
+		netlink.FAMILY_V6,
+		&netlink.Route{LinkIndex: link.Attrs().Index, Protocol: unix.RTPROT_RA},
+		netlink.RT_FILTER_OIF|netlink.RT_FILTER_PROTOCOL,
+	)
+	if err != nil {
+		return fmt.Errorf("list routes from router advertisements: %w", err)
+	}
+	for _, route := range routes {
+		if err := dataPlane.netlink.RouteDel(&route); err != nil && !isMissingNetlinkObject(err) {
+			return fmt.Errorf("remove route %s from a router advertisement: %w", route.Dst, err)
+		}
+	}
+	return nil
+}
+
+// fromRouterAdvertisement holds for IPv6 only: Linux marks each address that it
+// makes from an advertised prefix, and the temporary addresses it derives.
+func fromRouterAdvertisement(address netlink.Addr) bool {
+	return address.Flags&(unix.IFA_F_MANAGETEMPADDR|unix.IFA_F_TEMPORARY) != 0
+}
+
+func (dataPlane *linuxDataPlane) deleteAddress(link netlink.Link, value string) error {
+	address, err := netlink.ParseAddr(value)
+	if err == nil {
+		err = dataPlane.netlink.AddrDel(link, address)
+	}
+	if isMissingAddress(err) {
+		return nil
+	}
+	return err
 }
 
 func (dataPlane *linuxDataPlane) addAddress(
@@ -1732,23 +1791,8 @@ func (dataPlane *linuxDataPlane) remove(
 	if !ownedInterface {
 		return result
 	}
-	for _, value := range network.Addresses {
-		address, err := netlink.ParseAddr(value)
-		if err == nil {
-			err = dataPlane.netlink.AddrDel(link, address)
-		}
-		if err != nil && !isMissingAddress(err) {
-			result = errors.Join(result, err)
-		}
-	}
-	for _, value := range network.AuxiliaryAddrs {
-		address, err := netlink.ParseAddr(value)
-		if err == nil {
-			err = dataPlane.netlink.AddrDel(link, address)
-		}
-		if err != nil && !isMissingAddress(err) {
-			result = errors.Join(result, err)
-		}
+	for _, value := range append(slices.Clone(network.Addresses), network.AuxiliaryAddrs...) {
+		result = errors.Join(result, dataPlane.deleteAddress(link, value))
 	}
 	if network.AppliedMTU > 0 &&
 		network.OriginalMTU > 0 &&
@@ -1844,7 +1888,8 @@ func (dataPlane *linuxDataPlane) verifyNoForeignNetworkState(
 			if !ok {
 				continue
 			}
-			if family == netlink.FAMILY_V6 && value.IsLinkLocalUnicast() {
+			if family == netlink.FAMILY_V6 &&
+				(value.IsLinkLocalUnicast() || fromRouterAdvertisement(address)) {
 				continue
 			}
 			if ownsNetlinkAddress(owned, address) {

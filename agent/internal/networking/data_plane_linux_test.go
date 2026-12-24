@@ -48,10 +48,19 @@ func (fake *fakeNetlinkController) LinkByName(name string) (netlink.Link, error)
 	return fake.link, nil
 }
 
+// LinkSetUp gives an Ethernet interface a link-local address, as Linux does.
 func (fake *fakeNetlinkController) LinkSetUp(netlink.Link) error {
 	fake.linkUpCalls++
+	wasUp := fake.link.Attrs().Flags&net.FlagUp != 0
 	fake.link.Attrs().Flags |= net.FlagUp
-	return nil
+	linkLocal, err := eui64LinkLocal(fake.link.Attrs().HardwareAddr)
+	if err != nil || wasUp || containsNetlinkAddress(fake.existingAddrs[netlink.FAMILY_V6], linkLocal) {
+		return nil
+	}
+	return fake.AddrReplace(fake.link, &netlink.Addr{
+		IPNet: &net.IPNet{IP: linkLocal.AsSlice(), Mask: net.CIDRMask(64, 128)},
+		Flags: unix.IFA_F_TENTATIVE,
+	})
 }
 
 func (fake *fakeNetlinkController) LinkSetDown(netlink.Link) error {
@@ -212,14 +221,23 @@ func (fake *fakeNetlinkController) RouteDel(route *netlink.Route) error {
 }
 
 // RouteListFiltered lists routes as Linux does: a default route has the
-// destination 0.0.0.0/0 or ::/0, and IPv6 routes have no scope.
+// destination 0.0.0.0/0 or ::/0, and IPv6 routes have no scope. Without a table
+// the library lists the main one.
 func (fake *fakeNetlinkController) RouteListFiltered(
 	family int,
 	filter *netlink.Route,
-	_ uint64,
+	mask uint64,
 ) ([]netlink.Route, error) {
 	listed := []netlink.Route{}
-	for _, route := range fake.existingRoutes[filter.Table] {
+	table := unix.RT_TABLE_MAIN
+	if mask&netlink.RT_FILTER_TABLE != 0 {
+		table = filter.Table
+	}
+	for _, route := range fake.existingRoutes[table] {
+		if mask&netlink.RT_FILTER_PROTOCOL != 0 && route.Protocol != filter.Protocol ||
+			mask&netlink.RT_FILTER_OIF != 0 && route.LinkIndex != filter.LinkIndex {
+			continue
+		}
 		address := route.Gw
 		if route.Dst != nil {
 			address = route.Dst.IP

@@ -420,6 +420,104 @@ func TestLinuxDataPlaneIgnoresRouterAdvertisementsOnStaticAndDHCPv4Lines(t *test
 	}
 }
 
+// Up to v1.27.6 the interface of a line accepted router advertisements, and what
+// Linux took from them stays through an update.
+func TestLinuxDataPlaneReplacesWhatLinuxTookFromRouterAdvertisements(t *testing.T) {
+	now := time.Now()
+	const linkLocal = "fe80::ff:fe00:7"
+	for name, connection := range map[string]domain.DataConnection{
+		"static IPv4": {Connected: true, Interface: "wwan0", IPv4: domain.IPConfiguration{
+			Method: "static", Address: "10.64.0.2", Prefix: 30, Gateway: "10.64.0.1",
+		}},
+		"static IPv6":    staticIPv6Connection("wwan0", "2001:db8:5::2", "2001:db8:5::1"),
+		"automatic IPv6": slaacConnection("wwan0", ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeNetlink("wwan0", 7)
+			fake.link.Attrs().HardwareAddr = mustHardwareAddr(t, "02:00:00:00:00:07")
+			if err := fake.LinkSetUp(fake.link); err != nil {
+				t.Fatal(err)
+			}
+			for address, flags := range map[string]int{
+				"2001:db8:77::ff:fe00:7/64": unix.IFA_F_MANAGETEMPADDR,
+				"2001:db8:77::9a3c/64":      unix.IFA_F_TEMPORARY,
+			} {
+				accepted, err := netlink.ParseAddr(address)
+				if err != nil {
+					t.Fatal(err)
+				}
+				accepted.Flags = flags
+				if err := fake.AddrAdd(fake.link, accepted); err != nil {
+					t.Fatal(err)
+				}
+			}
+			hostRoute := netlink.Route{Table: unix.RT_TABLE_MAIN, LinkIndex: 2, Protocol: unix.RTPROT_RA, Gw: net.ParseIP("fe80::1")}
+			mobileRoute := hostRoute
+			mobileRoute.LinkIndex = 7
+			fake.existingRoutes = map[int][]netlink.Route{unix.RT_TABLE_MAIN: {hostRoute, mobileRoute}}
+			session := &fakeLeaseSession{lease: slaacLease(now, linkLocal, "2001:db8:5::2", "fe80::1", time.Hour, 2*time.Hour)}
+			dataPlane, err := newLinuxDataPlaneWithDependencies(
+				DataPlaneOptions{}, fake, newFakeSysctlController("wwan0"),
+				&fakeDynamicAcquirer{ipv6: []acquireResult{{session: session}}}, time.Now,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := dataPlane.Configure(t.Context(), "line-a", connection); err != nil {
+				t.Fatalf("mobile data cannot be turned on: %v", err)
+			}
+			defer dataPlane.Release(context.Background(), "line-a")
+			for _, address := range fake.existingAddrs[netlink.FAMILY_V6] {
+				if strings.HasPrefix(address.IP.String(), "2001:db8:77:") {
+					t.Errorf("address %s is left", address.IPNet)
+				}
+			}
+			if routes := fake.existingRoutes[unix.RT_TABLE_MAIN]; len(routes) != 1 || routes[0].LinkIndex != 2 {
+				t.Errorf("default routes of the host = %v, want only its own", routes)
+			}
+		})
+	}
+}
+
+// Linux gives an Ethernet interface a link-local address when it goes up. Nothing
+// can use that address until Linux has looked for duplicates.
+func TestLinuxDataPlaneTurnsOnAutomaticIPv6OnAnEthernetInterface(t *testing.T) {
+	const linkLocal = "fe80::ff:fe00:7"
+	fake := newFakeNetlink("wwan0", 7)
+	fake.link.Attrs().HardwareAddr = mustHardwareAddr(t, "02:00:00:00:00:07")
+	answers := false
+	acquirer := &fakeDynamicAcquirer{acquireIPv6: func(context.Context, dynamicRequest) (dynamicLeaseSession, error) {
+		for _, address := range fake.existingAddrs[netlink.FAMILY_V6] {
+			if address.IP.String() == linkLocal && address.Flags&unix.IFA_F_TENTATIVE != 0 {
+				return nil, unix.EADDRNOTAVAIL
+			}
+		}
+		if !answers {
+			return nil, context.DeadlineExceeded
+		}
+		return &fakeLeaseSession{lease: slaacLease(time.Now(), linkLocal, "2001:db8:5::2", "fe80::1", time.Hour, 2*time.Hour)}, nil
+	}}
+	dataPlane, err := newLinuxDataPlaneWithDependencies(
+		DataPlaneOptions{}, fake, newFakeSysctlController("wwan0"), acquirer, time.Now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dataPlane.Configure(t.Context(), "line-a", slaacConnection("wwan0", "")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Configure() error = %v, want that the network did not answer", err)
+	}
+	if fake.link.Attrs().Flags&net.FlagUp != 0 || fakeHasAddress(fake, netlink.FAMILY_V6, linkLocal+"/64") {
+		t.Fatal("the failed attempt left the interface up or its address behind")
+	}
+	answers = true
+	if err := dataPlane.Configure(t.Context(), "line-a", slaacConnection("wwan0", "")); err != nil {
+		t.Fatalf("mobile data cannot be turned on: %v", err)
+	}
+	if err := dataPlane.Release(context.Background(), "line-a"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLinuxDataPlaneConfiguresIPv4OnHostWithoutIPv6(t *testing.T) {
 	controller := newFakeNetlink("wwan0", 7)
 	dataPlane, err := newLinuxDataPlaneWithDependencies(
@@ -700,8 +798,8 @@ func TestLinuxDataPlaneStaticIPv6ToSLAAC(t *testing.T) {
 	) {
 		t.Fatal("failed SLAAC acquisition did not preserve old static IPv6")
 	}
-	if fakeHasAddress(fake, netlink.FAMILY_V6, "fe80::ff:fe00:38/64") {
-		t.Fatal("failed SLAAC acquisition left its generated link-local address")
+	if !fakeHasAddress(fake, netlink.FAMILY_V6, "fe80::ff:fe00:38/64") {
+		t.Fatal("failed SLAAC acquisition removed the link-local address that Linux gave the interface")
 	}
 	if sysctl.value("wsm0", "accept_ra") != 0 ||
 		sysctl.value("wsm0", "autoconf") != 0 {
@@ -981,6 +1079,7 @@ func TestLinuxDataPlaneSLAACRefreshRetainsPreparation(t *testing.T) {
 	if sysctl.writeCount() != 2 {
 		t.Fatalf("initial SLAAC sysctl writes = %d, want 2", sysctl.writeCount())
 	}
+	fake.deletedAddrs = nil
 	first := timers.next(t)
 	first.Timer.channel <- clock.Advance(time.Minute)
 	_ = timers.next(t)
