@@ -61,6 +61,7 @@ private final class ModemDeckCallEndOperation {
     private var finished = false
     private var commandAccepted = false
     private var retries = 0
+    private var failedReads = 0
     private var scheduleGeneration = 0
     private var lastError: Error?
     private let retryDelays: [TimeInterval] = [0.5, 1, 2, 4, 8]
@@ -101,6 +102,7 @@ private final class ModemDeckCallEndOperation {
         guard !finished else { return }
         paused = false
         retries = 0
+        failedReads = 0
         scheduleGeneration += 1
         reconcile()
     }
@@ -145,10 +147,11 @@ private final class ModemDeckCallEndOperation {
             case .success(.occupied): self.complete(.handledElsewhere)
             case .success(.ringing) where self.initialVerb == Self.releaseVerb: self.complete(.handledElsewhere)
             case .success(let state):
+                self.failedReads = 0
                 let sends = !self.commandAccepted && self.retries < self.retryDelays.count
                 // The next call has to wait until this one has ended, so the server is asked for
                 // as long as it still lists it.
-                self.retry(limited: false) {
+                self.retry {
                     if !sends {
                         // A 2xx is command acceptance, not a terminal snapshot.
                         self.reconcile()
@@ -162,14 +165,15 @@ private final class ModemDeckCallEndOperation {
                 }
             case .failure(let error):
                 self.lastError = error
-                self.retry(limited: true) { self.reconcile() }
+                self.failedReads += 1
+                guard self.failedReads <= self.retryDelays.count else { self.pause(); return }
+                self.retry { self.reconcile() }
             }
         }
     }
 
-    private func retry(limited: Bool, _ operation: @escaping () -> Void) {
+    private func retry(_ operation: @escaping () -> Void) {
         guard !paused else { return }
-        guard !limited || retries < retryDelays.count else { pause(); return }
         let delay = retryDelays[min(retries, retryDelays.count - 1)]
         retries += 1
         scheduleGeneration += 1

@@ -74,6 +74,18 @@ private enum Failure: Error { case offline }
             h.readDone?(.success(.ended))
             precondition(h.completed == 1 && h.deferred == 0 && h.sends.count == 1, "a late end must still be noticed")
         }
+        // One read that fails in between is not the end of asking; a server that cannot be reached is.
+        do {
+            let h = Harness(); h.op.start(); h.sendDone?(.success(()))
+            for _ in 0..<10 { h.readDone?(.success(.owned)); h.tick() }
+            h.readDone?(.failure(Failure.offline))
+            precondition(h.deferred == 0, "one failed read must not stop the asking"); h.tick()
+            h.readDone?(.success(.owned)); h.tick()
+            for _ in 0..<5 { h.readDone?(.failure(Failure.offline)); h.tick() }
+            precondition(h.deferred == 0)
+            h.readDone?(.failure(Failure.offline))
+            precondition(h.deferred == 1 && h.completed == 0)
+        }
         // A command that keeps failing is not repeated for as long: the server goes on by itself.
         do {
             let h = Harness(); h.op.start()
