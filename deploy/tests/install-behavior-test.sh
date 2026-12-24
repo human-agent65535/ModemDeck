@@ -1563,6 +1563,11 @@ if grep -Eq '^docker\|compose .* build( |$)' "${test_root}/commands.log"; then
 fi
 grep -Fq 'Deployment:    release' "${test_root}/release-output.log" ||
     fail "default installer mode did not report release deployment"
+grep -Fq 'Update plan:   pull the digests of the signed release manifest' "${test_root}/release-output.log" ||
+    fail "release deployment did not say that it pulls published images"
+if grep -E '^Update plan:.*build' "${test_root}/release-output.log"; then
+    fail "release deployment announced an image build"
+fi
 grep -qx "MODEMDECK_API_IMAGE_REF=ghcr.io/human-agent65535/modemdeck@sha256:$(printf '%064d' 1)" \
     "${fixture}/.env" ||
     fail "default release deployment did not pin the signed API digest"

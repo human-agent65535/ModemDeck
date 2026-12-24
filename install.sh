@@ -1169,9 +1169,7 @@ else
 fi
 if [ "$git_deployment" != true ]; then
     printf '%s\n' 'Update plan:   pull the digests of the signed release manifest; retain unchanged digests'
-fi
-
-if [ "$rebuild_all" = true ]; then
+elif [ "$rebuild_all" = true ]; then
     printf '%s\n' 'Update plan:   rebuild images and recreate all selected ModemDeck services'
 elif [ "$selective_images" = true ]; then
     printf '%s\n' 'Update plan:   rebuild only changed component images'
