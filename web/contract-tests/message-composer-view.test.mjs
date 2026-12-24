@@ -365,6 +365,29 @@ test('a successful new send navigates to its conversation without reusing the co
   assert.equal(c.viewport.scrollTop, 1000)
 })
 
+test('a message to a new number opens its conversation while an older list is still loading', async t => {
+  const c = await mountMessagesView(t)
+  c.state.startMessage(); await flushView()
+  c.state.editRecipient('+12025550177')
+  c.state.draft = 'first SMS'; await flushView()
+  const sending = c.state.submit()
+
+  // The server read this list before it stored the message.
+  const olderList = { items: c.threads.map(thread => ({ ...thread })), meta: c.meta }
+  const { listThreads } = gateway
+  let answerOlderList
+  gateway.listThreads = () => new Promise(resolve => { answerOlderList = () => resolve(olderList) })
+  void refreshThreads()
+  gateway.listThreads = listThreads
+  c.threads.unshift({ ...c.threads[0], key: 'N', peer: '+12025550177', last_message_id: '101' })
+  c.sends[0].complete(); await flushView()
+  answerOlderList(); await sending; await flushView()
+
+  assert.equal(c.state.composingNew, false)
+  assert.equal(c.state.selectedKey, 'N')
+  assert.deepEqual(messagesFor('N').data.map(message => message.content), ['first SMS'])
+})
+
 test('editing a new-message destination prevents the old completion from clearing or navigating', async t => {
   const c = await mountMessagesView(t)
   await c.router.push(messageComposeRoute({ recipient: c.threads[0].peer, name: '', lineKey: '' }))

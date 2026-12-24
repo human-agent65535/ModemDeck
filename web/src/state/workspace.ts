@@ -1492,6 +1492,8 @@ export async function sendMessage(
 ): Promise<{ message: Message; thread?: MessageThread }> {
   const sent = await gateway.sendMessage(input)
   playOutgoingMessageSound()
+  // A refresh already in flight may not know the message yet.
+  if (threadsRefresh) await threadsRefresh
   const threads = await refreshThreads()
   const thread = findThreadForSentMessage(threads || threadsResource.data, input, sent)
   if (thread) {
