@@ -218,3 +218,42 @@ test('choosing another line asks once before the edits go, choosing the same one
   assert.equal(confirmationState.request, null)
   assert.equal(label(), second.line_label)
 })
+
+test('a connection profile that was begun is only given up after a question', async t => {
+  const view = await openDevices(t)
+  const [line] = bootstrapResource.data.lines.filter(item => !item.module_only)
+  const [saved] = await gateway.listConnectionProfiles(line.id)
+  const name = () => view.field(translate('device.name'))
+  // Chooses an entry, gives `answer` if that question comes up, and tells whether it did.
+  const choose = async (button, answer) => {
+    button.props.onClick()
+    await settle()
+    const asked = confirmationState.request !== null
+    answerConfirmation(answer)
+    await settle()
+    return asked
+  }
+  const entry = () => view.nodes(node => node.tag === 'button' && text(node).includes(saved.profile_name))[0]
+  const add = () => view.button(translate('common.add'))
+  await view.open(line.id)
+
+  // An edit elsewhere on the page is not lost by choosing a profile.
+  await view.type(view.field(translate('device.lineLabel')), 'Changed')
+  await view.press(translate('device.network'))
+  assert.equal(await choose(entry(), false), false)
+  assert.equal(name().value, saved.profile_name)
+
+  await view.type(name(), 'Begun')
+  assert.equal(await choose(entry(), false), false, 'the profile being edited is already open')
+  assert.equal(name().value, 'Begun')
+  assert.equal(await choose(add(), false), true)
+  assert.equal(name().value, 'Begun')
+  assert.equal(await choose(add(), true), true)
+  assert.equal(name().value, '')
+
+  await view.type(name(), 'Begun')
+  assert.equal(await choose(entry(), true), true)
+  assert.equal(name().value, saved.profile_name)
+  await view.press(translate('device.overview'))
+  assert.equal(view.field(translate('device.lineLabel')).value, 'Changed')
+})

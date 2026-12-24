@@ -202,31 +202,24 @@ const validationError = computed(() => {
   return ''
 })
 
-const formChanged = computed(() => {
-  if (creating.value) return true
-  const current = selectedUnit.value
-  if (!current) return false
-  const selectedScopes = allLines.value ? [] : [...new Set(lineScopes.value)].sort()
-  const savedScopes = current.all_assigned_lines
-    ? []
-    : [...new Set(current.line_scopes)].sort()
-  return (
-    displayName.value.trim() !== current.display_name ||
-    enabled.value !== current.enabled ||
-    chatID.value.trim() !== current.chat_id ||
-    adminID.value.trim() !== current.admin_id ||
-    assignedUserID.value !== current.assigned_user_id ||
-    allLines.value !== current.all_assigned_lines ||
-    selectedScopes.length !== savedScopes.length ||
-    selectedScopes.some((id, index) => id !== savedScopes[index]) ||
-    incomingSMS.value !== current.incoming_sms ||
-    missedCalls.value !== current.missed_calls ||
-    Boolean(botToken.value.trim())
-  )
-})
+function formSignature(): string {
+  return JSON.stringify([
+    displayName.value.trim(),
+    enabled.value,
+    chatID.value.trim(),
+    adminID.value.trim(),
+    assignedUserID.value,
+    allLines.value ? 'all' : [...new Set(lineScopes.value)].sort(),
+    incomingSMS.value,
+    missedCalls.value,
+    botToken.value.trim()
+  ])
+}
+const appliedForm = ref(formSignature())
+const formChanged = computed(() => formSignature() !== appliedForm.value)
 // Choosing another entry or leaving Settings asks before an edit is thrown away.
 const confirmDiscardChanges = useUnsavedChangesGuard(
-  () => !creating.value && !saving.value && formChanged.value
+  () => !saving.value && formChanged.value
 )
 
 function applyUnit(unit?: TelegramUnit): void {
@@ -249,6 +242,7 @@ function applyUnit(unit?: TelegramUnit): void {
   missedCalls.value = unit?.missed_calls ?? true
   botToken.value = ''
   saveError.value = ''
+  appliedForm.value = formSignature()
 }
 
 watch(

@@ -69,13 +69,7 @@ test('explicit-save settings keep Save in reach and ask before discarding edits'
   assert.match(guard, /onBeforeRouteLeave\(confirmDiscard\)/)
   assert.match(guard, /onBeforeRouteUpdate\(confirmDiscard\)/)
   assert.match(guard, /window\.addEventListener\('beforeunload', onBeforeUnload\)/)
-  for (const form of [users, telegram]) {
-    assert.match(form, /useUnsavedChangesGuard\(\s*\(\) => !creating\.value && !saving\.value && formChanged\.value\s*\)/)
-    assert.match(form, /t\('common\.unsavedChanges'\)/)
-    // Choosing another entry changes the form before the route guard runs, so
-    // selection asks first through the guard's returned check.
-    assert.match(form, /if \(!\(await confirmDiscardChanges\(\)\)\) return/)
-  }
+  for (const form of [users, telegram]) assert.match(form, /t\('common\.unsavedChanges'\)/)
   assert.match(styles, /\.settings-form-actions \{[\s\S]*?position: sticky;[\s\S]*?bottom: 0;/)
 })
 

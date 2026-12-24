@@ -49,7 +49,7 @@ import type {
   USSDStatus
 } from '../api/types'
 import { callState } from '../state/call'
-import { requestConfirmation } from '../state/confirmation'
+import { requestConfirmation, requestDiscardConfirmation } from '../state/confirmation'
 import { showError, showSuccess } from '../state/feedback'
 import {
   connectData,
@@ -1293,6 +1293,12 @@ async function chooseLine(line: LineSummary): Promise<void> {
   }
 }
 
+async function chooseProfile(profile?: ConnectionProfile): Promise<void> {
+  if (profile && profile.profile_id === editingProfileID.value) return
+  if (profileDirty.value && !(await requestDiscardConfirmation())) return
+  editProfile(profile)
+}
+
 async function saveProfile(): Promise<void> {
   if (!selectedLineID.value || profilePending.value) return
   if (!profileName.value.trim() && !profileAPN.value.trim()) {
@@ -2146,7 +2152,7 @@ onMounted(() => {
               </summary>
               <div class="advanced-profiles__body">
                 <div class="advanced-profiles__actions">
-                  <button class="secondary-action" type="button" @click="editProfile()">
+                  <button class="secondary-action" type="button" @click="chooseProfile()">
                     <Plus :size="15" />
                     {{ t('common.add') }}
                   </button>
@@ -2166,7 +2172,7 @@ onMounted(() => {
                     :key="profile.profile_id"
                     :class="{ 'is-selected': editingProfileID === profile.profile_id }"
                   >
-                    <button type="button" @click="editProfile(profile)">
+                    <button type="button" @click="chooseProfile(profile)">
                       <span>
                         <strong>{{ profile.profile_name || `Profile ${profile.profile_id}` }}</strong>
                         <small>{{ profile.apn || t('device.noAPN') }}</small>

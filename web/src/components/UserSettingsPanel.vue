@@ -111,23 +111,20 @@ const passwordResetValidation = computed(() => {
   return ''
 })
 
-const formChanged = computed(() => {
-  if (creating.value) return true
-  const user = editableUser.value
-  if (!user) return false
-  const currentLines = [...lineIDs.value].sort()
-  const savedLines = [...user.line_ids].sort()
-  return (
-    username.value.trim() !== user.username ||
-    enabled.value !== user.enabled ||
-    iosPairingEnabled.value !== user.ios_pairing_enabled ||
-    currentLines.length !== savedLines.length ||
-    currentLines.some((id, index) => id !== savedLines[index])
-  )
-})
+function formSignature(): string {
+  return JSON.stringify([
+    username.value.trim(),
+    password.value,
+    enabled.value,
+    iosPairingEnabled.value,
+    [...lineIDs.value].sort()
+  ])
+}
+const appliedForm = ref(formSignature())
+const formChanged = computed(() => formSignature() !== appliedForm.value)
 // Choosing another entry or leaving Settings asks before an edit is thrown away.
 const confirmDiscardChanges = useUnsavedChangesGuard(
-  () => !creating.value && !saving.value && formChanged.value
+  () => !saving.value && formChanged.value
 )
 
 function userLineSummary(user: UserAccount): string {
@@ -147,6 +144,11 @@ function applyUser(user?: UserAccount): void {
   iosPairingEnabled.value = user?.ios_pairing_enabled ?? false
   lineIDs.value = [...(user?.line_ids || [])]
   saveError.value = ''
+  appliedForm.value = formSignature()
+}
+
+function initialUser(): UserAccount | undefined {
+  return users.value.find(user => user.id === sessionState.userID) || users.value[0]
 }
 
 async function selectUser(id: string): Promise<void> {
@@ -206,8 +208,7 @@ async function load(): Promise<void> {
     const current =
       loaded.find(user => user.id === requestedID) ||
       loaded.find(user => user.id === selectedID.value) ||
-      loaded.find(user => user.id === sessionState.userID) ||
-      loaded[0]
+      initialUser()
     if (current) {
       selectedID.value = current.id
       applyUser(current)
@@ -379,7 +380,11 @@ function syncSelectionFromRoute(): void {
     return
   }
   if (typeof route.query.user !== 'string') {
-    if (!creating.value) applyUser(selectedUser.value)
+    if (creating.value) {
+      creating.value = false
+      selectedID.value = initialUser()?.id || ''
+    }
+    applyUser(selectedUser.value)
     return
   }
   const user = users.value.find(candidate => candidate.id === route.query.user)
