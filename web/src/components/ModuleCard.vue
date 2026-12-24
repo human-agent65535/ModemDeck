@@ -561,12 +561,12 @@ const accessTechnology = computed(() => {
 }
 
 .module-card__footer {
-  display: grid;
+  display: flex;
   min-height: 48px;
-  flex: 0 0 48px;
-  grid-template-columns: minmax(0, 1fr) auto;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   padding: 6px 10px;
   background: color-mix(in srgb, var(--surface) 88%, transparent);
   border-top: 1px solid var(--border);
@@ -579,8 +579,9 @@ const accessTechnology = computed(() => {
 .module-card__capabilities {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
 }
 
 .module-card__capabilities > span {
@@ -602,6 +603,7 @@ const accessTechnology = computed(() => {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
+  margin-left: auto;
 }
 
 .module-card__default-action,
@@ -661,6 +663,7 @@ const accessTechnology = computed(() => {
 
 .module-card__default-status {
   padding: 0 4px;
+  margin-left: auto;
 }
 
 .module-card__actions .icon-button {

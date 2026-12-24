@@ -96,7 +96,7 @@ test('module cards expose one fixed information skeleton in both views', () => {
   assert.match(moduleCard, /accessTechnologyLabel\(props\.line\.access_technologies\)/)
 })
 
-test('module cards stretch their body while keeping every footer fixed to the bottom', () => {
+test('module cards stretch their body while keeping every footer at the bottom', () => {
   const card = cssBlock(moduleCard, '.module-card')
   const main = cssBlock(moduleCard, '.module-card__main')
   const footer = cssBlock(moduleCard, '.module-card__footer')
@@ -107,7 +107,12 @@ test('module cards stretch their body while keeping every footer fixed to the bo
   assert.match(main, /flex: 1 1 auto/)
   assert.match(main, /align-content: start/)
   assert.match(footer, /min-height: 48px/)
-  assert.match(footer, /flex: 0 0 48px/)
+  assert.match(footer, /flex: 0 0 auto/)
+})
+
+test('a module card too narrow for its footer moves the action below the words, not over them', () => {
+  assert.match(cssBlock(moduleCard, '.module-card__footer'), /flex-wrap: wrap/)
+  assert.match(cssBlock(moduleCard, '.module-card__capabilities'), /flex-wrap: wrap/)
 })
 
 test('dashboard module cards retain their canonical data projection', () => {

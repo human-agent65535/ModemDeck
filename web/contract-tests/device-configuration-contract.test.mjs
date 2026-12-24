@@ -541,10 +541,6 @@ test('module cards keep selection and default actions in a stable shared footer'
     /v-if="!recovering && dataConnection && dataConnection\.kind !== 'idle'"[\s\S]*class="module-card__data-status"/
   )
   assert.match(moduleCardSource, /\.module-card\.is-selected\s*\{[^}]*border-color: var\(--accent\)/s)
-  assert.match(
-    moduleCardSource,
-    /grid-template-columns: minmax\(0, 1fr\) auto/
-  )
 })
 
 test('default line status is shown once in the module card action', () => {
