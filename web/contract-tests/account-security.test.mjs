@@ -10,6 +10,7 @@ import ptBR from '../src/i18n/locales/pt-BR.ts'
 import viVN from '../src/i18n/locales/vi-VN.ts'
 import zhCN from '../src/i18n/locales/zh-CN.ts'
 import zhTW from '../src/i18n/locales/zh-TW.ts'
+import { ensureSession, sessionState } from '../src/state/session.ts'
 import {
   maximumPasswordBytes,
   minimumPasswordCharacters,
@@ -112,6 +113,20 @@ test('signed-in devices support one-device and all-other-device logout', async (
   assert.match(security, /t\('account\.logoutOtherDevicesWithPairingMessage'\)/)
 })
 
+test('a server without an administrator asks for the first one without an error', async t => {
+  const { fetch } = globalThis
+  t.after(() => { globalThis.fetch = fetch })
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    authenticated: false, setup_required: true, setup_code_required: true,
+    ios_pairing_enabled: false, language: 'auto'
+  }), { headers: { 'Content-Type': 'application/json' } })
+
+  assert.equal(await ensureSession(), false)
+  assert.equal(sessionState.setupRequired, true)
+  assert.equal(sessionState.setupCodeRequired, true)
+  assert.equal(sessionState.error, '')
+})
+
 test('first web visit exposes Quick Start and creates the administrator', async () => {
   const [client, gateway, session, login] = await Promise.all([
     source('../src/api/client.ts'),
@@ -127,10 +142,6 @@ test('first web visit exposes Quick Start and creates the administrator', async 
   )
   assert.match(client, /typeof source\.setup_required !== 'boolean'/)
   assert.match(client, /typeof source\.setup_code_required !== 'boolean'/)
-  assert.match(
-    session,
-    /clearSession\('', session\.setup_required, session\.setup_code_required\)/
-  )
   assert.match(
     session,
     /await gateway\.setup\(\{ username, password, setup_code: setupCode \}\)/

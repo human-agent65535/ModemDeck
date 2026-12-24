@@ -6,7 +6,8 @@ import {
   gateway,
   rotateAuthenticationRequestScope,
   setAuthenticationRequiredHandler,
-  setClientCSRFToken
+  setClientCSRFToken,
+  setSessionCheck
 } from '../api/client'
 import { setSystemLanguage, translate } from '../i18n'
 import { LocalizedError, userErrorMessage } from '../utils/errorMessage'
@@ -64,9 +65,9 @@ function authorizationScopeSignature(scope: AuthorizationScope): string {
   return JSON.stringify([scope.userID.trim(), scope.role.trim(), lineIDs])
 }
 
-async function applySession(session: SessionResponse): Promise<boolean> {
+async function applySession(session: SessionResponse, signedOutMessage = ''): Promise<boolean> {
   if (!session.authenticated) {
-    clearSession('', session.setup_required, session.setup_code_required)
+    clearSession(signedOutMessage, session.setup_required, session.setup_code_required)
     return false
   }
 
@@ -153,13 +154,17 @@ setAuthenticationRequiredHandler(() => {
   clearSession(translate('auth.sessionExpired'))
 })
 
+setSessionCheck(async () => {
+  if (state.status === 'authenticated') await refreshSession()
+})
+
 export const sessionState = readonly(state)
 export const isAuthenticated = computed(() => state.status === 'authenticated')
 export const isAdministrator = computed(() => state.role === 'admin')
 
 export async function refreshSession(): Promise<boolean> {
   if (fixtureMode) return true
-  return applySession(await gateway.getSession())
+  return applySession(await gateway.getSession(), translate('auth.sessionExpired'))
 }
 
 export function setSessionProfileContact(contactID: string): void {
@@ -179,7 +184,7 @@ export async function ensureSession(): Promise<boolean> {
   state.error = ''
   inspection = gateway
     .getSession()
-    .then(applySession)
+    .then(session => applySession(session))
     .catch(error => {
       const message = userErrorMessage(error, translate('auth.checkFailed'))
       clearSession(message)

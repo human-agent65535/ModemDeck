@@ -268,6 +268,7 @@ let currentCSRFToken = ''
 let authenticationRequestGeneration = 0
 let authenticationRequestController = new AbortController()
 let authenticationRequiredHandler: () => void = () => undefined
+let checkSession: () => Promise<void> = async () => undefined
 const conditionalJSONCache = new Map<string, { etag: string; body: unknown }>()
 const parsedContactIndexes = new WeakMap<object, ReturnType<typeof parseContactIndex>>()
 
@@ -284,6 +285,10 @@ export function rotateAuthenticationRequestScope(): void {
 
 export function setAuthenticationRequiredHandler(handler: () => void): void {
   authenticationRequiredHandler = handler
+}
+
+export function setSessionCheck(check: () => Promise<void>): void {
+  checkSession = check
 }
 
 function queryString(query: Record<string, string | undefined>): string {
@@ -1048,6 +1053,18 @@ async function requestWithResponse(
     ) {
       authenticationRequiredHandler()
     }
+    if (details?.code === 'csrf_failed') {
+      // Signing in from another tab replaces the session that all tabs share. The server
+      // refused this request before acting on it, so the same person may send it again.
+      const refusedToken = headers.get('X-ModemDeck-CSRF') || ''
+      if (refusedToken === currentCSRFToken) await checkSession()
+      if (
+        refusedToken !== currentCSRFToken &&
+        requestAuthenticationGeneration === authenticationRequestGeneration
+      ) {
+        return requestWithResponse(path, init, expectedStatus, timeoutMilliseconds, authenticationRequired)
+      }
+    }
     const message =
       details?.message ||
       details?.detail ||
@@ -1225,7 +1242,10 @@ function subscribeEventSource(
       handlers.onOpen()
     }
     current.onerror = () => {
-      if (isActive()) handlers.onError()
+      if (!isActive()) return
+      handlers.onError()
+      // The browser restores a lost connection, but gives up on a refused one without a reason.
+      if (current.readyState === EventSource.CLOSED) void checkSession().catch(() => undefined)
     }
     bind(current, restart, isActive, markActivity)
     markActivity()
