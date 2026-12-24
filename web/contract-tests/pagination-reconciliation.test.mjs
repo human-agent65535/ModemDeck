@@ -1,67 +1,95 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
+import { gateway } from '../src/api/client.ts'
 import {
-  acceptFirstPage,
-  acceptNextPage,
-  paginationState,
-  replaceFirstPage
-} from '../src/state/pagination.ts'
+  loadMoreRecordingEntries,
+  recordingCatalogState,
+  refreshRecordingEntries,
+  resetRecordingState
+} from '../src/state/recording.ts'
+import {
+  loadMessages,
+  loadMoreMessages,
+  loadMoreThreads,
+  loadThreads,
+  messagesFor,
+  refreshMessages,
+  refreshThreads,
+  resetWorkspaceState,
+  threadsResource
+} from '../src/state/workspace.ts'
 
-test('an authoritative first page replaces loaded pages and restarts backend pagination', () => {
-  const pagination = paginationState()
-  acceptFirstPage(pagination, {
-    limit: 1,
-    next_cursor: 'old-page-2',
-    has_more: true
+const thread = { key: 'thread-1', line_id: 'line-1', peer: '+12025550101' }
+
+// Like the server: 50 rows unless asked for more, and never more than 200 at once.
+function pageOf(rows, { cursor, limit = 50 } = {}) {
+  const start = cursor ? rows.findIndex(row => row.id === cursor) + 1 : 0
+  const items = rows.slice(start, start + Math.min(limit, 200))
+  const has_more = start + items.length < rows.length
+  return { items, meta: { limit, has_more, next_cursor: has_more ? items.at(-1).id : '' } }
+}
+
+const lists = {
+  threads: {
+    stub: rows => { gateway.listThreads = async query => pageOf(rows(), query) },
+    load: () => loadThreads(), more: () => loadMoreThreads(), refresh: () => refreshThreads(),
+    shown: () => threadsResource.data
+  },
+  recordings: {
+    stub: rows => { gateway.listRecordings = async query => pageOf(rows(), query) },
+    load: () => refreshRecordingEntries(''), more: () => loadMoreRecordingEntries(),
+    refresh: () => refreshRecordingEntries(''), shown: () => recordingCatalogState.data
+  },
+  // A conversation shows its newest page, oldest message first, and older pages above it.
+  messages: {
+    stub: rows => {
+      gateway.listMessages = async query => {
+        const page = pageOf(rows(), query)
+        return { ...page, items: page.items.toReversed() }
+      }
+    },
+    load: () => loadMessages(thread), more: () => loadMoreMessages(thread),
+    refresh: () => refreshMessages(thread), shown: () => messagesFor(thread.key).data.toReversed()
+  }
+}
+
+for (const [name, list] of Object.entries(lists)) {
+  test(`${name}: a change elsewhere keeps the pages that were loaded, and shows them as they are now`, async t => {
+    const original = { ...gateway }
+    t.after(() => {
+      Object.assign(gateway, original)
+      resetWorkspaceState()
+      resetRecordingState()
+    })
+    let rows = Array.from({ length: 400 }, (_, index) => {
+      const id = String(400 - index)
+      return { id, key: id, text: 'before' }
+    })
+    list.stub(() => rows)
+    const ids = () => list.shown().map(row => row.id)
+
+    await list.load()
+    assert.equal(ids().length, 50)
+    // New rows push old ones to the next page while only one is shown.
+    rows = [{ id: '401', key: '401', text: 'new' }, ...rows]
+    await list.refresh()
+    assert.deepEqual(ids(), rows.slice(0, 50).map(row => row.id))
+
+    for (let page = 1; page < 5; page += 1) await list.more()
+    assert.equal(ids().length, 250)
+    rows = rows.filter(row => row.id !== '300').map(row => ({ ...row, text: 'after' }))
+    for (let change = 0; change < 2; change += 1) {
+      await list.refresh()
+      assert.deepEqual(ids(), rows.slice(0, 250).map(row => row.id))
+      assert.ok(list.shown().every(row => row.text === 'after'))
+    }
+
+    await list.more()
+    assert.deepEqual(ids(), rows.slice(0, 300).map(row => row.id))
+
+    rows = rows.slice(0, 20)
+    await list.refresh()
+    assert.deepEqual(ids(), rows.map(row => row.id))
   })
-  acceptNextPage(pagination, {
-    limit: 1,
-    next_cursor: 'old-page-3',
-    has_more: true
-  })
-
-  const items = replaceFirstPage(pagination, ['a'], {
-    limit: 1,
-    next_cursor: 'new-page-2',
-    has_more: true
-  })
-
-  assert.deepEqual(items, ['a'])
-  assert.equal(pagination.pages, 1)
-  assert.equal(pagination.nextCursor, 'new-page-2')
-  assert.equal(pagination.hasMore, true)
-  assert.equal(pagination.loadingMore, false)
-  assert.equal(pagination.error, '')
-})
-
-test('durable list owners replace the first page while later pages use backend cursors', async () => {
-  const [workspace, recording] = await Promise.all([
-    readFile(new URL('../src/state/workspace.ts', import.meta.url), 'utf8'),
-    readFile(new URL('../src/state/recording.ts', import.meta.url), 'utf8')
-  ])
-
-  assert.match(
-    workspace,
-    /target\.data = replaceFirstPage\(pagination, page\.items, page\.meta\)/
-  )
-  assert.match(workspace, /cursor => gateway\.listContacts\(\{ cursor \}\)/)
-  assert.match(workspace, /cursor => gateway\.listThreads\(\{ cursor \}\)/)
-  assert.match(
-    workspace,
-    /cursor => gateway\.listCalls\(callsQueryFilter, \{ cursor \}\)/
-  )
-  assert.match(
-    workspace,
-    /cursor => gateway\.listMessages\(\{[\s\S]*?cursor[\s\S]*?\}\)/
-  )
-  assert.match(
-    recording,
-    /recordingCatalogState\.data = replaceFirstPage\([\s\S]*?page\.items,[\s\S]*?page\.meta[\s\S]*?\)/
-  )
-  assert.match(
-    recording,
-    /gateway\.listRecordings\(\{[\s\S]*?cursor[\s\S]*?\}\)/
-  )
-})
+}

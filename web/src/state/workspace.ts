@@ -36,9 +36,10 @@ import { contactNumberIdentity, defaultContactPhoneRegion, isContactPhoneCandida
 import { compactPhoneSyntax, lineTagFallback, normalizedPhoneIdentity } from '../utils/lineIdentity'
 import {
   acceptFirstPage,
+  acceptReloadedPages,
   loadNextPage as loadNextPageFrom,
   paginationState,
-  replaceFirstPage,
+  reloadPages,
   resetPagination,
   type PaginationState
 } from './pagination'
@@ -147,20 +148,22 @@ async function loadFirstPage<T>(
   }
 }
 
-async function refreshFirstPage<T>(
+async function refreshPages<T>(
   target: Resource<T[]>,
   pagination: PaginationState,
-  loader: () => Promise<Page<T>>
+  loader: (query: { cursor?: string; limit?: number }) => Promise<Page<T>>,
+  prepend = false
 ): Promise<T[] | null> {
   const generation = workspaceGeneration
   const pageGeneration = pagination.generation
   try {
-    const page = await loader()
+    const page = await reloadPages(pagination, target.data.length, loader, prepend)
     if (
       generation !== workspaceGeneration ||
       pageGeneration !== pagination.generation
     ) return null
-    target.data = replaceFirstPage(pagination, page.items, page.meta)
+    target.data = page.items
+    acceptReloadedPages(pagination, page.meta)
     target.status = 'ready'
     target.error = ''
     return target.data
@@ -751,10 +754,10 @@ export function loadMoreContacts(): Promise<Contact[] | null> {
 
 export function refreshContacts(): Promise<Contact[] | null> {
   if (contactsRefresh) return contactsRefresh
-  contactsRefresh = refreshFirstPage(
+  contactsRefresh = refreshPages(
     contactsResource,
     contactsPagination,
-    () => gateway.listContacts()
+    query => gateway.listContacts(query)
   ).finally(() => {
     contactsRefresh = undefined
   })
@@ -786,10 +789,10 @@ export function loadMoreThreads(): Promise<MessageThread[] | null> {
 
 export function refreshThreads(): Promise<MessageThread[] | null> {
   if (threadsRefresh) return threadsRefresh
-  threadsRefresh = refreshFirstPage(
+  threadsRefresh = refreshPages(
     threadsResource,
     threadsPagination,
-    () => gateway.listThreads()
+    query => gateway.listThreads(query)
   ).finally(() => {
     threadsRefresh = undefined
   })
@@ -818,10 +821,10 @@ export function loadMoreCalls(): Promise<CallRecord[] | null> {
 
 export function refreshCalls(): Promise<CallRecord[] | null> {
   if (callsRefreshRequest) return callsRefreshRequest
-  callsRefreshRequest = refreshFirstPage(
+  callsRefreshRequest = refreshPages(
     callsResource,
     callsPagination,
-    () => gateway.listCalls(callsQueryFilter)
+    query => gateway.listCalls(callsQueryFilter, query)
   ).finally(() => {
     callsRefreshRequest = undefined
   })
@@ -1077,10 +1080,11 @@ export function refreshMessages(thread: MessageThread): Promise<Message[] | null
   const pending = messageRefreshes.get(thread.key)
   if (pending) return pending
   const target = messagesFor(thread.key)
-  const operation = refreshFirstPage(
+  const operation = refreshPages(
     target,
     messagePaginationFor(thread.key),
-    () => gateway.listMessages(messageQueryForThread(thread))
+    query => gateway.listMessages({ ...messageQueryForThread(thread), ...query }),
+    true
   ).finally(() => {
     if (messageRefreshes.get(thread.key) === operation) messageRefreshes.delete(thread.key)
   })

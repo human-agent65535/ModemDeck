@@ -46,14 +46,37 @@ export function acceptNextPage(state: PaginationState, meta: PageMeta): void {
   state.pages += 1
 }
 
-export function replaceFirstPage<T>(
+// The server returns no more rows than this for one request.
+const LARGEST_PAGE = 200
+
+/**
+ * Reads every row a list has loaded again. A refresh replaces them all, so that none stays
+ * outdated, without taking away the pages somebody scrolled to.
+ */
+export async function reloadPages<T>(
   state: PaginationState,
-  items: T[],
-  meta: PageMeta
-): T[] {
+  loaded: number,
+  loader: (query: { cursor?: string; limit?: number }) => Promise<Page<T>>,
+  prepend = false
+): Promise<Page<T>> {
+  const wanted = state.pages > 1 ? loaded : 0
+  let page = await loader(wanted ? { limit: Math.min(wanted, LARGEST_PAGE) } : {})
+  let items = page.items
+  while (page.meta.has_more && items.length < wanted) {
+    page = await loader({
+      cursor: page.meta.next_cursor,
+      limit: Math.min(wanted - items.length, LARGEST_PAGE)
+    })
+    items = prepend ? [...page.items, ...items] : [...items, ...page.items]
+  }
+  return { items, meta: page.meta }
+}
+
+export function acceptReloadedPages(state: PaginationState, meta: PageMeta): void {
+  const pages = Math.max(state.pages, 1)
   resetPagination(state)
   acceptFirstPage(state, meta)
-  return items
+  state.pages = pages
 }
 
 export function mergeUnique<T>(

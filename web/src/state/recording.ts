@@ -18,9 +18,10 @@ import {
 } from '../utils/errorMessage'
 import {
   acceptFirstPage,
+  acceptReloadedPages,
   loadNextPage,
   paginationState,
-  replaceFirstPage,
+  reloadPages,
   resetPagination
 } from './pagination'
 import { callsResource, refreshCallsAfterChange } from './workspace'
@@ -600,18 +601,17 @@ export async function refreshRecordingEntries(
   const pageGeneration = recordingCatalogPagination.generation
   const currentQuery = recordingCatalogState.query
   try {
-    const page = await gateway.listRecordings(
-      currentQuery ? { q: currentQuery } : undefined
+    const page = await reloadPages(
+      recordingCatalogPagination,
+      recordingCatalogState.data.length,
+      paging => gateway.listRecordings({ ...(currentQuery ? { q: currentQuery } : {}), ...paging })
     )
     if (
       token !== recordingCatalogGeneration ||
       pageGeneration !== recordingCatalogPagination.generation
     ) return null
-    recordingCatalogState.data = replaceFirstPage(
-      recordingCatalogPagination,
-      page.items,
-      page.meta
-    )
+    recordingCatalogState.data = page.items
+    acceptReloadedPages(recordingCatalogPagination, page.meta)
     recordingCatalogState.status = 'ready'
     recordingCatalogState.error = ''
     return recordingCatalogState.data
