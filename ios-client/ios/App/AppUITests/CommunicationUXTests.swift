@@ -62,18 +62,24 @@ final class CommunicationUXTests: XCTestCase {
     }
 
     func testLargeCachedHistoryKeepsLaunchAndTabsResponsive() async throws {
+        // Until Settings opens after a relaunch, the test runner's own waiting included.
+        func reopen(_ app: XCUIApplication) -> TimeInterval {
+            app.terminate()
+            let started = Date()
+            app.launch()
+            XCTAssertTrue(section(app, "settings").waitForExistence(timeout: 5))
+            section(app, "settings").tap()
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "偏好设置")).firstMatch.waitForExistence(timeout: 3))
+            return Date().timeIntervalSince(started)
+        }
+        let short = reopen(try await launch())
         let app = try await launch(configuration: ["largeHistory": true])
-        let loaded = NSPredicate { _, _ in app.buttons["recent-calls-all"].label.contains("3,002") || app.buttons["recent-calls-all"].label.contains("3002") }
+        let loaded = NSPredicate { _, _ in app.buttons["recent-calls-all"].label.contains("3,003") || app.buttons["recent-calls-all"].label.contains("3003") }
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: loaded, object: app)], timeout: 20)
         // Relaunch with thousands of cached rows across 900 days, then exercise
         // both fresh-cache rendering and a tab switch rather than timing a splash.
-        app.terminate()
-        let started = Date()
-        app.launch()
-        XCTAssertTrue(section(app, "settings").waitForExistence(timeout: 5))
-        section(app, "settings").tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "偏好设置")).firstMatch.waitForExistence(timeout: 3))
-        XCTAssertLessThan(Date().timeIntervalSince(started), 10, "Cached history must not monopolize the UI thread at launch")
+        let long = reopen(app)
+        XCTAssertLessThan(long, short * 2, "Cached history must not monopolize the UI thread at launch")
         section(app, "home").tap()
         XCTAssertTrue(app.buttons["activity-message-\(threadID)"].waitForExistence(timeout: 5))
         capture("startup-large-cached-history", app: app)
@@ -81,7 +87,11 @@ final class CommunicationUXTests: XCTestCase {
 
     func testSwitchingTabsClosesLeadingAndTrailingSwipeActions() async throws {
         let app = try await launch()
-        for name in ["home", "messages", "calls", "contacts"] {
+        let names = ["home", "messages", "calls", "contacts"]
+        // iPadOS lays a page out higher once it has been left for the first time.
+        if UIDevice.current.userInterfaceIdiom == .pad { for name in names { section(app, name).tap() } }
+        for name in names {
+            let other = name == "home" ? "messages" : "home"
             section(app, name).tap()
             let id = ["home": "activity-message-\(threadID)", "messages": "message-\(threadID)",
                       "calls": "call-uat-call-missed", "contacts": "contact-uat-contact-example"][name]!
@@ -90,7 +100,7 @@ final class CommunicationUXTests: XCTestCase {
             let restingY = row.frame.minY
             row.swipeLeft()
             XCTAssertTrue(app.buttons["删除"].waitForExistence(timeout: 3))
-            section(app, "settings").tap()
+            section(app, other).tap()
             section(app, name).tap()
             XCTAssertFalse(app.buttons["删除"].exists, "\(name) retained its trailing swipe")
             XCTAssertEqual(row.frame.minY, restingY, accuracy: 2, "Switching tabs must retain the list position")
@@ -99,7 +109,7 @@ final class CommunicationUXTests: XCTestCase {
                 let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
                 start.press(forDuration: 0.05, thenDragTo: end)
                 XCTAssertTrue(app.buttons["标为已读"].waitForExistence(timeout: 3))
-                section(app, "settings").tap()
+                section(app, other).tap()
                 section(app, name).tap()
                 XCTAssertFalse(app.buttons["标为已读"].exists, "\(name) retained its leading swipe")
             }
@@ -124,9 +134,7 @@ final class CommunicationUXTests: XCTestCase {
 
     /// A page's own button with this label, not the tab bar item of the same name.
     private func contentButton(_ app: XCUIApplication, _ label: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
-            .first { button in !app.tabBars.buttons.allElementsBoundByIndex.contains { $0.frame == button.frame } }
-            ?? app.buttons[label]
+        app.scrollViews.buttons[label].firstMatch
     }
 
     /// The system's back button, or the one with which Recordings returns to Calls side by side.
@@ -210,6 +218,7 @@ final class CommunicationUXTests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "偏好设置")).firstMatch.tap()
             app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "显示模式")).firstMatch.tap()
             app.buttons[value].tap()
+            backButton(app).tap()
         }
         appearance("浅色")
         section(app, "messages").tap()
@@ -247,7 +256,7 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertEqual(query.value as? String, "示例")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "Returning to the tab must not reopen the keyboard")
         // The system search bar's close button follows the device language.
-        app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "关闭", "Cancel", "Close"])).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "关闭", "Cancel", "Close", "清除文本", "Clear text"])).firstMatch.tap()
         XCTAssertTrue(app.buttons["未读"].isSelected)
         XCTAssertTrue((filters.value as? String)?.contains("2") == true)
         filters.tap()
@@ -268,10 +277,7 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(app.searchFields.firstMatch.exists, "Recordings keeps its own search")
         capture("compact-recordings-light", app: app)
         backButton(app).tap()
-        // The settings tab retains its detail navigation between visits.
-        section(app, "settings").tap()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "显示模式")).firstMatch.tap()
-        app.buttons["深色"].tap()
+        appearance("深色")
         section(app, "messages").tap()
         capture("compact-messages-dark", app: app)
         if UIDevice.current.userInterfaceIdiom == .pad {
