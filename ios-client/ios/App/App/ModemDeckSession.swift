@@ -829,6 +829,7 @@ final class ModemDeckSessionController: ObservableObject {
         try? await UNUserNotificationCenter.current().setBadgeCount(0)
         session = nil
         bootstrap = nil
+        errorMessage = ""
         connectionState = .offline
         phase = .unpaired
     }

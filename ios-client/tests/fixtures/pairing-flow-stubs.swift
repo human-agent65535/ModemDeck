@@ -135,6 +135,7 @@ let code = #"{"version":1,"type":"modemdeck.ios.pairing","server_url":"https://s
             precondition(app.phase == .paired && !app.errorMessage.isEmpty && Phone.shared.stored != nil && Phone.shared.cachedMessages)
             app.api.server = .accepts; await app.disconnect()
             precondition(app.phase == .unpaired && Phone.shared.forgotten && !app.recovery.running)
+            precondition(app.errorMessage.isEmpty, "the error of the first attempt is over")
             await app.pair(using: code)
             precondition(app.phase == .paired, "the phone can be paired again")
         }
