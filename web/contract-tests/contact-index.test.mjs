@@ -177,6 +177,46 @@ test('a contact beyond the first page appears in dial and recipient suggestions 
 
 })
 
+test('global search finds and opens a contact beyond the first page, by name or either number form', async t => {
+  const empty = { items: [], meta: { limit: 50, has_more: false, next_cursor: '' } }
+  substituteGateway(t, {
+    listContacts: async () => ({ items: firstPage, meta: { limit: 50, has_more: true, next_cursor: 'next' } }),
+    listContactIndex: async () => [...firstPage, target],
+    listThreads: async () => empty,
+    listCalls: async () => empty
+  })
+  const router = await contactRouter()
+  const view = mountComponent(await component('GlobalSearch', {
+    globals: browser,
+    components: {
+      './SearchField.vue': {
+        emits: ['update:modelValue', 'focus'],
+        setup: (_props, { emit }) => () => h('input', {
+          onFocus: () => emit('focus'),
+          onInput: event => emit('update:modelValue', event.target.value)
+        })
+      }
+    }
+  }), { plugins: [i18n, router] })
+  t.after(view.unmount)
+  const [field] = visibleNodes(view, node => node.tag === 'input')
+  const results = () => visibleNodes(view, node => hasClass(node, 'global-search__result'))
+  field.props.onFocus()
+  await flush()
+  for (const value of [target.display_name, '90-1234', '+81 90 1234 5678']) {
+    field.props.onInput({ target: { value } })
+    await nextTick()
+    assert.equal(results().length, 1, value)
+    assert.deepEqual(
+      visibleNodes({ container: results()[0] }, node => node.text).map(node => node.text),
+      [target.display_name, target.phones[0].number]
+    )
+  }
+  await results()[0].props.onClick()
+  await flush()
+  assert.equal(router.currentRoute.value.params.contactId, target.id)
+})
+
 test('unknown number actions and suggestions recover by HTTP retry with no runtime stream', async t => {
   let failInitial
   substituteGateway(t, { listContactIndex: () => new Promise((_, reject) => { failInitial = reject }) })
@@ -767,18 +807,18 @@ test('failed background reads preserve suggestions and retry on same-watermark r
   assert.equal(workspace.contactIndexEntry(target.id)?.preferred_line_id, 'after-foreground')
 })
 
-test('saving from a call leaves the initial Contacts page loadable by global search', async t => {
+test('saving from a call leaves the initial Contacts page loadable', async t => {
   let reads = 0
-  const empty = { items: [], meta: { limit: 50, has_more: false, next_cursor: '' } }
   substituteGateway(t, {
     createContact: async () => target,
     listContactIndex: async () => [...firstPage, target],
-    listContacts: async () => { reads += 1; return { ...empty, items: firstPage } },
-    listCalls: async () => empty,
-    listThreads: async () => empty
+    listContacts: async () => {
+      reads += 1
+      return { items: firstPage, meta: { limit: 50, has_more: false, next_cursor: '' } }
+    }
   })
   await workspace.saveContact({ display_name: target.display_name })
-  await workspace.ensureSearchData()
+  await workspace.loadContacts()
   assert.equal(reads, 1)
   assert.equal(workspace.contactsResource.data.length, 50)
 })

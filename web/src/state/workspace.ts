@@ -1530,5 +1530,5 @@ export async function deleteTelegramUnit(unit: TelegramUnit): Promise<void> {
 }
 
 export async function ensureSearchData(): Promise<void> {
-  await Promise.all([loadContacts(), loadThreads(), loadCalls()])
+  await Promise.all([loadContactIndex(), loadThreads(), loadCalls()])
 }

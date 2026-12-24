@@ -7,12 +7,13 @@ import { History, MessageSquareText, Phone, UsersRound } from '@lucide/vue'
 import {
   callsResource,
   communicationPeerName,
-  contactsResource,
+  contactIndexResource,
   ensureSearchData,
   RECORD_NAME_ONLY,
+  searchableContactIndex,
   threadsResource
 } from '../state/workspace'
-import { formatRelativeDate, primaryPhone } from '../utils/format'
+import { formatRelativeDate } from '../utils/format'
 import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
 import { messageThreadRoute } from '../router/messageRoute'
 import SearchField from './SearchField.vue'
@@ -27,12 +28,12 @@ const normalized = computed(() => communicationQuery(query.value))
 
 // Matches only names carried on each record; it does not look up contact names.
 const contactResults = computed(() =>
-  contactsResource.data
+  searchableContactIndex.value
     .filter(contact => {
       if (!normalized.value.text) return false
       return matchesCommunicationQuery(normalized.value, {
         text: [contact.display_name],
-        numbers: contact.phones.map(phone => phone.number)
+        numbers: contact.phones.flatMap(phone => [phone.number, phone.normalized_number])
       })
     })
     .slice(0, 4)
@@ -64,7 +65,7 @@ const callResults = computed(() =>
 
 const loading = computed(
   () =>
-    contactsResource.status === 'loading' ||
+    contactIndexResource.status === 'loading' ||
     threadsResource.status === 'loading' ||
     callsResource.status === 'loading'
 )
@@ -162,7 +163,7 @@ onBeforeUnmount(() => {
           @click="go({ name: 'contacts', params: { contactId: contact.id } })"
         >
           <span>{{ contact.display_name }}</span>
-          <small>{{ primaryPhone(contact.phones) }}</small>
+          <small>{{ contact.phones[0]?.number }}</small>
         </button>
       </template>
 
