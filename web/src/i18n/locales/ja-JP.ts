@@ -5,6 +5,8 @@ export default {
     "forbidden": "この操作を行う権限がありません。",
     "authentication_required": "セッションの有効期限が切れました。もう一度サインインしてください。",
     "invalid_credentials": "ユーザー名またはパスワードが正しくありません。",
+    "login_rate_limited": "試行回数が多すぎます。1 分待ってからもう一度お試しください。",
+    "login_busy": "ModemDeck が混み合っています。数秒待ってからもう一度お試しください。",
     "invalid_current_password": "現在のパスワードが正しくありません。",
     "password_too_short": "パスワードが短すぎます。",
     "password_too_long": "パスワードが長すぎます。",

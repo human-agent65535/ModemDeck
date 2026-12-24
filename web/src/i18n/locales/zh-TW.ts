@@ -5,6 +5,8 @@ export default {
     forbidden: '你沒有執行此操作的權限。',
     authentication_required: '登入已過期，請重新登入。',
     invalid_credentials: '使用者名稱或密碼不正確。',
+    login_rate_limited: '嘗試次數過多，請等一分鐘後再試。',
+    login_busy: 'ModemDeck 忙碌中，請過幾秒再試。',
     invalid_current_password: '目前密碼不正確。',
     password_too_short: '密碼太短。',
     password_too_long: '密碼太長。',

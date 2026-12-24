@@ -17,7 +17,8 @@ const NOT_FOUND_CODES = new Set([
 // a line that already has a call, a SIM that changed, a device that moved on.
 // Only `revision_conflict` means someone else edited the same record.
 const CODE_ALIASES: Record<string, string> = {
-  conflict: 'operation_conflict'
+  conflict: 'operation_conflict',
+  setup_busy: 'login_busy'
 }
 
 function translatedCode(code: string): string {

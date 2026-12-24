@@ -5,6 +5,8 @@ export default {
     "forbidden": "Sie haben keine Berechtigung dafür.",
     "authentication_required": "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
     "invalid_credentials": "Benutzername oder Passwort ist falsch.",
+    "login_rate_limited": "Zu viele Versuche. Warten Sie eine Minute und versuchen Sie es erneut.",
+    "login_busy": "ModemDeck ist gerade ausgelastet. Versuchen Sie es in einigen Sekunden erneut.",
     "invalid_current_password": "Das aktuelle Passwort ist falsch.",
     "password_too_short": "Das Passwort ist zu kurz.",
     "password_too_long": "Das Passwort ist zu lang.",

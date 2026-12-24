@@ -5,6 +5,8 @@ export default {
     "forbidden": "No tienes permiso para hacer esto.",
     "authentication_required": "Tu sesión ha caducado. Vuelve a iniciar sesión.",
     "invalid_credentials": "Usuario o contraseña incorrectos.",
+    "login_rate_limited": "Demasiados intentos. Espera un minuto e inténtalo de nuevo.",
+    "login_busy": "ModemDeck está ocupado ahora. Inténtalo de nuevo en unos segundos.",
     "invalid_current_password": "La contraseña actual es incorrecta.",
     "password_too_short": "La contraseña es demasiado corta.",
     "password_too_long": "La contraseña es demasiado larga.",

@@ -5,6 +5,8 @@ export default {
     "forbidden": "Bạn không có quyền thực hiện thao tác này.",
     "authentication_required": "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.",
     "invalid_credentials": "Tên người dùng hoặc mật khẩu không đúng.",
+    "login_rate_limited": "Bạn đã thử quá nhiều lần. Hãy đợi một phút rồi thử lại.",
+    "login_busy": "ModemDeck đang bận. Hãy thử lại sau vài giây.",
     "invalid_current_password": "Mật khẩu hiện tại không đúng.",
     "password_too_short": "Mật khẩu quá ngắn.",
     "password_too_long": "Mật khẩu quá dài.",

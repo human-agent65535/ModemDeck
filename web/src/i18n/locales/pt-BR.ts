@@ -5,6 +5,8 @@ export default {
     "forbidden": "Você não tem permissão para fazer isso.",
     "authentication_required": "Sua sessão expirou. Entre novamente.",
     "invalid_credentials": "Usuário ou senha incorretos.",
+    "login_rate_limited": "Muitas tentativas. Aguarde um minuto e tente novamente.",
+    "login_busy": "O ModemDeck está ocupado agora. Tente novamente em alguns segundos.",
     "invalid_current_password": "A senha atual está incorreta.",
     "password_too_short": "A senha é muito curta.",
     "password_too_long": "A senha é muito longa.",

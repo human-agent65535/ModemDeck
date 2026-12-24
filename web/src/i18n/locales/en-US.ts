@@ -5,6 +5,8 @@ export default {
     forbidden: 'You don\'t have permission to do this.',
     authentication_required: 'Your session has expired. Sign in again.',
     invalid_credentials: 'Incorrect username or password.',
+    login_rate_limited: 'Too many attempts. Wait a minute, then try again.',
+    login_busy: 'ModemDeck is busy right now. Try again in a few seconds.',
     invalid_current_password: 'The current password is incorrect.',
     password_too_short: 'The password is too short.',
     password_too_long: 'The password is too long.',
