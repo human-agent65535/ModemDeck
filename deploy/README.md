@@ -321,10 +321,10 @@ retaining application data.
 There is no LAN discovery or LAN endpoint in an iOS QR payload. Every iOS
 pairing code contains one selected Cloudflare API HTTPS origin, while multiple
 API ingresses may coexist. An administrator permits pairing per account; the
-permitted user creates and revokes their own credential. Creating a code leaves
-the credential pending until its first authenticated iOS API request; closing
-the QR does not cancel that wait. The credential remains valid until the user
-or an administrator revokes it.
+permitted user creates and revokes their own codes and devices. A code waits
+until an iPhone uses it; closing the QR does not cancel that wait. The credential
+that the iPhone receives for it remains valid until the user or an administrator
+revokes it.
 
 ## Advanced device assignments
 

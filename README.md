@@ -61,9 +61,10 @@ sudo ./install.sh
 | M5 iOS App + CallKit | 🧪 原生通话链路已实现，待实网 UAT | 已实现按用户配对、受限 Mobile Bearer API、APNs/PushKit、CallKit 接听与拨出、原生语音处理、静音、DTMF、挂断及服务端测试来电。iOS 使用 Cloudflare HTTPS/WSS 传输 Opus 音频；Apple provider 凭据必须在服务器本地配置。 |
 
 只有安装并连接 Cloudflare Tunnel 后才能创建 iOS 配对。二维码包含自动发现的
-Cloudflare API HTTPS 地址和每用户凭据，不包含 LAN 地址，也没有过期时间；
-首次通过该凭据认证的 iOS API 请求会确认配对，关闭二维码不影响等待确认。
-凭据由用户或管理员撤销后才失效。iOS 与 Web 通话复用现有 Call API、通话租约和
+Cloudflare API HTTPS 地址和配对码，不包含 LAN 地址，也没有过期时间。
+iPhone 用配对码换取自己的凭据，配对码随即失效；build 50 之前的 App 直接把配对码
+当作凭据使用。关闭二维码不影响等待配对，凭据由用户或管理员撤销后才失效。
+iOS 与 Web 通话复用现有 Call API、通话租约和
 公共 PCM 媒体核心，通过 WSS 双向传输 Opus；来电、拨出、接听、静音、DTMF 与
 挂断均由 CallKit 作为原生状态所有者。配对后的 iOS 客户端会把 APNs 与 PushKit
 token 注册到 `/api/v1/mobile/push`。服务端按用户线路权限发送新短信通知，并只为
@@ -274,11 +275,12 @@ covered in the [deployment guide](deploy/README.md).
 
 An iOS pairing can be created only while the installed Cloudflare Tunnel is
 connected. The QR payload contains the automatically discovered Cloudflare API
-HTTPS origin and a per-device credential; it contains no LAN address and has no
-expiry. Each account can retain up to three paired Apple devices and one pending
-QR request. Creating a new QR replaces only that pending request, never an
-already paired device. The first authenticated iOS API request confirms the
-pairing; closing the QR does not cancel the pending credential. Each paired
+HTTPS origin and a pairing code; it contains no LAN address and has no expiry.
+The iPhone exchanges the code for a credential of its own, and the code is
+worthless from then on. App builds before 50 use the code itself as their
+credential. Each account can retain up to three paired Apple devices and one
+pending QR request. Creating a new QR replaces only that pending request, never
+an already paired device; closing the QR does not cancel it. Each paired
 device remains valid until the user or an administrator revokes it. iOS calls
 reuse the Call API, call lease, and shared PCM media core with Web calls, carrying
 bidirectional Opus frames over WSS. CallKit
