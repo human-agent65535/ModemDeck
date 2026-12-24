@@ -18,6 +18,11 @@ export type TransferContact = {
   phones: TransferPhone[]
 }
 
+export type ContactTransfer = {
+  contacts: TransferContact[]
+  skipped: number
+}
+
 export type ContactImportPlan = {
   existing?: Contact
   input?: ContactInput
@@ -50,7 +55,7 @@ function phoneKey(value: string, defaultRegion = ''): string {
   return normalizedTransferPhone(value, defaultRegion)?.number || ''
 }
 
-export function normalizeTransferContact(
+function normalizeTransferContact(
   contact: TransferContact,
   defaultRegion = ''
 ): TransferContact | undefined {
@@ -77,6 +82,22 @@ export function normalizeTransferContact(
     notes: contact.notes?.trim() || undefined,
     phones
   }
+}
+
+export function addTransferContact(
+  transfer: ContactTransfer,
+  contact: TransferContact,
+  defaultRegion: string
+): void {
+  const normalized = normalizeTransferContact(contact, defaultRegion)
+  if (!normalized) {
+    transfer.skipped += 1
+    return
+  }
+  transfer.contacts.push(normalized)
+  transfer.skipped += contact.phones.filter(
+    phone => phone.number.trim() && !normalizedTransferPhone(phone.number, phone.region || defaultRegion)
+  ).length
 }
 
 function contactPhoneKey(phone: Contact['phones'][number]): string {
@@ -148,13 +169,13 @@ export type ContactImportPreview = {
 // Counts what an import would do before anything is written, so the user can
 // confirm how many contacts are created and how many existing ones are replaced.
 export function previewContactImport(
-  transfers: TransferContact[],
+  transfer: ContactTransfer,
   contacts: Contact[],
   defaultRegion = ''
 ): ContactImportPreview {
-  const preview: ContactImportPreview = { created: 0, updated: 0, skipped: 0 }
-  for (const transfer of transfers) {
-    const plan = planContactImport(transfer, contacts, defaultRegion)
+  const preview: ContactImportPreview = { created: 0, updated: 0, skipped: transfer.skipped }
+  for (const contact of transfer.contacts) {
+    const plan = planContactImport(contact, contacts, defaultRegion)
     if (plan.conflict || !plan.input) preview.skipped += 1
     else if (plan.existing) preview.updated += 1
     else preview.created += 1
@@ -313,8 +334,8 @@ function vCardPhoto(parameters: string, value: string): string | undefined {
 export function parseVCard(
   source: string,
   defaultRegion = ''
-): TransferContact[] {
-  const contacts: TransferContact[] = []
+): ContactTransfer {
+  const transfer: ContactTransfer = { contacts: [], skipped: 0 }
   let current:
     | {
         fn: string
@@ -333,7 +354,8 @@ export function parseVCard(
     }
     if (/^END:VCARD$/i.test(normalizedLine)) {
       if (!current) continue
-      const normalized = normalizeTransferContact(
+      addTransferContact(
+        transfer,
         {
           display_name: current.fn || current.structuredName,
           avatar: current.avatar,
@@ -342,7 +364,6 @@ export function parseVCard(
         },
         defaultRegion
       )
-      if (normalized) contacts.push(normalized)
       current = undefined
       continue
     }
@@ -370,7 +391,7 @@ export function parseVCard(
         break
     }
   }
-  return contacts
+  return transfer
 }
 
 function escapeVCardText(value: string): string {

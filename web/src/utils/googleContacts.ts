@@ -1,5 +1,5 @@
-import type { TransferContact } from './contactTransfer'
-import { normalizeTransferContact } from './contactTransfer'
+import type { ContactTransfer, TransferContact } from './contactTransfer'
+import { addTransferContact } from './contactTransfer'
 
 export const GOOGLE_CONTACTS_SCOPE =
   'https://www.googleapis.com/auth/contacts.readonly'
@@ -123,29 +123,23 @@ export async function revokeGoogleContactsToken(token: string): Promise<void> {
   await new Promise<void>(resolve => oauth.revoke(token, resolve))
 }
 
-export function transferContactFromGooglePerson(
-  person: GooglePerson,
-  defaultRegion = ''
-): TransferContact | undefined {
-  return normalizeTransferContact(
-    {
-      display_name: person.names?.find(name => name.displayName?.trim())?.displayName || '',
-      notes: person.biographies?.find(item => item.value?.trim())?.value,
-      phones: (person.phoneNumbers || []).map(phone => ({
-        label: phone.formattedType || phone.type || 'Phone',
-        number: phone.canonicalForm || phone.value || ''
-      }))
-    },
-    defaultRegion
-  )
+function transferContactFromGooglePerson(person: GooglePerson): TransferContact {
+  return {
+    display_name: person.names?.find(name => name.displayName?.trim())?.displayName || '',
+    notes: person.biographies?.find(item => item.value?.trim())?.value,
+    phones: (person.phoneNumbers || []).map(phone => ({
+      label: phone.formattedType || phone.type || 'Phone',
+      number: phone.canonicalForm || phone.value || ''
+    }))
+  }
 }
 
 export async function fetchGoogleContacts(
   token: string,
   defaultRegion = '',
   request: typeof fetch = fetch
-): Promise<TransferContact[]> {
-  const contacts: TransferContact[] = []
+): Promise<ContactTransfer> {
+  const transfer: ContactTransfer = { contacts: [], skipped: 0 }
   let pageToken = ''
   do {
     const url = new URL('https://people.googleapis.com/v1/people/me/connections')
@@ -172,10 +166,9 @@ export async function fetchGoogleContacts(
     }
     const body = (await response.json()) as GoogleConnectionsResponse
     for (const person of body.connections || []) {
-      const contact = transferContactFromGooglePerson(person, defaultRegion)
-      if (contact) contacts.push(contact)
+      addTransferContact(transfer, transferContactFromGooglePerson(person), defaultRegion)
     }
     pageToken = body.nextPageToken || ''
   } while (pageToken)
-  return contacts
+  return transfer
 }

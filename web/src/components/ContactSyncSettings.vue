@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Save
 } from '@lucide/vue'
-import type { TransferContact } from '../utils/contactTransfer'
+import type { ContactTransfer } from '../utils/contactTransfer'
 import {
   parseVCard,
   contactImportFailureStopsImport,
@@ -116,13 +116,12 @@ type ImportResult = {
 
 // Returns null when the user declines the import; nothing is written before
 // the confirmation.
-async function importContacts(transfers: TransferContact[]): Promise<ImportResult | null> {
+async function importContacts(transfer: ContactTransfer): Promise<ImportResult | null> {
+  if (transfer.contacts.length > MAX_IMPORT_CONTACTS) {
+    throw new LocalizedError(t('contactSync.tooManyContacts', { count: MAX_IMPORT_CONTACTS }))
+  }
   const contacts = await fetchAllContacts()
-  const preview = previewContactImport(
-    transfers.slice(0, MAX_IMPORT_CONTACTS),
-    contacts,
-    defaultRegion.value
-  )
+  const preview = previewContactImport(transfer, contacts, defaultRegion.value)
   if (preview.created + preview.updated > 0) {
     const confirmed = await requestConfirmation({
       title: t('contactSync.importConfirmTitle'),
@@ -133,14 +132,14 @@ async function importContacts(transfers: TransferContact[]): Promise<ImportResul
   }
   let created = 0
   let updated = 0
-  let skipped = 0
+  let skipped = transfer.skipped
   let failed = 0
 
   return deferContactIndexRefresh(async () => {
-    const pending = transfers.slice(0, MAX_IMPORT_CONTACTS)
-    for (const [position, transfer] of pending.entries()) {
+    const pending = transfer.contacts
+    for (const [position, contact] of pending.entries()) {
       const plan = planContactImport(
-        transfer,
+        contact,
         contacts,
         defaultRegion.value
       )
@@ -213,11 +212,8 @@ async function syncGoogle(): Promise<void> {
     )
     googleToken.value = token
     await loadBootstrap()
-    const contacts = await fetchGoogleContacts(token, defaultRegion.value)
-    if (contacts.length > MAX_IMPORT_CONTACTS) {
-      throw new LocalizedError(t('contactSync.tooManyContacts', { count: MAX_IMPORT_CONTACTS }))
-    }
-    reportImport(await importContacts(contacts), googleNotice, googleError)
+    const transfer = await fetchGoogleContacts(token, defaultRegion.value)
+    reportImport(await importContacts(transfer), googleNotice, googleError)
   } catch (error) {
     googleError.value = googleErrorMessage(error, t('contactSync.googleSyncFailed'))
   } finally {
@@ -261,14 +257,11 @@ async function importVCard(event: Event): Promise<void> {
   vcardBusy.value = true
   try {
     await loadBootstrap()
-    const transfers = parseVCard(await file.text(), defaultRegion.value)
-    if (transfers.length === 0) {
+    const transfer = parseVCard(await file.text(), defaultRegion.value)
+    if (transfer.contacts.length === 0) {
       throw new LocalizedError(t('contactSync.vcardEmpty'))
     }
-    if (transfers.length > MAX_IMPORT_CONTACTS) {
-      throw new LocalizedError(t('contactSync.tooManyContacts', { count: MAX_IMPORT_CONTACTS }))
-    }
-    reportImport(await importContacts(transfers), vcardNotice, vcardError)
+    reportImport(await importContacts(transfer), vcardNotice, vcardError)
   } catch (error) {
     vcardError.value = userErrorMessage(error, t('contactSync.vcardImportFailed'))
   } finally {
