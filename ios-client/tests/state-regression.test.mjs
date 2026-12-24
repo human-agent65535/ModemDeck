@@ -376,6 +376,21 @@ const runtimeControllerFields = `
   func handleAuthenticationFailure() async { revoked = true; phase = .unpaired }
 `
 
+test('a line that was picked for a call or a message is never replaced by another SIM', { skip: process.platform !== 'darwin' }, async () => {
+  const [session, api, calls, communication] = await Promise.all(['ModemDeckSession', 'ModemDeckAPI', 'ModemDeckCallViews', 'ModemDeckCommunicationViews']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  const methods = (source, markers) => markers.map(marker => declaration(source, marker).replace('private ', '')).join('\n')
+  await verify('line-choice-stubs.swift', ['struct ModemDeckCapabilities:', 'struct ModemDeckLineCapabilities:', 'struct ModemDeckLine:',
+    'struct ModemDeckLineSettings:', 'struct ModemDeckSystemSettings:', 'struct ModemDeckBootstrap:', 'extension ModemDeckBootstrap']
+    .map(marker => declaration(api, marker)), {
+    '// INSERT_CONTROLLER_METHODS': methods(session, ['var voiceDialLines: [ModemDeckLine]', 'func voiceDialLine(preferredID']),
+    '// INSERT_DIALER_METHODS': methods(calls.slice(calls.indexOf('struct ModemDeckDialerView:')),
+      ['private var lines: [ModemDeckLine]', 'private var selectedLine: ModemDeckLine?', 'private func chooseLine()']),
+    '// INSERT_NEW_MESSAGE_METHODS': methods(communication.slice(communication.indexOf('struct ModemDeckNewMessageView:')),
+      ['private var lines: [ModemDeckLine]', 'private var selectedLine: ModemDeckLine?', 'private func chooseLine()'])
+  })
+})
+
 test('opened call and recording details resolve updates through their existing collection owner', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckCallViews.swift', import.meta.url), 'utf8')
   await verify('runtime-detail-stubs.swift', [

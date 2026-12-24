@@ -492,6 +492,8 @@ struct ModemDeckDialerView: View {
 
     private var lines: [ModemDeckLine] { controller.voiceDialLines }
     private var selectedLine: ModemDeckLine? { lines.first { $0.id == draft.selectedLineID } }
+    /// The chosen line, also while it cannot call.
+    private var shownLine: ModemDeckLine? { selectedLine ?? controller.bootstrap?.catalogLine(id: draft.selectedLineID) }
     private var dialTarget: ModemDeckDialTarget { normalizeModemDeckDialTarget(draft.number) }
     private var canMessage: Bool {
         !draft.number.isEmpty && dialTarget.error == .none && controller.isOnline &&
@@ -574,13 +576,11 @@ struct ModemDeckDialerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color.mdSurface)
-        .onAppear { chooseDefaultLine() }
-        .onChange(of: lines.map(\.id)) { _ in chooseDefaultLine() }
+        .onAppear { chooseLine() }
+        .onChange(of: lines.map(\.id)) { _ in chooseLine() }
         .onChange(of: draft.number) { _ in
             validationAttempted = false
-            if !draft.lineSelectionOverridden {
-                draft.selectedLineID = controller.voiceDialLine(preferredID: matchedContact?.preferredLineId)?.id ?? ""
-            }
+            chooseLine()
         }
         .task {
             await contactsStore.load()
@@ -763,8 +763,11 @@ struct ModemDeckDialerView: View {
             }
         } label: {
             HStack(spacing: 6) {
-                if let selectedLine {
-                    ModemDeckLineTag(line: selectedLine, compact: true)
+                if let shownLine {
+                    ModemDeckLineTag(line: shownLine, compact: true)
+                    if selectedLine == nil {
+                        Text(controller.text("暂不可用", "Unavailable")).foregroundColor(.mdDanger).lineLimit(1)
+                    }
                 } else {
                     Text(controller.text("无可用线路", "No available line"))
                         .lineLimit(1)
@@ -780,7 +783,8 @@ struct ModemDeckDialerView: View {
         }
         .disabled(lines.isEmpty)
         .accessibilityLabel(controller.text("通话线路", "Calling line"))
-        .accessibilityValue(selectedLine?.displayName ?? "")
+        .accessibilityValue([shownLine?.displayName, selectedLine == nil ? controller.text("暂不可用", "Unavailable") : nil]
+            .compactMap { $0 }.joined(separator: ", "))
     }
 
     /// Starts from the account default and applies to this call only.
@@ -896,9 +900,10 @@ struct ModemDeckDialerView: View {
         }
     }
 
-    private func chooseDefaultLine() {
-        guard !lines.contains(where: { $0.id == draft.selectedLineID }) else { return }
-        draft.selectedLineID = controller.voiceDialLine(preferredID: nil)?.id ?? ""
+    /// A line the user picked stays, also while it cannot be used: the call would go out from another SIM.
+    private func chooseLine() {
+        guard !draft.lineSelectionOverridden else { return }
+        draft.selectedLineID = controller.voiceDialLine(preferredID: matchedContact?.preferredLineId)?.id ?? ""
     }
     private func appendDigit(_ digit: String) {
         guard draft.number.count < 64 else { return }

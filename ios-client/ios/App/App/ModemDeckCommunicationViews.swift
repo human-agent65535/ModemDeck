@@ -1559,9 +1559,7 @@ struct ModemDeckNewMessageView: View {
         return controller.bootstrap?.lines.filter { $0.capabilities?.message == true } ?? []
     }
 
-    private var selectedLine: ModemDeckLine? {
-        lines.first(where: { $0.id == selectedLineID }) ?? lines.first
-    }
+    private var selectedLine: ModemDeckLine? { lines.first { $0.id == selectedLineID } }
 
     private var valid: Bool {
         selectedLine != nil &&
@@ -1599,6 +1597,10 @@ struct ModemDeckNewMessageView: View {
                         Picker("", selection: $selectedLineID) {
                             ForEach(lines) { line in
                                 Text(line.displayName).tag(line.id)
+                            }
+                            if selectedLine == nil, let line = controller.bootstrap?.catalogLine(id: selectedLineID) {
+                                Text(controller.text("\(line.displayName)（暂不可用）", "\(line.displayName) (unavailable)"))
+                                    .tag(line.id)
                             }
                         }
                         .pickerStyle(.menu)
@@ -1691,8 +1693,9 @@ struct ModemDeckNewMessageView: View {
         }
     }
 
+    /// The message keeps its line, also while that cannot be used: it would go out from another SIM.
     private func chooseLine() {
-        guard selectedLineID.isEmpty || !lines.contains(where: { $0.id == selectedLineID }) else { return }
+        guard controller.bootstrap?.catalogLine(id: selectedLineID) == nil else { return }
         let defaultID = controller.bootstrap?.lineSettings.defaultLineId ?? ""
         selectedLineID = lines.contains(where: { $0.id == defaultID }) ? defaultID : (lines.first?.id ?? "")
     }
