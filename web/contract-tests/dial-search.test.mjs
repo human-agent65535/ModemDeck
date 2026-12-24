@@ -4,10 +4,13 @@ import test from 'node:test'
 import { dialSuggestions, nameSearchKeys } from '../src/utils/dialSearch.ts'
 
 const contacts = [
-  { display_name: '示例联系人', phones: [{ number: '+1 202 555 0101' }] },
-  { display_name: 'John Smith', phones: [{ number: '+1 202 555 0177' }, { number: '+44 20 7946 0000' }] },
-  { display_name: 'Zoë Ödegaard', phones: [{ number: '+47 22 00 00 00' }] }
-]
+  ['示例联系人', '+1 202 555 0101'],
+  ['John Smith', '+1 202 555 0177', '+44 20 7946 0000'],
+  ['Zoë Ödegaard', '+47 22 00 00 00']
+].map(([display_name, ...numbers]) => ({
+  display_name,
+  phones: numbers.map(number => ({ number, normalized_number: number.replaceAll(' ', '') }))
+}))
 
 const names = (value, options = {}) =>
   dialSuggestions(contacts, value, {

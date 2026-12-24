@@ -146,7 +146,11 @@ test('a contact beyond the first page appears in dial and recipient suggestions 
   assert.equal(workspace.contactForNumber(target.phones[0].normalized_number)?.id, target.id)
 
   const input = await component('ContactSuggestInput')
-  for (const [modelValue, spellsNames] of [['942649', true], ['zhangwei', false], ['12345678', false]]) {
+  for (const [modelValue, spellsNames] of [
+    ['942649', true], ['zhangwei', false], ['12345678', false],
+    // The contact was saved with the national form of this number.
+    ['+819012345678', true], ['+81 90 1234 5678', false]
+  ]) {
     const view = mountComponent(input, { props: { modelValue, spellsNames }, plugins: [i18n] })
     try {
       const [field] = findNodes(view.container, node => node.tag === 'input')

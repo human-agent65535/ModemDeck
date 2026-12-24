@@ -99,11 +99,12 @@ export type DialSuggestion<Contact, Phone> = { contact: Contact; phone: Phone }
 
 /**
  * Phones of contacts matching the entry, best first. Letters search the name as written,
- * as pinyin or as initials. Digits search phone numbers and, where the field is a dial pad
- * (`spellsNames`), the name spelled with the letters on the keys from two digits.
+ * as pinyin or as initials. Digits search phone numbers, as saved and in full international form,
+ * and, where the field is a dial pad (`spellsNames`), the name spelled with the letters on the
+ * keys from two digits.
  */
 export function dialSuggestions<
-  Phone extends { number: string },
+  Phone extends { number: string; normalized_number: string },
   Contact extends { display_name: string; phones: Phone[] }
 >(
   contacts: readonly Contact[],
@@ -130,7 +131,8 @@ export function dialSuggestions<
       if (nameMatched) {
         nameMatches.push({ contact, phone })
       } else if (!searchesName && numberMatches.length < options.limit &&
-        digits.length >= options.minimumNumberDigits && phone.number.replace(/\D/g, '').includes(digits)) {
+        digits.length >= options.minimumNumberDigits &&
+        [phone.number, phone.normalized_number].some(form => form.replace(/\D/g, '').includes(digits))) {
         numberMatches.push({ contact, phone })
       }
     }
