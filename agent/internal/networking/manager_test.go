@@ -515,49 +515,124 @@ func TestManagerResumesTimedOutCloseWithoutStartingAConflictingRunner(t *testing
 	}
 }
 
-func TestManagerTreatsInterfaceReadinessFailureAsConfigurationError(t *testing.T) {
+func TestManagerKeepsALineProblemToThatLine(t *testing.T) {
+	broken := map[string]struct {
+		configuration domain.LineNetworkConfiguration
+		reason        string
+	}{
+		"no DNS": {connectedConfiguration("line-other", "wwan1", ""), "has no valid DNS servers"},
+		"interface not ready": {
+			connectedConfiguration("line-other", "wwan-not-ready", "8.8.8.8"), "is not ready",
+		},
+		"two Internet connections": {domain.LineNetworkConfiguration{
+			LineID: "line-other",
+			DataConnections: append(
+				connectedConfiguration("line-other", "wwan1", "8.8.8.8").DataConnections,
+				connectedConfiguration("line-other", "wwan2", "8.8.8.8").DataConnections...,
+			),
+		}, "ambiguous"},
+	}
+	for name, problem := range broken {
+		t.Run(name, func(t *testing.T) {
+			source := &fakeNetworkSource{
+				lines: []domain.Line{{ID: "line-main"}, {ID: "line-other"}},
+				configurations: map[string]domain.LineNetworkConfiguration{
+					"line-main":  connectedConfiguration("line-main", "wwan0", "8.8.8.8"),
+					"line-other": problem.configuration,
+				},
+			}
+			factory := &fakeRunnerFactory{}
+			manager, err := newManager(source, managerOptions{
+				statsReader:   fakeStatsReader{},
+				runnerFactory: factory.new,
+				interfaceReadiness: func(selected bearer) (int, error) {
+					if selected.Interface == "wwan-not-ready" {
+						return 0, errors.New("the interface is not ready")
+					}
+					return 1, nil
+				},
+				epoch: deterministicEpoch(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = manager.Close() })
+			main, other := validProxyConfiguration(), validProxyConfiguration()
+			other.ID, other.LineID, other.ListenPort = "other-proxy", "line-other", 1081
+			states := func() map[string]domain.ProxyNetworkStatus {
+				t.Helper()
+				snapshot, err := manager.ApplyProxySet(t.Context(), domain.ProxyDesiredSet{
+					Proxies: []domain.ProxyConfiguration{main, other},
+				})
+				if err != nil {
+					t.Fatalf("apply: %v", err)
+				}
+				byID := make(map[string]domain.ProxyNetworkStatus)
+				for _, proxy := range snapshot.Proxies {
+					byID[proxy.ID] = proxy
+				}
+				return byID
+			}
+
+			got := states()
+			if got["main-proxy"].State != domain.ProxyStateRunning {
+				t.Fatalf("proxy of the healthy line = %+v", got["main-proxy"])
+			}
+			if got["other-proxy"].State != domain.ProxyStateWaitingForBearer ||
+				!strings.Contains(got["other-proxy"].LastError, problem.reason) {
+				t.Fatalf("proxy of the broken line = %+v", got["other-proxy"])
+			}
+
+			main.Enabled = false
+			if got = states(); got["main-proxy"].State != domain.ProxyStateDisabled {
+				t.Fatalf("disabled proxy = %+v", got["main-proxy"])
+			}
+			if _, _, running := factory.runners[0].runtimeState(); running {
+				t.Fatal("the disabled proxy still listens")
+			}
+
+			source.configurations["line-other"] = connectedConfiguration("line-other", "wwan1", "8.8.8.8")
+			if got = states(); got["other-proxy"].State != domain.ProxyStateRunning {
+				t.Fatalf("proxy after the line recovered = %+v", got["other-proxy"])
+			}
+		})
+	}
+}
+
+func TestManagerRebindsWhenAnotherInterfaceTookTheName(t *testing.T) {
 	source := &fakeNetworkSource{
 		lines: []domain.Line{{ID: "line-main"}},
 		configurations: map[string]domain.LineNetworkConfiguration{
 			"line-main": connectedConfiguration("line-main", "wwan0", "8.8.8.8"),
 		},
 	}
-	var readinessError error
+	linkIndex := 7
 	factory := &fakeRunnerFactory{}
 	manager, err := newManager(source, managerOptions{
-		statsReader:   fakeStatsReader{},
-		runnerFactory: factory.new,
-		interfaceReadiness: func(_ bearer) error {
-			return readinessError
-		},
-		epoch: deterministicEpoch(),
+		statsReader:        fakeStatsReader{},
+		runnerFactory:      factory.new,
+		interfaceReadiness: func(bearer) (int, error) { return linkIndex, nil },
+		epoch:              deterministicEpoch(),
 	})
 	if err != nil {
-		t.Fatalf("new manager: %v", err)
+		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = manager.Close() })
-
-	configuration := validProxyConfiguration()
-	if _, err := manager.ApplyProxySet(context.Background(), domain.ProxyDesiredSet{
-		Proxies: []domain.ProxyConfiguration{configuration},
-	}); err != nil {
-		t.Fatalf("initial apply: %v", err)
+	desired := domain.ProxyDesiredSet{Proxies: []domain.ProxyConfiguration{validProxyConfiguration()}}
+	for range 2 {
+		if _, err := manager.ApplyProxySet(t.Context(), desired); err != nil {
+			t.Fatal(err)
+		}
+		if factory.created != 1 {
+			t.Fatalf("proxies started for an unchanged interface = %d", factory.created)
+		}
 	}
-	readinessError = errors.New("wwan0 has no usable address")
-	configuration.ListenPort++
-	if _, err := manager.ApplyProxySet(context.Background(), domain.ProxyDesiredSet{
-		Proxies: []domain.ProxyConfiguration{configuration},
-	}); operationErrorCode(err) != domain.ErrorFailedPrecondition {
-		t.Fatalf("readiness apply error = %v, want failed_precondition", err)
+	linkIndex = 9
+	if _, err := manager.ApplyProxySet(t.Context(), desired); err != nil {
+		t.Fatal(err)
 	}
-	_, closes, running := factory.runners[0].runtimeState()
-	if factory.created != 1 || closes != 0 || !running {
-		t.Fatalf(
-			"readiness error changed runtime: created=%d closes=%d running=%t",
-			factory.created,
-			closes,
-			running,
-		)
+	if factory.created != 2 {
+		t.Fatalf("proxies started after the modem came back = %d, want a new one", factory.created)
 	}
 }
 
@@ -946,8 +1021,8 @@ func (runner *fakeRunner) runtimeState() (int, int, bool) {
 	return runner.starts, runner.closes, runner.running
 }
 
-func alwaysReadyBearer(_ bearer) error {
-	return nil
+func alwaysReadyBearer(_ bearer) (int, error) {
+	return 1, nil
 }
 
 func operationErrorCode(err error) domain.ErrorCode {

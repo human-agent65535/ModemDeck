@@ -189,7 +189,7 @@ func TestResolveBearerRequiresConnectedInterfaceAndDNS(t *testing.T) {
 }
 
 func TestSystemBearerReadinessRejectsMissingInterface(t *testing.T) {
-	err := systemBearerReadiness(bearer{
+	_, err := systemBearerReadiness(bearer{
 		Interface:    "modemdeck-missing",
 		IPv4Expected: true,
 	})

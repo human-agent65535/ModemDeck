@@ -2,6 +2,7 @@ package modemmanager
 
 import (
 	"context"
+	"net/netip"
 	"sort"
 
 	"github.com/human-agent65535/modemdeck/agent/internal/domain"
@@ -66,6 +67,7 @@ func (p *Provider) NetworkConfigurations(
 		if err != nil {
 			return nil, err
 		}
+		p.addLeaseNameServers(line.ID, connections)
 		configurations = append(configurations, domain.LineNetworkConfiguration{
 			LineID:          line.ID,
 			DataConnections: connections,
@@ -76,6 +78,29 @@ func (p *Provider) NetworkConfigurations(
 		return configurations[i].LineID < configurations[j].LineID
 	})
 	return configurations, nil
+}
+
+// addLeaseNameServers completes the connection that ModemDeck configured:
+// ModemManager does not know what a DHCP server or router told this host.
+func (p *Provider) addLeaseNameServers(lineID string, connections []domain.DataConnection) {
+	owned, found := p.ownedBearers.getAny(lineID)
+	if !found {
+		return
+	}
+	for index := range connections {
+		connection := &connections[index]
+		if connection.ID != p.ids.bearerID(owned.BearerPath) ||
+			len(connection.IPv4.DNS)+len(connection.IPv6.DNS) > 0 {
+			continue
+		}
+		for _, server := range p.dataPlane.NameServers(lineID) {
+			if address, err := netip.ParseAddr(server); err == nil && address.Is4() {
+				connection.IPv4.DNS = append(connection.IPv4.DNS, server)
+			} else if err == nil {
+				connection.IPv6.DNS = append(connection.IPv6.DNS, server)
+			}
+		}
+	}
 }
 
 func (p *Provider) dataConnectionsFromModem(

@@ -91,6 +91,10 @@ func (dataPlane *recordingDataPlane) OwnedLines() []string {
 	return nil
 }
 
+func (dataPlane *recordingDataPlane) NameServers(string) []string {
+	return nil
+}
+
 func (caller *configurationCaller) Call(
 	ctx context.Context,
 	destination string,

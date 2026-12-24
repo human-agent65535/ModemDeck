@@ -14,6 +14,8 @@ type DataPlane interface {
 	Configure(context.Context, string, domain.DataConnection) error
 	Release(context.Context, string) error
 	OwnedLines() []string
+	// NameServers returns the DNS servers from the line's current leases.
+	NameServers(string) []string
 }
 
 type USBRecovery interface {
@@ -49,6 +51,10 @@ func (noopDataPlane) Release(context.Context, string) error {
 }
 
 func (noopDataPlane) OwnedLines() []string {
+	return nil
+}
+
+func (noopDataPlane) NameServers(string) []string {
 	return nil
 }
 

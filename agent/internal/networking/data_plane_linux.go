@@ -485,6 +485,16 @@ func (dataPlane *linuxDataPlane) OwnedLines() []string {
 	return lines
 }
 
+func (dataPlane *linuxDataPlane) NameServers(lineID string) []string {
+	dataPlane.mu.Lock()
+	defer dataPlane.mu.Unlock()
+	servers := []string{}
+	for _, lease := range dataPlane.byLine[lineID].DynamicLeases {
+		servers = append(servers, lease.DNS...)
+	}
+	return servers
+}
+
 func validateDynamicMethods(connection domain.DataConnection) error {
 	for family, configuration := range map[string]domain.IPConfiguration{
 		"IPv4": connection.IPv4,

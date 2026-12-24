@@ -2,13 +2,8 @@
 
 package networking
 
-import "syscall"
+import "golang.org/x/sys/unix"
 
-func bindSocketToInterface(fileDescriptor uintptr, interfaceName string) error {
-	return syscall.SetsockoptString(
-		int(fileDescriptor),
-		syscall.SOL_SOCKET,
-		syscall.SO_BINDTODEVICE,
-		interfaceName,
-	)
+func bindSocketToInterface(fileDescriptor uintptr, linkIndex int) error {
+	return unix.SetsockoptInt(int(fileDescriptor), unix.SOL_SOCKET, unix.SO_BINDTOIFINDEX, linkIndex)
 }

@@ -40,6 +40,10 @@ func (dataPlane *lineFailingDataPlane) OwnedLines() []string {
 	return nil
 }
 
+func (dataPlane *lineFailingDataPlane) NameServers(string) []string {
+	return nil
+}
+
 func (dataPlane *lineFailingDataPlane) succeedFor(lineID string) {
 	dataPlane.mu.Lock()
 	defer dataPlane.mu.Unlock()

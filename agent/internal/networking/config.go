@@ -30,16 +30,20 @@ var errNoConnectedDataBearer = errors.New("line has no connected data bearer")
 type bearer struct {
 	ConnectionID string
 	Interface    string
+	// LinkIndex tells this interface from another one that takes over its name
+	// when modems come back in a different order.
+	LinkIndex    int
 	DNS          []string
 	IPv4Expected bool
 	IPv6Expected bool
 }
 
 func (b bearer) fingerprint() string {
-	return b.Interface + "\x00" + strings.Join(b.DNS, "\x00")
+	return strconv.Itoa(b.LinkIndex) + "\x00" + strings.Join(b.DNS, "\x00")
 }
 
-type bearerReadinessChecker func(bearer) error
+// bearerReadinessChecker returns the link index of an interface that is ready.
+type bearerReadinessChecker func(bearer) (int, error)
 
 func normalizeProxySet(desired domain.ProxyDesiredSet) ([]domain.ProxyConfiguration, error) {
 	if len(desired.Proxies) > maxProxyCount {
@@ -261,25 +265,25 @@ func ipConfigurationPresent(configuration domain.IPConfiguration) bool {
 		len(configuration.DNS) > 0
 }
 
-func systemBearerReadiness(selected bearer) error {
+func systemBearerReadiness(selected bearer) (int, error) {
 	networkInterface, err := net.InterfaceByName(selected.Interface)
 	if err != nil {
-		return fmt.Errorf(
+		return 0, fmt.Errorf(
 			"inspect bearer interface %q: %w",
 			selected.Interface,
 			err,
 		)
 	}
 	if networkInterface.Flags&net.FlagUp == 0 {
-		return fmt.Errorf("bearer interface %q is down", selected.Interface)
+		return 0, fmt.Errorf("bearer interface %q is down", selected.Interface)
 	}
 	if networkInterface.Flags&net.FlagLoopback != 0 {
-		return fmt.Errorf("bearer interface %q is loopback", selected.Interface)
+		return 0, fmt.Errorf("bearer interface %q is loopback", selected.Interface)
 	}
 
 	addresses, err := networkInterface.Addrs()
 	if err != nil {
-		return fmt.Errorf(
+		return 0, fmt.Errorf(
 			"read bearer interface %q addresses: %w",
 			selected.Interface,
 			err,
@@ -302,22 +306,23 @@ func systemBearerReadiness(selected bearer) error {
 		}
 	}
 	if !hasIPv4 && !hasIPv6 {
-		return fmt.Errorf(
+		return 0, fmt.Errorf(
 			"bearer interface %q has no usable address",
 			selected.Interface,
 		)
 	}
 	if (selected.IPv4Expected || selected.IPv6Expected) &&
 		!((selected.IPv4Expected && hasIPv4) || (selected.IPv6Expected && hasIPv6)) {
-		return fmt.Errorf(
+		return 0, fmt.Errorf(
 			"bearer interface %q has no usable address for the bearer IP family",
 			selected.Interface,
 		)
 	}
+	selected.LinkIndex = networkInterface.Index
 	if err := verifyBoundRoute(selected, hasIPv4, hasIPv6); err != nil {
-		return err
+		return 0, err
 	}
-	return nil
+	return networkInterface.Index, nil
 }
 
 func verifyBoundRoute(selected bearer, hasIPv4 bool, hasIPv6 bool) error {

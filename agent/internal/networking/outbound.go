@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync/atomic"
 	"syscall"
@@ -12,7 +13,7 @@ import (
 
 type DialContextFunc func(context.Context, string, string) (net.Conn, error)
 
-type socketBinder func(uintptr, string) error
+type socketBinder func(fileDescriptor uintptr, linkIndex int) error
 
 type socketDialer func(
 	context.Context,
@@ -49,6 +50,9 @@ func buildBoundDialer(
 	if err := validateInterfaceName(selected.Interface); err != nil {
 		return nil, err
 	}
+	if selected.LinkIndex <= 0 {
+		return nil, fmt.Errorf("bearer interface %q has no link index", selected.Interface)
+	}
 	if len(selected.DNS) == 0 {
 		return nil, fmt.Errorf("bearer has no DNS servers")
 	}
@@ -64,7 +68,7 @@ func buildBoundDialer(
 		dialSocket = defaultSocketDialer
 	}
 
-	control := boundSocketControl(selected.Interface, binder)
+	control := boundSocketControl(selected, binder)
 	var dnsCursor atomic.Uint64
 	resolver := &net.Resolver{
 		PreferGo:     true,
@@ -92,26 +96,59 @@ func buildBoundDialer(
 	}, nil
 }
 
+// boundSocketControl binds a socket to the bearer's interface. It sees every
+// address after name resolution, right before the connection is made.
 func boundSocketControl(
-	interfaceName string,
+	selected bearer,
 	binder socketBinder,
 ) func(string, string, syscall.RawConn) error {
-	return func(_, _ string, rawConnection syscall.RawConn) error {
+	return func(_, address string, rawConnection syscall.RawConn) error {
+		if err := refuseHostAddress(address); err != nil {
+			return err
+		}
 		var bindError error
 		if err := rawConnection.Control(func(fileDescriptor uintptr) {
-			bindError = binder(fileDescriptor, interfaceName)
+			bindError = binder(fileDescriptor, selected.LinkIndex)
 		}); err != nil {
 			return err
 		}
 		if bindError != nil {
 			return fmt.Errorf(
 				"bind socket to interface %s: %w",
-				interfaceName,
+				selected.Interface,
 				bindError,
 			)
 		}
 		return nil
 	}
+}
+
+// refuseHostAddress keeps proxy clients away from the services of this host.
+// Linux delivers a connection to any of the host's own addresses, or to the
+// unspecified address, locally, also from a socket bound to another interface.
+func refuseHostAddress(address string) error {
+	target, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return fmt.Errorf("proxy destination %q is not an address: %w", address, err)
+	}
+	destination := target.Addr().Unmap().WithZone("")
+	refused := destination.IsUnspecified() || destination.IsLoopback()
+	hostAddresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return fmt.Errorf("read the host's addresses: %w", err)
+	}
+	for _, hostAddress := range hostAddresses {
+		network, ok := hostAddress.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		own, ok := netip.AddrFromSlice(network.IP)
+		refused = refused || ok && own.Unmap() == destination
+	}
+	if refused {
+		return fmt.Errorf("proxy destination %s belongs to this host", destination)
+	}
+	return nil
 }
 
 func defaultSocketDialer(

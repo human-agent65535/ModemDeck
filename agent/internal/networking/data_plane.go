@@ -14,4 +14,5 @@ type DataPlane interface {
 	Configure(context.Context, string, domain.DataConnection) error
 	Release(context.Context, string) error
 	OwnedLines() []string
+	NameServers(string) []string
 }

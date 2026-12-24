@@ -2,8 +2,8 @@
 
 package networking
 
-import "fmt"
+import "errors"
 
-func bindSocketToInterface(_ uintptr, _ string) error {
-	return fmt.Errorf("SO_BINDTODEVICE is available only on Linux")
+func bindSocketToInterface(uintptr, int) error {
+	return errors.New("SO_BINDTOIFINDEX is available only on Linux")
 }

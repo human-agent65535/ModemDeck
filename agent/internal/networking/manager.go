@@ -139,10 +139,7 @@ func (manager *Manager) ApplyProxySet(
 	if err != nil {
 		return domain.NetworkSnapshot{}, err
 	}
-	resolutions, err := manager.resolveDesiredBearers(normalized, observation)
-	if err != nil {
-		return domain.NetworkSnapshot{}, err
-	}
+	resolutions := manager.resolveDesiredBearers(normalized, observation)
 	lines := manager.lineStatuses(observation)
 	if err := ctx.Err(); err != nil {
 		return domain.NetworkSnapshot{}, domain.Unavailable(
@@ -366,10 +363,12 @@ type bearerResolution struct {
 	waitReason string
 }
 
+// resolveDesiredBearers finds each proxy's connection. A problem of one line
+// makes only the proxies of that line wait.
 func (manager *Manager) resolveDesiredBearers(
 	configurations []domain.ProxyConfiguration,
 	observation networkObservation,
-) (map[string]bearerResolution, error) {
+) map[string]bearerResolution {
 	byLine := make(map[string]bearerResolution)
 	result := make(map[string]bearerResolution, len(configurations))
 	for _, configuration := range configurations {
@@ -383,28 +382,11 @@ func (manager *Manager) resolveDesiredBearers(
 			} else {
 				current := observation.configurations[configuration.LineID]
 				selected, err := resolveBearer(current)
-				if errors.Is(err, errNoConnectedDataBearer) {
+				if err == nil {
+					selected.LinkIndex, err = manager.interfaceReadiness(selected)
+				}
+				if err != nil {
 					resolution.waitReason = err.Error()
-				} else if err != nil {
-					return nil, domain.FailedPrecondition(
-						"apply_proxies",
-						fmt.Sprintf(
-							"line %q bearer selection failed: %v",
-							configuration.LineID,
-							err,
-						),
-						err,
-					)
-				} else if err := manager.interfaceReadiness(selected); err != nil {
-					return nil, domain.FailedPrecondition(
-						"apply_proxies",
-						fmt.Sprintf(
-							"line %q bearer interface is not ready: %v",
-							configuration.LineID,
-							err,
-						),
-						err,
-					)
 				} else {
 					resolution.bearer = selected
 					resolution.connected = true
@@ -414,7 +396,7 @@ func (manager *Manager) resolveDesiredBearers(
 		}
 		result[configuration.ID] = resolution
 	}
-	return result, nil
+	return result
 }
 
 func (manager *Manager) startProxy(
@@ -559,7 +541,7 @@ func (manager *Manager) bearerStatus(
 			),
 		)
 	}
-	if err := manager.interfaceReadiness(selected); err != nil {
+	if _, err := manager.interfaceReadiness(selected); err != nil {
 		statusErrors = append(statusErrors, err.Error())
 	}
 	counters, err := manager.statsReader.Read(selected.Interface)

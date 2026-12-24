@@ -27,6 +27,7 @@ func TestProxyServerStartAndCloseAreBounded(t *testing.T) {
 				},
 				bearer{
 					Interface: "lo",
+					LinkIndex: 1,
 					DNS:       []string{"127.0.0.1"},
 				},
 			)
@@ -64,6 +65,7 @@ func TestSOCKSHandshakeTimeoutAndConnectionBudget(t *testing.T) {
 		},
 		bearer{
 			Interface: "lo",
+			LinkIndex: 1,
 			DNS:       []string{"127.0.0.1"},
 		},
 	)
@@ -120,6 +122,7 @@ func TestSOCKSCloseCancelsHandshakeAndWaitsForConnection(t *testing.T) {
 		},
 		bearer{
 			Interface: "lo",
+			LinkIndex: 1,
 			DNS:       []string{"127.0.0.1"},
 		},
 	)
@@ -238,6 +241,7 @@ func TestProxyServerProtocolCredentialLimits(t *testing.T) {
 				},
 				bearer{
 					Interface: "lo",
+					LinkIndex: 1,
 					DNS:       []string{"127.0.0.1"},
 				},
 			)
@@ -260,6 +264,7 @@ func TestHTTPServerDoesNotApplyWholeBodyTimeouts(t *testing.T) {
 		},
 		bearer{
 			Interface: "lo",
+			LinkIndex: 1,
 			DNS:       []string{"127.0.0.1"},
 		},
 	)
@@ -302,6 +307,7 @@ func newTestProxyServer(
 		},
 		bearer{
 			Interface: "lo",
+			LinkIndex: 1,
 			DNS:       []string{"127.0.0.1"},
 		},
 	)
