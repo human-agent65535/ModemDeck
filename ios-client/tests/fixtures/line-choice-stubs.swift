@@ -95,6 +95,13 @@ struct ModemDeckContact { let preferredLineId: String? }
         follows.dialer.chooseLine()
         precondition(calls.started.count == 1 && follows.dialer.selectedLine?.id == "A", "the dialer proposes another line first")
 
+        // "Send Message" in the dialer goes out from the line picked there.
+        let writes = App()
+        writes.dialer.matchedContact = ModemDeckContact(preferredLineId: "A")
+        precondition(DirectMessage(writes.controller, preferredLineID: writes.dialer.messageLineID).defaultLine?.id == "A")
+        writes.dialer.draft.selectedLineID = "B"; writes.dialer.draft.lineSelectionOverridden = true
+        precondition(DirectMessage(writes.controller, preferredLineID: writes.dialer.messageLineID).defaultLine?.id == "B")
+
         // Nobody chose a default line.
         let any = App(default: "")
         await any.controller.startCall(lineID: "", number: "0388889999", displayName: "")

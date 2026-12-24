@@ -494,6 +494,10 @@ struct ModemDeckDialerView: View {
     private var selectedLine: ModemDeckLine? { lines.first { $0.id == draft.selectedLineID } }
     /// The chosen line, also while it cannot call.
     private var shownLine: ModemDeckLine? { selectedLine ?? controller.bootstrap?.catalogLine(id: draft.selectedLineID) }
+    /// The line picked here is also the one a message from here goes out from.
+    private var messageLineID: String? {
+        draft.lineSelectionOverridden ? draft.selectedLineID : matchedContact?.preferredLineId
+    }
     private var dialTarget: ModemDeckDialTarget { normalizeModemDeckDialTarget(draft.number) }
     private var canMessage: Bool {
         !draft.number.isEmpty && dialTarget.error == .none && controller.isOnline &&
@@ -597,7 +601,7 @@ struct ModemDeckDialerView: View {
                     avatarSource: matchedContact?.avatar,
                     contactBound: matchedContact != nil,
                     controller: controller,
-                    preferredLineID: matchedContact?.preferredLineId
+                    preferredLineID: messageLineID
                 )
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
