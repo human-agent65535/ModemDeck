@@ -1354,7 +1354,8 @@ for socket_table in "${proc_root}/net/tcp" "${proc_root}/net/tcp6"; do
     fi
 done
 if [ "$port_is_listening" = true ] &&
-    ! service_was_running modemdeck; then
+    ! { service_was_running modemdeck &&
+        docker port "$existing_web_id" 7577/tcp | grep -q ":${port}\$"; }; then
     fail "TCP port $port is already in use by another host process"
 fi
 

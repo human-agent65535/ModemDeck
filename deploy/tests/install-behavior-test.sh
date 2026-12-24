@@ -304,6 +304,10 @@ case "${1:-}" in
         printf '%s\n' "$running" >"$state_file"
         exit 0
         ;;
+    port)
+        cat "${container_state}.web-port"
+        exit
+        ;;
     ps)
         if [ "${MODEMDECK_TEST_EXISTING_CLOUDFLARED:-false}" = true ]; then
             printf '%s\n' manual-cloudflared-id
@@ -531,6 +535,9 @@ case "$action" in
             created_image=$(image_id "$ref") || exit 1
             id="$service-$(awk 'END { print NR+1 }' "$container_state")"
             printf '%s\n' true >"${services_dir}/${service}"
+            if [ "$service" = modemdeck ]; then
+                printf '127.0.0.1:%s\n' "${port:-7577}" >"${container_state}.web-port"
+            fi
             printf '%s %s %s %s\n' "$id" "$created_image" "$ref" "$service" >>"$container_state"
         done
         ;;
@@ -1323,6 +1330,24 @@ grep -qx 'user-certificate-before' "${test_root}/data/tls/user.crt" ||
     fail "simple installation replaced the user certificate"
 grep -qx 'database-before' "${test_root}/data/modemdeck.db" ||
     fail "simple installation replaced the database"
+
+# A running Web service owns only the port it publishes. Ports 7577 (1D99) and
+# 8443 (20FB) are both listening.
+cp "${test_root}/proc/net/tcp" "${test_root}/proc/net/tcp.empty"
+printf '%s\n' \
+    '   0: 0100007F:1D99 00000000:0000 0A' \
+    '   1: 00000000:20FB 00000000:0000 0A' \
+    >>"${test_root}/proc/net/tcp"
+common_env "${fixture}/install.sh" --check --git >"${test_root}/own-port.log" 2>&1 || {
+    cat "${test_root}/own-port.log" >&2
+    fail "the running Web service's own port blocked the check"
+}
+if common_env "${fixture}/install.sh" --check --git --port 8443 >"${test_root}/busy-port.log" 2>&1; then
+    fail "a port used by another process was accepted while Web is running"
+fi
+grep -Fq 'TCP port 8443 is already in use by another host process' "${test_root}/busy-port.log" ||
+    fail "the busy port was not named"
+mv "${test_root}/proc/net/tcp.empty" "${test_root}/proc/net/tcp"
 
 # A release that changes only API/Web inputs must retain the running hardware
 # image and container. The root Dockerfile builds both application images but
