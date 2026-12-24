@@ -566,8 +566,7 @@ func validHardwareConfigurationOperation(
 		agentclient.DeviceConfigurationDisconnectData,
 		agentclient.DeviceConfigurationSetVoLTEPolicy,
 		agentclient.DeviceConfigurationReprobeVoice,
-		agentclient.DeviceConfigurationRestartModem,
-		agentclient.DeviceConfigurationResetUSB:
+		agentclient.DeviceConfigurationRestartModem:
 		return true
 	default:
 		return false

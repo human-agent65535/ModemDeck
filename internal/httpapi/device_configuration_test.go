@@ -443,7 +443,7 @@ func TestAppHardwareConfigurationForwardsOpaqueDeviceRevision(t *testing.T) {
 	}
 }
 
-func TestAppHardwareConfigurationAcceptsControlledUSBReset(t *testing.T) {
+func TestUSBResetIsLeftToTheAdministratorsDiagnostics(t *testing.T) {
 	t.Parallel()
 	configurations := &fakeDeviceConfigurations{configuration: agentclient.DeviceConfiguration{
 		LineID:     "line-1",
@@ -471,13 +471,11 @@ func TestAppHardwareConfigurationAcceptsControlledUSBReset(t *testing.T) {
 	response := httptest.NewRecorder()
 	api.ServeHTTP(response, request)
 
-	if response.Code != http.StatusOK {
+	if response.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
-	if configurations.applyRequest.Operation != agentclient.DeviceConfigurationResetUSB ||
-		configurations.applyRequest.RequestID != "usb-reset-1" ||
-		configurations.applyRequest.ExpectedRevision != "sha256:current" {
-		t.Fatalf("USB reset request = %+v", configurations.applyRequest)
+	if configurations.applyRequest.RequestID != "" {
+		t.Fatalf("a member reset the modem: %+v", configurations.applyRequest)
 	}
 }
 
