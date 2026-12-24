@@ -21,13 +21,13 @@ port_arg=
 tls_hosts_arg=
 media_bindings_arg=
 version_arg=
+source_arg=
 cloudflare_token_arg=
 cloudflare_hostname_arg=
 disable_cloudflare=false
 rebuild_all=false
 allow_dirty=false
 check_only=false
-git_deployment=false
 cloudflare_enabled=false
 
 work_dir=
@@ -58,6 +58,9 @@ Tunnel connector and the lightweight updater. No Go, Node.js,
 ModemManager, D-Bus, NetworkManager, or Polkit build packages are installed on
 the host.
 
+A repeated run keeps the installed mode, image source, and settings unless its
+options change them.
+
 Modes:
   simple    Default for a new installation. Stop, disable, and mask the host
             ModemManager and legacy modemdeck-agent services, then let the
@@ -83,6 +86,8 @@ Options:
                           image tag
   --git                   Build from this Git checkout instead of pulling the
                           published release images; automatic apply is disabled
+  --release               Pull the published release images; needed only to
+                          leave --git
   --rebuild-all           Rebuild images and recreate the selected ModemDeck services;
                           this interrupts ModemManager and attached modems
   --allow-dirty           Allow deployment from a modified Git checkout
@@ -405,7 +410,11 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --git)
-            git_deployment=true
+            source_arg=git
+            shift
+            ;;
+        --release)
+            source_arg=release
             shift
             ;;
         --check)
@@ -422,6 +431,44 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+read_env_value() {
+    read_key=$1
+    [ -f "$env_file" ] || return 1
+    awk -v key="$read_key" '
+        index($0, key "=") == 1 {
+            value = substr($0, length(key) + 2)
+            sub(/\r$/, "", value)
+            first = substr(value, 1, 1)
+            last = substr(value, length(value), 1)
+            if (length(value) >= 2 &&
+                ((first == "\"" && last == "\"") ||
+                 (first == "\047" && last == "\047"))) {
+                value = substr(value, 2, length(value) - 2)
+            }
+            print value
+            found = 1
+            exit
+        }
+        END { if (!found) exit 1 }
+    ' "$env_file"
+}
+
+env_or_default() {
+    env_key=$1
+    env_fallback=$2
+    if env_value=$(read_env_value "$env_key"); then
+        printf '%s' "$env_value"
+    else
+        printf '%s' "$env_fallback"
+    fi
+}
+
+deployment_source=${source_arg:-$(env_or_default MODEMDECK_DEPLOYMENT_SOURCE release)}
+case "$deployment_source" in
+    git) git_deployment=true ;;
+    release) git_deployment=false ;;
+    *) fail "MODEMDECK_DEPLOYMENT_SOURCE must be git or release" ;;
+esac
 if [ "$git_deployment" != true ]; then
     [ "$rebuild_all" != true ] || fail "--rebuild-all requires --git"
     [ "$allow_dirty" != true ] || fail "--allow-dirty requires --git"
@@ -489,38 +536,6 @@ case "$(uname -m)" in
         ;;
 esac
 
-read_env_value() {
-    read_key=$1
-    [ -f "$env_file" ] || return 1
-    awk -v key="$read_key" '
-        index($0, key "=") == 1 {
-            value = substr($0, length(key) + 2)
-            sub(/\r$/, "", value)
-            first = substr(value, 1, 1)
-            last = substr(value, length(value), 1)
-            if (length(value) >= 2 &&
-                ((first == "\"" && last == "\"") ||
-                 (first == "\047" && last == "\047"))) {
-                value = substr(value, 2, length(value) - 2)
-            }
-            print value
-            found = 1
-            exit
-        }
-        END { if (!found) exit 1 }
-    ' "$env_file"
-}
-
-env_or_default() {
-    env_key=$1
-    env_fallback=$2
-    if env_value=$(read_env_value "$env_key"); then
-        printf '%s' "$env_value"
-    else
-        printf '%s' "$env_fallback"
-    fi
-}
-
 absolute_path() {
     case "$1" in
         /*) printf '%s' "$1" ;;
@@ -528,11 +543,10 @@ absolute_path() {
     esac
 }
 
-mode=simple
-[ -z "$mode_arg" ] || mode=$mode_arg
+mode=${mode_arg:-$(env_or_default MODEMDECK_HARDWARE_MODE simple)}
 case "$mode" in
     simple|advanced) ;;
-    *) fail "--mode must be simple or advanced" ;;
+    *) fail "the mode must be simple or advanced: $mode" ;;
 esac
 
 assignment_path=${MODEMDECK_ASSIGNMENT_FILE:-$(env_or_default MODEMDECK_ASSIGNMENT_FILE "")}
@@ -545,7 +559,7 @@ if [ "$mode" = advanced ]; then
     assignment_path=$(absolute_path "$assignment_path")
 else
     [ -z "$assignment_arg" ] ||
-        fail "--assignment-file is valid only with --mode advanced"
+        fail "--assignment-file is valid only in advanced mode"
     assignment_path=$assignment_example
 fi
 
@@ -556,13 +570,11 @@ app_uid=${MODEMDECK_UID:-$(env_or_default MODEMDECK_UID 10001)}
 app_gid=${MODEMDECK_GID:-$(env_or_default MODEMDECK_GID 10001)}
 agent_gid=${MODEMDECK_AGENT_GID:-$(env_or_default MODEMDECK_AGENT_GID 10002)}
 if [ "$git_deployment" = true ]; then
-    deployment_source=git
     image_name=${MODEMDECK_IMAGE:-$(env_or_default MODEMDECK_IMAGE modemdeck)}
     web_image=${MODEMDECK_WEB_IMAGE:-$(env_or_default MODEMDECK_WEB_IMAGE modemdeck-web)}
     hardware_image=${MODEMDECK_HARDWARE_IMAGE:-$(env_or_default MODEMDECK_HARDWARE_IMAGE modemdeck-hardware)}
     updater_image=${MODEMDECK_UPDATER_IMAGE:-$(env_or_default MODEMDECK_UPDATER_IMAGE modemdeck-updater)}
 else
-    deployment_source=release
     image_name=${MODEMDECK_IMAGE:-ghcr.io/human-agent65535/modemdeck}
     web_image=${MODEMDECK_WEB_IMAGE:-ghcr.io/human-agent65535/modemdeck-web}
     hardware_image=${MODEMDECK_HARDWARE_IMAGE:-ghcr.io/human-agent65535/modemdeck-hardware}

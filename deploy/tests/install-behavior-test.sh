@@ -866,7 +866,7 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
         grep -Fxq "MODEMDECK_UPDATER_IMAGE_REF=$old_updater_ref" "${fixture}/.env" ||
             fail "Git installation discarded the retained Updater digest"
         common_env MODEMDECK_TEST_DIGEST_OFFSET=4 \
-            "${fixture}/install.sh" --version v1.9.4 >"${test_root}/switch-ok.log" 2>&1 || {
+            "${fixture}/install.sh" --release --version v1.9.4 >"${test_root}/switch-ok.log" 2>&1 || {
             cat "${test_root}/switch-ok.log" >&2
             fail "could not switch back to Release"
         }
@@ -1162,16 +1162,30 @@ then
     fail "installer printed or logged the setup code itself"
 fi
 
-# A repeated install must keep the same database, TLS, and secret contents.
+# A repeated install without options must keep the mode, the assignments, and
+# the source build, and the same database, TLS, and secret contents.
+: >"${test_root}/commands.log"
 common_env \
     MODEMDECK_TEST_DOCKER_HEALTH=healthy \
     MODEMDECK_HOST_DBUS_SOCKET=/var/run/docker.sock \
-    "${fixture}/install.sh" \
-        --git \
-        --mode advanced \
-        --assignment-file "${test_root}/assignments.json" \
-        --allow-dirty \
-        >"${test_root}/advanced-repeat-output.log" 2>&1
+    "${fixture}/install.sh" >"${test_root}/advanced-repeat-output.log" 2>&1 || {
+    cat "${test_root}/advanced-repeat-output.log" >&2
+    fail "could not repeat the installation without options"
+}
+if grep -q '^systemctl|' "${test_root}/commands.log"; then
+    fail "repeat installation took over the host's modem services"
+fi
+if grep -q '^docker|pull ' "${test_root}/commands.log"; then
+    fail "repeat installation replaced the source build with release images"
+fi
+for retained_setting in \
+    MODEMDECK_HARDWARE_MODE=advanced \
+    "MODEMDECK_ASSIGNMENT_FILE=${test_root}/assignments.json" \
+    MODEMDECK_DEPLOYMENT_SOURCE=git
+do
+    grep -Fqx "$retained_setting" "${fixture}/.env" ||
+        fail "repeat installation did not keep $retained_setting"
+done
 grep -qx 'user-certificate-before' "${test_root}/data/tls/user.crt" ||
     fail "repeat installation replaced the user certificate"
 grep -qx 'database-before' "${test_root}/data/modemdeck.db" ||
@@ -1470,9 +1484,9 @@ while IFS='|' read -r case_path expected; do
         fail "$case_path rebuilt '${actual_build}', expected '${expected_build}'"
 done
 
-# Without --git, the installer pulls the published release and pins every
+# --release replaces the source build with the published release and pins every
 # ModemDeck image to the digest returned by the registry. The updater is part
-# of this release deployment; source builds remain opt-in above.
+# of this release deployment.
 printf '%s\n' '1.9.3' >"${fixture}/VERSION"
 cp "${fixture}/.env" "${test_root}/before-required-updater.env"
 : >"${test_root}/commands.log"
@@ -1480,6 +1494,7 @@ if common_env \
     MODEMDECK_TEST_DOCKER_HEALTH=healthy \
     MODEMDECK_TEST_PULL_FAILURE="ghcr.io/human-agent65535/modemdeck-updater@sha256:$(printf '%064d' 4)" \
     "${fixture}/install.sh" \
+        --release \
         --mode simple \
         --version v1.9.3 \
         >"${test_root}/missing-updater-output.log" 2>&1
@@ -1493,6 +1508,7 @@ cmp -s "${fixture}/.env" "${test_root}/before-required-updater.env" ||
 common_env \
     MODEMDECK_TEST_DOCKER_HEALTH=healthy \
     "${fixture}/install.sh" \
+        --release \
         --mode simple \
         --version v1.9.3 \
         >"${test_root}/release-output.log" 2>&1
