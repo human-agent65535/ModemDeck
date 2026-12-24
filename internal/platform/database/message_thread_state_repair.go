@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
 
 	"github.com/human-agent65535/modemdeck/internal/phone"
 )
@@ -59,14 +58,18 @@ func repairOrphanedMessageThreadState(ctx context.Context, database *sql.DB) err
 	if len(orphans) == 0 {
 		return nil
 	}
+	rewritten, err := rewrittenMessageThreadPeers(ctx, transaction)
+	if err != nil {
+		return err
+	}
 
 	for _, item := range orphans {
 		target, found, err := orphanedMessageThreadTarget(
 			ctx,
 			transaction,
-			item.lineID,
-			item.peer,
+			messageThreadKey{item.lineID, item.peer},
 			item.region,
+			rewritten,
 		)
 		if err != nil {
 			return err
@@ -122,6 +125,37 @@ func repairOrphanedMessageThreadState(ctx context.Context, database *sql.DB) err
 	return nil
 }
 
+type messageThreadKey struct{ lineID, peer string }
+
+// rewrittenMessageThreadPeers returns, by the key that messages still report,
+// the peers they now have. It reads every message once, however many states
+// are orphaned: reported_peer has no index.
+func rewrittenMessageThreadPeers(
+	ctx context.Context,
+	transaction *sql.Tx,
+) (map[messageThreadKey][]string, error) {
+	rows, err := transaction.QueryContext(ctx, `
+		SELECT DISTINCT line_id, reported_peer, peer FROM sms
+		WHERE reported_peer <> peer`)
+	if err != nil {
+		return nil, fmt.Errorf("read rewritten message thread peers: %w", err)
+	}
+	defer rows.Close()
+	rewritten := make(map[messageThreadKey][]string)
+	for rows.Next() {
+		var key messageThreadKey
+		var peer string
+		if err := rows.Scan(&key.lineID, &key.peer, &peer); err != nil {
+			return nil, fmt.Errorf("scan rewritten message thread peer: %w", err)
+		}
+		rewritten[key] = append(rewritten[key], peer)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read rewritten message thread peers: %w", err)
+	}
+	return rewritten, nil
+}
+
 // orphanedMessageThreadTarget finds the existing thread an orphaned state key
 // was rewritten to. Evidence is the line's canonical form of the peer and the
 // peers of messages that still report the orphaned key; the target must be
@@ -129,53 +163,27 @@ func repairOrphanedMessageThreadState(ctx context.Context, database *sql.DB) err
 func orphanedMessageThreadTarget(
 	ctx context.Context,
 	transaction *sql.Tx,
-	lineID,
-	peer,
+	orphan messageThreadKey,
 	region string,
+	rewritten map[messageThreadKey][]string,
 ) (string, bool, error) {
 	candidates := make(map[string]struct{})
 	if region = phone.CanonicalRegion(region); region != "" {
-		if canonical := phone.NetworkSubscriberE164(peer, region); canonical != "" &&
-			canonical != peer {
+		if canonical := phone.NetworkSubscriberE164(orphan.peer, region); canonical != "" &&
+			canonical != orphan.peer {
 			candidates[canonical] = struct{}{}
 		}
 	}
-	rows, err := transaction.QueryContext(ctx, `
-		SELECT DISTINCT peer FROM sms
-		WHERE line_id = ? AND reported_peer = ? AND peer <> ?`,
-		lineID,
-		peer,
-		peer,
-	)
-	if err != nil {
-		return "", false, fmt.Errorf("read rewritten message thread peers: %w", err)
-	}
-	for rows.Next() {
-		var rewritten string
-		if err := rows.Scan(&rewritten); err != nil {
-			_ = rows.Close()
-			return "", false, fmt.Errorf("scan rewritten message thread peer: %w", err)
-		}
-		candidates[rewritten] = struct{}{}
-	}
-	if err := rows.Close(); err != nil {
-		return "", false, fmt.Errorf("close rewritten message thread peers: %w", err)
-	}
-	if err := rows.Err(); err != nil {
-		return "", false, fmt.Errorf("read rewritten message thread peers: %w", err)
+	for _, peer := range rewritten[orphan] {
+		candidates[peer] = struct{}{}
 	}
 
-	ordered := make([]string, 0, len(candidates))
-	for candidate := range candidates {
-		ordered = append(ordered, candidate)
-	}
-	sort.Strings(ordered)
 	existing := make([]string, 0, 1)
-	for _, candidate := range ordered {
+	for candidate := range candidates {
 		var found int
 		err := transaction.QueryRowContext(ctx, `
 			SELECT 1 FROM sms_contacts WHERE line_id = ? AND peer = ?`,
-			lineID,
+			orphan.lineID,
 			candidate,
 		).Scan(&found)
 		if errors.Is(err, sql.ErrNoRows) {

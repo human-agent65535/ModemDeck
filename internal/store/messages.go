@@ -489,6 +489,15 @@ func (s *Store) UpdateMessageThreads(
 			); err != nil {
 				return fmt.Errorf("soft-delete message thread: %w", err)
 			}
+			if _, err := transaction.ExecContext(
+				ctx,
+				`DELETE FROM modemdeck_user_message_thread_state
+				 WHERE line_id = ? AND peer = ?`,
+				identity.LineID,
+				identity.Peer,
+			); err != nil {
+				return fmt.Errorf("delete message thread state: %w", err)
+			}
 		}
 	}
 	if err := transaction.Commit(); err != nil {
