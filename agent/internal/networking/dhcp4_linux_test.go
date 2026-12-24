@@ -96,3 +96,27 @@ func TestParseDHCPv4LeaseRejectsClasslessRoutesWithoutDefault(t *testing.T) {
 		t.Fatal("parseDHCPv4Lease() accepted classless routes without a default")
 	}
 }
+
+func TestDHCPv4LeaseOfAModemThatLeftIsNotGivenBack(t *testing.T) {
+	t.Parallel()
+	for name, interfaceName := range map[string]string{
+		"its interface is gone":                       "md-gone0",
+		"another interface has got the same name now": "lo",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			session := &dhcp4Session{
+				interfaceName: interfaceName,
+				linkIndex:     1 << 20,
+				wireLease:     &nclient4.Lease{},
+				lease: dynamicLease{
+					Server:    "10.71.0.1",
+					Addresses: []leasedAddress{{Prefix: "10.71.0.23/24"}},
+				},
+			}
+			if err := session.Release(t.Context()); err != nil {
+				t.Fatalf("mobile data could not be switched: %v", err)
+			}
+		})
+	}
+}

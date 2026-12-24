@@ -15,6 +15,7 @@ import (
 
 	"github.com/insomniacslk/dhcp/dhcpv4"
 	"github.com/insomniacslk/dhcp/dhcpv4/nclient4"
+	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
 
@@ -55,6 +56,7 @@ func (acquirer *productionDynamicAcquirer) AcquireIPv4(
 	}
 	return &dhcp4Session{
 		interfaceName: request.Interface,
+		linkIndex:     request.LinkIndex,
 		hardware:      append(net.HardwareAddr(nil), request.Hardware...),
 		now:           acquirer.now,
 		wireLease:     lease,
@@ -78,6 +80,7 @@ func requestedDHCPOptions(message *dhcpv4.DHCPv4) {
 type dhcp4Session struct {
 	mu            sync.Mutex
 	interfaceName string
+	linkIndex     int
 	hardware      net.HardwareAddr
 	now           func() time.Time
 	wireLease     *nclient4.Lease
@@ -213,6 +216,11 @@ func (session *dhcp4Session) Release(ctx context.Context) error {
 	source := leaseIPv4(session.lease)
 	server := net.ParseIP(session.lease.Server).To4()
 	if source == nil || server == nil {
+		return nil
+	}
+	// A modem that left took its network along: nobody can take the lease back.
+	link, err := netlink.LinkByName(session.interfaceName)
+	if isMissingNetlinkObject(err) || err == nil && link.Attrs().Index != session.linkIndex {
 		return nil
 	}
 	connection, err := boundDHCPPacketConn(
