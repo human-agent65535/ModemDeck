@@ -43,9 +43,7 @@ func schemaBeforeMobilePairing(current schemaShape) schemaShape {
 	delete(previous.tables, iosPairingCredentialsTable)
 	delete(previous.indexes, iosPairingUserIndex)
 	delete(previous.indexes, iosPairingPendingUserIndex)
-	delete(previous.tables, applePushDeliveriesTable)
-	delete(previous.indexes, applePushPendingIndex)
-	return previous
+	return schemaBeforeApplePush(previous)
 }
 
 func migrateMobilePairingSchema(
@@ -74,7 +72,8 @@ func migrateMobilePairingSchema(
 		return false, nil
 	}
 	if pairingColumnExists && credentialsExist {
-		previous := expected
+		// v1.8.9 to v1.12.0 also lack the Apple push tables, which are added next.
+		previous := schemaBeforeApplePush(expected)
 		if !credentialIDExists {
 			previous = schemaWithoutColumn(
 				previous,

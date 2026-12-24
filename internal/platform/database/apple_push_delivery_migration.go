@@ -11,6 +11,13 @@ const (
 	applePushPendingIndex    = "idx_modemdeck_apple_push_pending"
 )
 
+func schemaBeforeApplePush(current schemaShape) schemaShape {
+	previous := cloneSchemaShape(current)
+	delete(previous.tables, applePushDeliveriesTable)
+	delete(previous.indexes, applePushPendingIndex)
+	return previous
+}
+
 func migrateApplePushDeliverySchema(
 	ctx context.Context,
 	database *sql.DB,

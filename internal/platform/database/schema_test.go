@@ -366,8 +366,9 @@ func TestOpenAddsIOSPairingConfirmationAndPreservesExistingPairing(
 ) {
 	t.Parallel()
 
+	latestSchema := schemaBeforeApplePushDeliveryFixture(t)
 	previousSchema := strings.Replace(
-		currentSchemaSQL,
+		latestSchema,
 		"\n\t\t\tactivated_at DATETIME,",
 		"",
 		1,
@@ -386,7 +387,7 @@ func TestOpenAddsIOSPairingConfirmationAndPreservesExistingPairing(
 		"",
 		1,
 	)
-	if previousSchema == currentSchemaSQL {
+	if previousSchema == latestSchema {
 		t.Fatal("previous schema fixture did not remove activated_at")
 	}
 	path := filepath.Join(t.TempDir(), "before-ios-pairing-confirmation.db")
@@ -446,7 +447,7 @@ func TestOpenAddsIOSPairingDeviceMetadataAndPreservesExistingPairing(
 ) {
 	t.Parallel()
 
-	previousSchema := currentSchemaSQL
+	previousSchema := schemaBeforeApplePushDeliveryFixture(t)
 	for _, definition := range []string{
 		"\n\t\t\tdevice_name TEXT NOT NULL DEFAULT '',",
 		"\n\t\t\tdevice_model TEXT NOT NULL DEFAULT '',",
@@ -531,8 +532,9 @@ func TestOpenMigratesSingleDeviceIOSPairingToMultipleCredentials(
 ) {
 	t.Parallel()
 
+	latestSchema := schemaBeforeApplePushDeliveryFixture(t)
 	previousSchema := strings.Replace(
-		currentSchemaSQL,
+		latestSchema,
 		"CREATE TABLE modemdeck_ios_pairing_credentials (\n"+
 			"\t\t\tid TEXT PRIMARY KEY,\n"+
 			"\t\t\tuser_id TEXT NOT NULL,",
@@ -552,7 +554,7 @@ func TestOpenMigratesSingleDeviceIOSPairingToMultipleCredentials(
 		}
 		previousSchema = updated
 	}
-	if previousSchema == currentSchemaSQL {
+	if previousSchema == latestSchema {
 		t.Fatal("single-device fixture did not remove credential id")
 	}
 
