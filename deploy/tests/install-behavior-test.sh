@@ -239,6 +239,7 @@ case "${1:-}" in
             [ "$component" = api ] || image="${image}-${component}"
             printf '%s %s sha256:%064d\n' "$component" "$image" "$number"
         done
+        printf 'cloudflared %s sha256:%064d\n' "${MODEMDECK_TEST_TUNNEL_VERSION:-2026.12.0}" 7
         exit 0
         ;;
     pull)
@@ -1684,5 +1685,24 @@ grep -qx 'MODEMDECK_VERSION=v1.9.4' "${fixture}/.env" ||
     fail "explicit downgrade did not install the requested release"
 grep -qx 'v1.9.4' "${test_root}/updater-state/installed-version" ||
     fail "explicit downgrade left the updater reporting another installed version"
+
+# The connector follows the verified manifest, as an updater upgrade does, unless
+# the installed one is already newer.
+tunnel_install() {
+    sed -e "s/^MODEMDECK_CLOUDFLARED_VERSION=.*/MODEMDECK_CLOUDFLARED_VERSION=$1/" \
+        -e "s/^MODEMDECK_CLOUDFLARED_DIGEST=.*/MODEMDECK_CLOUDFLARED_DIGEST=sha256:$(printf '%064d' 8)/" \
+        "${fixture}/.env" >"${test_root}/tunnel.env"
+    cp "${test_root}/tunnel.env" "${fixture}/.env"
+    : >"${test_root}/commands.log"
+    common_env MODEMDECK_TEST_DOCKER_HEALTH=healthy MODEMDECK_TEST_TUNNEL_VERSION=2026.12.1 \
+        "${fixture}/install.sh" --mode simple --version v1.9.4 \
+        >"${test_root}/tunnel.log" 2>&1 || fail "release install with connector $1 failed"
+    grep -qx "MODEMDECK_CLOUDFLARED_VERSION=$2" "${fixture}/.env" ||
+        fail "installed connector $1 did not become $2"
+    grep -qx "MODEMDECK_CLOUDFLARED_DIGEST=sha256:$(printf '%064d' "$3")" "${fixture}/.env" ||
+        fail "installed connector $1 got the wrong digest"
+}
+tunnel_install 2026.9.3 2026.12.1 7
+tunnel_install 2027.1.0 2027.1.0 8
 
 printf '%s\n' "install-behavior-test: ok"

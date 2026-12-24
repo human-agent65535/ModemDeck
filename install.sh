@@ -1047,6 +1047,17 @@ else
         web_image_ref=$(pin_release_image web "$web_image" MODEMDECK_WEB_IMAGE_REF)
         hardware_image_ref=$(pin_release_image hardware "$hardware_image" MODEMDECK_HARDWARE_IMAGE_REF)
         updater_image_ref=$(pin_release_image updater "$updater_image" MODEMDECK_UPDATER_IMAGE_REF)
+
+        # As in an updater upgrade, the connector follows the manifest unless
+        # the installed one is newer.
+        manifest_tunnel_version=$(awk '$1 == "cloudflared" { print $2 }' "$verified_release_digests")
+        if ! { env_or_default MODEMDECK_CLOUDFLARED_VERSION "" |
+                grep -Eq '^[0-9]{4}\.[0-9]+\.[0-9]+$' &&
+            version_is_older "$manifest_tunnel_version" \
+                "$(env_or_default MODEMDECK_CLOUDFLARED_VERSION "")"; }; then
+            cloudflared_version=$manifest_tunnel_version
+            cloudflared_digest=$(awk '$1 == "cloudflared" { print $3 }' "$verified_release_digests")
+        fi
     fi
 fi
 

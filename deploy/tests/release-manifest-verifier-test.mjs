@@ -93,6 +93,7 @@ const expected = [
   `web ghcr.io/human-agent65535/modemdeck-web ${digest('2')}`,
   `hardware ghcr.io/human-agent65535/modemdeck-hardware ${digest('3')}`,
   `updater ghcr.io/human-agent65535/modemdeck-updater ${digest('4')}`,
+  `cloudflared 2026.12.0 ${digest('c')}`,
   '',
 ].join('\n')
 if (output !== expected) fail(`unexpected verified output:\n${output}`)

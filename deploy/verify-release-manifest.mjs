@@ -6,7 +6,8 @@
 // base64 Ed25519 signature at the same URL plus ".sig", verifies the exact
 // manifest bytes against the public key from deploy/release-signing-key.pub,
 // validates the manifest as the updater does (internal/ota/manifest.go), and
-// prints one "component image digest" line per ModemDeck image.
+// prints one "component image digest" line per ModemDeck image, then
+// "cloudflared version digest" for the connector.
 
 import { createPublicKey, verify } from 'node:crypto'
 
@@ -124,3 +125,4 @@ if (
 for (const component of components) {
   process.stdout.write(`${component} ${manifest.images[component]} ${manifest.digests[component]}\n`)
 }
+process.stdout.write(`cloudflared ${manifest.cloudflared.version} ${manifest.cloudflared.digest}\n`)
