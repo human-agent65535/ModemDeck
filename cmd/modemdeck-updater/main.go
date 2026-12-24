@@ -148,7 +148,7 @@ func serve(
 	token string,
 	logger *slog.Logger,
 ) error {
-	server, err := newServer(ctx, controller, token, logger)
+	server, err := newServer(controller, token)
 	if err != nil {
 		return err
 	}
@@ -170,21 +170,10 @@ func serve(
 	}
 }
 
-// newServer fails an operation whose worker no longer exists before the
-// updater serves requests, so Status and Check stop reporting it as running.
-// A failed worker inspection is logged and leaves the operation unchanged.
-func newServer(
-	ctx context.Context,
-	controller *ota.Controller,
-	token string,
-	logger *slog.Logger,
-) (*http.Server, error) {
+func newServer(controller *ota.Controller, token string) (*http.Server, error) {
 	handler, err := ota.NewHandler(controller, token)
 	if err != nil {
 		return nil, err
-	}
-	if err := controller.RecoverInterruptedOperation(ctx); err != nil {
-		logger.Error("recover interrupted software update", "error", err)
 	}
 	return &http.Server{
 		Addr:              environmentOrDefault("MODEMDECK_UPDATER_LISTEN_ADDRESS", "0.0.0.0:8081"),

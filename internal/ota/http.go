@@ -59,7 +59,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			methodNotAllowed(response, http.MethodGet)
 			return
 		}
-		operation, err := handler.controller.Status()
+		operation, err := handler.controller.Status(request.Context())
 		if errors.Is(err, ErrNoOperation) {
 			writeError(response, http.StatusNotFound, "operation_not_found")
 			return

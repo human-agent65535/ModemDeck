@@ -155,43 +155,50 @@ func TestApplyFailsOperationLeftRunningByMissingWorker(t *testing.T) {
 	}
 }
 
-func TestRecoverInterruptedOperationMarksMissingWorkerFailed(t *testing.T) {
+func TestUpdateWhoseWorkerIsGoneIsShownAsFailed(t *testing.T) {
 	t.Parallel()
-	runtime := &fakeRuntime{}
-	controller := newTestController(t, runtime, testManifest(testDigest("8")), testDigest("9"))
-	operations := controller.operations.(*memoryOperationStore)
-	operations.operation = &updatecheck.Operation{
-		ID:            "operation-killed",
-		State:         updatecheck.OperationRunning,
-		TargetVersion: "v2.0.0",
-		StartedAt:     "2026-08-01T00:00:00Z",
-		Components: []updatecheck.OperationComponent{
-			{Name: "api", State: updatecheck.OperationComponentReady},
-			{Name: "web", State: updatecheck.OperationComponentRestarting},
+	reads := map[string]func(*Controller) (updatecheck.Operation, error){
+		"status": func(controller *Controller) (updatecheck.Operation, error) {
+			return controller.Status(context.Background())
+		},
+		"check": func(controller *Controller) (updatecheck.Operation, error) {
+			return *controller.Check(context.Background()).Operation, nil
+		},
+		"tunnel check": func(controller *Controller) (updatecheck.Operation, error) {
+			return *controller.Check(updatecheck.WithTunnelCheck(context.Background())).Operation, nil
 		},
 	}
+	for name, read := range reads {
+		runtime := &fakeRuntime{workerActive: true}
+		controller := newTestController(t, runtime, testManifest(testDigest("8")), testDigest("9"))
+		controller.operations.(*memoryOperationStore).operation = &updatecheck.Operation{
+			ID:            "operation-killed",
+			State:         updatecheck.OperationRunning,
+			TargetVersion: "v2.0.0",
+			StartedAt:     "2026-08-01T00:00:00Z",
+			Components: []updatecheck.OperationComponent{
+				{Name: "api", State: updatecheck.OperationComponentReady},
+				{Name: "web", State: updatecheck.OperationComponentRestarting},
+			},
+		}
+		if operation, err := read(controller); err != nil || operation.State != updatecheck.OperationRunning {
+			t.Fatalf("%s with a live worker = %+v, %v", name, operation, err)
+		}
+		runtime.workerActive, runtime.workerErr = false, errors.New("docker unavailable")
+		if operation, err := read(controller); err != nil || operation.State != updatecheck.OperationRunning {
+			t.Fatalf("%s while the worker cannot be looked up = %+v, %v", name, operation, err)
+		}
 
-	runtime.workerErr = errors.New("docker unavailable")
-	if err := controller.RecoverInterruptedOperation(context.Background()); err == nil {
-		t.Fatal("RecoverInterruptedOperation() error = nil with failed worker inspection")
-	}
-	if operations.operation.State != updatecheck.OperationRunning {
-		t.Fatalf("operation changed without worker inspection: %+v", operations.operation)
-	}
-
-	runtime.workerErr = nil
-	if err := controller.RecoverInterruptedOperation(context.Background()); err != nil {
-		t.Fatalf("RecoverInterruptedOperation() error = %v", err)
-	}
-	recovered := operations.operation
-	if recovered.State != updatecheck.OperationFailed ||
-		recovered.ErrorCode != "worker_interrupted" ||
-		recovered.FinishedAt != "2026-08-01T01:00:00Z" {
-		t.Fatalf("recovered operation = %+v", recovered)
-	}
-	if recovered.Components[0].State != updatecheck.OperationComponentReady ||
-		recovered.Components[1].State != updatecheck.OperationComponentFailed {
-		t.Fatalf("recovered components = %+v", recovered.Components)
+		runtime.workerErr = nil
+		operation, err := read(controller)
+		if err != nil || operation.ID != "operation-killed" ||
+			operation.State != updatecheck.OperationFailed ||
+			operation.ErrorCode != "worker_interrupted" ||
+			operation.FinishedAt != "2026-08-01T01:00:00Z" ||
+			operation.Components[0].State != updatecheck.OperationComponentReady ||
+			operation.Components[1].State != updatecheck.OperationComponentFailed {
+			t.Fatalf("%s after the worker was killed = %+v, %v", name, operation, err)
+		}
 	}
 }
 

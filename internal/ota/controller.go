@@ -116,6 +116,7 @@ func New(options Options) (*Controller, error) {
 }
 
 func (controller *Controller) Check(ctx context.Context) updatecheck.Result {
+	controller.settleInterruptedOperation(ctx)
 	if updatecheck.TunnelCheckRequested(ctx) {
 		plan, err := controller.tunnelPlan(ctx)
 		if err != nil {
@@ -197,21 +198,20 @@ func (controller *Controller) Apply(
 	return operation, nil
 }
 
-// RecoverInterruptedOperation marks a running operation failed when no update
-// worker exists to finish it, for example after the worker was killed.
-func (controller *Controller) RecoverInterruptedOperation(ctx context.Context) error {
+// settleInterruptedOperation marks a running operation failed when no update
+// worker exists to finish it, for example after the worker was killed. When the
+// worker cannot be looked up, the operation stays as it is recorded.
+func (controller *Controller) settleInterruptedOperation(ctx context.Context) {
+	operation, err := controller.operations.Load()
+	if err != nil || operation == nil || operation.State != updatecheck.OperationRunning {
+		return
+	}
+	// Apply holds the lock until the worker of the operation it recorded has started.
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
-
-	operation, err := controller.operations.Load()
-	if err != nil {
-		return err
+	if _, err := controller.failInterruptedOperation(ctx); err != nil {
+		controller.logger.Warn("look for an interrupted software update", "error", err)
 	}
-	if operation == nil || operation.State != updatecheck.OperationRunning {
-		return nil
-	}
-	_, err = controller.failInterruptedOperation(ctx)
-	return err
 }
 
 // failInterruptedOperation reports whether the recorded operation is no longer
@@ -247,7 +247,8 @@ func (controller *Controller) failInterruptedOperation(ctx context.Context) (boo
 	return true, nil
 }
 
-func (controller *Controller) Status() (updatecheck.Operation, error) {
+func (controller *Controller) Status(ctx context.Context) (updatecheck.Operation, error) {
+	controller.settleInterruptedOperation(ctx)
 	operation, err := controller.operations.Load()
 	if err != nil {
 		return updatecheck.Operation{}, err
