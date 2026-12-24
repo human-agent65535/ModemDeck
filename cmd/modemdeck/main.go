@@ -369,6 +369,11 @@ func run(
 		defer close(tlsMaintenanceDone)
 		maintainTLSCertificates(signals, tlsCertificates, logger)
 	}()
+	oldRecordsDone := make(chan struct{})
+	go func() {
+		defer close(oldRecordsDone)
+		purgeOldRecords(signals, repository, logger)
+	}()
 	var applePushDone chan struct{}
 	if applePush != nil {
 		applePushDone = make(chan struct{})
@@ -470,6 +475,7 @@ func run(
 	<-agentLogsDone
 	<-callLeaseDone
 	<-tlsMaintenanceDone
+	<-oldRecordsDone
 	<-cloudflareDone
 	if !telegramStopped {
 		telegramErr := <-telegramDone
@@ -523,6 +529,29 @@ type applePushService interface {
 	httpapi.IOSCallTestService
 	httpapi.MessageBadgeSyncService
 	httpapi.CallFollowerService
+}
+
+const oldRecordRetention = 90 * 24 * time.Hour
+
+func purgeOldRecords(
+	ctx context.Context,
+	repository interface {
+		PurgeOldRecords(context.Context, time.Time) error
+	},
+	logger *slog.Logger,
+) {
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		if err := repository.PurgeOldRecords(ctx, time.Now().Add(-oldRecordRetention)); err != nil && ctx.Err() == nil {
+			logger.Warn("old notification and command records were not removed", "component", "store", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func maintainTLSCertificates(

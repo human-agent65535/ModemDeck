@@ -3,7 +3,30 @@ package store
 import (
 	"context"
 	"fmt"
+	"time"
 )
+
+// PurgeOldRecords removes what is only needed while a notification can still be
+// delivered or answered, or a command can still be repeated.
+func (s *Store) PurgeOldRecords(ctx context.Context, before time.Time) error {
+	if s == nil || s.database == nil {
+		return ErrDatabaseRequired
+	}
+	for _, table := range []string{
+		"modemdeck_notification_events",
+		"modemdeck_hardware_commands",
+		"modemdeck_telegram_reply_bindings",
+	} {
+		if _, err := s.database.ExecContext(
+			ctx,
+			"DELETE FROM "+table+" WHERE julianday(created_at) < julianday(?)",
+			databaseTime(before),
+		); err != nil {
+			return fmt.Errorf("remove old rows from %s: %w", table, err)
+		}
+	}
+	return nil
+}
 
 func (s *Store) RecoverInterruptedCommunicationOperations(ctx context.Context) error {
 	if s == nil || s.database == nil {

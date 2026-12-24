@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 )
 
 func TestTelegramUnitsPreserveIndependentEncryptedConfigurations(t *testing.T) {
@@ -118,12 +117,6 @@ func TestTelegramCheckpointReplyBindingAndDelete(t *testing.T) {
 	resolved, err := repository.ResolveTelegramReply(ctx, unit.BotID, unit.ChatID, 7)
 	if err != nil || resolved != binding {
 		t.Fatalf("ResolveTelegramReply() = %+v, error = %v", resolved, err)
-	}
-	if err := repository.PurgeTelegramReplyBindings(ctx, time.Now().UTC().Add(time.Hour)); err != nil {
-		t.Fatalf("PurgeTelegramReplyBindings() error = %v", err)
-	}
-	if _, err := repository.ResolveTelegramReply(ctx, unit.BotID, unit.ChatID, 7); !errors.Is(err, ErrTelegramReplyBindingNotFound) {
-		t.Fatalf("ResolveTelegramReply() after purge error = %v", err)
 	}
 
 	if err := repository.DeleteTelegramUnit(ctx, unit.ID, unit.Revision); err != nil {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 )
 
 var (
@@ -422,20 +421,6 @@ func (s *Store) ResolveTelegramReply(
 		return TelegramReplyBinding{}, fmt.Errorf("resolve telegram reply: %w", err)
 	}
 	return binding, nil
-}
-
-func (s *Store) PurgeTelegramReplyBindings(ctx context.Context, before time.Time) error {
-	if before.IsZero() {
-		return fmt.Errorf("purge telegram reply bindings: cutoff is required")
-	}
-	if _, err := s.database.ExecContext(
-		ctx,
-		"DELETE FROM modemdeck_telegram_reply_bindings WHERE created_at < ?",
-		databaseTime(before),
-	); err != nil {
-		return fmt.Errorf("purge telegram reply bindings: %w", err)
-	}
-	return nil
 }
 
 const telegramUnitSelect = `SELECT
