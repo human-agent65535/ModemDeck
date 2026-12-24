@@ -114,6 +114,26 @@ awk '
     END { exit invalid }
 ' "$workflow" "$checks_workflow" || fail "every release action must be pinned to a commit SHA"
 
+# The QEMU action runs its helper image privileged and defaults to a mutable tag.
+awk '
+    function close_step() {
+        if (qemu && !pinned) {
+            print "unpinned QEMU helper image" > "/dev/stderr"
+            invalid = 1
+        }
+        qemu = pinned = 0
+    }
+    /^[[:space:]]*- / { close_step() }
+    /uses:[[:space:]]*docker\/setup-qemu-action@/ { qemu = 1 }
+    /^[[:space:]]*image:[[:space:]]*(docker\.io\/)?tonistiigi\/binfmt:qemu-v[0-9.]+@sha256:[0-9a-f]+[[:space:]]*$/ {
+        digest = $0
+        sub(/^.*@sha256:/, "", digest)
+        sub(/[[:space:]]+$/, "", digest)
+        if (length(digest) == 64) pinned = 1
+    }
+    END { close_step(); exit invalid }
+' "$workflow" "$checks_workflow" || fail "the QEMU helper image must be pinned to a version and digest"
+
 grep -Fq 'uses: ./.github/workflows/checks.yml' "$workflow" ||
     fail "release workflow does not run repository checks"
 grep -Fq '      - checks' "$workflow" ||
