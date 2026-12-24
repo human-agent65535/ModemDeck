@@ -318,11 +318,14 @@ test('durable SSE revisions refresh history after call end and recording finaliz
     'private func stopRuntimeEvents(', 'private func acceptRuntimeHeartbeat(', 'private func acceptRuntimeEvent(',
     'private func requestRuntimeCollectionsRefresh()', 'func refreshCollections()']
     .map(marker => declaration(source, marker).replace('private func', 'func'))
+  const api = await readFile(new URL('../ios/App/App/ModemDeckAPI.swift', import.meta.url), 'utf8')
   // Reconnect delays come from the shared backoff schedule.
   const recovery = await readFile(new URL('../ios/App/App/ModemDeckConnectionRecovery.swift', import.meta.url), 'utf8')
   await verify('runtime-history-stubs.swift', [
     declaration(recovery, 'enum ModemDeckBackoff'),
     declaration(source, 'struct ModemDeckRuntimeDataWatermark'),
+    ...['struct ModemDeckCapabilities:', 'struct ModemDeckLineCapabilities:', 'struct ModemDeckLine:', 'struct ModemDeckLineSettings:',
+      'struct ModemDeckSystemSettings:', 'struct ModemDeckBootstrap:', 'extension ModemDeckBootstrap'].map(marker => declaration(api, marker)),
     `@MainActor final class Store {\n${runtimeStoreFields}\n${['func load()', 'private func finishWaitingLoads()', 'func clear()'].map(marker => declaration(source.slice(source.indexOf('final class ModemDeckCallsStore:')), marker)).join('\n')}\n}`,
     `@MainActor final class Controller {\n${methods.join('\n')}\n${runtimeControllerFields}\n}`
   ])
@@ -330,6 +333,7 @@ test('durable SSE revisions refresh history after call end and recording finaliz
 
 const runtimeControllerFields = `
   var phase = Phase.paired
+  var bootstrap: ModemDeckBootstrap?
   var runtimeForeground = true
   var runtimeEventStream: ModemDeckRuntimeCallStream?
   var runtimeEventGeneration = 0

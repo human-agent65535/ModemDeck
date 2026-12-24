@@ -29,27 +29,33 @@ enum ModemDeckConnectionState: Equatable {
 
 // Durable revisions invalidate REST collections; active-call snapshots are not history.
 struct ModemDeckRuntimeDataWatermark {
-    private struct Event: Decodable {
+    struct Event: Decodable {
+        /// The lines and what they can do now, present when either has changed.
+        struct Communication: Decodable {
+            let capabilities: ModemDeckCapabilities
+            let lines: [ModemDeckLine]
+            let lineCatalog: [ModemDeckLine]
+        }
         let epoch: String
         let revision: UInt64
         let dataRevision: UInt64
-        enum CodingKeys: String, CodingKey {
-            case epoch, revision
-            case dataRevision = "data_revision"
-        }
+        let communication: Communication?
     }
     private var current: Event?
 
-    mutating func accept(_ data: Data) throws -> Bool {
-        let next = try JSONDecoder().decode(Event.self, from: data)
-        guard !next.epoch.isEmpty else { return false }
+    /// The event and whether it changes durable data; nil for one that is out of date.
+    mutating func accept(_ data: Data) throws -> (event: Event, dataChanged: Bool)? {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let next = try decoder.decode(Event.self, from: data)
+        guard !next.epoch.isEmpty else { return nil }
         if let current, current.epoch == next.epoch {
             guard next.revision > current.revision,
-                  next.dataRevision >= current.dataRevision else { return false }
+                  next.dataRevision >= current.dataRevision else { return nil }
         }
         let changed = current?.epoch != next.epoch || current?.dataRevision != next.dataRevision
         current = next
-        return changed
+        return (next, changed)
     }
 }
 
@@ -491,9 +497,17 @@ final class ModemDeckSessionController: ObservableObject {
     private func acceptRuntimeEvent(_ data: Data, generation: Int) {
         guard generation == runtimeEventGeneration, runtimeForeground, phase == .paired else { return }
         do {
-            let changed = try runtimeWatermark.accept(data)
+            let news = try runtimeWatermark.accept(data)
             runtimeReconnectAttempts = 0
-            if changed || runtimeReloadRequested { requestRuntimeCollectionsRefresh() }
+            if let communication = news?.event.communication, let current = bootstrap {
+                let next = ModemDeckBootstrap(
+                    capabilities: communication.capabilities, lines: communication.lines,
+                    lineCatalog: communication.lineCatalog,
+                    lineSettings: current.lineSettings, systemSettings: current.systemSettings
+                )
+                if next != current { bootstrap = next }
+            }
+            if news?.dataChanged == true || runtimeReloadRequested { requestRuntimeCollectionsRefresh() }
         } catch {
             // Reconnect to obtain an authoritative snapshot after malformed framing/data.
             runtimeEventGeneration &+= 1

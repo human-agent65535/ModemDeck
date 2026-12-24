@@ -33,9 +33,16 @@ final class ModemDeckRuntimeCallStream {
     func start() {}
     func cancel() { cancelled = true }
     func heartbeat() { onEvent?("heartbeat", Data(#"{"at":"2026-01-01T00:00:00Z"}"#.utf8)) }
-    func emit(epoch: String = "a", revision: Int, durable: Int) {
-        onEvent?("state", Data("{\"epoch\":\"\(epoch)\",\"revision\":\(revision),\"data_revision\":\(durable),\"calls\":{\"calls\":[]},\"recordings\":[]}".utf8))
+    func emit(epoch: String = "a", revision: Int, durable: Int, communication: String = "") {
+        onEvent?("state", Data("{\"epoch\":\"\(epoch)\",\"revision\":\(revision),\"data_revision\":\(durable),\(communication)\"calls\":{\"calls\":[]},\"recordings\":[]}".utf8))
     }
+}
+/// The section of a state event, and of the start-up data, that describes the lines.
+func communication(state: String?, dial: Bool) -> String {
+    let line = state.map {
+        #"{"id":"line","phone_number":"","operator":"Carrier","serving_operator_name":"","registration_state":"home","roaming":false,"device_name":"","line_label":"Work","state":"\#($0)","capabilities":{"dial":\#(dial)}}"#
+    } ?? ""
+    return #""communication":{"capabilities":{"agent_connected":true,"dial":\#(dial),"message":true,"wss_audio":true,"device_control":true,"volte_control":true,"vowifi_control":true},"lines":[\#(line)],"line_catalog":[\#(line)]},"#
 }
 // INSERT_PRODUCT_METHODS
 @main struct Tests {
@@ -44,6 +51,31 @@ final class ModemDeckRuntimeCallStream {
         precondition(predicate(), "async state did not settle")
     }
     @MainActor static func main() async {
+        // The lines change while the app is open.
+        let open = Controller()
+        open.startRuntimeEvents()
+        let events = open.runtimeEventStream!
+        events.emit(revision: 1, durable: 1, communication: communication(state: "registered", dial: true))
+        precondition(open.bootstrap == nil, "there is nothing to update before the start-up data has arrived")
+        open.bootstrap = ModemDeckBootstrap(
+            capabilities: .init(agentConnected: true, dial: true, message: true, wssAudio: true, deviceControl: true,
+                                volteControl: true, vowifiControl: true, unavailableReasons: nil),
+            lines: [], lineCatalog: [], lineSettings: .init(defaultLineId: "line", revision: 4),
+            systemSettings: .init(language: "auto", revision: 1)
+        )
+        events.emit(revision: 2, durable: 1, communication: communication(state: "registered", dial: true))
+        precondition(open.bootstrap!.lines.map(\.state) == ["registered"] && open.bootstrap!.catalogLine(id: "line")?.displayName == "Work")
+        events.emit(revision: 3, durable: 1, communication: communication(state: "searching", dial: false))
+        precondition(open.bootstrap!.lines.map(\.state) == ["searching"], "a line that lost its network must show it")
+        precondition(!open.bootstrap!.capabilities.dial && open.bootstrap!.lines[0].capabilities?.dial == false)
+        precondition(open.bootstrap!.lineSettings.defaultLineId == "line", "the settings are not part of the event")
+        events.emit(revision: 4, durable: 1) // an event about something else
+        events.emit(revision: 2, durable: 1, communication: communication(state: "registered", dial: true)) // a late one
+        precondition(open.bootstrap!.lines.map(\.state) == ["searching"])
+        events.emit(revision: 5, durable: 1, communication: communication(state: nil, dial: false)) // the modem was unplugged
+        precondition(open.bootstrap!.lines.isEmpty)
+        open.stopRuntimeEvents()
+
         let c = Controller()
         c.startRuntimeEvents()
         let stream = c.runtimeEventStream!
