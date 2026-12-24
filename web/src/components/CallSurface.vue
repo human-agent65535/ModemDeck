@@ -541,7 +541,7 @@ onBeforeUnmount(() => {
             :title="dtmfUnavailable || t('calls.keypad')"
             :aria-label="t('calls.keypad')"
             :aria-expanded="dtmfOpen"
-            :disabled="!keypadAvailable || callState.busy || Boolean(dtmfUnavailable)"
+            :disabled="!keypadAvailable || Boolean(dtmfUnavailable)"
             @click="devicesOpen = false; dtmfOpen = true"
           >
             <span class="call-control__icon"><Grip :size="22" /></span>
@@ -618,7 +618,6 @@ onBeforeUnmount(() => {
               :class="{ 'keypad__key--zero': key.digit === '0' }"
               type="button"
               :aria-label="t('calls.sendDigit', { digit: key.digit })"
-              :disabled="busy"
               @click="tone(key.digit)"
             >
               <strong>{{ key.digit }}</strong>

@@ -97,8 +97,8 @@ export function withSetup(composable, { plugins = [] } = {}) {
   return { result, app, unmount: () => app.unmount() }
 }
 
-// Child .vue components render only their default slot, so a wrapper such as
-// a transition stays transparent; icon components render nothing.
+// Child .vue components and transitions render only their default slot, so such
+// a wrapper stays transparent; icon components render nothing.
 const passThrough = { inheritAttrs: false, setup: (_props, { slots }) => () => slots.default?.() }
 
 /**
@@ -121,6 +121,7 @@ export async function loadComponent(url, { globals = {}, components = {} } = {})
     let module
     if (specifier.endsWith('.vue')) module = { default: components[specifier] || passThrough }
     else if (specifier === '@lucide/vue') module = new Proxy({}, { get: () => ({ render: () => null }) })
+    else if (specifier === 'vue') module = { ...await import('vue'), Transition: passThrough }
     else if (specifier.startsWith('.')) module = await import(new URL(`${specifier}.ts`, url).href)
     else module = await import(specifier)
     if (clause.name) bindings[clause.name.text] = module.default

@@ -49,7 +49,7 @@ const NOTIFIED_CALL_HISTORY_LIMIT = 256
 const ENDED_PRESENTATION_MS = 1000
 const CALL_RETURN_MS = 15_000
 
-type PendingCallAction = '' | 'dial' | CallAction | 'dtmf'
+type PendingCallAction = '' | 'dial' | CallAction
 
 let outgoingPreparation: { id: string; cancelled: boolean; timer?: number; generation: number } | undefined
 let outgoingGeneration = 0
@@ -753,37 +753,33 @@ export async function declineOtherCall(callID: string): Promise<void> {
   await requestActiveCallRefresh()
 }
 
-export async function sendDTMF(digit: string): Promise<void> {
-  const id = callState.session?.id
-  if (
-    !id ||
-    !callState.owned ||
-    callState.session?.phase !== 'active' ||
-    callState.busy
-  ) {
-    return
-  }
+let keyPresses: Promise<void> = Promise.resolve()
 
-  const generation = ++actionGeneration
+/** Sends the keys of a call one at a time, so that they arrive in order, beside its other actions. */
+export function sendDTMF(digit: string): Promise<void> {
+  const id = callState.session?.id
+  const inCall = () =>
+    callState.session?.id === id &&
+    callState.session?.phase === 'active' &&
+    callState.owned &&
+    endingIntent?.callID !== id
+  if (!id || !inCall()) return Promise.resolve()
+
   callState.dtmfDigits += digit
-  mutationEpoch += 1
-  callState.busy = true
-  callState.pendingAction = 'dtmf'
   callState.error = ''
   callState.errorStatus = 0
-  try {
-    await gateway.sendDTMF(id, digit)
-  } catch (error) {
-    if (generation !== actionGeneration) return
-    const failure = requestError(error, translate('runtime.dtmfFailed'))
-    callState.error = failure.message
-    callState.errorStatus = failure.status
-  } finally {
-    if (generation === actionGeneration) {
-      callState.busy = false
-      callState.pendingAction = ''
+  keyPresses = keyPresses.then(async () => {
+    if (!inCall()) return
+    try {
+      await gateway.sendDTMF(id, digit)
+    } catch (error) {
+      if (!inCall()) return
+      const failure = requestError(error, translate('runtime.dtmfFailed'))
+      callState.error = failure.message
+      callState.errorStatus = failure.status
     }
-  }
+  })
+  return keyPresses
 }
 
 export function dismissCall(): void {
