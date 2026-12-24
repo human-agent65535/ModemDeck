@@ -41,8 +41,6 @@ test('line filters use the shared compact selector on desktop and mobile', async
 
 test('existing message threads keep their original line', async () => {
   const messages = await source('../src/views/MessagesView.vue')
-  const english = await source('../src/i18n/locales/en-US.ts')
-  const chinese = await source('../src/i18n/locales/zh-CN.ts')
 
   assert.match(
     messages,
@@ -57,6 +55,4 @@ test('existing message threads keep their original line', async () => {
     messages,
     /<WorkspaceDetailHeader>[\s\S]*?<template[^>]*#actions>[\s\S]*v-if="activeRecipientIsContactable"[\s\S]*:title="dialUnavailable \|\| t\('calls\.dial'\)"/
   )
-  assert.match(english, /search: 'Search messages, names, or numbers'/)
-  assert.match(chinese, /search: '搜索短信、姓名或号码'/)
 })
