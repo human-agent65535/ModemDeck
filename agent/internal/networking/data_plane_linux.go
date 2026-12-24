@@ -1546,6 +1546,11 @@ func (dataPlane *linuxDataPlane) apply(
 		}
 		applied.Sysctls = append(applied.Sysctls, setting)
 	}
+	if len(network.Sysctls) == 0 {
+		if err := dataPlane.ignoreRouterAdvertisements(network.Interface); err != nil {
+			return err
+		}
+	}
 	linkWasUp := link.Attrs().Flags&net.FlagUp != 0
 	if err := dataPlane.netlink.LinkSetUp(link); err != nil {
 		return fmt.Errorf("set bearer interface %q up: %w", network.Interface, err)
@@ -1602,6 +1607,27 @@ func (dataPlane *linuxDataPlane) apply(
 			return fmt.Errorf("configure bearer routing rule %d: %w", value.Priority, err)
 		}
 		applied.Rules = append(applied.Rules, value)
+	}
+	return nil
+}
+
+// ignoreRouterAdvertisements keeps Linux from adding the mobile network's IPv6
+// routes to the main routing table, where the host's own traffic would use them.
+func (dataPlane *linuxDataPlane) ignoreRouterAdvertisements(interfaceName string) error {
+	for _, name := range managedIPv6Sysctls {
+		current, err := dataPlane.sysctl.Read(interfaceName, name)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // The host has no IPv6.
+		}
+		if err != nil {
+			return err
+		}
+		if current == 0 {
+			continue
+		}
+		if err := dataPlane.sysctl.Write(interfaceName, name, 0); err != nil {
+			return err
+		}
 	}
 	return nil
 }

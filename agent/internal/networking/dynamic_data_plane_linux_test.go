@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -369,6 +370,75 @@ func TestLinuxDataPlaneDynamicAcquireHonorsContext(t *testing.T) {
 	}
 }
 
+// linkUpObserver notes the router advertisement settings at the moment the
+// interface goes up, from when on Linux accepts advertisements.
+type linkUpObserver struct {
+	*fakeNetlinkController
+	sysctl *fakeSysctlController
+	atUp   []int
+}
+
+func (observer *linkUpObserver) LinkSetUp(link netlink.Link) error {
+	for _, name := range managedIPv6Sysctls {
+		value, err := observer.sysctl.Read(link.Attrs().Name, name)
+		if err != nil {
+			return err
+		}
+		observer.atUp = append(observer.atUp, value)
+	}
+	return observer.fakeNetlinkController.LinkSetUp(link)
+}
+
+func TestLinuxDataPlaneIgnoresRouterAdvertisementsOnStaticAndDHCPv4Lines(t *testing.T) {
+	now := time.Now()
+	for name, connection := range map[string]domain.DataConnection{
+		"static IPv4": {Connected: true, Interface: "wwan0", IPv4: domain.IPConfiguration{
+			Method: "static", Address: "10.64.0.2", Prefix: 30, Gateway: "10.64.0.1",
+		}},
+		"static IPv6": staticIPv6Connection("wwan0", "2001:db8:5::2", "2001:db8:5::1"),
+		"DHCPv4":      dhcp4Connection("wwan0"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			sysctl := newFakeSysctlController("wwan0")
+			controller := &linkUpObserver{fakeNetlinkController: newFakeNetlink("wwan0", 7), sysctl: sysctl}
+			session := &fakeLeaseSession{lease: dhcp4Lease(now, "10.64.0.2", "10.64.0.1", time.Hour, 2*time.Hour)}
+			dataPlane, err := newLinuxDataPlaneWithDependencies(
+				DataPlaneOptions{}, controller, sysctl,
+				&fakeDynamicAcquirer{ipv4: []acquireResult{{session: session}}}, time.Now,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := dataPlane.Configure(t.Context(), "line-a", connection); err != nil {
+				t.Fatal(err)
+			}
+			defer dataPlane.Release(context.Background(), "line-a")
+			if len(controller.atUp) == 0 || slices.Max(controller.atUp) != 0 {
+				t.Fatalf("accept_ra and autoconf when the interface went up = %v, want 0", controller.atUp)
+			}
+		})
+	}
+}
+
+func TestLinuxDataPlaneConfiguresIPv4OnHostWithoutIPv6(t *testing.T) {
+	controller := newFakeNetlink("wwan0", 7)
+	dataPlane, err := newLinuxDataPlaneWithDependencies(
+		DataPlaneOptions{}, controller, procSysctl{root: t.TempDir()}, &fakeDynamicAcquirer{}, time.Now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dataPlane.Configure(t.Context(), "line-a", domain.DataConnection{
+		Connected: true, Interface: "wwan0",
+		IPv4: domain.IPConfiguration{Method: "static", Address: "10.64.0.2", Prefix: 30, Gateway: "10.64.0.1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(controller.existingAddrs[netlink.FAMILY_V4]) != 1 {
+		t.Fatalf("addresses = %v", controller.existingAddrs)
+	}
+}
+
 func TestLinuxDataPlaneRejectsPPPWithoutMutatingNetwork(t *testing.T) {
 	t.Parallel()
 	fake := newFakeNetlink("wwan-ppp", 32)
@@ -633,9 +703,9 @@ func TestLinuxDataPlaneStaticIPv6ToSLAAC(t *testing.T) {
 	if fakeHasAddress(fake, netlink.FAMILY_V6, "fe80::ff:fe00:38/64") {
 		t.Fatal("failed SLAAC acquisition left its generated link-local address")
 	}
-	if sysctl.value("wsm0", "accept_ra") != 1 ||
-		sysctl.value("wsm0", "autoconf") != 1 {
-		t.Fatal("failed SLAAC acquisition did not restore IPv6 sysctls")
+	if sysctl.value("wsm0", "accept_ra") != 0 ||
+		sysctl.value("wsm0", "autoconf") != 0 {
+		t.Fatal("the preserved static line accepts router advertisements")
 	}
 	if err := dataPlane.Configure(
 		context.Background(),
