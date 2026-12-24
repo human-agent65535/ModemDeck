@@ -27,8 +27,7 @@ const registeredStates = new Set([
   'home-sms-only',
   'roaming-sms-only',
   'home-csfb-not-preferred',
-  'roaming-csfb-not-preferred',
-  'attached-rlos'
+  'roaming-csfb-not-preferred'
 ])
 
 const voiceReadyStates = new Set([

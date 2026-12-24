@@ -12,6 +12,8 @@ import {
   operatorFacts,
   registrationStateLabel
 } from '../src/utils/operatorNetwork.ts'
+import { i18n } from '../src/i18n/index.ts'
+import { findNodes, hasClass, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
 const networkFields = {
   operator: 'Pine Wireless',
@@ -172,6 +174,27 @@ test('idle emergency-only lines report the usable service state', () => {
     ),
     'Searching for network'
   )
+})
+
+test('a modem card shows only a line with ordinary service as registered', async () => {
+  const ModuleCard = await loadComponent(new URL('../src/components/ModuleCard.vue', import.meta.url))
+  // Same meaning as in internal/registration on the server.
+  for (const [registration_state, label, registered] of [
+    ['home', 'Registered on home network', true],
+    ['roaming-sms-only', 'Roaming', true],
+    ['attached-rlos', 'Limited registration', false],
+    ['emergency-only', 'Emergency calls only', false]
+  ]) {
+    const line = {
+      ...parseLine({ ...roamingLine(), capabilities: diagnosticLineCapabilities }),
+      registration_state, roaming: false
+    }
+    const { container, unmount } = mountComponent(ModuleCard, { props: { line }, plugins: [i18n] })
+    const [state] = findNodes(container, node => node.tag === 'small')
+    assert.equal(findNodes(state, node => node.text?.includes(label)).length, 1, registration_state)
+    assert.equal(findNodes(state, node => hasClass(node, 'is-online')).length === 1, registered, registration_state)
+    unmount()
+  }
 })
 
 test('service readiness requires a usable registration state', () => {
