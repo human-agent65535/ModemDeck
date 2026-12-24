@@ -225,6 +225,7 @@ COPY --from=modemmanager-builder /out/usr/share/licenses/modemmanager/ \
     /usr/share/licenses/modemmanager/
 COPY --from=go-licenses /out/licenses/ /usr/share/licenses/modemdeck/go-modules/
 COPY LICENSE NOTICE.md THIRD_PARTY_NOTICES.md /usr/share/licenses/modemdeck/
+COPY agent/internal/operator/LICENSE.mcc-mnc-table /usr/share/licenses/modemdeck/
 
 RUN ldd /usr/sbin/ModemManager | tee /tmp/modemmanager-ldd \
     && ! grep -q 'not found' /tmp/modemmanager-ldd \
@@ -246,6 +247,7 @@ RUN ldd /usr/sbin/ModemManager | tee /tmp/modemmanager-ldd \
     && test -s /usr/share/licenses/modemdeck/LICENSE \
     && test -s /usr/share/licenses/modemdeck/NOTICE.md \
     && test -s /usr/share/licenses/modemdeck/THIRD_PARTY_NOTICES.md \
+    && test -s /usr/share/licenses/modemdeck/LICENSE.mcc-mnc-table \
     && test -s /usr/share/licenses/modemmanager/COPYING \
     && test -s /usr/share/licenses/modemmanager/COPYING.LIB \
     && test -s /usr/share/licenses/modemmanager/SOURCE.sha256 \

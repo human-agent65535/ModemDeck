@@ -111,7 +111,8 @@ the Android Open Source Project and are used under the Apache License 2.0. See
 
 The MCC/MNC operator table used by the host agent is distributed under the MIT
 License. Its license text is preserved at
-`agent/internal/operator/LICENSE.mcc-mnc-table`.
+`agent/internal/operator/LICENSE.mcc-mnc-table` in the source and at
+`/usr/share/licenses/modemdeck/LICENSE.mcc-mnc-table` in the hardware image.
 
 ## QDC507 interoperability references
 
