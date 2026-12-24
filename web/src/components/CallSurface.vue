@@ -204,8 +204,10 @@ const bearerLabel = computed(() => {
   if (bearer === 'unknown') return t('calls.bearerUnknown')
   return t('calls.otherBearer')
 })
+// While the server cannot read the modems it reports every line as unable to do anything.
+const modemsUnread = computed(() => bootstrapResource.data?.capabilities.agent_connected === false)
 const answerUnavailable = computed(() => {
-  if (isTestCall.value) return ''
+  if (isTestCall.value || modemsUnread.value) return ''
   if (lineSupports(line.value, 'answer') === false) return t('calls.answerUnsupported')
   if (
     bootstrapResource.data?.capabilities.wss_audio !== true ||
@@ -215,14 +217,8 @@ const answerUnavailable = computed(() => {
   }
   return ''
 })
-const rejectUnavailable = computed(() =>
-  !isTestCall.value && lineSupports(line.value, 'reject') === false ? t('calls.rejectUnsupported') : ''
-)
-const hangupUnavailable = computed(() =>
-  !isTestCall.value && callState.pendingAction !== 'dial' && lineSupports(line.value, 'hangup') === false ? t('calls.hangupUnsupported') : ''
-)
 const dtmfUnavailable = computed(() =>
-  lineSupports(line.value, 'dtmf') === false ? t('calls.dtmfUnsupported') : ''
+  !modemsUnread.value && lineSupports(line.value, 'dtmf') === false ? t('calls.dtmfUnsupported') : ''
 )
 const mediaLabel = computed(() => {
   if (isTestCall.value || terminal.value || !owned.value) return ''
@@ -294,11 +290,7 @@ function callPhaseLabel(call: CallSession): string {
 }
 const decliningCallID = ref('')
 function canDecline(call: CallSession): boolean {
-  return (
-    call.id !== session.value.id &&
-    call.control_state === 'available' &&
-    lineSupports(lineForKey(call.line_id), 'reject') !== false
-  )
+  return call.id !== session.value.id && call.control_state === 'available'
 }
 async function declineCall(call: CallSession): Promise<void> {
   decliningCallID.value = call.id
@@ -318,17 +310,9 @@ const statusError = computed(
     session.value?.failure_reason ||
     ''
 )
-const capabilityNotice = computed(() => {
-  if (occupied.value) return ''
-  const reasons = incoming.value
-    ? [answerUnavailable.value, rejectUnavailable.value]
-    : canHangup.value
-      ? [hangupUnavailable.value]
-      : []
-  return reasons
-    .filter((reason, index) => reason && reasons.indexOf(reason) === index)
-    .join(t('common.listSeparator'))
-})
+const capabilityNotice = computed(() =>
+  incoming.value && !occupied.value ? answerUnavailable.value : ''
+)
 
 watch(
   () => [session.value?.id, session.value?.phase] as const,
@@ -650,10 +634,9 @@ onBeforeUnmount(() => {
             <button
               class="call-button call-button--hangup"
               type="button"
-              :title="rejectUnavailable || t('calls.reject')"
+              :title="t('calls.reject')"
               :aria-label="t('calls.reject')"
-              :aria-describedby="rejectUnavailable ? 'call-capability-notice' : undefined"
-              :disabled="busy || Boolean(rejectUnavailable)"
+              :disabled="busy"
               @click="rejectCall"
             >
               <LoaderCircle v-if="callState.pendingAction === 'reject'" class="spin" :size="25" />
@@ -684,10 +667,9 @@ onBeforeUnmount(() => {
             <button
               class="call-button call-button--hangup"
               type="button"
-              :title="hangupUnavailable || t('calls.hangup')"
+              :title="t('calls.hangup')"
               :aria-label="t('calls.hangup')"
-              :aria-describedby="hangupUnavailable ? 'call-capability-notice' : undefined"
-              :disabled="(callState.busy && callState.pendingAction !== 'dial') || Boolean(hangupUnavailable)"
+              :disabled="callState.busy && callState.pendingAction !== 'dial'"
               @click="hangupCall"
             >
               <LoaderCircle v-if="callState.pendingAction === 'hangup'" class="spin" :size="25" />

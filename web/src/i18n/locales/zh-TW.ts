@@ -731,8 +731,6 @@ export default {
     otherBearer: '其他語音承載',
     answerUnsupported: '線路不支援接聽',
     answerAudioUnavailable: '該線路沒有可用的瀏覽器音訊',
-    rejectUnsupported: '線路不支援拒接',
-    hangupUnsupported: '線路不支援結束通話',
     dtmfUnsupported: '線路不支援 DTMF',
     serverAudioUnavailable: '伺服器音訊未接入',
     audioBlockedNotice: '瀏覽器已暫停通話音訊',

@@ -731,8 +731,6 @@ export default {
     otherBearer: '其他语音承载',
     answerUnsupported: '线路不支持接听',
     answerAudioUnavailable: '该线路没有可用的浏览器音频',
-    rejectUnsupported: '线路不支持拒接',
-    hangupUnsupported: '线路不支持挂断',
     dtmfUnsupported: '线路不支持 DTMF',
     serverAudioUnavailable: '服务器音频未接入',
     audioBlockedNotice: '浏览器已暂停通话音频',

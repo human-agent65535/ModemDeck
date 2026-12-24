@@ -721,8 +721,6 @@ export default {
     "otherBearer": "Autre porteur de voix",
     "answerUnsupported": "Cette ligne ne peut pas répondre aux appels",
     "answerAudioUnavailable": "L'audio du navigateur n'est pas disponible pour cette ligne",
-    "rejectUnsupported": "Cette ligne ne peut pas rejeter les appels",
-    "hangupUnsupported": "Cette ligne ne peut pas mettre fin aux appels",
     "dtmfUnsupported": "Cette ligne ne prend pas en charge DTMF",
     "serverAudioUnavailable": "L'audio du serveur n'est pas disponible",
     "audioBlockedNotice": "Le navigateur a mis en pause l'audio de l'appel",

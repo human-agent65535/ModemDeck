@@ -721,8 +721,6 @@ export default {
     "otherBearer": "他の音声伝達者",
     "answerUnsupported": "この回線は電話に出ることができません",
     "answerAudioUnavailable": "この回線ではブラウザー音声を利用できません",
-    "rejectUnsupported": "この回線は着信拒否できません",
-    "hangupUnsupported": "この回線では通話を終了できません",
     "dtmfUnsupported": "この回線はDTMFをサポートしていません",
     "serverAudioUnavailable": "サーバーオーディオが利用できません",
     "audioBlockedNotice": "ブラウザが通話音声を一時停止しました",

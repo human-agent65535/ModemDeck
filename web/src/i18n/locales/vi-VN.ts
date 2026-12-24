@@ -721,8 +721,6 @@ export default {
     "otherBearer": "Người mang tiếng nói khác",
     "answerUnsupported": "Đường dây này không thể trả lời cuộc gọi",
     "answerAudioUnavailable": "Âm thanh trình duyệt không khả dụng cho đường dây này",
-    "rejectUnsupported": "Đường dây này không thể từ chối cuộc gọi",
-    "hangupUnsupported": "Đường dây này không thể kết thúc cuộc gọi",
     "dtmfUnsupported": "Đường dây này không hỗ trợ DTMF",
     "serverAudioUnavailable": "Âm thanh máy chủ không khả dụng",
     "audioBlockedNotice": "Trình duyệt đã tạm dừng âm thanh cuộc gọi",

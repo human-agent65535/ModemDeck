@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 import { gateway } from '../src/api/client.ts'
+import { createFixtureGateway } from '../src/api/fixture.ts'
 import { i18n } from '../src/i18n/index.ts'
 import {
   callState,
@@ -215,6 +216,69 @@ test('a second call can be declined from the list without touching the call in p
   assert.equal(callState.busy, false)
 })
 
+test('a call can be answered, declined and ended while the server cannot read the modems', async t => {
+  const original = {
+    snapshot: gateway.getActiveCallSnapshot, action: gateway.callAction, lease: gateway.renewCallLease,
+    bootstrap: bootstrapResource.data, status: bootstrapResource.status
+  }
+  // What the server reports then: every line as unable to do anything.
+  const unable = { dial: false, answer: false, reject: false, hangup: false, dtmf: false, media: false, message: false }
+  const bootstrap = await createFixtureGateway().getBootstrap()
+  bootstrapResource.data = {
+    ...bootstrap,
+    capabilities: { ...bootstrap.capabilities, agent_connected: false, dial: false, message: false, wss_audio: false },
+    lines: ['line-1', 'line-2'].map(id => ({ ...bootstrap.lines[0], id, capabilities: unable }))
+  }
+  bootstrapResource.status = 'ready'
+  const talking = call({ id: 'call-talking', line_id: 'line-1', phase: 'active', control_state: 'owned' })
+  const second = call({ id: 'call-second', line_id: 'line-2' })
+  let snapshot = { calls: [talking, second], reservations: [] }
+  const actions = []
+  gateway.getActiveCallSnapshot = async () => snapshot
+  gateway.renewCallLease = async id => ({ call_id: id, expires_at: '' })
+  gateway.callAction = async (id, action) => { actions.push([id, action]) }
+  const window = { setInterval, clearInterval, addEventListener() {}, removeEventListener() {} }
+  const CallSurface = await loadComponent(
+    new URL('../src/components/CallSurface.vue', import.meta.url), { globals: { window } }
+  )
+  initializeCallRuntime()
+  await requestActiveCallRefresh()
+  let view
+  const show = () => { view = mountComponent(CallSurface, { props: { session: callState.session }, plugins: [i18n] }) }
+  t.after(() => {
+    view.unmount()
+    shutdownCallRuntime()
+    gateway.getActiveCallSnapshot = original.snapshot
+    gateway.callAction = original.action
+    gateway.renewCallLease = original.lease
+    bootstrapResource.data = original.bootstrap
+    bootstrapResource.status = original.status
+  })
+  const button = key => findNodes(view.container, node =>
+    node.tag === 'button' && node.props['aria-label'] === i18n.global.t(key))
+  const shown = text => findNodes(view.container, node => node.text === text).length
+
+  show()
+  assert.equal(button('calls.reject').length, 1, 'the second call can be declined')
+  assert.equal(button('calls.keypad')[0].props.disabled, false)
+  const [end] = button('calls.hangup')
+  assert.equal(end.props.disabled, false)
+  await end.props.onClick()
+  assert.deepEqual(actions, [['call-talking', 'hangup']])
+  view.unmount()
+
+  snapshot = { calls: [second], reservations: [] }
+  await requestActiveCallRefresh()
+  show()
+  assert.equal(callState.session?.id, 'call-second')
+  assert.equal(button('calls.answer')[0].props.disabled, false)
+  assert.equal(shown(i18n.global.t('calls.answerUnsupported')), 0)
+  const [decline] = button('calls.reject')
+  assert.equal(decline.props.disabled, false)
+  await decline.props.onClick()
+  assert.deepEqual(actions.at(-1), ['call-second', 'reject'])
+})
+
 test('another microphone can be chosen in a call whose audio could not start', async t => {
   const original = { snapshot: gateway.getActiveCallSnapshot, lease: gateway.renewCallLease }
   gateway.getActiveCallSnapshot = async () => ({
@@ -248,6 +312,14 @@ test('another microphone can be chosen in a call whose audio could not start', a
 })
 
 test('dial refuses a reserved line before invoking the gateway', async () => {
+  assert.match(
+    dialer,
+    /const selectedStillExists = dialLines\.value\.some\([\s\S]*Boolean\(number\.value\.trim\(\)\)/
+  )
+  assert.doesNotMatch(
+    dialer,
+    /const selectedStillExists = availableDialLines\.value\.some/
+  )
   const originalBootstrap = bootstrapResource.data
   const originalBootstrapStatus = bootstrapResource.status
   const originalPrepareCall = gateway.prepareCall
@@ -312,14 +384,6 @@ test('dialer keeps reservations as line status without making them call surfaces
   )
   assert.match(dialer, /callState\.owned \|\| callTestInProgress\.value \? t\('dialer\.activeCall'\)/)
   assert.match(dialer, /v-else-if="occupiedLineCount > 0"/)
-  assert.match(
-    dialer,
-    /const selectedStillExists = dialLines\.value\.some\([\s\S]*Boolean\(number\.value\.trim\(\)\)/
-  )
-  assert.doesNotMatch(
-    dialer,
-    /const selectedStillExists = availableDialLines\.value\.some/
-  )
   assert.match(
     dialer,
     /<span class="dialer-toolbar__title">[\s\S]*<h2>[\s\S]*<span class="dialer-status-slot">[\s\S]*dialer-active-calls--busy/

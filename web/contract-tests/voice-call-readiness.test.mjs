@@ -96,10 +96,6 @@ test('control-only incoming calls keep reject available and disable answer in pa
     surface,
     /\.call-button--answer:disabled\s*\{[\s\S]*?background: var\(--accent-soft\);[\s\S]*?opacity: 1;/
   )
-  assert.match(
-    surface,
-    /:disabled="busy \|\| Boolean\(rejectUnavailable\)"[\s\S]*?@click="rejectCall"/
-  )
 })
 
 test('dialer keeps assigned lines visible while disabling lines without browser voice', async () => {
@@ -111,11 +107,11 @@ test('dialer keeps assigned lines visible while disabling lines without browser 
   assert.match(dialer, /const dialLines = computed\(\(\) =>[\s\S]*?filter\(lineCanPlaceVoiceCall\)/)
   assert.match(
     dialer,
-    /const unavailableDialLineIDs = computed\(\(\) =>[\s\S]*?!voiceCallingAvailable\.value \|\| !lineCanPlaceVoiceCall\(line\)/
+    /const voiceCallingAvailable = computed\([\s\S]*?capabilities\.dial === true[\s\S]*?capabilities\.wss_audio === true/
   )
   assert.match(
     dialer,
-    /const voiceCallingAvailable = computed\([\s\S]*?capabilities\.dial === true[\s\S]*?capabilities\.wss_audio === true/
+    /const unavailableDialLineIDs = computed\(\(\) =>[\s\S]*?!voiceCallingAvailable\.value \|\| !lineCanPlaceVoiceCall\(line\)/
   )
   assert.match(dialer, /<LineSelector[\s\S]*?:lines="lines"/)
   assert.match(dialer, /:disabled-values="unavailableDialLineIDs"/)

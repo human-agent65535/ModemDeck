@@ -721,8 +721,6 @@ export default {
     "otherBearer": "Anderer Stimmträger",
     "answerUnsupported": "Über diese Leitung können keine Anrufe entgegengenommen werden",
     "answerAudioUnavailable": "Browser-Audio ist für diese Leitung nicht verfügbar",
-    "rejectUnsupported": "Diese Leitung kann keine Anrufe ablehnen",
-    "hangupUnsupported": "Über diese Leitung können Anrufe nicht beendet werden",
     "dtmfUnsupported": "Diese Leitung unterstützt kein DTMF",
     "serverAudioUnavailable": "Server-Audio ist nicht verfügbar",
     "audioBlockedNotice": "Der Browser hat den Anrufton angehalten",

@@ -751,8 +751,6 @@ export default {
     otherBearer: 'Other voice bearer',
     answerUnsupported: 'This line cannot answer calls',
     answerAudioUnavailable: 'Browser audio is unavailable for this line',
-    rejectUnsupported: 'This line cannot reject calls',
-    hangupUnsupported: 'This line cannot end calls',
     dtmfUnsupported: 'This line does not support DTMF',
     serverAudioUnavailable: 'Server audio is unavailable',
     audioBlockedNotice: 'The browser paused call audio',
