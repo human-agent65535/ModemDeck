@@ -441,6 +441,50 @@ test('visible avatars fetch details by ID while preferred lines come from the in
   assert.deepEqual(requests, [target.id])
 })
 
+test('avatars that left the screen are let go in time, and one that stays is kept', async t => {
+  const ids = Array.from({ length: 400 }, (_, index) => `seen-${index}`)
+  const requests = []
+  substituteGateway(t, {
+    listContactIndex: async () => ids.map(id => ({ ...target, id, phones: [] })),
+    getContact: async id => {
+      requests.push(id)
+      return { ...target, id, phones: [], avatar: `data:image/png,${id}` }
+    }
+  })
+  await workspace.loadContactIndex()
+  const show = id => {
+    const scope = effectScope()
+    const details = scope.run(() => useContactDetails(() => id))
+    return { avatar: () => details.value?.data?.avatar, hide: () => scope.stop() }
+  }
+  const held = () => ids.filter(id => workspace.contactDetailResource(id)?.data?.avatar).length
+  const scrollPast = async passing => {
+    for (const id of passing) {
+      const row = show(id)
+      await flush()
+      row.hide()
+    }
+  }
+
+  const header = show(ids[0])
+  t.after(header.hide)
+  await scrollPast(ids.slice(1, 200))
+  const heldBefore = held()
+  await scrollPast(ids.slice(200))
+  assert.equal(held(), heldBefore, 'seeing twice as many contacts takes no more memory')
+  assert.equal(header.avatar(), 'data:image/png,seen-0')
+
+  const justSeen = show(ids.at(-1))
+  t.after(justSeen.hide)
+  assert.equal(justSeen.avatar(), 'data:image/png,seen-399')
+  assert.equal(requests.length, ids.length, 'no contact on screen or just seen is read again')
+
+  const longAgo = show(ids[1])
+  t.after(longAgo.hide)
+  await flush()
+  assert.equal(longAgo.avatar(), 'data:image/png,seen-1')
+})
+
 test('the first runtime watermark revalidates an index read before SSE connects', async t => {
   shutdownRuntimeEvents()
   let current = []

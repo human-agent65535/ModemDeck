@@ -269,7 +269,8 @@ let authenticationRequestGeneration = 0
 let authenticationRequestController = new AbortController()
 let authenticationRequiredHandler: () => void = () => undefined
 let checkSession: () => Promise<void> = async () => undefined
-const conditionalJSONCache = new Map<string, { etag: string; body: unknown }>()
+// The last response of each list: its pages, searches and lengths are all different paths.
+const conditionalJSONCache = new Map<string, { path: string; etag: string; body: unknown }>()
 const parsedContactIndexes = new WeakMap<object, ReturnType<typeof parseContactIndex>>()
 
 export function setClientCSRFToken(token?: string): void {
@@ -1110,7 +1111,9 @@ function get(path: string): Promise<unknown> {
 }
 
 async function conditionalGet(path: string): Promise<unknown> {
-  const cached = conditionalJSONCache.get(path)
+  const list = path.replace(/\?.*/, '')
+  const last = conditionalJSONCache.get(list)
+  const cached = last?.path === path ? last : undefined
   const headers = new Headers({ Accept: 'application/json' })
   if (cached) headers.set('If-None-Match', cached.etag)
   let result = await requestWithResponse(
@@ -1127,8 +1130,8 @@ async function conditionalGet(path: string): Promise<unknown> {
     )
   }
   const etag = result.response.headers.get('etag')?.trim() || ''
-  if (etag) conditionalJSONCache.set(path, { etag, body: result.body })
-  else conditionalJSONCache.delete(path)
+  if (etag) conditionalJSONCache.set(list, { path, etag, body: result.body })
+  else conditionalJSONCache.delete(list)
   return result.body
 }
 

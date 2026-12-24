@@ -101,6 +101,9 @@ let contactIndexRefreshHolds = 0
 let contactIndexRefreshPending = false
 const contactDetails = reactive(new Map<string, Resource<Contact | null>>())
 const contactDetailLoads = new Map<string, Promise<Contact | null>>()
+// How many places show the details of a contact now.
+const shownContacts = new Map<string, number>()
+const KEPT_CONTACT_DETAILS = 100
 let devicesLoad: Promise<Device[] | null> | undefined
 let telegramLoad: Promise<TelegramUnit[] | null> | undefined
 let threadsRefresh: Promise<MessageThread[] | null> | undefined
@@ -685,6 +688,27 @@ export function contactDetailResource(id: string | undefined): Resource<Contact 
   return id ? contactDetails.get(id) : undefined
 }
 
+export function holdContactDetails(id: string): () => void {
+  shownContacts.set(id, (shownContacts.get(id) ?? 0) + 1)
+  return () => {
+    const others = (shownContacts.get(id) ?? 1) - 1
+    if (others) shownContacts.set(id, others)
+    else shownContacts.delete(id)
+  }
+}
+
+// Details carry avatars, so the oldest ones that nothing shows make room for new ones.
+function storeContactDetails(id: string, details: Resource<Contact | null>): void {
+  contactDetails.set(id, details)
+  if (contactDetails.size <= KEPT_CONTACT_DETAILS) return
+  for (const oldest of contactDetails.keys()) {
+    if (oldest === id || shownContacts.has(oldest)) continue
+    contactDetails.delete(oldest)
+    contactDetailLoads.delete(oldest)
+    return
+  }
+}
+
 export function loadContactDetails(id: string, force = false): Promise<Contact | null> {
   const pending = contactDetailLoads.get(id)
   if (pending) return pending
@@ -692,7 +716,7 @@ export function loadContactDetails(id: string, force = false): Promise<Contact |
   if (!force && target.status === 'ready' && target.data && contactMatchesIndex(target.data)) {
     return Promise.resolve(target.data)
   }
-  contactDetails.set(id, target)
+  storeContactDetails(id, target)
   target.status = 'loading'
   target.error = ''
   const current = () => contactDetails.get(id) === target
@@ -1424,7 +1448,7 @@ export async function saveContact(input: ContactInput, id?: string): Promise<Con
   if (matches) {
     updateListedContact(saved)
     contactDetailLoads.delete(saved.id)
-    contactDetails.set(saved.id, reactive({ status: 'ready', data: saved, error: '' }))
+    storeContactDetails(saved.id, reactive({ status: 'ready', data: saved, error: '' }))
   }
   const refresh = refreshContactIndex()
   if (!matches && !contactIndexRefreshHolds) {

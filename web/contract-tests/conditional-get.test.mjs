@@ -48,6 +48,28 @@ test('conditional collection GET reuses only the current authentication memory c
   }
 })
 
+test('a tab holds one response per list, however many pages and searches it has seen', async t => {
+  const revalidated = []
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const path = String(input)
+    const known = new Headers(init?.headers).get('If-None-Match')
+    if (known) revalidated.push(path)
+    if (known) return new Response(null, { status: 304 })
+    const { meta } = emptyContacts
+    return Response.json({ contacts: [], threads: [], meta }, { headers: { ETag: `"${path}"` } })
+  })
+  t.after(rotateAuthenticationRequestScope)
+  await gateway.listThreads()
+  for (const q of ['a', 'al', 'ale']) await gateway.listContacts({ q })
+  assert.deepEqual(revalidated, [])
+
+  await gateway.listContacts({ q: 'ale' })
+  await gateway.listThreads()
+  assert.deepEqual(revalidated, ['/api/v1/contacts?q=ale', '/api/v1/messages/threads'])
+  await gateway.listContacts({ q: 'a' })
+  assert.equal(revalidated.length, 2, 'the response to an earlier search was let go')
+})
+
 test('the contact index reuses parsed entries for a 304 and drops them at authentication rotation', async t => {
   const contact = {
     id: 'contact-1', display_name: 'Test contact', revision: 1, preferred_line_id: '', phones: []
