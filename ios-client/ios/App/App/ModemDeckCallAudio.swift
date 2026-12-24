@@ -639,7 +639,11 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
                       let call = state.calls.first(where: { $0.id == self.callID }), call.controlState == "owned" else {
                     self.failMedia(ModemDeckCallAudioError.callEnded); return
                 }
-                if call.phase == "active", call.mediaAvailable, Date() < deadline { self.openSocket(); return }
+                if call.phase == "active", call.mediaAvailable, Date() < deadline {
+                    self.applyRuntimeState(phase: call.phase)
+                    self.openSocket()
+                    return
+                }
                 if self.preparationCommitted, ["dialing", "connecting", "ringing-out"].contains(call.phase) {
                     // The server has no audio before the other side answers, so none is missing.
                     self.publishMediaState("connecting")

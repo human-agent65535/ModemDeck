@@ -47,6 +47,10 @@ final class Owner {
     var reconnectAttempts = 0, reconnectTimeout: DispatchWorkItem?
     var connectCompletion: (() -> Void)?
     var failures: [Error] = [], opened = 0, mediaStates: [String] = []
+    final class Ringback { var on = true; func setEnabled(_ enabled: Bool) { on = enabled } }
+    let ringback = Ringback()
+    var reportedActive = false, shownAsConnected = 0
+    lazy var onBecameActive: (@MainActor () -> Void)? = { [unowned self] in shownAsConnected += 1 }
     /// What the server lists: nil while it cannot be reached.
     var calls: String? = ""
 
@@ -82,6 +86,8 @@ final class Owner {
             precondition(owner.failures.isEmpty && owner.opened == 0, "the modem needs a moment to provide audio")
             owner.list("active", media: true); owner.queue.advance(1)
             precondition(owner.failures.isEmpty && owner.opened == 1, "audio connects once the other side has answered")
+            RunLoop.main.run(until: Foundation.Date().addingTimeInterval(0.05))
+            precondition(owner.shownAsConnected == 1 && !owner.ringback.on, "the call is shown as connected and stops ringing")
         }
         // The server cannot be reached any more.
         do {
