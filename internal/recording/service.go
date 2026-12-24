@@ -579,7 +579,8 @@ func (s *Service) ReconcileAuthoritativeCalls(
 			State:          state,
 		}
 		if call.Phase == callphase.Active && state.Enabled && call.MediaAvailable {
-			if state.Status == store.RecordingStatePending {
+			switch state.Status {
+			case store.RecordingStatePending, store.RecordingStateReady:
 				if startErr := s.startTarget(target); startErr != nil {
 					result = errors.Join(result, startErr)
 				}

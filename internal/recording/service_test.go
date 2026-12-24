@@ -545,6 +545,65 @@ func TestServiceMediaUnavailableRemainsPendingUntilCallEnds(t *testing.T) {
 	}
 }
 
+func TestServiceRecordsAgainAfterInterruptionDuringCall(t *testing.T) {
+	for _, interruption := range []struct {
+		name  string
+		calls func(store.Call) []store.Call
+	}{
+		{"audio unavailable", func(call store.Call) []store.Call {
+			call.MediaAvailable = false
+			return []store.Call{call}
+		}},
+		{"call missing from the snapshot", func(store.Call) []store.Call { return nil }},
+	} {
+		t.Run(interruption.name, func(t *testing.T) {
+			fixture := newServiceFixture(t, nil)
+			ctx := context.Background()
+			applyServiceTestCall(t, fixture.repository, "call-interruption", "", "incoming", true)
+			if _, err := fixture.repository.SetCallRecordingEnabled(ctx, "call-interruption", true); err != nil {
+				t.Fatal(err)
+			}
+			calls, err := fixture.repository.ActiveCalls(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recordFrame := func() {
+				t.Helper()
+				if err := fixture.publish(ctx, calls); err != nil {
+					t.Fatal(err)
+				}
+				writer := receiveWriter(t, fixture.writers.created)
+				endpoint := fixture.opener.endpoint
+				endpoint.capture <- make([]byte, endpoint.format.FrameBytes())
+				select {
+				case <-writer.writes:
+				case <-time.After(recordingTestTimeout):
+					t.Fatal("recording frame was not written")
+				}
+			}
+
+			recordFrame()
+			if err := fixture.publish(ctx, interruption.calls(calls[0])); err != nil {
+				t.Fatal(err)
+			}
+			recordFrame()
+			if err := fixture.publish(ctx, nil); err != nil {
+				t.Fatal(err)
+			}
+
+			segments, err := fixture.repository.RecordingSegments(ctx, "call-interruption")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(segments) != 2 ||
+				segments[0].Status != store.RecordingSegmentReady || segments[0].DurationMS != 20 ||
+				segments[1].Status != store.RecordingSegmentReady || segments[1].DurationMS != 20 {
+				t.Fatalf("segments = %+v, want the audio from before and after the interruption", segments)
+			}
+		})
+	}
+}
+
 func TestServiceWriterBackpressureFailsSegmentWithoutRetry(t *testing.T) {
 	fixture := newServiceFixture(t, ErrBackpressure)
 	applyServiceTestCall(t, fixture.repository, "call-backpressure", "", "incoming", true)
@@ -1741,6 +1800,9 @@ func (o *recordingEndpointOpener) Open(
 	callmedia.ActiveCall,
 ) (callmedia.MediaEndpoint, error) {
 	o.opens.Add(1)
+	if o.endpoint.closeCalls.Load() > 0 {
+		o.endpoint = newRecordingEndpoint(o.endpoint.format)
+	}
 	return o.endpoint, nil
 }
 
