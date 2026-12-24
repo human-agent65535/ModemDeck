@@ -2611,18 +2611,6 @@ extension ModemDeckPresentedCall {
     }
 }
 
-extension ModemDeckPresentedCall {
-    /// A test call, or any call before the bootstrap has loaded, may always be rejected or
-    /// hung up; otherwise the call's line must offer it.
-    func canReject(on line: ModemDeckLine?, bootstrapLoaded: Bool) -> Bool {
-        testCall || !bootstrapLoaded || line?.capabilities?.rejectCall == true
-    }
-
-    func canHangup(on line: ModemDeckLine?, bootstrapLoaded: Bool) -> Bool {
-        testCall || !bootstrapLoaded || line?.capabilities?.hangupCall == true
-    }
-}
-
 private func modemDeckCallLine(_ call: ModemDeckPresentedCall, in bootstrap: ModemDeckBootstrap?) -> ModemDeckLine? {
     bootstrap?.liveLine(id: call.lineID, singleLineFallback: true)
 }
@@ -2639,15 +2627,6 @@ struct ModemDeckMiniCallBar: View {
     private var activeDate: Date? { call.activeAt.flatMap { ModemDeckDateText.date($0) } }
     private var name: String { call.displayName.isEmpty ? call.remoteNumber : call.displayName }
     private var line: ModemDeckLine? { modemDeckCallLine(call, in: controller.bootstrap) }
-
-    /// Unlike `line`, the line here is looked up without the single-line fallback.
-    private var canEnd: Bool {
-        let line = controller.bootstrap?.liveLine(id: call.lineID, singleLineFallback: false)
-        let loaded = controller.bootstrap != nil
-        return call.state == "ringing" && call.direction == "incoming"
-            ? call.canReject(on: line, bootstrapLoaded: loaded)
-            : call.canHangup(on: line, bootstrapLoaded: loaded)
-    }
 
     private var endLabel: String {
         endedCall == nil ? controller.text("挂断", "End call") : controller.text("关闭结束结果", "Close call result")
@@ -2751,7 +2730,7 @@ struct ModemDeckMiniCallBar: View {
                 .frame(width: ModemDeckLayout.controlHitSize, height: ModemDeckLayout.controlHitSize)
                 .contentShape(Rectangle())
             }
-            .disabled(endedCall == nil && (!canEnd || callController.ending))
+            .disabled(endedCall == nil && callController.ending)
             .accessibilityLabel(endLabel)
             .accessibilityIdentifier("call-mini-end")
             .padding(.trailing, ModemDeckSpacing.xs)
@@ -2830,14 +2809,6 @@ struct ModemDeckActiveCallView: View {
         return bootstrap.capabilities.wssAudio &&
             callLine?.capabilities?.answerCall == true &&
             callLine?.capabilities?.media == true
-    }
-
-    private var canReject: Bool {
-        call.canReject(on: callLine, bootstrapLoaded: controller.bootstrap != nil)
-    }
-
-    private var canHangup: Bool {
-        call.canHangup(on: callLine, bootstrapLoaded: controller.bootstrap != nil)
     }
 
     private var canSendDTMF: Bool {
@@ -3223,7 +3194,7 @@ struct ModemDeckActiveCallView: View {
             } else if isIncomingRinging {
                 ModemDeckCallPrimaryAction(
                     title: callController.ending ? controller.text("正在结束…", "Ending…") : controller.text("拒绝", "Decline"), icon: "phone.down.fill", color: .mdCallEnd,
-                    busy: callController.ending, disabled: callController.ending || !canReject
+                    busy: callController.ending, disabled: callController.ending
                 ) { Task { await callController.end() } }
                 .accessibilityIdentifier("call-decline")
                 ModemDeckCallPrimaryAction(
@@ -3234,7 +3205,7 @@ struct ModemDeckActiveCallView: View {
             } else {
                 ModemDeckCallPrimaryAction(
                     title: callController.ending ? controller.text("正在结束…", "Ending…") : controller.text("挂断", "End"), icon: "phone.down.fill", color: .mdCallEnd,
-                    busy: callController.ending, disabled: callController.ending || !canHangup
+                    busy: callController.ending, disabled: callController.ending
                 ) { Task { await callController.end() } }
                 .accessibilityIdentifier("call-end")
             }

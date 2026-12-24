@@ -38,11 +38,11 @@ final class ModemDeckRuntimeCallStream {
     }
 }
 /// The section of a state event, and of the start-up data, that describes the lines.
-func communication(state: String?, dial: Bool) -> String {
+func communication(state: String?, dial: Bool, connected: Bool = true) -> String {
     let line = state.map {
         #"{"id":"line","phone_number":"","operator":"Carrier","serving_operator_name":"","registration_state":"home","roaming":false,"device_name":"","line_label":"Work","state":"\#($0)","capabilities":{"dial":\#(dial)}}"#
     } ?? ""
-    return #""communication":{"capabilities":{"agent_connected":true,"dial":\#(dial),"message":true,"wss_audio":true,"device_control":true,"volte_control":true,"vowifi_control":true},"lines":[\#(line)],"line_catalog":[\#(line)]},"#
+    return #""communication":{"capabilities":{"agent_connected":\#(connected),"dial":\#(dial),"message":true,"wss_audio":true,"device_control":true,"volte_control":true,"vowifi_control":true},"lines":[\#(line)],"line_catalog":[\#(line)]},"#
 }
 // INSERT_PRODUCT_METHODS
 @main struct Tests {
@@ -72,7 +72,11 @@ func communication(state: String?, dial: Bool) -> String {
         events.emit(revision: 4, durable: 1) // an event about something else
         events.emit(revision: 2, durable: 1, communication: communication(state: "registered", dial: true)) // a late one
         precondition(open.bootstrap!.lines.map(\.state) == ["searching"])
-        events.emit(revision: 5, durable: 1, communication: communication(state: nil, dial: false)) // the modem was unplugged
+        events.emit(revision: 5, durable: 1, communication: communication(state: "registered", dial: true))
+        events.emit(revision: 6, durable: 1, communication: communication(state: "", dial: false, connected: false))
+        precondition(open.bootstrap!.lines.map(\.state) == ["registered"] && open.bootstrap!.capabilities.dial,
+                     "a server that cannot read the modems for a moment knows nothing new about the lines")
+        events.emit(revision: 7, durable: 1, communication: communication(state: nil, dial: false)) // the modem was unplugged
         precondition(open.bootstrap!.lines.isEmpty)
         open.stopRuntimeEvents()
 

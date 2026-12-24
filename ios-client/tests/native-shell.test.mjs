@@ -462,6 +462,12 @@ test('native notifications refresh foreground data, deep-link taps, and shield p
   assert.match(session, /func openMessage\(threadKey:/)
 })
 
+test('a call on the screen can be ended or declined whatever its line reports', async () => {
+  const calls = await source('ios/App/App/ModemDeckCallViews.swift')
+  for (const button of ['call-end', 'call-decline', 'call-mini-end']) assert.match(calls, new RegExp(`accessibilityIdentifier\\("${button}"\\)`))
+  assert.doesNotMatch(calls, /hangupCall|rejectCall/)
+})
+
 test('native pairing and push retries preserve server ownership boundaries', async () => {
   const [native, session, api] = await Promise.all([
     source('ios/App/App/ModemDeckNative.swift'),

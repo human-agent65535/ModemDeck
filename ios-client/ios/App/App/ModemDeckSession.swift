@@ -499,7 +499,10 @@ final class ModemDeckSessionController: ObservableObject {
         do {
             let news = try runtimeWatermark.accept(data)
             runtimeReconnectAttempts = 0
-            if let communication = news?.event.communication, let current = bootstrap {
+            // While the server cannot read the modems it reports every line as unable to do anything.
+            // What was known before is the better answer, above all during a call.
+            if let communication = news?.event.communication, communication.capabilities.agentConnected,
+               let current = bootstrap {
                 let next = ModemDeckBootstrap(
                     capabilities: communication.capabilities, lines: communication.lines,
                     lineCatalog: communication.lineCatalog,
