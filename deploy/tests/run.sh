@@ -18,6 +18,7 @@ docker run --rm \
     --entrypoint node \
     "$(sed -n 's/^ARG NODE_IMAGE=//p' "${repo_dir}/Dockerfile")" \
     /workspace/deploy/tests/release-manifest-verifier-test.mjs
+"${tests_dir}/web-access-log-test.sh"
 "${tests_dir}/install-check-test.sh"
 # Exercise the release installer with Debian 12's default awk.
 docker run --rm --network none --read-only --user 65534:65534 \
