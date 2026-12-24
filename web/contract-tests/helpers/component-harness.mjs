@@ -26,6 +26,7 @@ function createTestNode(fields) {
     focus() {},
     select() {},
     querySelector: () => null,
+    querySelectorAll: () => [],
     contains(other) {
       // A template ref holds a reactive proxy of the node, so compare raw objects.
       const self = toRaw(this)
@@ -44,10 +45,10 @@ function createTestNode(fields) {
 }
 
 // A renderer over test nodes, so components run their real setup, template
-// and lifecycle without a browser.
+// and lifecycle without a browser. Dialogs render into `body`.
 export function createTestRenderer() {
   const body = createTestNode({ tag: 'body' })
-  return createRenderer({
+  const renderer = createRenderer({
     querySelector: selector => selector === 'body' ? body : null,
     createElement: tag => createTestNode({ tag }),
     createText: text => createTestNode({ text }),
@@ -72,6 +73,7 @@ export function createTestRenderer() {
     },
     patchProp(target, key, _previous, next) { target.props[key] = next }
   })
+  return { ...renderer, body }
 }
 
 export function findNodes(root, predicate, found = []) {
@@ -144,8 +146,9 @@ export async function loadComponent(url, { globals = {}, components = {} } = {})
 
 export function mountComponent(component, { slots = {}, props = {}, plugins = [] } = {}) {
   const container = createTestNode()
-  const app = createTestRenderer().createApp({ render: () => h(component, props, slots) })
+  const { body, createApp } = createTestRenderer()
+  const app = createApp({ render: () => h(component, props, slots) })
   for (const plugin of plugins) app.use(plugin)
   app.mount(container)
-  return { app, container, unmount: () => app.unmount() }
+  return { app, container, body, unmount: () => app.unmount() }
 }

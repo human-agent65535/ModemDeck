@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { trafficLineState } from '../src/components/trafficLineState.ts'
+import { i18n } from '../src/i18n/index.ts'
+import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
+import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
 const appShell = readFileSync(new URL('../src/components/AppShell.vue', import.meta.url), 'utf8')
 const router = readFileSync(new URL('../src/router/index.ts', import.meta.url), 'utf8')
@@ -197,4 +200,65 @@ test('traffic reports stale and exhausted synchronization without verbose detail
   assert.match(trafficView, /t\('traffic\.syncExhausted'\)/)
   assert.match(trafficView, /current\.apply_pending/)
   assert.match(trafficView, /current\.apply_exhausted/)
+})
+
+test('Escape or a click beside the proxy editor asks before the input is lost', async t => {
+  // Text fields ask the page which of them has focus.
+  const page = {
+    document: { activeElement: null, querySelector: () => null }, Document: class {}, ShadowRoot: class {}
+  }
+  const previous = Object.keys(page).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)])
+  Object.assign(globalThis, page)
+  const component = name => new URL(`../src/components/${name}.vue`, import.meta.url)
+  const Editor = await loadComponent(component('ProxyEditorModal'), {
+    components: { './OverlayDialog.vue': await loadComponent(component('OverlayDialog')) }
+  })
+  const closed = []
+  const view = mountComponent(Editor, {
+    props: { open: true, lines: [], initialLineId: 'line-1', onClose: () => closed.push(true) },
+    plugins: [i18n]
+  })
+  t.after(() => {
+    answerConfirmation(false)
+    view.unmount()
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete globalThis[name]
+    }
+  })
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  await settle()
+  const [dialog] = findNodes(view.body, node => node.props?.role === 'dialog')
+  const [address] = findNodes(view.body, node => node.tag === 'input' && node.props.placeholder === '127.0.0.1')
+  const enter = async value => {
+    address.value = value
+    address.dispatchEvent({ type: 'input', target: address })
+    await settle()
+  }
+  const dismissals = {
+    Escape: () => dialog.props.onKeydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} }),
+    'a click beside it': () => dialog.parent.props.onMousedown({ target: dialog.parent, currentTarget: dialog.parent })
+  }
+
+  for (const [how, dismiss] of Object.entries(dismissals)) {
+    await enter('127.0.0.1')
+    closed.length = 0
+    dismiss()
+    await settle()
+    assert.equal(confirmationState.request, null, `${how}: nothing was entered`)
+    assert.equal(closed.length, 1, how)
+
+    await enter('10.0.0.8')
+    dismiss()
+    await settle()
+    assert.ok(confirmationState.request, how)
+    answerConfirmation(false)
+    await settle()
+    assert.equal(closed.length, 1, `${how}: the editor stays open`)
+    dismiss()
+    await settle()
+    answerConfirmation(true)
+    await settle()
+    assert.equal(closed.length, 2, how)
+  }
 })

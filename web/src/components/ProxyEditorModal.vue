@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from '@lucide/vue'
 import type { LineSummary, ProxyInstance, ProxyMode } from '../api/types'
@@ -41,24 +41,22 @@ const form = reactive<ProxyDraft>({
   password: ''
 })
 const localError = reactive({ message: '' })
+const initialForm = ref('')
+const dirty = computed(() => props.open && JSON.stringify(form) !== initialForm.value)
 
 const title = computed(() => (props.proxy ? t('proxy.edit') : t('proxy.add')))
 const visibleError = computed(() => localError.message || props.error)
 
 function resetForm(): void {
   localError.message = ''
-  if (props.proxy) {
-    Object.assign(form, {
-      line_id: props.proxy.line_id,
-      mode: props.proxy.mode,
-      listen_address: props.proxy.listen_address,
-      listen_port: props.proxy.listen_port,
-      username: props.proxy.username,
-      password: ''
-    })
-    return
-  }
-  Object.assign(form, {
+  Object.assign(form, props.proxy ? {
+    line_id: props.proxy.line_id,
+    mode: props.proxy.mode,
+    listen_address: props.proxy.listen_address,
+    listen_port: props.proxy.listen_port,
+    username: props.proxy.username,
+    password: ''
+  } : {
     line_id: props.initialLineId,
     mode: 'socks5' as ProxyMode,
     listen_address: '127.0.0.1',
@@ -66,6 +64,7 @@ function resetForm(): void {
     username: '',
     password: ''
   })
+  initialForm.value = JSON.stringify(form)
 }
 
 function close(): void {
@@ -140,6 +139,7 @@ watch(
     :label="title"
     :describedby="visibleError ? 'proxy-editor-error' : undefined"
     initial-focus='button[aria-haspopup="listbox"]:not([disabled])'
+    :guard-close="dirty"
     @close="close"
   >
     <div class="proxy-modal">
