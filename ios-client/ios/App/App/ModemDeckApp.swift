@@ -405,6 +405,14 @@ extension ModemDeckSessionController {
     func messageTimeText(_ value: String) -> String {
         ModemDeckDateText.time(value, locale: dateLocale)
     }
+
+    /// What a message shows as its text. Some messages, such as an MMS notification, have none.
+    func messageText(_ content: String?) -> String {
+        guard let content, !content.isEmpty else {
+            return text("没有文字内容，可能是彩信", "No text. It may be an MMS.")
+        }
+        return content
+    }
 }
 
 /// Reads and writes ISO 8601 timestamps, with or without fractional seconds. Each value

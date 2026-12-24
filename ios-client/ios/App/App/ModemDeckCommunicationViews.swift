@@ -2232,7 +2232,7 @@ struct ModemDeckMessageThreadRow: View {
                             .font(.caption.weight(.medium))
                             .foregroundColor(.mdMuted)
                     }
-                    Text(thread.lastContent ?? "")
+                    Text(controller.messageText(thread.lastContent))
                         .font(.footnote.weight(unread ? .medium : .regular))
                         .foregroundColor(.mdMuted)
                         .lineLimit(1)
@@ -3068,9 +3068,10 @@ private struct ModemDeckMessageBubble: View {
             HStack {
                 if !message.incoming { Spacer(minLength: 48) }
                 VStack(alignment: message.incoming ? .leading : .trailing, spacing: 4) {
-                    Text(message.content)
+                    Text(controller.messageText(message.content))
                         .font(.body)
-                        .foregroundColor(message.incoming ? .mdText : .mdOnAccent)
+                        .italic(message.content.isEmpty)
+                        .foregroundColor(message.incoming ? (message.content.isEmpty ? .mdMuted : .mdText) : .mdOnAccent)
                         .textSelection(.enabled)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 9)
@@ -3104,7 +3105,7 @@ private struct ModemDeckMessageBubble: View {
             message.incoming
                 ? controller.text("收到", "Received")
                 : controller.text("发出", "Sent"),
-            message.content,
+            controller.messageText(message.content),
             controller.dateText(message.timestamp),
             deliveryText
         ].compactMap { $0 }.joined(separator: ", "))
