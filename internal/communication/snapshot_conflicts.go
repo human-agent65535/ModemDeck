@@ -69,7 +69,8 @@ func quarantineDuplicateSubscriptionAttachments(
 		}
 		registered := make([]int, 0, len(group))
 		for _, index := range group {
-			if subscriptionAttachmentRegistered(snapshot.Lines[index]) {
+			line := snapshot.Lines[index]
+			if registration.InService(line.State, line.RegistrationState, line.EmergencyOnly) {
 				registered = append(registered, index)
 			}
 		}
@@ -150,17 +151,6 @@ func subscriptionAttachmentIdentities(line agentclient.Line) []string {
 		}
 	}
 	return identities
-}
-
-func subscriptionAttachmentRegistered(line agentclient.Line) bool {
-	if line.EmergencyOnly {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(line.State)) {
-	case "connected", "registered":
-		return true
-	}
-	return registration.Parse(line.RegistrationState).Registered()
 }
 
 func quarantineSubscription(line agentclient.Line) agentclient.Line {

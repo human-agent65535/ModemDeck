@@ -76,7 +76,7 @@ func (a adapters) Lines(ctx context.Context) ([]telegram.Line, error) {
 			CapabilitiesKnown: capabilitiesKnown,
 			SMSAvailable:      line.Capabilities.SendMessage,
 			CallAvailable:     line.Capabilities.Dial,
-			Available:         lineAvailable(line.State),
+			Available:         registration.InService(line.State, line.RegistrationState, line.EmergencyOnly),
 		})
 	}
 	return result, nil
@@ -283,15 +283,6 @@ func lineLabel(line store.LineSummary) string {
 		}
 	}
 	return ""
-}
-
-func lineAvailable(state string) bool {
-	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "registered", "connected":
-		return true
-	default:
-		return false
-	}
 }
 
 // storedTime reads a stored time for a Telegram message. A value that cannot be

@@ -1,6 +1,7 @@
 package telegramruntime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"testing"
@@ -14,9 +15,11 @@ import (
 
 type smsAgent struct {
 	communication.Agent
-	accept   bool
-	refusal  error
-	requests []agentclient.SendMessageRequest
+	accept       bool
+	refusal      error
+	state        string
+	registration string
+	requests     []agentclient.SendMessageRequest
 }
 
 func (*smsAgent) Health(context.Context) (agentclient.Health, error) {
@@ -26,11 +29,12 @@ func (*smsAgent) Health(context.Context) (agentclient.Health, error) {
 	}, nil
 }
 
-func (*smsAgent) Snapshot(context.Context) (agentclient.Snapshot, error) {
+func (a *smsAgent) Snapshot(context.Context) (agentclient.Snapshot, error) {
 	return agentclient.Snapshot{
 		Revision: "snapshot-1", ObservedAt: time.Now().UTC(),
 		Lines: []agentclient.Line{{
-			ID: "line-1", State: "registered", EquipmentIdentifier: "990000000000001",
+			ID: "line-1", State: cmp.Or(a.state, "registered"), EquipmentIdentifier: "990000000000001",
+			RegistrationStateKnown: a.registration != "", RegistrationState: a.registration,
 			SIMIdentifier: "8901000000000000001", IMSI: "440500000000001",
 			Capabilities: agentclient.LineCapabilities{MessagingInterface: true, SendMessage: true},
 		}},
@@ -102,6 +106,29 @@ func TestBotSendsAnSMSOnce(t *testing.T) {
 	const want = "短信已提交发送：+818012345678"
 	if len(replies) != 2 || replies[0] != want || replies[1] != want {
 		t.Fatalf("replies = %q, want %q twice", replies, want)
+	}
+}
+
+// The state of a modem also tells what its mobile data does, which the state of
+// its registration does not.
+func TestBotSendsOnALineThatIsRegistered(t *testing.T) {
+	for _, test := range []struct {
+		state, registration string
+		want                int
+	}{
+		{"connecting", "home", 1},
+		{"disconnecting", "roaming", 1},
+		{"connected", "roaming", 1},
+		{"searching", "searching", 0},
+		{"enabled", "emergency-only", 0},
+	} {
+		t.Run(test.state+" "+test.registration, func(t *testing.T) {
+			agent := &smsAgent{accept: true, state: test.state, registration: test.registration}
+			replies := replyThroughBot(t, agent)
+			if len(agent.requests) != test.want {
+				t.Fatalf("messages given to the modem = %d, want %d; replies %q", len(agent.requests), test.want, replies)
+			}
+		})
 	}
 }
 

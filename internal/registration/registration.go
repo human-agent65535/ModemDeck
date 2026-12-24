@@ -52,3 +52,17 @@ func Parse(name string) State {
 func (s State) Registered() bool {
 	return s == Home || s == Roaming
 }
+
+// InService reports whether a line can be used for ordinary calls and messages.
+// The state of the modem alone does not tell: a registered line is "connecting"
+// or "disconnecting" while its mobile data is switched.
+func InService(modemState, registrationState string, emergencyOnly bool) bool {
+	if emergencyOnly {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(modemState)) {
+	case "connected", "registered":
+		return true
+	}
+	return Parse(registrationState).Registered()
+}
