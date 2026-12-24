@@ -6,7 +6,6 @@ export type PaginationState = {
   hasMore: boolean
   loadingMore: boolean
   error: string
-  pages: number
   generation: number
 }
 
@@ -16,7 +15,6 @@ export function paginationState(): PaginationState {
     hasMore: false,
     loadingMore: false,
     error: '',
-    pages: 0,
     generation: 0
   }
 }
@@ -27,39 +25,29 @@ export function resetPagination(state: PaginationState): void {
   state.hasMore = false
   state.loadingMore = false
   state.error = ''
-  state.pages = 0
 }
 
-export function acceptFirstPage(state: PaginationState, meta: PageMeta): void {
+export function acceptPage(state: PaginationState, meta: PageMeta): void {
   state.nextCursor = meta.next_cursor
   state.hasMore = meta.has_more
   state.loadingMore = false
   state.error = ''
-  state.pages = 1
 }
 
-export function acceptNextPage(state: PaginationState, meta: PageMeta): void {
-  state.nextCursor = meta.next_cursor
-  state.hasMore = meta.has_more
-  state.loadingMore = false
-  state.error = ''
-  state.pages += 1
-}
-
-// The server returns no more rows than this for one request.
+// The server returns this many rows unless asked for more, and never more than the largest page.
+const PAGE = 50
 const LARGEST_PAGE = 200
 
 /**
- * Reads every row a list has loaded again. A refresh replaces them all, so that none stays
- * outdated, without taking away the pages somebody scrolled to.
+ * Reads every row a list has loaded again, and at least one page. A refresh replaces them all, so
+ * that none stays outdated, without taking away the pages somebody scrolled to.
  */
 export async function reloadPages<T>(
-  state: PaginationState,
   loaded: number,
   loader: (query: { cursor?: string; limit?: number }) => Promise<Page<T>>,
   prepend = false
 ): Promise<Page<T>> {
-  const wanted = state.pages > 1 ? loaded : 0
+  const wanted = loaded > PAGE ? loaded : 0
   let page = await loader(wanted ? { limit: Math.min(wanted, LARGEST_PAGE) } : {})
   let items = page.items
   while (page.meta.has_more && items.length < wanted) {
@@ -73,10 +61,8 @@ export async function reloadPages<T>(
 }
 
 export function acceptReloadedPages(state: PaginationState, meta: PageMeta): void {
-  const pages = Math.max(state.pages, 1)
   resetPagination(state)
-  acceptFirstPage(state, meta)
-  state.pages = pages
+  acceptPage(state, meta)
 }
 
 export function mergeUnique<T>(
@@ -130,7 +116,7 @@ export async function loadNextPage<T>(options: NextPageOptions<T>): Promise<T[] 
     target.data = options.prepend
       ? mergeUnique(page.items, target.data, options.identity)
       : mergeUnique(target.data, page.items, options.identity)
-    acceptNextPage(pagination, page.meta)
+    acceptPage(pagination, page.meta)
     return target.data
   } catch (error) {
     if (

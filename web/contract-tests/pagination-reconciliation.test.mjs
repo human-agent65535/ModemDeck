@@ -55,7 +55,7 @@ const lists = {
 }
 
 for (const [name, list] of Object.entries(lists)) {
-  test(`${name}: a change elsewhere keeps the pages that were loaded, and shows them as they are now`, async t => {
+  test(`${name}: a change elsewhere keeps the pages that were loaded, shows them as they are now, and fills a list that shrank`, async t => {
     const original = { ...gateway }
     t.after(() => {
       Object.assign(gateway, original)
@@ -91,5 +91,12 @@ for (const [name, list] of Object.entries(lists)) {
     rows = rows.slice(0, 20)
     await list.refresh()
     assert.deepEqual(ids(), rows.map(row => row.id))
+
+    rows = [...Array.from({ length: 100 }, (_, index) => {
+      const id = String(600 - index)
+      return { id, key: id, text: 'later' }
+    }), ...rows]
+    await list.refresh()
+    assert.deepEqual(ids(), rows.slice(0, 50).map(row => row.id))
   })
 }

@@ -35,7 +35,7 @@ import { playOutgoingMessageSound } from './browserSounds'
 import { contactNumberIdentity, defaultContactPhoneRegion, isContactPhoneCandidate } from '../utils/communicationAddress'
 import { compactPhoneSyntax, lineTagFallback, normalizedPhoneIdentity } from '../utils/lineIdentity'
 import {
-  acceptFirstPage,
+  acceptPage,
   acceptReloadedPages,
   loadNextPage as loadNextPageFrom,
   paginationState,
@@ -134,7 +134,7 @@ async function loadFirstPage<T>(
     ) return null
     target.data = page.items
     target.status = 'ready'
-    acceptFirstPage(pagination, page.meta)
+    acceptPage(pagination, page.meta)
     return target.data
   } catch (error) {
     if (
@@ -157,7 +157,7 @@ async function refreshPages<T>(
   const generation = workspaceGeneration
   const pageGeneration = pagination.generation
   try {
-    const page = await reloadPages(pagination, target.data.length, loader, prepend)
+    const page = await reloadPages(target.data.length, loader, prepend)
     if (
       generation !== workspaceGeneration ||
       pageGeneration !== pagination.generation

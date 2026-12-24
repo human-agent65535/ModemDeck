@@ -17,7 +17,7 @@ import {
   LocalizedError
 } from '../utils/errorMessage'
 import {
-  acceptFirstPage,
+  acceptPage,
   acceptReloadedPages,
   loadNextPage,
   paginationState,
@@ -556,7 +556,7 @@ export async function loadRecordingEntries(
     ) return null
     recordingCatalogState.data = page.items
     recordingCatalogState.status = 'ready'
-    acceptFirstPage(recordingCatalogPagination, page.meta)
+    acceptPage(recordingCatalogPagination, page.meta)
     return page.items
   } catch (error) {
     if (token !== recordingCatalogGeneration) return null
@@ -602,7 +602,6 @@ export async function refreshRecordingEntries(
   const currentQuery = recordingCatalogState.query
   try {
     const page = await reloadPages(
-      recordingCatalogPagination,
       recordingCatalogState.data.length,
       paging => gateway.listRecordings({ ...(currentQuery ? { q: currentQuery } : {}), ...paging })
     )

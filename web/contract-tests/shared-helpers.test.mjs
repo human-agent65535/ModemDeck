@@ -408,7 +408,7 @@ test('recording status keeps the catalog and per-call list rules', () => {
 function nextPageFixture(overrides = {}) {
   let generation = 0
   const pagination = Object.assign(paginationState(), {
-    nextCursor: 'c1', hasMore: true, pages: 1
+    nextCursor: 'c1', hasMore: true
   })
   const target = { status: 'ready', data: [{ id: 'a' }, { id: 'b' }] }
   const restarts = []
@@ -430,7 +430,7 @@ test('next-page loading appends unique items, guards its cursor, and restarts on
   assert.deepEqual(await loadNextPage(appended.options), [{ id: 'a' }, { id: 'b' }, { id: 'c' }])
   assert.deepEqual(
     { ...appended.pagination },
-    { nextCursor: 'c2', hasMore: false, loadingMore: false, error: '', pages: 2, generation: 0 }
+    { nextCursor: 'c2', hasMore: false, loadingMore: false, error: '', generation: 0 }
   )
   // Nothing more to load: the current data comes back and no request is made.
   let calls = 0
