@@ -44,6 +44,8 @@ private struct ModemDeckCallEndIntent: Codable {
 private final class ModemDeckCallEndOperation {
     enum Observation { case ended, owned, ringing, occupied, unknown }
     enum Outcome { case ended, handledElsewhere }
+    /// Hangs up only a call that is this device's, and leaves one that still rings to the others.
+    static let releaseVerb = "release"
     typealias Send = @MainActor (String, String, @escaping @MainActor (Result<Void, Error>) -> Void) -> Void
     typealias Read = @MainActor (@escaping @MainActor (Result<Observation, Error>) -> Void) -> Void
 
@@ -141,9 +143,13 @@ private final class ModemDeckCallEndOperation {
             switch result {
             case .success(.ended): self.complete(.ended)
             case .success(.occupied): self.complete(.handledElsewhere)
+            case .success(.ringing) where self.initialVerb == Self.releaseVerb: self.complete(.handledElsewhere)
             case .success(let state):
-                self.retry {
-                    if self.commandAccepted {
+                let sends = !self.commandAccepted && self.retries < self.retryDelays.count
+                // The next call has to wait until this one has ended, so the server is asked for
+                // as long as it still lists it.
+                self.retry(limited: false) {
+                    if !sends {
                         // A 2xx is command acceptance, not a terminal snapshot.
                         self.reconcile()
                     } else {
@@ -156,15 +162,15 @@ private final class ModemDeckCallEndOperation {
                 }
             case .failure(let error):
                 self.lastError = error
-                self.retry { self.reconcile() }
+                self.retry(limited: true) { self.reconcile() }
             }
         }
     }
 
-    private func retry(_ operation: @escaping () -> Void) {
+    private func retry(limited: Bool, _ operation: @escaping () -> Void) {
         guard !paused else { return }
-        guard retries < retryDelays.count else { pause(); return }
-        let delay = retryDelays[retries]
+        guard !limited || retries < retryDelays.count else { pause(); return }
+        let delay = retryDelays[min(retries, retryDelays.count - 1)]
         retries += 1
         scheduleGeneration += 1
         let generation = scheduleGeneration
@@ -2009,7 +2015,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
             switch result {
             case .failure(let error):
                 ModemDeckDiagnostics.shared.record(.callkit, "answer_failed", error: error)
-                self.sendEndCallAction(verb: "hangup", callUUID: uuid, reconcileFirst: true)
+                self.sendEndCallAction(verb: ModemDeckCallEndOperation.releaseVerb, callUUID: uuid, reconcileFirst: true)
                 self.answerRequestedCallUUIDs.remove(uuid)
                 self.finishProviderCallAction(action, result: .failure(error))
                 self.reportCallEnded(with: uuid, endedAt: Date(), reason: .failed)
