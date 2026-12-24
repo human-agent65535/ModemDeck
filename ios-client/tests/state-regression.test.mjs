@@ -292,6 +292,12 @@ test('WSS reconnect waits for successful owner cleanup and stops at its deadline
 })
 
 
+test('a call goes on when its audio connection drops while it rings', { skip: process.platform !== 'darwin' }, async () => {
+  const source = await readFile(new URL('../ios/App/App/ModemDeckCallAudio.swift', import.meta.url), 'utf8')
+  await verify('media-reconnect-stubs.swift', ['struct ModemDeckActiveCallsResponse:', 'private func transportFailed(',
+    'private func allowReconnect(', 'private func releaseForReconnect(', 'private func probeForReconnect('].map(marker => declaration(source, marker).replace('private func', 'func')))
+})
+
 test('repeated early ready/errors preserve the retry budget until duplex media stabilizes', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckCallAudio.swift', import.meta.url), 'utf8')
   await verify('media-health-stubs.swift', ['struct ModemDeckMediaRecoveryHealth {',
@@ -301,7 +307,8 @@ test('repeated early ready/errors preserve the retry budget until duplex media s
 
 test('transport failure accounts queued media and exhausted recovery reports failure rather than remote hangup', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckCallAudio.swift', import.meta.url), 'utf8')
-  await verify('media-transport-stubs.swift', [declaration(source, 'private func transportFailed(')])
+  await verify('media-transport-stubs.swift', ['private func transportFailed(', 'private func allowReconnect(']
+    .map(marker => declaration(source, marker)))
 })
 
 

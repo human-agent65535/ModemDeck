@@ -589,15 +589,7 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
         recordDroppedFrames(sendQueue.count, reason: .send)
         sendQueue.removeAll(); captureSamples.removeAll(); stopAudio()
         publishMediaState("reconnecting")
-        if reconnectDeadline == .distantPast {
-            reconnectDeadline = Date().addingTimeInterval(8)
-            let timeout = DispatchWorkItem { [weak self] in
-                guard let self, !self.stopped, self.reconnectDeadline != .distantPast else { return }
-                self.failMedia(ModemDeckCallAudioError.timedOut)
-            }
-            reconnectTimeout = timeout
-            queue.asyncAfter(deadline: .now() + 8, execute: timeout)
-        }
+        if reconnectDeadline == .distantPast { allowReconnect() }
         let deadline = connectCompletion == nil ? reconnectDeadline : min(connectDeadline, reconnectDeadline)
         let delay = min(2.0, 0.3 * pow(2, Double(reconnectAttempts)))
         guard reconnectAttempts < 4, Date().addingTimeInterval(delay + 1) < deadline else {
@@ -609,6 +601,17 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
             guard let self, !self.stopped else { return }
             self.releaseForReconnect(deadline: deadline)
         }
+    }
+    /// Gives the audio connection eight seconds from now to come back.
+    private func allowReconnect() {
+        reconnectTimeout?.cancel()
+        reconnectDeadline = Date().addingTimeInterval(8)
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, !self.stopped, self.reconnectDeadline != .distantPast else { return }
+            self.failMedia(ModemDeckCallAudioError.timedOut)
+        }
+        reconnectTimeout = timeout
+        queue.asyncAfter(deadline: .now() + 8, execute: timeout)
     }
     private func releaseForReconnect(deadline: Date) {
         guard !stopped else { return }
@@ -630,18 +633,22 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
         guard Date().addingTimeInterval(0.5) < deadline else { failMedia(ModemDeckCallAudioError.timedOut); return }
         request(path: activeCallsPath, method: "GET") { [weak self] result in
             guard let self, !self.stopped else { return }
-            switch result {
-            case .success(let data):
+            var next = (deadline: deadline, delay: 0.3)
+            if case .success(let data) = result {
                 guard let state = try? JSONDecoder().decode(ModemDeckActiveCallsResponse.self, from: data),
-                      let call = state.calls.first(where: { $0.id == self.callID }),
-                      (call.phase == "active" || (self.preparationCommitted && ["dialing", "ringing-out"].contains(call.phase))),
-                      call.controlState == "owned", call.mediaAvailable else {
+                      let call = state.calls.first(where: { $0.id == self.callID }), call.controlState == "owned" else {
                     self.failMedia(ModemDeckCallAudioError.callEnded); return
                 }
-                guard Date() < deadline else { self.failMedia(ModemDeckCallAudioError.timedOut); return }
-                self.openSocket()
-            case .failure:
-                self.queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.probeForReconnect(deadline: deadline) }
+                if call.phase == "active", call.mediaAvailable, Date() < deadline { self.openSocket(); return }
+                if self.preparationCommitted, ["dialing", "connecting", "ringing-out"].contains(call.phase) {
+                    // The server has no audio before the other side answers, so none is missing.
+                    self.publishMediaState("connecting")
+                    self.allowReconnect()
+                    next = (self.reconnectDeadline, 1)
+                }
+            }
+            self.queue.asyncAfter(deadline: .now() + next.delay) { [weak self, next] in
+                self?.probeForReconnect(deadline: next.deadline)
             }
         }
     }
