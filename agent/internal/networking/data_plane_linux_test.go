@@ -42,7 +42,8 @@ type fakeNetlinkController struct {
 
 func (fake *fakeNetlinkController) LinkByName(name string) (netlink.Link, error) {
 	if fake.link == nil || fake.link.Attrs().Name != name {
-		return nil, unix.ENODEV
+		// The error that the library itself returns for a missing interface.
+		return netlink.LinkByName("no-such-link")
 	}
 	return fake.link, nil
 }

@@ -2068,7 +2068,9 @@ func linkForApplied(
 }
 
 func isMissingNetlinkObject(err error) bool {
-	return errors.Is(err, unix.ENOENT) ||
+	var noLink netlink.LinkNotFoundError
+	return errors.As(err, &noLink) ||
+		errors.Is(err, unix.ENOENT) ||
 		errors.Is(err, unix.ENODEV) ||
 		errors.Is(err, unix.ESRCH)
 }
