@@ -4,16 +4,27 @@ struct ModemDeckContact { let preferredLineId: String? }
 
 // INSERT_PRODUCT_METHODS
 
+@MainActor final class Calls {
+    var call: String?, started: [String] = []
+    func start(lineID: String, number: String, displayName: String, recording: Bool?) async { started.append("\(number) from \(lineID)") }
+}
 @MainActor final class Controller {
-    var bootstrap: ModemDeckBootstrap?
+    var bootstrap: ModemDeckBootstrap?, dialDraft = Draft(), dialRequestRevision = 0, isOnline = true
+    let callController = Calls()
     // INSERT_CONTROLLER_METHODS
 }
 @MainActor final class Draft { var number = "", selectedLineID = "", lineSelectionOverridden = false }
 @MainActor final class Dialer {
-    let controller: Controller, draft = Draft()
+    let controller: Controller
+    var draft: Draft { controller.dialDraft }
     var matchedContact: ModemDeckContact?
     init(_ controller: Controller) { self.controller = controller }
     // INSERT_DIALER_METHODS
+}
+@MainActor final class DirectMessage {
+    let controller: Controller, preferredLineID: String?
+    init(_ controller: Controller, preferredLineID: String?) { self.controller = controller; self.preferredLineID = preferredLineID }
+    // INSERT_DIRECT_MESSAGE_METHODS
 }
 @MainActor final class NewMessage {
     let controller: Controller
@@ -28,7 +39,8 @@ struct ModemDeckContact { let preferredLineId: String? }
     let controller = Controller()
     lazy var dialer = Dialer(controller)
     lazy var message = NewMessage(controller)
-    init() { set(["A": .works, "B": .works]); dialer.chooseLine(); message.chooseLine() }
+    let defaultLine: String
+    init(default line: String = "A") { defaultLine = line; set(["A": .works, "B": .works]); dialer.chooseLine(); message.chooseLine() }
     func set(_ states: [String: Line]) {
         let all = states.keys.sorted().map { id in
             let works = states[id] == .works
@@ -43,14 +55,51 @@ struct ModemDeckContact { let preferredLineId: String? }
             capabilities: .init(agentConnected: true, dial: true, message: true, wssAudio: true, deviceControl: true,
                                 volteControl: true, vowifiControl: true, unavailableReasons: nil),
             lines: all.filter { states[$0.id] != .unplugged }, lineCatalog: all,
-            lineSettings: .init(defaultLineId: "A", revision: 1), systemSettings: .init(language: "auto", revision: 1))
+            lineSettings: .init(defaultLineId: defaultLine, revision: 1), systemSettings: .init(language: "auto", revision: 1))
         if dialer.lines.map(\.id) != calls { dialer.chooseLine() }
         if message.lines.map(\.id) != messages { message.chooseLine() }
     }
 }
 
 @main struct Tests {
-    @MainActor static func main() {
+    /// "Call" on a call, a recording, a conversation or a contact that belongs to line B.
+    @MainActor static func callsBack(while trouble: App.Line) async {
+        let app = App(), controller = app.controller
+        await controller.startCall(lineID: "B", number: "0311112222", displayName: "")
+        precondition(controller.callController.started == ["0311112222 from B"] && controller.dialRequestRevision == 0)
+
+        app.set(["A": .works, "B": trouble])
+        await controller.startCall(lineID: "B", number: "0322223333", displayName: "")
+        precondition(controller.callController.started.count == 1, "nothing goes out from another SIM")
+        precondition(controller.dialRequestRevision == 1 && controller.dialDraft.number == "0322223333", "the dialer opens with the number")
+        app.dialer.chooseLine()
+        precondition(controller.dialDraft.selectedLineID == "B" && app.dialer.selectedLine == nil, "and shows which line cannot call")
+
+        // The system asks for another call (from Phone Recents). It names no line, so the app proposes one.
+        controller.requestDial(number: "0344445555"); app.dialer.chooseLine()
+        precondition(controller.dialRequestRevision == 2 && app.dialer.selectedLine?.id == "A")
+    }
+
+    @MainActor static func main() async {
+        await callsBack(while: .doesNotAnswer)
+        await callsBack(while: .unplugged)
+
+        // A contact that follows the default line, which is not the first one.
+        let follows = App(default: "B"), calls = follows.controller.callController
+        precondition(follows.dialer.selectedLine?.id == "B", "the dialer proposes the default line")
+        precondition(DirectMessage(follows.controller, preferredLineID: "").defaultLine?.id == "B")
+        await follows.controller.startCall(lineID: "", number: "0366667777", displayName: "")
+        precondition(calls.started == ["0366667777 from B"])
+        follows.set(["A": .works, "B": .doesNotAnswer])
+        await follows.controller.startCall(lineID: "", number: "0377778888", displayName: "")
+        follows.dialer.chooseLine()
+        precondition(calls.started.count == 1 && follows.dialer.selectedLine?.id == "A", "the dialer proposes another line first")
+
+        // Nobody chose a default line.
+        let any = App(default: "")
+        await any.controller.startCall(lineID: "", number: "0388889999", displayName: "")
+        precondition(any.controller.callController.started == ["0388889999 from A"])
+
         for trouble in [App.Line.doesNotAnswer, .unplugged] {
             // The user picked line B and has not called or sent yet.
             let app = App()

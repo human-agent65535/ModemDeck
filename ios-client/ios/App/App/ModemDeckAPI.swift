@@ -367,6 +367,13 @@ struct ModemDeckLine: Codable, Identifiable, Hashable {
     }
 }
 
+extension Collection where Element == ModemDeckLine {
+    /// The first of the preferred lines that is among these, or else any of these.
+    func preferring(_ ids: String?...) -> ModemDeckLine? {
+        ids.lazy.compactMap { id in first { $0.id == id } }.first ?? first
+    }
+}
+
 struct ModemDeckLineSettings: Codable, Equatable {
     let defaultLineId: String
     let revision: Int

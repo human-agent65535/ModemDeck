@@ -231,9 +231,22 @@ final class ModemDeckSessionController: ObservableObject {
         }
     }
 
+    /// The line to propose for a call: the preferred one, the default one, or any that can call now.
     func voiceDialLine(preferredID: String?) -> ModemDeckLine? {
-        let preferredID = preferredID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return voiceDialLines.first(where: { $0.id == preferredID }) ?? voiceDialLines.first
+        voiceDialLines.preferring(preferredID, bootstrap?.lineSettings.defaultLineId)
+    }
+
+    /// Calls from the line that a call, a conversation or a contact belongs to, or from the default line.
+    /// If that line cannot call now, the dialer opens instead: the call would go out from another SIM.
+    func startCall(lineID: String?, number: String, displayName: String) async {
+        guard isOnline else { return }
+        let own = lineID ?? ""
+        let wanted = own.isEmpty ? bootstrap?.lineSettings.defaultLineId ?? "" : own
+        guard let line = voiceDialLines.first(where: { wanted.isEmpty || $0.id == wanted }) else {
+            requestDial(number: number, lineID: own)
+            return
+        }
+        await callController.start(lineID: line.id, number: number, displayName: displayName, recording: nil)
     }
 
     func start() async {
@@ -667,13 +680,15 @@ final class ModemDeckSessionController: ObservableObject {
         await resetAfterRevocation()
     }
 
-    /// Puts a number the system asked this app to call into the dialer and asks the
-    /// shell to show it. The user still picks the line and starts the call, because
-    /// the system request names no line. Ignored while a call is in progress.
-    func requestDial(number: String) {
+    /// Puts a number into the dialer and asks the shell to show it: for a call that the system asked
+    /// this app to make, which names no line, or one whose own line cannot call now. The user still
+    /// picks the line and starts the call. Ignored while a call is in progress.
+    func requestDial(number: String, lineID: String = "") {
         let number = String(number.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
         guard !number.isEmpty, callController.call == nil else { return }
         dialDraft.number = number
+        dialDraft.lineSelectionOverridden = !lineID.isEmpty
+        if !lineID.isEmpty { dialDraft.selectedLineID = lineID }
         dialRequestRevision &+= 1
     }
 

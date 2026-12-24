@@ -783,11 +783,6 @@ struct ModemDeckContactDetailView: View {
         _displayedContact = State(initialValue: contact)
     }
 
-    private var defaultLine: ModemDeckLine? {
-        let id = displayedContact.preferredLineId ?? controller.bootstrap?.lineSettings.defaultLineId
-        return controller.voiceDialLine(preferredID: id)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             ModemDeckIdentityHeader(
@@ -858,7 +853,7 @@ struct ModemDeckContactDetailView: View {
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(.mdAccent)
-                                .disabled(defaultLine == nil || callController.busy || !controller.isOnline)
+                                .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
 
                                 NavigationLink {
                                     ModemDeckDirectMessageView(
@@ -943,13 +938,9 @@ struct ModemDeckContactDetailView: View {
     }
 
     private func startCall(to number: String) {
-        guard controller.isOnline, let line = defaultLine else { return }
         Task {
-            await controller.callController.start(
-                lineID: line.id,
-                number: number,
-                displayName: displayedContact.displayName,
-                recording: nil
+            await controller.startCall(
+                lineID: displayedContact.preferredLineId, number: number, displayName: displayedContact.displayName
             )
         }
     }
@@ -1361,10 +1352,9 @@ struct ModemDeckDirectMessageView: View {
     }
 
     private var defaultLine: ModemDeckLine? {
-        let id = preferredLineID ?? controller.bootstrap?.lineSettings.defaultLineId
-        guard controller.bootstrap?.capabilities.message == true else { return nil }
-        let lines = controller.bootstrap?.lines.filter { $0.capabilities?.message == true } ?? []
-        return lines.first(where: { $0.id == id }) ?? lines.first
+        guard let bootstrap = controller.bootstrap, bootstrap.capabilities.message else { return nil }
+        return bootstrap.lines.filter { $0.capabilities?.message == true }
+            .preferring(preferredLineID, bootstrap.lineSettings.defaultLineId)
     }
 
     var body: some View {
@@ -2399,10 +2389,6 @@ struct ModemDeckConversationView: View {
         _unreadDividerMessageID = State(initialValue: thread.firstUnreadMessageId)
     }
 
-    private var dialLine: ModemDeckLine? {
-        controller.voiceDialLine(preferredID: thread.lineId)
-    }
-
     private var displayName: String {
         contact?.displayName ?? thread.displayName
     }
@@ -2856,7 +2842,7 @@ struct ModemDeckConversationView: View {
                 icon: "phone.fill",
                 title: controller.text("呼叫", "Call"),
                 color: .mdAccent,
-                disabled: dialLine == nil || callController.busy || !controller.isOnline,
+                disabled: controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline,
                 busy: callController.busy,
                 inline: true
             ) { startCall() },
@@ -2881,15 +2867,7 @@ struct ModemDeckConversationView: View {
     }
 
     private func startCall() {
-        guard controller.isOnline, let line = dialLine else { return }
-        Task {
-            await controller.callController.start(
-                lineID: line.id,
-                number: thread.peer,
-                displayName: displayName,
-                recording: nil
-            )
-        }
+        Task { await controller.startCall(lineID: thread.lineId, number: thread.peer, displayName: displayName) }
     }
 
     private func mutateThread(_ action: ModemDeckMessageThreadAction) {

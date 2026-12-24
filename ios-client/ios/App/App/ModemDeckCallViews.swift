@@ -586,6 +586,8 @@ struct ModemDeckDialerView: View {
             await contactsStore.load()
             await loadRecordingPreference()
         }
+        // A call asked for in the conversation opened from here comes back to the dialer.
+        .onChange(of: controller.dialRequestRevision) { _ in messagingNumber = false }
         .sheet(isPresented: $showingContacts) { contactPicker }
         .sheet(isPresented: $messagingNumber) {
             NavigationStack {
@@ -1933,10 +1935,6 @@ struct ModemDeckCallDetailView: View {
         controller.bootstrap?.catalogLine(id: call.lineId)
     }
 
-    private var dialLine: ModemDeckLine? {
-        controller.voiceDialLine(preferredID: call.lineId)
-    }
-
     private var displayName: String {
         contact?.displayName ?? call.displayName
     }
@@ -1987,7 +1985,7 @@ struct ModemDeckCallDetailView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .disabled(dialLine == nil || callController.busy || !controller.isOnline)
+                        .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
 
                         NavigationLink {
                             ModemDeckDirectMessageView(
@@ -2152,15 +2150,7 @@ struct ModemDeckCallDetailView: View {
     private var directionIcon: String { call.outcomeIcon }
 
     private func startCall() {
-        guard controller.isOnline, let dialLine else { return }
-        Task {
-            await controller.callController.start(
-                lineID: dialLine.id,
-                number: call.remoteNumber,
-                displayName: displayName,
-                recording: nil
-            )
-        }
+        Task { await controller.startCall(lineID: call.lineId, number: call.remoteNumber, displayName: displayName) }
     }
 
     private func mutateCall(_ action: ModemDeckCallBatchAction) {
@@ -2362,10 +2352,6 @@ struct ModemDeckRecordingDetailView: View {
         controller.bootstrap?.catalogLine(id: recording.call.lineId)
     }
 
-    private var dialLine: ModemDeckLine? {
-        controller.voiceDialLine(preferredID: recording.call.lineId)
-    }
-
     private var displayName: String {
         contact?.displayName ?? recording.call.displayName
     }
@@ -2430,7 +2416,7 @@ struct ModemDeckRecordingDetailView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .disabled(dialLine == nil || callController.busy || !controller.isOnline)
+                        .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
 
                         NavigationLink {
                             ModemDeckDirectMessageView(
@@ -2531,14 +2517,8 @@ struct ModemDeckRecordingDetailView: View {
     }
 
     private func startCall() {
-        guard controller.isOnline, let dialLine else { return }
         Task {
-            await controller.callController.start(
-                lineID: dialLine.id,
-                number: recording.call.remoteNumber,
-                displayName: displayName,
-                recording: nil
-            )
+            await controller.startCall(lineID: recording.call.lineId, number: recording.call.remoteNumber, displayName: displayName)
         }
     }
 
