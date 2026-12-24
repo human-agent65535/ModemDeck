@@ -356,12 +356,14 @@ func removeProjectedATCalls(parsed *ParsedObjects, line *domain.Line) {
 	line.CallIDs = callIDs
 }
 
+// projectKnownATCalls announces the changes that it records, because the next
+// one to read the same calls does not see them as changed.
 func (p *Provider) projectKnownATCalls(
 	parsed *ParsedObjects,
 	line *domain.Line,
 	records []atCallRecord,
 	authoritative bool,
-) bool {
+) {
 	p.atCallStateMu.Lock()
 	defer p.atCallStateMu.Unlock()
 
@@ -418,7 +420,9 @@ func (p *Provider) projectKnownATCalls(
 		}
 	}
 
-	return before != p.atLineStateFingerprintLocked(line.ID)
+	if before != p.atLineStateFingerprintLocked(line.ID) {
+		p.publishChange()
+	}
 }
 
 func (p *Provider) atLineStateFingerprintLocked(lineID string) string {
@@ -452,6 +456,7 @@ func (p *Provider) atLineStateFingerprintLocked(lineID string) string {
 	return fingerprint.String()
 }
 
+// refreshATLine reports whether the line has become readable or unreadable.
 func (p *Provider) refreshATLine(
 	ctx context.Context,
 	operation string,
@@ -484,8 +489,8 @@ func (p *Provider) refreshATLine(
 	parsed := ParsedObjects{
 		ATCallLines: make(map[string]string),
 	}
-	changed := p.projectKnownATCalls(&parsed, line, records, true)
-	return p.recordATCallRead(line.ID, true) || changed
+	p.projectKnownATCalls(&parsed, line, records, true)
+	return p.recordATCallRead(line.ID, true)
 }
 
 func (p *Provider) observeATCalls(ctx context.Context) {

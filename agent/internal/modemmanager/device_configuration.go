@@ -533,12 +533,10 @@ func (p *Provider) lineInCallLocked(
 		if parsed.Lines[index].ID != lineID {
 			continue
 		}
-		if err := p.refreshAuthoritativeATLineCalls(
-			ctx,
-			operation,
-			&parsed,
-			&parsed.Lines[index],
-		); err != nil {
+		lineCtx, done := p.sharedQuery(ctx, parsed.LinePaths[lineID])
+		err := p.refreshAuthoritativeATLineCalls(lineCtx, operation, &parsed, &parsed.Lines[index])
+		done()
+		if err != nil {
 			return false, err
 		}
 	}

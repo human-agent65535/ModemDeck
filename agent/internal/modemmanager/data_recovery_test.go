@@ -333,3 +333,65 @@ func TestMobileDataStartsOnAnotherModemThatTookOverTheInterface(t *testing.T) {
 		}
 	})
 }
+
+// newATLineWithoutData is a line whose calls are only read over AT, and whose
+// mobile data was lost.
+func newATLineWithoutData(t *testing.T, silent func() bool) (*Provider, *fakeCaller) {
+	t.Helper()
+	provider, caller := newSilencingProvider(
+		quectelVoiceObjects(false),
+		func(dbus.ObjectPath, string) bool { return silent() },
+	)
+	snapshot, err := timedSnapshot(t, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.ownedBearers.wantData(wantedData{
+		SIM: snapshot.Lines[0].SIMIdentifier, APN: "internet.example",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return provider, caller
+}
+
+func TestCallSeenFirstByDataRecoveryIsAnnounced(t *testing.T) {
+	t.Parallel()
+
+	provider, caller := newATLineWithoutData(t, func() bool { return false })
+	changes, err := provider.SubscribeChanges(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ change, calls string }{
+		{"rings", `+CLCC: 1,1,4,0,0,"+818012345678",145`},
+		{"is answered", `+CLCC: 1,1,0,0,0,"+818012345678",145`},
+		{"ends", ""},
+	} {
+		caller.mu.Lock()
+		caller.atResponses[quectelCallListQuery] = test.calls
+		caller.mu.Unlock()
+		provider.recoverData(t.Context(), map[string]time.Time{})
+		provider.observeATCalls(t.Context())
+		select {
+		case <-changes:
+		default:
+			t.Errorf("nobody was told that the call %s", test.change)
+		}
+	}
+}
+
+func TestDataRecoveryDoesNotWaitForASilentModem(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		silent := false
+		provider, _ := newATLineWithoutData(t, func() bool { return silent })
+		silent = true
+		provider.observeATCalls(t.Context())
+		started := time.Now()
+		provider.recoverData(t.Context(), map[string]time.Time{})
+		if waited := time.Since(started); waited != 0 {
+			t.Fatalf("the calls of every line waited %v for one modem", waited)
+		}
+	})
+}
