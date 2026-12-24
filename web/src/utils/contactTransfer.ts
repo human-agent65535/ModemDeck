@@ -174,24 +174,19 @@ export function contactImportFailureStopsImport(error: unknown): boolean {
   return status < 400 || status >= 500
 }
 
+const softLineBreak = /=[ \t]*$/
+
 function unfoldVCard(source: string): string[] {
-  const lines = source
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/\n[ \t]/g, '')
-    .split('\n')
   const unfolded: string[] = []
-  for (let index = 0; index < lines.length; index += 1) {
-    let line = lines[index] || ''
-    const property = propertyParts(line)
-    if (property && vCardEncoding(property.parameters) === 'QUOTED-PRINTABLE') {
-      // A quoted-printable soft line break is a trailing '=' that joins the next line.
-      while (/=[ \t]*$/.test(line) && index + 1 < lines.length) {
-        index += 1
-        line = line.replace(/=[ \t]*$/, '') + (lines[index] || '')
-      }
-    }
-    unfolded.push(line)
+  let soft = false
+  for (const line of source.split(/\r\n|\r|\n/)) {
+    // After a soft line break the text goes on with this line as it is. Elsewhere
+    // a leading space or tab only marks a continued line.
+    const previous = soft || /^[ \t]/.test(line) ? unfolded.pop() : undefined
+    const text: string = previous === undefined ? line : previous + (soft ? line : line.slice(1))
+    const property = softLineBreak.test(line) ? propertyParts(text) : undefined
+    soft = property !== undefined && vCardEncoding(property.parameters) === 'QUOTED-PRINTABLE'
+    unfolded.push(soft ? text.replace(softLineBreak, '') : text)
   }
   return unfolded
 }

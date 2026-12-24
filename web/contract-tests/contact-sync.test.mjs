@@ -92,6 +92,32 @@ test('vCard 2.1 quoted-printable values decode in their declared charset', () =>
   assert.equal(contacts[1]?.display_name, '李四')
 })
 
+test('quoted-printable text goes on with the space that begins its next line', () => {
+  const contacts = parseVCard([
+    'BEGIN:VCARD',
+    'VERSION:2.1',
+    'FN;ENCODING=QUOTED-PRINTABLE:Alex=',
+    ' Rowan',
+    'NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E6=9D=A5=E8=87=AA=',
+    '\t=E5=8C=97=E4=BA=AC=',
+    ' and Tokyo',
+    'TEL;CELL:+12025550103',
+    'END:VCARD',
+    // Elsewhere a leading space only marks a continued line.
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'FN:Sam Row',
+    ' an',
+    'TEL:+12025550104',
+    'END:VCARD'
+  ].join('\r\n'))
+
+  assert.deepEqual(contacts.map(contact => [contact.display_name, contact.notes]), [
+    ['Alex Rowan', '来自\t北京 and Tokyo'],
+    ['Sam Rowan', undefined]
+  ])
+})
+
 test('vCard text in an unknown encoding or charset is rejected instead of imported raw', () => {
   const card = line => ['BEGIN:VCARD', 'VERSION:2.1', line, 'TEL:+12025550103', 'END:VCARD'].join('\r\n')
 
