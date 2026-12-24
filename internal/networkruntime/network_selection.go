@@ -145,8 +145,7 @@ func (s *Service) UpdateNetworkSelection(
 			return NetworkSelection{}, translateNetworkSelectionAgentError(snapshotErr)
 		}
 		bootEpoch = snapshot.BootEpoch
-		publicSnapshot, endpointIDs, bindErr := s.bindNetworkSnapshot(ctx, snapshot)
-		if bindErr != nil {
+		if bindErr := s.acceptSnapshot(ctx, snapshot); bindErr != nil {
 			s.recordNetworkSelectionFailure(ctx, updated, bindErr)
 			return NetworkSelection{}, operationError(
 				CodeUnavailable,
@@ -155,10 +154,6 @@ func (s *Service) UpdateNetworkSelection(
 				bindErr,
 			)
 		}
-		if observeErr := s.observeSnapshot(ctx, publicSnapshot, endpointIDs); observeErr != nil {
-			s.report(observeErr)
-		}
-		s.setSnapshot(publicSnapshot)
 	}
 	requestID, err := s.newNetworkRequestID("selection")
 	if err != nil {
@@ -293,6 +288,9 @@ func (s *Service) reconcileNetworkSelections(
 			policy.AppliedBootEpoch == snapshot.BootEpoch {
 			continue
 		}
+		if s.networkSelectionExhausted(policy, snapshot.BootEpoch) {
+			continue
+		}
 		requestID, err := s.newNetworkRequestID("reconcile")
 		if err != nil {
 			pending = true
@@ -349,11 +347,16 @@ func (s *Service) reconcileNetworkSelections(
 	return pending, errors.Join(failures...)
 }
 
-func (s *Service) networkSelectionReplayPending(
-	ctx context.Context,
-	bootEpoch string,
-) (bool, error) {
-	bootEpoch = strings.TrimSpace(bootEpoch)
+// networkSelectionReplayPending reports whether the current run of the device
+// service still has to be told the network selection of an attached line.
+func (s *Service) networkSelectionReplayPending(ctx context.Context) (bool, error) {
+	s.stateMu.RLock()
+	bootEpoch := s.state.BootEpoch
+	attached := make(map[string]bool, len(s.state.Lines))
+	for _, line := range s.state.Lines {
+		attached[line.LineID] = true
+	}
+	s.stateMu.RUnlock()
 	if bootEpoch == "" {
 		return false, nil
 	}
@@ -362,7 +365,7 @@ func (s *Service) networkSelectionReplayPending(
 		return false, err
 	}
 	for _, policy := range policies {
-		if !policy.Configured {
+		if !policy.Configured || !attached[policy.LineID] {
 			continue
 		}
 		if policy.AppliedRevision == policy.Revision &&

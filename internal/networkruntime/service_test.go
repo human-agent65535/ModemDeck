@@ -241,10 +241,15 @@ func (agent *fakeAgent) SetNetworkSelection(
 
 func (agent *fakeAgent) snapshotLocked() agentclient.NetworkSnapshot {
 	if len(agent.snapshots) == 0 {
+		// The device service lists every modem in both of its snapshots.
+		lines := make([]agentclient.NetworkLine, 0, len(agent.fullSnapshot.Lines))
+		for _, line := range agent.fullSnapshot.Lines {
+			lines = append(lines, networkLine(line.ID, false, "", 0))
+		}
 		return agentclient.NetworkSnapshot{
 			BootEpoch:  "boot-1",
 			ObservedAt: time.Date(2026, 7, 24, 0, 0, 0, 0, time.UTC),
-			Lines:      []agentclient.NetworkLine{},
+			Lines:      lines,
 			Proxies:    []agentclient.NetworkProxy{},
 		}
 	}

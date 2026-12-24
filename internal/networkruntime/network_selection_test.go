@@ -537,6 +537,43 @@ func TestNetworkSelectionAgentErrorsKeepTheirClass(t *testing.T) {
 	}
 }
 
+func TestUnpluggedLineDoesNotRepeatTheFailedSelectionOfAnotherLine(t *testing.T) {
+	t.Parallel()
+
+	service, repository, agent := newNetworkTestService(t, nil)
+	service.interval = 2 * time.Millisecond
+	service.maxApplyAttempts = 2
+	for _, lineID := range []string{"line-1", "line-unplugged"} {
+		policy, err := repository.EnsureNetworkSelectionPolicy(t.Context(), lineID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repository.UpdateNetworkSelectionPolicy(
+			t.Context(), lineID, "manual", "44010", policy.Revision,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent.fullSnapshot = agentclient.Snapshot{Lines: []agentclient.Line{{
+		ID: "line-1", SIMPresent: true, SavedPolicySupported: true,
+	}}}
+	agent.selectionErrors = map[string]error{"line-1": &agentclient.OperationError{
+		Status: 503, Code: "unavailable", Message: "Operator is not available",
+	}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- service.Run(ctx) }()
+	waitForAgentCalls(t, agent, 2, 60)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(agent.selectionCalls) != 2 {
+		t.Fatalf("selections sent to the modem = %d, want the 2 allowed attempts", len(agent.selectionCalls))
+	}
+}
+
 func TestFailedNetworkSelectionReplayStaysBoundedUntilRevisionOrBootChanges(t *testing.T) {
 	t.Parallel()
 
@@ -627,7 +664,7 @@ func TestFailedNetworkSelectionReplayStaysBoundedUntilRevisionOrBootChanges(t *t
 	agent.snapshots = []agentclient.NetworkSnapshot{{
 		BootEpoch:  "boot-2",
 		ObservedAt: time.Date(2026, 7, 24, 1, 0, 0, 0, time.UTC),
-		Lines:      []agentclient.NetworkLine{},
+		Lines:      []agentclient.NetworkLine{networkLine("line-1", false, "", 0)},
 		Proxies:    []agentclient.NetworkProxy{},
 	}}
 	agent.mu.Unlock()

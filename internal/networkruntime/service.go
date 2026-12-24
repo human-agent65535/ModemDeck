@@ -245,6 +245,11 @@ type Service struct {
 	state       Status
 	// selectionFailures is guarded by stateMu.
 	selectionFailures map[string]networkSelectionFailure
+	// Guarded by reconcileMu: the proxy basis seen last, and the one that the
+	// proxies were applied to. The latter is empty until an apply has reached
+	// the device service.
+	observedBasis string
+	appliedBasis  string
 }
 
 type networkSelectionFailure struct {
@@ -345,15 +350,12 @@ func (s *Service) Run(ctx context.Context) error {
 				s.report(err)
 				continue
 			}
-			selectionPending, err := s.networkSelectionReplayPending(
-				ctx,
-				s.currentBootEpoch(),
-			)
+			selectionPending, err := s.networkSelectionReplayPending(ctx)
 			if err != nil {
 				s.report(err)
 				continue
 			}
-			if selectionPending {
+			if selectionPending || s.proxiesOutdated() {
 				s.markDirty()
 				s.Reconcile(ctx)
 			}
@@ -364,6 +366,13 @@ func (s *Service) Run(ctx context.Context) error {
 func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
+	reached := true
+	defer func() {
+		s.appliedBasis = s.observedBasis
+		if !reached {
+			s.appliedBasis = ""
+		}
+	}()
 	s.noteApplyAttempt()
 
 	records, err := s.repository.ProxyInstances(ctx)
@@ -403,9 +412,11 @@ func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 	}
 	snapshot, err := s.agent.PutProxies(ctx, desired)
 	if err != nil {
+		status := classifyAgentApplyError(err)
+		reached = status != ApplyStatusAgentUnavailable
 		return s.applyFailedWithRefresh(
 			ctx,
-			classifyAgentApplyError(err),
+			status,
 			"reconcile host proxy state",
 			err,
 		)
@@ -420,18 +431,8 @@ func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 	}
 	pending, err := s.repository.FinalizeProxyApply(ctx, tokens)
 	if err != nil {
-		publicSnapshot, endpointIDs, bindErr := s.bindNetworkSnapshot(ctx, snapshot)
-		if bindErr != nil {
-			s.report(bindErr)
-		} else if observeErr := s.observeSnapshot(
-			ctx,
-			publicSnapshot,
-			endpointIDs,
-		); observeErr != nil {
-			s.report(observeErr)
-		}
-		if bindErr == nil {
-			s.setSnapshot(publicSnapshot)
+		if acceptErr := s.acceptSnapshot(ctx, snapshot); acceptErr != nil {
+			s.report(acceptErr)
 		}
 		s.markApplyFailure(ApplyStatusRuntimeUnavailable)
 		s.report(fmt.Errorf("finalize applied proxy state: %w", err))
@@ -439,18 +440,8 @@ func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 	}
 	fullSnapshot, err := s.agent.Snapshot(ctx)
 	if err != nil {
-		publicSnapshot, endpointIDs, bindErr := s.bindNetworkSnapshot(ctx, snapshot)
-		if bindErr != nil {
-			s.report(bindErr)
-		} else if observeErr := s.observeSnapshot(
-			ctx,
-			publicSnapshot,
-			endpointIDs,
-		); observeErr != nil {
-			s.report(observeErr)
-		}
-		if bindErr == nil {
-			s.setSnapshot(publicSnapshot)
+		if acceptErr := s.acceptSnapshot(ctx, snapshot); acceptErr != nil {
+			s.report(acceptErr)
 		}
 		status := classifyAgentApplyError(err)
 		s.markApplyFailure(status)
@@ -459,26 +450,15 @@ func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 	}
 	selectionPending, err := s.reconcileNetworkSelections(ctx, snapshot, fullSnapshot)
 	if err != nil {
-		publicSnapshot, endpointIDs, bindErr := s.bindNetworkSnapshot(ctx, snapshot)
-		if bindErr != nil {
-			s.report(bindErr)
-		} else if observeErr := s.observeSnapshot(
-			ctx,
-			publicSnapshot,
-			endpointIDs,
-		); observeErr != nil {
-			s.report(observeErr)
-		}
-		if bindErr == nil {
-			s.setSnapshot(publicSnapshot)
+		if acceptErr := s.acceptSnapshot(ctx, snapshot); acceptErr != nil {
+			s.report(acceptErr)
 		}
 		status := classifyAgentApplyError(err)
 		s.markApplyFailure(status)
 		s.report(fmt.Errorf("reconcile network selection policies: %w", err))
 		return ApplyResult{Status: status}
 	}
-	publicSnapshot, endpointIDs, err := s.bindNetworkSnapshot(ctx, snapshot)
-	if err != nil {
+	if err := s.acceptSnapshot(ctx, snapshot); err != nil {
 		return s.applyFailedWithRefresh(
 			ctx,
 			ApplyStatusRuntimeUnavailable,
@@ -486,10 +466,6 @@ func (s *Service) Reconcile(ctx context.Context) ApplyResult {
 			err,
 		)
 	}
-	if err := s.observeSnapshot(ctx, publicSnapshot, endpointIDs); err != nil {
-		s.report(err)
-	}
-	s.setSnapshot(publicSnapshot)
 	if failedProxies > 0 {
 		s.markApplyFailure(ApplyStatusRuntimeUnavailable)
 		return ApplyResult{Status: ApplyStatusRuntimeUnavailable}
@@ -509,37 +485,60 @@ func (s *Service) Refresh(ctx context.Context) error {
 }
 
 func (s *Service) refreshLocked(ctx context.Context) error {
-	s.stateMu.RLock()
-	previousBootEpoch := s.state.BootEpoch
-	wasAvailable := s.state.Available
-	s.stateMu.RUnlock()
 	snapshot, err := s.agent.Network(ctx)
 	if err != nil {
 		s.setUnavailable("Host agent is unavailable")
 		return fmt.Errorf("refresh host network state: %w", err)
 	}
-	publicSnapshot, endpointIDs, err := s.bindNetworkSnapshot(ctx, snapshot)
-	if err != nil {
+	if err := s.acceptSnapshot(ctx, snapshot); err != nil {
 		s.setUnavailable("Network line identities are unavailable")
 		return fmt.Errorf("resolve host network line identities: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) acceptSnapshot(
+	ctx context.Context,
+	snapshot agentclient.NetworkSnapshot,
+) error {
+	publicSnapshot, endpointIDs, err := s.bindNetworkSnapshot(ctx, snapshot)
+	if err != nil {
+		return err
 	}
 	if err := s.observeSnapshot(ctx, publicSnapshot, endpointIDs); err != nil {
 		s.report(err)
 	}
 	s.setSnapshot(publicSnapshot)
-	if snapshot.BootEpoch != previousBootEpoch || !wasAvailable {
-		pending, pendingErr := s.networkSelectionReplayPending(
-			ctx,
-			snapshot.BootEpoch,
-		)
-		if pendingErr != nil {
-			return fmt.Errorf("inspect network selection replay state: %w", pendingErr)
-		}
-		if pending {
-			s.markDirty()
-		}
-	}
+	s.observedBasis = proxyBasis(publicSnapshot, endpointIDs)
 	return nil
+}
+
+// proxiesOutdated reports whether the proxies were applied to another state of
+// the host than the current one. The device service connects a proxy only while
+// it applies them, and forgets all of them when it restarts.
+func (s *Service) proxiesOutdated() bool {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	return s.appliedBasis != s.observedBasis
+}
+
+// proxyBasis is what running proxies depend on: this run of the device service,
+// and the connection of each line.
+func proxyBasis(
+	snapshot agentclient.NetworkSnapshot,
+	endpointIDs map[string]string,
+) string {
+	basis := []string{snapshot.BootEpoch}
+	for _, line := range snapshot.Lines {
+		basis = append(basis, fmt.Sprintf(
+			"%s %s %s %t",
+			line.LineID,
+			endpointIDs[line.LineID],
+			line.Interface,
+			line.Connected && line.Error == "",
+		))
+	}
+	return strings.Join(basis, "\n")
 }
 
 func (s *Service) applyFailedWithRefresh(
