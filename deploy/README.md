@@ -113,8 +113,9 @@ Which changed paths select which image is defined once, in
 If the Compose project already has containers, even stopped ones, `install.sh`
 updates only the services named in its plan. On failure it stops and reports
 each ModemDeck service’s container, image and state, along with the checkout
-version, the Updater’s installed version and the state of `.env`. Services may
-be stopped or running different versions. Changes already applied to containers,
+version, the Updater’s installed version and the state of `.env`. If it had
+already started taking over the host's modem services, it also reports their
+current state. Services may be stopped or running different versions. Changes already applied to containers,
 files and application data stay in place for inspection. On a first installation,
 a failed startup still removes the incomplete project and restores host service
 state in simple mode.

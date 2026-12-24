@@ -809,6 +809,8 @@ if [ "${1:-}" = --prepare-data ]; then
             fail "repair did not finish data preparation with Hardware $hardware_state"
         }
         grep -qx true "${test_root}/services/api" || fail "data preparation left API stopped"
+        grep -Fxq '  ModemManager.service (host): disabled, inactive' "${test_root}/repair.log" ||
+            fail "report did not say that host ModemManager is now stopped"
         if [ "$hardware_state" = stopped ]; then
             grep -qx false "${test_root}/services/hardware" || fail "data preparation started Hardware"
         else
@@ -823,6 +825,9 @@ if [ "${1:-}" = --prepare-data ]; then
         fail "repair did not reach the injected data preparation failure"
     grep -qx false "${test_root}/services/api" || fail "failure restarted the quiesced API"
     grep -q '^  api: stopped' "${test_root}/prepare.log" || fail "report missed the stopped API"
+    if grep -Fq 'ModemManager.service (host)' "${test_root}/prepare.log"; then
+        fail "report listed host services that this run had not touched"
+    fi
     [ ! -e "${test_root}/services/hardware" ] || fail "failure created Hardware"
     printf '%s\n' 'prepare-data: successful preparation starts only API; failed preparation leaves it stopped'
     exit 0
@@ -888,6 +893,8 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
     # A stopped Web and a missing Updater still belong to an existing deployment.
     printf '%s\n' false >"${test_root}/services/modemdeck"
     rm "${test_root}/services/updater"
+    mkdir -p "${test_root}/systemctl"
+    write_unit_state ModemManager.service enabled 1
     cp "${fixture}/.env" "${test_root}/before.env"
     : >"${test_root}/commands.log"
     if common_env MODEMDECK_TEST_DOCKER_HEALTH=fail MODEMDECK_TEST_UNHEALTHY_SERVICE=modemdeck \
@@ -895,6 +902,8 @@ if [ "${1:-}" = --release-digests ] || [ "${1:-}" = --release-to-git ] ||
         fail "repair accepted an unhealthy Web"
     fi
     grep -Fq 'modemdeck did not become healthy' "${test_root}/repair.log" || fail "wrong failure"
+    grep -Fxq '  ModemManager.service (host): masked, inactive' "${test_root}/repair.log" ||
+        fail "report did not say that host ModemManager stays masked"
     if grep -Eq '^docker\|(start |stop |rm |compose .* (down|up .* (hardware|api|updater))([ ]|$))|^systemctl\|unmask ' "${test_root}/commands.log"; then
         fail "repair modified another service or continued after failure"
     fi

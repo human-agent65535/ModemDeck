@@ -227,6 +227,14 @@ report_deployment() {
     report_service modemdeck "$existing_web_id"
     report_service updater "$existing_updater_id"
     report_service cloudflared "$existing_cloudflared_id"
+    if [ "$services_changed" = true ]; then
+        for report_unit in ModemManager.service modemdeck-agent.service; do
+            unit_is_present "$report_unit" || continue
+            printf '  %s (host): %s, %s\n' "$report_unit" \
+                "$(unit_enabled_state "$report_unit")" \
+                "$(systemctl is-active "$report_unit" 2>/dev/null || true)" >&2
+        done
+    fi
 
     printf '  Checkout VERSION: %s\n' "$(tr -d '\r\n' <"${repo_dir}/VERSION" || printf unknown)" >&2
     disk_version=$(
