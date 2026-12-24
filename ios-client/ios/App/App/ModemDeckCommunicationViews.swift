@@ -2940,6 +2940,15 @@ private struct ModemDeckOutgoingBubble: View {
     /// Not in flight: the user decides whether to retry, edit or delete it.
     private var failed: Bool { outgoing.state != .sending }
 
+    private var status: String {
+        switch outgoing.state {
+        case .sending: return controller.text("发送中…", "Sending…")
+        case .failed: return controller.text("未送达 · 轻点重试", "Not Delivered · Tap to Retry")
+        case .unconfirmed: return controller.text("未确认送达 · 轻点重试", "Not Confirmed · Tap to Retry")
+        case .possiblySent: return controller.text("可能已发出 · 轻点再发一条", "May Have Been Sent · Tap to Send Again")
+        }
+    }
+
     var body: some View {
         HStack {
             Spacer(minLength: 48)
@@ -2975,19 +2984,14 @@ private struct ModemDeckOutgoingBubble: View {
                     }
                 if failed {
                     Button(action: retry) {
-                        Label(
-                            outgoing.state == .unconfirmed
-                                ? controller.text("未确认送达 · 轻点重试", "Not Confirmed · Tap to Retry")
-                                : controller.text("未送达 · 轻点重试", "Not Delivered · Tap to Retry"),
-                            systemImage: "exclamationmark.circle.fill"
-                        )
-                        .font(.caption2.weight(.semibold))
-                        .foregroundColor(.mdDanger)
+                        Label(status, systemImage: "exclamationmark.circle.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.mdDanger)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("message-retry")
                 } else {
-                    Text(controller.text("发送中…", "Sending…"))
+                    Text(status)
                         .font(.caption2)
                         .foregroundColor(.mdFaint)
                 }
@@ -2997,7 +3001,7 @@ private struct ModemDeckOutgoingBubble: View {
         .accessibilityLabel([
             controller.text("发出", "Sent"),
             outgoing.content,
-            failed ? controller.text("未送达", "Not Delivered") : controller.text("发送中", "Sending")
+            status
         ].joined(separator: ", "))
         .accessibilityHint(failed ? failureReason : "")
         .accessibilityAction(named: Text(controller.text("重新发送", "Try Again"))) { if failed { retry() } }

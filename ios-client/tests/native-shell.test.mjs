@@ -868,7 +868,8 @@ test('unresolved native writes retain one operation identity across ambiguous re
   // Every screen sends through the outbox; nothing calls the request directly.
   assert.equal(communication.match(/api\.sendMessage\(/g), null)
   assert.equal(communication.match(/[pP]endingSends\.deliver\(/g)?.length, 2)
-  assert.equal(session.match(/api\.sendMessage\(/g)?.length, 1)
+  const deliver = session.slice(session.indexOf('func deliver('), session.indexOf('func discard(_ attempt'))
+  assert.equal(session.match(/api\.sendMessage\(/g)?.length, deliver.match(/api\.sendMessage\(/g)?.length)
   assert.match(api, /offlineCache\.writeNow\(outbox, key: "message-outbox"\)/)
   assert.doesNotMatch(api, /ModemDeckOperationJournal/)
 })

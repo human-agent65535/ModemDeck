@@ -59,6 +59,13 @@ enum ModemDeckAPIError: LocalizedError {
             return text("该项目已不存在。", "This item no longer exists.")
         case "revision_conflict", "conflict":
             return text("内容已在其他地方被修改，请刷新后重试。", "This was changed somewhere else. Refresh and try again.")
+        case "request_pending":
+            return text("这条短信还在发送中。", "This message is still being sent.")
+        case "request_indeterminate":
+            return text(
+                "这条短信可能已经发出，再发一次对方可能会收到两条。",
+                "This message may already have been sent. Sending it again could deliver it twice."
+            )
         case "phone_conflict":
             return text("该号码已属于其他联系人。", "This number already belongs to another contact.")
         case "communications_unavailable":

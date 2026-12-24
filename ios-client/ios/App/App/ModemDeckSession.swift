@@ -1933,6 +1933,8 @@ struct ModemDeckOutgoingMessage: Identifiable, Equatable, Codable {
         case failed(reason: String)
         /// The app stopped before the server answered; the SMS may or may not have gone out.
         case unconfirmed
+        /// The server cannot find out whether the SMS went out, so sending it again is up to the user.
+        case possiblySent
     }
 
     let id: String
@@ -2010,18 +2012,37 @@ final class ModemDeckMessageOutbox: ObservableObject {
         }
         store(outgoing)
         do {
-            let message = try await api.sendMessage(
-                lineID: lineID, to: peer, content: content, requestID: outgoing.requestID
-            )
+            let message: ModemDeckMessage
+            do {
+                message = try await api.sendMessage(
+                    lineID: lineID, to: peer, content: content, requestID: outgoing.requestID
+                )
+            } catch let error as ModemDeckAPIError where error.code == "request_failed" {
+                // An earlier attempt never left the server and its request stays refused, so
+                // this one sends the SMS under a new request.
+                outgoing.requestID = ModemDeckOutgoingMessage.newAttempt()
+                if scope == self.scope { store(outgoing) }
+                message = try await api.sendMessage(
+                    lineID: lineID, to: peer, content: content, requestID: outgoing.requestID
+                )
+            }
             if scope == self.scope { discard(attempt) }
             onDelivered(peer)
             return message
         } catch {
             if scope == self.scope {
-                outgoing.state = .failed(reason: error.localizedDescription)
-                // The server answers a request it has already refused with the same refusal,
-                // so only a send whose outcome is unknown keeps its request for the retry.
-                if !api.sendOutcomeUnknown(error) { outgoing.requestID = ModemDeckOutgoingMessage.newAttempt() }
+                switch (error as? ModemDeckAPIError)?.code {
+                case "request_pending":
+                    outgoing.state = .unconfirmed
+                case "request_indeterminate":
+                    outgoing.state = .possiblySent
+                    outgoing.requestID = ModemDeckOutgoingMessage.newAttempt()
+                default:
+                    outgoing.state = .failed(reason: error.localizedDescription)
+                    // The server answers a request it has already refused with the same refusal,
+                    // so only a send whose outcome is unknown keeps its request for the retry.
+                    if !api.sendOutcomeUnknown(error) { outgoing.requestID = ModemDeckOutgoingMessage.newAttempt() }
+                }
                 store(outgoing)
             }
             throw error

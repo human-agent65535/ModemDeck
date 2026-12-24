@@ -7,7 +7,11 @@ typealias ModemDeckPageMeta = Meta
 struct ModemDeckMessagesResponse { let messages: [ModemDeckMessage]; let meta: Meta }
 struct Summary {}
 enum Action { case read }
-enum ModemDeckAPIError: Error { case invalidResponse }
+enum ModemDeckAPIError: Error {
+ case invalidResponse
+ case server(status: Int, code: String, message: String)
+ var code: String { if case .server(_, let code, _) = self { return code } else { return "" } }
+}
 enum ModemDeckPhoneIdentity { static func sameThreadPeer(_ left: String, _ right: String) -> Bool { left == right } }
 enum ModemDeckDateText { static func date(_ value: String) -> Date? { ISO8601DateFormatter().date(from: value) } }
 @MainActor final class ModemDeckAPIClient {
@@ -21,8 +25,21 @@ enum ModemDeckDateText { static func date(_ value: String) -> Date? { ISO8601Dat
  var sendFails = false
  var refused = false
  var sentRequests: [String] = []
+ // A modem behind the server, which answers a request ID it already knows from its journal.
+ enum Modem { case ready, unavailable, answerLost }
+ var modem: Modem?
+ var journal: [String: String] = [:]
+ var transmitted: [String] = []
  func sendMessage(lineID: String, to: String, content: String, requestID: String) async throws -> ModemDeckMessage {
   sentRequests.append(requestID)
+  if let modem {
+   if let earlier = journal[requestID] { throw ModemDeckAPIError.server(status: 409, code: earlier, message: "") }
+   if modem != .unavailable { transmitted.append(content) }
+   if modem != .ready {
+    journal[requestID] = modem == .unavailable ? "request_failed" : "request_indeterminate"
+    throw ModemDeckAPIError.server(status: 503, code: "communications_unavailable", message: "")
+   }
+  }
   if sendFails { throw ModemDeckAPIError.invalidResponse }
   return ModemDeckMessage(id: 100, timestamp: "2026-09-05T02:00:00Z", incoming: false)
  }
@@ -131,6 +148,21 @@ enum ModemDeckDateText { static func date(_ value: String) -> Date? { ISO8601Dat
   api.refused = false
   _ = await store.send("listed", attempt: "attempt-l")
   precondition(store.messages.filter { $0.id == 100 }.count == 1, "a confirmed SMS already in the list must not be duplicated")
+  // The modem was unavailable, so the SMS never left: "Try Again" must send it once the modem is back.
+  api.modem = .unavailable
+  _ = await store.send("never left", attempt: "attempt-u")
+  api.modem = .ready
+  let sent = await store.retry(store.outbox[0])
+  precondition(sent && store.outbox.isEmpty && api.transmitted == ["never left"], "an SMS that never left must be sent by the retry")
+  // Nobody can tell whether this one left. It must not be sent again before the user knows that.
+  api.transmitted = []
+  api.modem = .answerLost
+  _ = await store.send("maybe left", attempt: "attempt-m")
+  api.modem = .ready
+  _ = await store.retry(store.outbox[0])
+  precondition(api.transmitted == ["maybe left"] && store.outbox.map(\.state) == [.possiblySent], "an SMS that may have left must say so")
+  let again = await store.retry(store.outbox[0])
+  precondition(again && store.outbox.isEmpty && api.transmitted == ["maybe left", "maybe left"], "once told, the user can send it again")
   print("authoritative cache reconciliation and draft revisions passed")
  }
 }
