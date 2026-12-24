@@ -1014,6 +1014,7 @@ func (dataPlane *linuxDataPlane) runDynamicRuntime(
 		}
 		if applyPending && !dataPlane.now().Before(applyRetryAt) {
 			if err := dataPlane.replaceRuntimeLeases(lineID, runtime); err != nil {
+				slog.Error("apply renewed lease", "line_id", lineID, "error", err)
 				delay := dataPlane.applyRetryDelay
 				if delay <= 0 {
 					delay = 5 * time.Second
@@ -1906,7 +1907,14 @@ func ownsNetlinkRoute(network *appliedNetwork, route netlink.Route) bool {
 	}}
 	for _, value := range network.Routes {
 		expected, err := netlinkRoute(link, network.Table, value)
-		if err == nil && netlinkRoutesEqual(*expected, route) {
+		if err != nil {
+			continue
+		}
+		// Linux keeps no scope for IPv6 routes.
+		if value.Family == netlink.FAMILY_V6 {
+			expected.Scope = netlink.SCOPE_UNIVERSE
+		}
+		if netlinkRoutesEqual(*expected, route) {
 			return true
 		}
 	}
@@ -1918,9 +1926,24 @@ func netlinkRoutesEqual(left netlink.Route, right netlink.Route) bool {
 		left.Table == right.Table &&
 		left.Scope == right.Scope &&
 		left.Protocol == right.Protocol &&
-		ipNetsEqual(left.Dst, right.Dst) &&
+		destinationsEqual(left.Dst, right.Dst) &&
 		left.Gw.Equal(right.Gw) &&
 		left.Src.Equal(right.Src)
+}
+
+// Linux lists a default route, which is added without a destination, as
+// 0.0.0.0/0 or ::/0.
+func destinationsEqual(left *net.IPNet, right *net.IPNet) bool {
+	return isDefaultDestination(left) && isDefaultDestination(right) ||
+		ipNetsEqual(left, right)
+}
+
+func isDefaultDestination(destination *net.IPNet) bool {
+	if destination == nil {
+		return true
+	}
+	ones, _ := destination.Mask.Size()
+	return ones == 0 && destination.IP.IsUnspecified()
 }
 
 func ownsNetlinkRule(network *appliedNetwork, rule netlink.Rule) bool {

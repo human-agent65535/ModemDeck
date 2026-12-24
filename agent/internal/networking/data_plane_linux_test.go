@@ -205,12 +205,35 @@ func (fake *fakeNetlinkController) RouteDel(route *netlink.Route) error {
 	return nil
 }
 
+// RouteListFiltered lists routes as Linux does: a default route has the
+// destination 0.0.0.0/0 or ::/0, and IPv6 routes have no scope.
 func (fake *fakeNetlinkController) RouteListFiltered(
-	_ int,
+	family int,
 	filter *netlink.Route,
 	_ uint64,
 ) ([]netlink.Route, error) {
-	return append([]netlink.Route(nil), fake.existingRoutes[filter.Table]...), nil
+	listed := []netlink.Route{}
+	for _, route := range fake.existingRoutes[filter.Table] {
+		address := route.Gw
+		if route.Dst != nil {
+			address = route.Dst.IP
+		}
+		ipv4 := address.To4() != nil
+		if ipv4 != (family == netlink.FAMILY_V4) {
+			continue
+		}
+		if route.Dst == nil {
+			route.Dst = &net.IPNet{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)}
+			if !ipv4 {
+				route.Dst = &net.IPNet{IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}
+			}
+		}
+		if !ipv4 {
+			route.Scope = netlink.SCOPE_UNIVERSE
+		}
+		listed = append(listed, route)
+	}
+	return listed, nil
 }
 
 func (fake *fakeNetlinkController) RuleList(family int) ([]netlink.Rule, error) {
