@@ -125,13 +125,15 @@ test('contacts: a search goes through everybody, also those the list has not loa
   assert.deepEqual(view.names(), ['林示例'])
 })
 
-test('contacts: other words show whom they find from the top', async t => {
-  const view = await mountListPage(t, 'contacts', server)
-  const [list] = view.nodes(node => hasClass(node, 'item-list'))
-  list.scrollTop = 500
-  await view.search('5')
-  assert.equal(list.scrollTop, 0)
-})
+for (const page of ['contacts', 'calls', 'recordings']) {
+  test(`${page}: other words show what they find from the top`, async t => {
+    const view = await mountListPage(t, page, page === 'contacts' ? server : {})
+    const [list] = view.nodes(node => hasClass(node, 'item-list'))
+    list.scrollTop = 500
+    await view.search('5')
+    assert.equal(list.scrollTop, 0)
+  })
+}
 
 test('contacts: whoever was found can be deleted, and is gone at once', async t => {
   let answers = true

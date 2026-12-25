@@ -81,6 +81,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const search = ref('')
+const recordingList = ref<HTMLElement | null>(null)
 const lineFilterKey = ref('all')
 const favoriteOnly = ref(route.query.favorite === '1')
 const deletingRecordingID = ref('')
@@ -272,6 +273,7 @@ const recordingSearch = useDebouncedCallback((value: string) => {
 
 watch(search, value => {
   selection.clear()
+  if (recordingList.value) recordingList.value.scrollTop = 0
   recordingSearch.schedule(value)
 })
 
@@ -400,7 +402,7 @@ onBeforeUnmount(() => {
           retryable
           @retry="loadRecordingEntries(search, true)"
         />
-        <div v-else class="item-list">
+        <div v-else ref="recordingList" class="item-list">
         <StatePanel
           v-if="
             filteredRecordings.length === 0 &&

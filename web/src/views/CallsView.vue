@@ -104,6 +104,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const search = ref('')
+const callList = ref<HTMLElement | null>(null)
 const filter = ref<CallFilter>(
   props.embeddedCallId ? 'all' : callFilterFromRoute(route.query.filter)
 )
@@ -377,6 +378,9 @@ function sendMessage(to: MessageComposeContext): void {
 watch(lines, availableLines => resetMissingLineFilter(lineFilterKey, availableLines))
 
 watch([search, lineFilterKey, favoriteOnly], () => selection.clear())
+watch(search, () => {
+  if (callList.value) callList.value.scrollTop = 0
+})
 
 watch(rows, shown => selection.reconcile(shown))
 
@@ -584,7 +588,7 @@ onBeforeUnmount(() => {
           retryable
           @retry="loadCalls(true)"
         />
-        <div v-else class="item-list">
+        <div v-else ref="callList" class="item-list">
         <StatePanel
           v-if="
             filteredCalls.length === 0 &&
