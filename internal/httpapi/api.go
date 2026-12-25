@@ -56,6 +56,7 @@ type Repository interface {
 	) error
 	DeleteMessageThread(context.Context, store.MessageThreadIdentity) error
 	Calls(context.Context, store.CallQuery) ([]store.Call, error)
+	UnreadMissedCallCount(context.Context) (int64, error)
 	MarkMissedCallsRead(context.Context) error
 	MarkMissedCallsReadByIDs(context.Context, []string) error
 	MarkMissedCallsUnreadByIDs(context.Context, []string) error
@@ -512,6 +513,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.usersCollection(response, request)
 	case "/api/v1/calls/prepare":
 		api.postOnly(response, request, api.prepareOutgoingCall)
+	case "/api/v1/unread-summary":
+		api.getOnly(response, request, api.unreadSummary)
 	case "/api/v1/contacts":
 		api.contactsCollection(response, request)
 	case "/api/v1/contacts/index":

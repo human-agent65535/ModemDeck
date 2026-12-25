@@ -10,6 +10,13 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/auth"
 )
 
+// missedCallSQL selects whether an incoming call ended before anybody answered or declined it.
+// The verb is the call_history alias.
+const missedCallSQL = `(%[1]s.direction = 'incoming' AND %[1]s.active_at IS NULL
+	AND COALESCE(%[1]s.end_reason, '') <> 'rejected'
+	AND COALESCE(%[1]s.failure_code, '') <> 'rejected'
+	AND (%[1]s.phase IN ('ended', 'failed') OR COALESCE(%[1]s.ended_at, '') <> ''))`
+
 func ParseCallKind(value string) (CallKind, error) {
 	switch CallKind(strings.ToLower(strings.TrimSpace(value))) {
 	case "", CallKindAll:
@@ -95,13 +102,7 @@ func (s *Store) Calls(ctx context.Context, query CallQuery) ([]Call, error) {
 		conditions = append(conditions, "ch.direction = ?")
 		arguments = append(arguments, string(CallKindOutgoing))
 	case CallKindMissed:
-		conditions = append(conditions, `ch.direction = 'incoming' AND ch.active_at IS NULL
-			AND COALESCE(ch.end_reason, '') <> 'rejected'
-			AND COALESCE(ch.failure_code, '') <> 'rejected'
-			AND (
-				ch.phase IN ('ended', 'failed') OR
-				COALESCE(ch.ended_at, '') <> ''
-			)`)
+		conditions = append(conditions, fmt.Sprintf(missedCallSQL, "ch"))
 	}
 	if strings.TrimSpace(query.Search) != "" {
 		pattern := searchPattern(query.Search)
@@ -323,6 +324,27 @@ func (s *Store) setUserCallFavorites(
 	return nil
 }
 
+// UnreadMissedCallCount counts the missed calls the signed-in person has not seen.
+func (s *Store) UnreadMissedCallCount(ctx context.Context) (int64, error) {
+	principal, scoped := auth.PrincipalFromContext(ctx)
+	if !scoped {
+		return 0, errors.New("count unread missed calls: a signed-in user is required")
+	}
+	condition, arguments, _ := principalLineScope(ctx, "call_history.line_id")
+	var count int64
+	if err := s.database.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM call_history
+		LEFT JOIN modemdeck_user_call_state AS user_state
+			ON user_state.user_id = ? AND user_state.call_id = call_history.id
+		WHERE `+condition+` AND `+fmt.Sprintf(missedCallSQL, "call_history")+`
+			AND COALESCE(user_state.is_read, 0) = 0
+	`, append([]any{principal.UserID}, arguments...)...).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count unread missed calls: %w", err)
+	}
+	return count, nil
+}
+
 func (s *Store) MarkMissedCallsRead(ctx context.Context) error {
 	if principal, scoped := auth.PrincipalFromContext(ctx); scoped {
 		condition, arguments, _ := principalLineScope(ctx, "call_history.line_id")
@@ -334,15 +356,7 @@ func (s *Store) MarkMissedCallsRead(ctx context.Context) error {
 			)
 			SELECT ?, id, 1, 0, CURRENT_TIMESTAMP
 			FROM call_history
-			WHERE `+condition+`
-				AND direction = 'incoming'
-				AND active_at IS NULL
-				AND COALESCE(end_reason, '') <> 'rejected'
-				AND COALESCE(failure_code, '') <> 'rejected'
-				AND (
-					phase IN ('ended', 'failed') OR
-					COALESCE(ended_at, '') <> ''
-				)
+			WHERE `+condition+` AND `+fmt.Sprintf(missedCallSQL, "call_history")+`
 			ON CONFLICT(user_id, call_id) DO UPDATE SET
 				is_read = 1,
 				updated_at = CURRENT_TIMESTAMP
@@ -355,15 +369,7 @@ func (s *Store) MarkMissedCallsRead(ctx context.Context) error {
 		ctx,
 		`UPDATE call_history
 		 SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
-		 WHERE read_at IS NULL
-			AND direction = 'incoming'
-			AND active_at IS NULL
-			AND COALESCE(end_reason, '') <> 'rejected'
-			AND COALESCE(failure_code, '') <> 'rejected'
-			AND (
-				phase IN ('ended', 'failed') OR
-				COALESCE(ended_at, '') <> ''
-			)`,
+		 WHERE read_at IS NULL AND `+fmt.Sprintf(missedCallSQL, "call_history"),
 	); err != nil {
 		return fmt.Errorf("mark missed calls read: %w", err)
 	}
@@ -455,14 +461,7 @@ func (s *Store) SetMissedCallsReadByIDs(
 		ctx,
 		`UPDATE call_history
 		 SET read_at = `+readValue+`
-		 WHERE direction = 'incoming'
-			AND active_at IS NULL
-			AND COALESCE(end_reason, '') <> 'rejected'
-			AND COALESCE(failure_code, '') <> 'rejected'
-			AND (
-				phase IN ('ended', 'failed') OR
-				COALESCE(ended_at, '') <> ''
-			)
+		 WHERE `+fmt.Sprintf(missedCallSQL, "call_history")+`
 			AND id IN (`+placeholders(len(normalized))+`)`,
 		arguments...,
 	); err != nil {

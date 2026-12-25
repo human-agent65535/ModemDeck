@@ -317,6 +317,10 @@ func (repository *fakeRepository) Calls(
 	return repository.calls, nil
 }
 
+func (repository *fakeRepository) UnreadMissedCallCount(context.Context) (int64, error) {
+	return 0, nil
+}
+
 func (repository *fakeRepository) MarkMissedCallsRead(context.Context) error {
 	repository.missedReadCalls++
 	return repository.missedReadError
