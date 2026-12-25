@@ -851,6 +851,18 @@ final class CommunicationUXTests: XCTestCase {
             assertClear("end of contacts", [last])
             capture("notices-list-end-\(wide ? "wide" : "tall")", app: app)
 
+            if wide {
+                // A page pushed beside the list leaves the notices, and the tabs, to the list.
+                section(app, "calls").tap()
+                let recorded = app.buttons["call-uat-call-example"]
+                XCTAssertTrue(recorded.waitForExistence(timeout: 5))
+                recorded.tap()
+                app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch.tap()
+                XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 5))
+                assertClear("recording beside the list", [recorded, backButton(app), section(app, "home")])
+                capture("notices-pushed-beside-list", app: app)
+            }
+
             section(app, "messages").tap()
             let row = app.buttons["message-\(threadID)"]
             XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -871,16 +883,6 @@ final class CommunicationUXTests: XCTestCase {
             capture("notices-conversation-typing-\(wide ? "wide" : "tall")", app: app)
             if !wide { backButton(app).tap() }
         }
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
-        // A page pushed beside the list leaves the notices, and the tabs, to the list.
-        section(app, "calls").tap()
-        let recorded = app.buttons["call-uat-call-example"]
-        XCTAssertTrue(recorded.waitForExistence(timeout: 5))
-        recorded.tap()
-        app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch.tap()
-        XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 5))
-        assertClear("recording beside the list", [recorded, backButton(app), section(app, "home")])
-        capture("notices-pushed-beside-list", app: app)
     }
 
     func testShortConversationStartsAtTheTopDuringACall() async throws {
@@ -894,6 +896,44 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(only.waitForExistence(timeout: 5))
         XCTAssertLessThan(only.frame.minY, app.navigationBars.firstMatch.frame.maxY + 100, "The message floats in the page")
         capture("short-conversation-during-call", app: app)
+    }
+
+    /// A number as people write it at home is saved; one that is refused says why beside it, above the keyboard.
+    func testNewContactTakesANumberWithoutItsCountryCode() async throws {
+        let app = try await launch()
+        section(app, "contacts").tap()
+        app.buttons["新建联系人"].tap()
+        let name = app.textFields["姓名"], number = app.textFields["电话号码"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["地区代码"].value as? String, "US", "The region starts as the country of the default line")
+        name.tap()
+        name.typeText("Neighbour")
+        number.tap()
+        number.typeText("202555")
+        closeNumberPad(app)
+        app.buttons["保存"].tap()
+
+        let refusal = app.staticTexts["这个号码不对，请检查位数和地区。"]
+        XCTAssertTrue(refusal.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertGreaterThanOrEqual(refusal.frame.minY, number.frame.minY, "It stands beneath the number")
+        XCTAssertLessThan(refusal.frame.maxY, app.keyboards.firstMatch.frame.minY, "The keyboard does not cover it")
+        capture("contact-number-refused", app: app)
+
+        number.tap()
+        number.typeText("0177")
+        XCTAssertFalse(refusal.exists, "The number is being corrected")
+        closeNumberPad(app)
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts["Neighbour"].waitForExistence(timeout: 5))
+        XCTAssertFalse(name.exists)
+        capture("contact-saved-without-country-code", app: app)
+    }
+
+    /// iPadOS floats a number pad over a phone number field, and the first tap beside the pad only closes it.
+    private func closeNumberPad(_ app: XCUIApplication) {
+        let beside = app.otherElements["PopoverDismissRegion"].firstMatch
+        if beside.waitForExistence(timeout: UIDevice.current.userInterfaceIdiom == .pad ? 2 : 0) { beside.tap() }
     }
 
     func testContactBatchDeleteKeepsItsOriginalSelection() async throws {

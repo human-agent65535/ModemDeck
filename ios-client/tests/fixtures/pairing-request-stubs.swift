@@ -1,7 +1,8 @@
 import Foundation
 struct ModemDeckCredential { let serverURL: String; let token: String }
 struct ModemDeckMobileSession: Decodable { let authenticated: Bool }
-enum ModemDeckAPIError: Error { case notPaired, invalidResponse; case server(status: Int, code: String, message: String) }
+// INSERT_PRODUCT_GLOBALS
+enum ModemDeckAPIError: Error { case notPaired, invalidResponse; case server(status: Int, code: String, body: ModemDeckServerError? = nil) }
 final class CredentialStore {
     var current = ModemDeckCredential(serverURL: "https://example.invalid", token: "old")
     func load() throws -> ModemDeckCredential? { current }

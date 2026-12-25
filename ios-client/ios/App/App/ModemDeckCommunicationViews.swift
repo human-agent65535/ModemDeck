@@ -943,7 +943,7 @@ struct ModemDeckContactDetailView: View {
     }
 }
 
-private struct ModemDeckContactPhoneEditorDraft: Identifiable {
+private struct ModemDeckContactPhoneEditorDraft: Identifiable, Equatable {
     let id = UUID()
     var serverID: String?
     var label: String
@@ -966,6 +966,10 @@ struct ModemDeckContactEditor: View {
     @State private var notes: String
     @State private var saving = false
     @State private var errorMessage = ""
+    /// The number the error is about, if it is about one.
+    @State private var refusedPhone: UUID?
+    @State private var original: ModemDeckContactDraft?
+    @ScaledMetric private var regionWidth: CGFloat = 36
 
     init(
         controller: ModemDeckSessionController,
@@ -993,7 +997,7 @@ struct ModemDeckContactEditor: View {
                 serverID: nil,
                 label: "mobile",
                 number: "",
-                region: "",
+                region: controller.bootstrap?.homeCountry ?? "",
                 primary: true
             )
         ])
@@ -1011,98 +1015,127 @@ struct ModemDeckContactEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField(controller.text("姓名", "Name"), text: $name)
-                        .textContentType(.name)
-                        .font(.body.weight(.semibold))
-                    Toggle(isOn: $favorite) {
-                        Label(controller.text("收藏", "Favorite"), systemImage: favorite ? "star.fill" : "star")
-                            .foregroundColor(favorite ? .mdFavorite : .mdText)
-                    }
-                    .tint(.mdAccent)
-                }
-
-                Section {
-                    ForEach($phones) { $phone in
-                        phoneEditor(phone: $phone)
-                    }
-                    .onDelete { offsets in
-                        for index in offsets.sorted(by: >) { removePhone(phones[index].id) }
-                    }
-                    Button { addPhone() } label: {
-                        Label(controller.text("添加号码", "Add Number"), systemImage: "plus.circle.fill")
-                    }
-                } header: {
-                    Text(controller.text("电话号码", "Phone Numbers"))
-                } footer: {
-                    if phones.count > 1 {
-                        Text(controller.text("轻点圆圈设为主号码，左滑删除。", "Tap the circle to make a number primary; swipe to delete."))
-                    }
-                }
-
-                if !(controller.bootstrap?.lineCatalog ?? []).isEmpty {
+            ScrollViewReader { form in
+                Form {
                     Section {
-                        Picker(controller.text("首选线路", "Preferred Line"), selection: $preferredLineID) {
-                            Text(controller.text("跟随默认线路", "Follow Default Line")).tag("")
-                            ForEach(controller.bootstrap?.lineCatalog ?? []) { line in
-                                Text(line.displayName).tag(line.id)
+                        TextField(controller.text("姓名", "Name"), text: $name)
+                            .textContentType(.name)
+                            .font(.body.weight(.semibold))
+                        Toggle(isOn: $favorite) {
+                            // iOS 27.3 cuts a Label in a switch to its first stroke at accessibility text sizes.
+                            HStack(spacing: ModemDeckSpacing.md) {
+                                Image(systemName: favorite ? "star.fill" : "star").accessibilityHidden(true)
+                                Text(controller.text("收藏", "Favorite"))
                             }
+                            .foregroundColor(favorite ? .mdFavorite : .mdText)
                         }
                         .tint(.mdAccent)
                     }
-                }
 
-                Section(controller.text("备注", "Notes")) {
-                    TextField(controller.text("添加备注", "Add notes"), text: $notes, axis: .vertical)
-                        .lineLimit(3...8)
-                }
-
-                Section {
-                    TextField(controller.text("头像图片链接（可选）", "Avatar image link (optional)"), text: $avatar)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .disableAutocorrection(true)
-                } header: {
-                    Text(controller.text("头像", "Avatar"))
-                }
-
-                if !errorMessage.isEmpty {
                     Section {
-                        Label(errorMessage, systemImage: "exclamationmark.circle.fill")
-                            .foregroundColor(.mdDanger)
+                        ForEach($phones) { $phone in
+                            phoneEditor(phone: $phone)
+                        }
+                        .onDelete { offsets in
+                            for index in offsets.sorted(by: >) { removePhone(phones[index].id) }
+                        }
+                        Button { addPhone() } label: {
+                            Label(controller.text("添加号码", "Add Number"), systemImage: "plus.circle.fill")
+                        }
+                    } header: {
+                        Text(controller.text("电话号码", "Phone Numbers"))
+                    } footer: {
+                        if phones.count > 1 {
+                            Text(controller.text("轻点圆圈设为主号码，左滑删除。", "Tap the circle to make a number primary; swipe to delete."))
+                        }
+                    }
+
+                    if !(controller.bootstrap?.lineCatalog ?? []).isEmpty {
+                        Section {
+                            Picker(controller.text("首选线路", "Preferred Line"), selection: $preferredLineID) {
+                                Text(controller.text("跟随默认线路", "Follow Default Line")).tag("")
+                                ForEach(controller.bootstrap?.lineCatalog ?? []) { line in
+                                    Text(line.displayName).tag(line.id)
+                                }
+                            }
+                            .tint(.mdAccent)
+                        }
+                    }
+
+                    Section(controller.text("备注", "Notes")) {
+                        TextField(controller.text("添加备注", "Add notes"), text: $notes, axis: .vertical)
+                            .lineLimit(3...8)
+                    }
+
+                    // Pictures are chosen on the Web; the server takes image data, not links.
+                    if !avatar.isEmpty {
+                        Section(controller.text("头像", "Avatar")) {
+                            HStack {
+                                ModemDeckAvatar(name: name, avatarSource: avatar)
+                                Spacer()
+                                Button(controller.text("删除头像", "Delete Avatar"), role: .destructive) { avatar = "" }
+                                    .buttonStyle(.borderless)
+                            }
+                        }
                     }
                 }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color.mdBackground)
-            .navigationTitle(contact == nil
-                             ? controller.text("新建联系人", "New Contact")
-                             : controller.text("编辑联系人", "Edit Contact"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(controller.text("取消", "Cancel")) {
-                        presentationMode.wrappedValue.dismiss()
-                    }
-                    .disabled(saving)
+                .scrollContentBackground(.hidden)
+                .background(Color.mdBackground)
+                .safeAreaBar(edge: .bottom) {
+                    ModemDeckInlineError(message: refusedPhone == nil ? errorMessage : "")
+                        .padding(ModemDeckSpacing.xs)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView()
-                    } else {
-                        Button(controller.text("保存", "Save")) { save() }
-                            .fontWeight(.semibold)
-                            .disabled(!valid)
+                .onChange(of: refusedPhone) { _, id in
+                    if let id { withAnimation { form.scrollTo(id, anchor: .center) } }
+                }
+                .onChange(of: phones) {
+                    guard refusedPhone != nil else { return }
+                    errorMessage = ""
+                    refusedPhone = nil
+                }
+                .navigationTitle(contact == nil
+                                 ? controller.text("新建联系人", "New Contact")
+                                 : controller.text("编辑联系人", "Edit Contact"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(controller.text("取消", "Cancel")) {
+                            presentationMode.wrappedValue.dismiss()
+                        }
+                        .disabled(saving)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        if saving {
+                            ProgressView()
+                        } else {
+                            Button(controller.text("保存", "Save")) { save() }
+                                .fontWeight(.semibold)
+                                .disabled(!valid)
+                        }
                     }
                 }
             }
         }
         .tint(.mdAccent)
-        .interactiveDismissDisabled(saving)
+        // What was written goes only with Cancel, not with a swipe or a tap beside the sheet.
+        .interactiveDismissDisabled(saving || (original != nil && original != input))
+        .onAppear { if original == nil { original = input } }
     }
 
     private func phoneEditor(
+        phone: Binding<ModemDeckContactPhoneEditorDraft>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: ModemDeckSpacing.xs) {
+            phoneFields(phone: phone)
+            if refusedPhone == phone.wrappedValue.id {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundColor(.mdDanger)
+            }
+        }
+    }
+
+    private func phoneFields(
         phone: Binding<ModemDeckContactPhoneEditorDraft>
     ) -> some View {
         HStack(spacing: 10) {
@@ -1142,7 +1175,7 @@ struct ModemDeckContactEditor: View {
                 .disableAutocorrection(true)
                 .multilineTextAlignment(.trailing)
                 .foregroundColor(.mdMuted)
-                .frame(maxWidth: 52)
+                .frame(maxWidth: max(52, regionWidth))
                 .accessibilityLabel(controller.text("地区代码", "Region code"))
         }
     }
@@ -1158,7 +1191,7 @@ struct ModemDeckContactEditor: View {
             serverID: nil,
             label: "other",
             number: "",
-            region: "",
+            region: controller.bootstrap?.homeCountry ?? "",
             primary: phones.isEmpty
         ))
     }
@@ -1176,11 +1209,8 @@ struct ModemDeckContactEditor: View {
         }
     }
 
-    private func save() {
-        guard valid, !saving else { return }
-        saving = true
-        errorMessage = ""
-        let input = ModemDeckContactDraft(
+    private var input: ModemDeckContactDraft {
+        ModemDeckContactDraft(
             displayName: name.trimmingCharacters(in: .whitespacesAndNewlines),
             avatar: nilIfEmpty(avatar),
             favorite: favorite,
@@ -1197,6 +1227,14 @@ struct ModemDeckContactEditor: View {
             preferredLineId: nilIfEmpty(preferredLineID),
             revision: contact?.revision
         )
+    }
+
+    private func save() {
+        guard valid, !saving else { return }
+        saving = true
+        errorMessage = ""
+        refusedPhone = nil
+        let input = self.input
         Task {
             do {
                 let saved: ModemDeckContact
@@ -1210,9 +1248,28 @@ struct ModemDeckContactEditor: View {
                 presentationMode.wrappedValue.dismiss()
             } catch {
                 ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
-                errorMessage = error.localizedDescription
+                show(error)
             }
             saving = false
+        }
+    }
+
+    private func show(_ error: Error) {
+        let refusal = error as? ModemDeckAPIError
+        errorMessage = error.localizedDescription
+        if let index = refusal?.refusedPhoneIndex, phones.indices.contains(index) {
+            // The server does not say what is wrong with it. Without a region it only takes a country code.
+            let phone = phones[index]
+            let complete = phone.number.trimmingCharacters(in: .whitespaces).hasPrefix("+") || nilIfEmpty(phone.region) != nil
+            errorMessage = complete
+                ? controller.text("这个号码不对，请检查位数和地区。", "This number isn't right. Check the digits and the region.")
+                : controller.text("请在右边填上地区（如 CN），或让号码以 + 和国家代码开头。",
+                                  "Enter the region on the right (such as CN), or start the number with + and the country code.")
+            refusedPhone = phone.id
+        } else if refusal?.code == "phone_conflict" {
+            // Which number belongs to someone else is not said either: the one just typed, if there is only one.
+            let typed = phones.filter { phone in contact?.phones.contains { $0.id == phone.serverID && $0.displayNumber == phone.number } != true }
+            if typed.count == 1 { refusedPhone = typed[0].id }
         }
     }
 

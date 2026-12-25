@@ -18,7 +18,7 @@ function declaration(source, marker) {
 }
 
 // Product types a fixture's own globals refer to; everything else goes where its methods belong.
-const productGlobals = /^(?:enum ModemDeckCallAudioError|struct ModemDeckAudioPacket|struct ModemDeckRuntimeCallState|struct ModemDeckActiveCallsResponse|private final class ModemDeckAudioRenderer)/
+const productGlobals = /^(?:enum ModemDeckCallAudioError|struct ModemDeckAudioPacket|struct ModemDeckRuntimeCallState|struct ModemDeckActiveCallsResponse|struct ModemDeckServerError|private final class ModemDeckAudioRenderer)/
 
 async function verify(template, declarations, sections = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'modemdeck-swift-regression-'))
@@ -133,7 +133,7 @@ test('a phone is paired, disconnected and signed out completely, and only when i
   // The dialer has another start(); this is the session controller's.
   const controller = session.slice(session.indexOf('final class ModemDeckSessionController:'))
   await verify('pairing-flow-stubs.swift', [
-    ...['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError: LocalizedError', 'struct ModemDeckPairingPayload:'].map(marker => declaration(api, marker)),
+    ...['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError: LocalizedError', 'struct ModemDeckServerError:', 'struct ModemDeckPairingPayload:'].map(marker => declaration(api, marker)),
     ...['struct ModemDeckCredential:', 'private enum ModemDeckNativeError:', 'func validatedCredential('].map(marker => declaration(native, marker))
   ], { '// INSERT_CONTROLLER_METHODS': methods.map(marker => declaration(controller, marker).replace('private func', 'func')).join('\n') })
 })
@@ -394,6 +394,13 @@ test('a line that was picked for a call or a message is never replaced by anothe
     '// INSERT_NEW_MESSAGE_METHODS': methods(communication.slice(communication.indexOf('struct ModemDeckNewMessageView:')),
       ['private var lines: [ModemDeckLine]', 'private var selectedLine: ModemDeckLine?', 'private func chooseLine()'])
   })
+})
+
+test('a new contact number starts in the country of the default line, and a refused one is found again', { skip: process.platform !== 'darwin' }, async () => {
+  const api = await readFile(new URL('../ios/App/App/ModemDeckAPI.swift', import.meta.url), 'utf8')
+  await verify('contact-number-stubs.swift', ['struct ModemDeckCapabilities:', 'struct ModemDeckLineCapabilities:', 'struct ModemDeckLine:',
+    'struct ModemDeckLineSettings:', 'struct ModemDeckSystemSettings:', 'struct ModemDeckBootstrap:', 'extension ModemDeckBootstrap',
+    'enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:'].map(marker => declaration(api, marker)))
 })
 
 test('opened call and recording details resolve updates through their existing collection owner', { skip: process.platform !== 'darwin' }, async () => {

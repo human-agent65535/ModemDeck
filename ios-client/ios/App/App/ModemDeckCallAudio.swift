@@ -1261,7 +1261,7 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
             if let error = ModemDeckServerError.decode(data),
                let message = error.message, !message.isEmpty {
                 return .failure(ModemDeckAPIError.server(
-                    status: response.statusCode, code: error.code ?? "", message: message
+                    status: response.statusCode, code: error.code ?? "", body: error
                 ))
             }
             return .failure(ModemDeckHTTPError(status: response.statusCode))

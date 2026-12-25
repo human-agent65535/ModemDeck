@@ -45,7 +45,7 @@ struct ModemDeckContact { let preferredLineId: String? }
         let all = states.keys.sorted().map { id in
             let works = states[id] == .works
             return ModemDeckLine(
-                id: id, phoneNumber: "", operatorName: "", servingOperatorName: "", registrationState: "home", roaming: false,
+                id: id, phoneNumber: "", operatorName: "", homeCountryIso: nil, servingOperatorName: "", registrationState: "home", roaming: false,
                 deviceName: "", lineLabel: id, lineColor: nil, state: "registered", signalQuality: nil,
                 capabilities: .init(modem: true, sim: true, voice: true, messaging: true, media: true, dial: works, answerCall: works,
                                     rejectCall: true, hangupCall: true, sendDtmf: true, sendMessage: works))
