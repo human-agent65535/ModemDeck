@@ -2033,8 +2033,9 @@ final class CommunicationUXTests: XCTestCase {
         drag(from: 0.2, to: 0.9)
         drag(from: 0.7, to: 0.4)
         XCTAssertFalse(followed.isHittable, "The end must be out of sight")
-        let reading = app.staticTexts["历史 UAT 消息 12"], place = reading.frame
-        XCTAssertTrue(reading.isHittable)
+        // How far a drag carries on is never the same.
+        let history = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "历史 UAT 消息 "))
+        let reading = app.staticTexts[try XCTUnwrap(history.allElementsBoundByIndex.first(where: \.isHittable)).label], place = reading.frame
         let unseen = try await receive("又一条 UAT 短信")
         XCTAssertTrue(below.waitForExistence(timeout: 6))
         XCTAssertEqual(reading.frame.minY, place.minY, accuracy: 1)
