@@ -4,7 +4,7 @@ import { ApiError } from '../src/api/types.ts'
 import { gateway } from '../src/api/client.ts'
 import { messageThreadRoute } from '../src/router/messageRoute.ts'
 import {
-  bootstrapResource, loadThreads, refreshMessageWorkspace, refreshThreads, resetWorkspaceState
+  bootstrapResource, loadThreads, refreshMessageWorkspace, refreshThreads, resetWorkspaceState, showSentMessage
 } from '../src/state/workspace.ts'
 import { findNodes, textOf } from './helpers/component-harness.mjs'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
@@ -323,6 +323,9 @@ for (const [from, prepare] of [
 for (const latestFirst of [true, false]) {
   test(`a message is gone to although its conversation was just being opened, with the ${latestFirst ? 'latest' : 'wanted'} messages first`, async t => {
     const page = await mountSearch(t)
+    page.unmount()
+    resetWorkspaceState()
+    await page.mount('/messages')
     await page.search('water')
     await page.press('more')
     const server = holdBack()
@@ -335,6 +338,56 @@ for (const latestFirst of [true, false]) {
     assert.deepEqual(page.shown(), ['200', '319', 120])
   })
 }
+
+test('one that comes in while its conversation is being loaded is there as well', async t => {
+  const page = await mountSearch(t)
+  const { listMessages } = gateway
+  let answer
+  gateway.listMessages = async query => {
+    const known = await listMessages(query)
+    gateway.listMessages = listMessages
+    await new Promise(resolve => { answer = resolve })
+    return known
+  }
+  await page.router.push(messageThreadRoute('A', { at: '230' }))
+  await flushView()
+  page.receive('A', 1)
+  const refresh = refreshMessageWorkspace('A')
+  await flushView()
+  answer()
+  await refresh
+  await flushView()
+  assert.deepEqual(page.shown(), ['200', '320', 121])
+  assert.equal(page.inSight, 'The water is off on day 30')
+  assert.deepEqual(page.reads, [])
+})
+
+test('until the wanted message is there, nothing else takes its place', async t => {
+  const page = await mountSearch(t)
+  page.unmount()
+  resetWorkspaceState()
+  await loadThreads()
+  const { listMessages } = gateway
+  gateway.listMessages = async () => { throw down() }
+  await page.mount(messageThreadRoute('A', { at: '230' }))
+  assert.match(page.alerts().join(), /ModemDeck ran into a problem/)
+  gateway.listMessages = listMessages
+  // Something changes on the server.
+  await refreshMessageWorkspace('A')
+  await flushView()
+  assert.match(page.alerts().join(), /ModemDeck ran into a problem/)
+
+  const server = holdBack()
+  await page.press('Retry')
+  // One that was just sent is shown while the others are still on their way.
+  showSentMessage({ ...page.history[page.threads[0].peer].at(-1), id: '400', direction: 'outgoing', content: 'on my way' })
+  await flushView()
+  assert.deepEqual([page.viewport.scrollTop, page.reads], [0, []])
+  await server.letGo(false)
+  assert.equal(page.inSight, 'The water is off on day 30')
+  assert.equal(page.viewport.scrollTop, 300)
+  assert.deepEqual(page.reads, [])
+})
 
 test('a result that was open before is gone to again after many others came in', async t => {
   const page = await mountSearch(t)
