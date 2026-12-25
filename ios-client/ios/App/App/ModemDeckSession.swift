@@ -1824,6 +1824,39 @@ final class ModemDeckMessageDraft: ObservableObject {
     }
 }
 
+/// What is being written in New Message.
+@MainActor
+final class ModemDeckNewMessageDraft: ObservableObject {
+    @Published var recipient: String { didSet { if recipient != oldValue { attempt = ModemDeckOutgoingMessage.newAttempt() } } }
+    @Published var lineID = "" { didSet { if lineID != oldValue { attempt = ModemDeckOutgoingMessage.newAttempt() } } }
+    @Published var content = "" { didSet { if content != oldValue { attempt = ModemDeckOutgoingMessage.newAttempt() } } }
+    /// Another line, recipient or text is another SMS; sending an unchanged form again is a retry.
+    private(set) var attempt = ModemDeckOutgoingMessage.newAttempt()
+
+    init(recipient: String) { self.recipient = recipient }
+}
+
+/// The drafts of New Message. They stay while the form is closed, until their message is sent. The form
+/// opened for somebody in particular has a draft of its own, so it never shows what was meant for another.
+@MainActor
+final class ModemDeckNewMessageDrafts {
+    private var drafts: [String: ModemDeckNewMessageDraft] = [:]
+
+    func draft(for recipient: String) -> ModemDeckNewMessageDraft {
+        if let draft = drafts[recipient], recipient.isEmpty || draft.recipient == recipient { return draft }
+        let draft = ModemDeckNewMessageDraft(recipient: recipient)
+        drafts[recipient] = draft
+        return draft
+    }
+
+    /// Wherever the message was sent from in the end, the form does not offer it again.
+    func sent(_ attempt: String) {
+        drafts = drafts.filter { $0.value.attempt != attempt }
+    }
+
+    func clear() { drafts.removeAll() }
+}
+
 @MainActor
 final class ModemDeckMessagesStore: ObservableObject {
     @Published private(set) var threads: [ModemDeckMessageThread] = []
@@ -1839,6 +1872,7 @@ final class ModemDeckMessagesStore: ObservableObject {
     private var scope = 0
     private var reloadWaiters: [CheckedContinuation<Void, Never>] = []
     private var drafts: [String: ModemDeckMessageDraft] = [:]
+    let newMessages = ModemDeckNewMessageDrafts()
     /// Unconfirmed sends belong to the pairing, not to a screen or a thread's draft.
     let pendingSends: ModemDeckMessageOutbox
     /// The threads as lists show them: one ends with the message this app is still sending or could not send.
@@ -1864,6 +1898,7 @@ final class ModemDeckMessagesStore: ObservableObject {
             .map { threads, outbox in threads.ending(with: outbox) }
             .assign(to: &$conversations)
         pendingSends.newestMessageID = { [weak self] in self?.threads.map(\.lastMessageId).max() }
+        pendingSends.onSent = newMessages.sent
     }
 
     func restore(threads: [ModemDeckMessageThread], unread: ModemDeckUnreadSummary) {
@@ -1974,6 +2009,7 @@ final class ModemDeckMessagesStore: ObservableObject {
         reloadRequested = false
         threads = []
         drafts.removeAll()
+        newMessages.clear()
         pendingSends.reset()
         unreadSummary = .empty
         updateSystemBadge(0)
@@ -2121,6 +2157,8 @@ final class ModemDeckMessageOutbox: ObservableObject {
     /// offer this app for that contact.
     private let onDelivered: (String) -> Void
     var newestMessageID: () -> Int64? = { nil }
+    /// Called with the attempt of each SMS the server confirms.
+    var onSent: (String) -> Void = { _ in }
 
     init(api: ModemDeckAPIClient, onDelivered: @escaping (String) -> Void = { _ in }) {
         self.api = api
@@ -2179,7 +2217,10 @@ final class ModemDeckMessageOutbox: ObservableObject {
                     lineID: lineID, to: peer, content: content, requestID: outgoing.requestID
                 )
             }
-            if scope == self.scope { discard(attempt) }
+            if scope == self.scope {
+                discard(attempt)
+                onSent(attempt)
+            }
             onDelivered(peer)
             return message
         } catch {
