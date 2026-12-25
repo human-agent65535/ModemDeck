@@ -4,13 +4,11 @@ withDefaults(
     hasSelection?: boolean
     batchSelecting?: boolean
     embedded?: boolean
-    listClass?: string
   }>(),
   {
     hasSelection: false,
     batchSelecting: false,
-    embedded: false,
-    listClass: ''
+    embedded: false
   }
 )
 </script>
@@ -24,7 +22,7 @@ withDefaults(
       'is-embedded': embedded
     }"
   >
-    <aside v-if="!embedded" class="list-pane" :class="listClass">
+    <aside v-if="!embedded" class="list-pane">
       <slot name="list" />
     </aside>
     <slot name="detail" />

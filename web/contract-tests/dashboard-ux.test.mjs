@@ -115,7 +115,7 @@ test('dashboard reuses message and call detail surfaces in the middle pane', () 
   assert.match(calls, /<WorkspaceMasterDetail[\s\S]*:embedded="embedded"/)
   assert.match(
     workspaceMasterDetail,
-    /<aside v-if="!embedded" class="list-pane" :class="listClass">/
+    /<aside v-if="!embedded" class="list-pane">/
   )
 })
 
