@@ -1,33 +1,40 @@
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { h } from 'vue'
 import { createFixtureGateway } from '../src/api/fixture.ts'
 import { ApiError } from '../src/api/types.ts'
 import { mountShell, noAnswer, settle } from './helpers/app-shell.mjs'
-import { findNodes, hasClass, textOf } from './helpers/component-harness.mjs'
+import { findNodes, hasClass, loadComponent, textOf } from './helpers/component-harness.mjs'
 import { pages } from './helpers/pages.mjs'
 
 const unreachable = "Can't reach ModemDeck. Check your connection and try again."
 const disconnected = 'Disconnected from the server. What you see may be out of date.'
 const all = [
   'getBootstrap', 'getUnreadSummary', 'listCalls', 'listThreads', 'listContacts', 'listContactIndex',
-  'listDevices', 'listRecordings', 'getNetworkStatus', 'listProxies'
+  'listDevices', 'listRecordings', 'getNetworkStatus', 'listProxies', 'getRecordingSettings', 'getAbout',
+  'checkForUpdates', 'getDiagnostics'
 ]
+const openHome = (t, options) => open(t, '/', { dashboard: pages['/'] }, options)
 
-/** The home page in the shell, over a server that leaves some requests without an answer for a while. */
-async function openHome(t, { missing, streamOpen = true, fail = noAnswer }) {
+/** A page in the shell, over a server that leaves some requests without an answer for a while. */
+async function open(t, path, pages, { missing, streamOpen = true, fail = noAnswer }) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const demo = createFixtureGateway()
   const [device, ...others] = await demo.listDevices()
   // Only the list of devices knows a module that has no card.
   demo.listDevices = async () => [device, ...others, { ...device, imei: '860000000000017', sim_inserted: false }]
+  demo.checkForUpdates = async () => ({
+    status: 'up_to_date', current_version: 'v1.9.3', latest_version: 'v1.9.3', checked_at: '2026-12-25T00:00:00Z',
+    apply_available: false, hardware_confirmation_required: false
+  })
   const state = { missing: new Set(missing), asked: [], slow: undefined }
   const server = Object.fromEntries(all.map(name => [name, async (...args) => {
     state.asked.push(name)
     if (name !== 'getBootstrap') await state.slow
     return state.missing.has(name) ? fail() : demo[name](...args)
   }]))
-  const shell = await mountShell(t, '/', { streamOpen, ...server }, { dashboard: pages['/'] })
+  const shell = await mountShell(t, path, { streamOpen, ...server }, pages)
   await settle()
   // Long enough for a whole round of requests, one after the other.
   const seconds = async count => {
@@ -158,6 +165,54 @@ test('a single part without an answer says so in its place, and comes by itself'
   page.back()
   await page.seconds(3)
   assert.deepEqual(page.failures(), [])
+})
+
+class HTMLElement {}
+const component = (name, components = {}) => loadComponent(new URL(`../src/components/${name}.vue`, import.meta.url), {
+  components, globals: { document, window, HTMLElement, HTMLInputElement: HTMLElement, navigator: {} }
+})
+const parts = {
+  './LoadFailure.vue': await component('LoadFailure'),
+  './LineSelector.vue': await component('LineSelector', { './LineIdentity.vue': await component('LineIdentity') })
+}
+const [About, Diagnostics, Dialer] = await Promise.all(
+  ['AboutSettingsPanel', 'DiagnosticsPanel', 'DialerPanel'].map(name => component(name, parts))
+)
+for (const [what, route, page] of [
+  ['the version and the check for updates come', 'settings', About],
+  ['the state of the system comes', 'settings', Diagnostics],
+  ['the dialer beside the page comes', 'calls', { render: () => h(Dialer, { permanent: true, nonModal: true }) }]
+]) {
+  test(`${what} by itself, as if nothing had happened`, async t => {
+    const view = { render: () => h('section', { class: 'page' }, h(page)) }
+    const show = async (t, missing) => {
+      const shell = await open(t, `/${route}`, { [route]: view }, { missing })
+      return { ...shell, text: () => textOf(shell.shell.byClass('page')[0]).replace(/\d+:\d+(:\d+)?/g, 'T') }
+    }
+    let usual
+    await t.test('usually', async t => { usual = (await show(t, [])).text() })
+    await t.test('after the server was gone', async t => {
+      const page = await show(t, all)
+      assert.equal(page.shell.notice, `${unreachable} Retry`)
+      assert.doesNotMatch(page.text(), /Can't reach|Retry|failed|Could not|No available|voice calls/i)
+      page.back()
+      await page.seconds(3)
+      assert.equal(page.shell.notice, undefined)
+      assert.equal(page.text(), usual)
+    })
+  })
+}
+
+test('the state of the system says in its place that it alone failed, and leaves the rest usable', async t => {
+  const page = await open(t, '/settings', { settings: Diagnostics }, {
+    missing: ['getDiagnostics'], fail: async () => { throw new ApiError('no data', 500, 'internal_error') }
+  })
+  const text = () => textOf(page.shell.byClass('route-stage')[0])
+  assert.equal(page.shell.notice, undefined)
+  assert.match(text(), /Unable to read diagnostics status.*Retry.*Fault recovery.*Runtime logs/s)
+  page.back()
+  await page.shell.press('Retry')
+  assert.doesNotMatch(text(), /Unable to read diagnostics status/)
 })
 
 test('a server that fails altogether is asked again too, until it does not', async t => {

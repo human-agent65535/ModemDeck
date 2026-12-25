@@ -173,7 +173,7 @@ test('device and diagnostics keep one initial skeleton while later failures stay
   assert.match(devices, /<SettingsLoadBoundary[\s\S]*:loading="initialLoading"/)
   assert.doesNotMatch(diagnostics, /:error="snapshotState === 'error'"/)
   assert.doesNotMatch(diagnostics, /:forbidden="snapshotState === 'forbidden'"/)
-  assert.match(diagnostics, /v-if="!snapshot" class="runtime-errors"/)
+  assert.match(diagnostics, /v-if="!snapshot\b[^"]*" class="runtime-errors"/)
   assert.match(diagnostics, /bootstrapResource\.data\?\.line_catalog/)
   assert.match(
     diagnostics,

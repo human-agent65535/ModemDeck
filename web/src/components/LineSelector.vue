@@ -4,7 +4,7 @@ import { useListbox } from '../composables/useListbox'
 import { useI18n } from 'vue-i18n'
 import { CardSim, ChevronDown, Star } from '@lucide/vue'
 import type { CommunicationCapabilityName, LineSummary } from '../api/types'
-import { lineKey, lineLabel, lineSupports } from '../state/workspace'
+import { bootstrapResource, lineKey, lineLabel, lineSupports } from '../state/workspace'
 import { lineTone } from '../utils/lineTone'
 import LineIdentity from './LineIdentity.vue'
 import PopoverTransition from './PopoverTransition.vue'
@@ -165,14 +165,14 @@ const selectedOption = computed(() =>
   options.value.find(option => option.value === props.modelValue)
 )
 const displayName = computed(
-  () => selectedOption.value?.name || resolvedPlaceholder.value
+  () => selectedOption.value?.name || (bootstrapResource.data ? resolvedPlaceholder.value : '—')
 )
 const displayDetails = computed(
   () =>
     selectedOption.value?.details ||
     (options.value.some(option => !option.disabled)
       ? t('lines.chooseLine')
-      : resolvedUnavailableLabel.value)
+      : bootstrapResource.data ? resolvedUnavailableLabel.value : '')
 )
 const displayStatus = computed(() => selectedOption.value?.status || '')
 
