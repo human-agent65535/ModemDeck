@@ -9,7 +9,12 @@ import type {
 } from '../api/types'
 import { ApiError } from '../api/types'
 import { translate } from '../i18n'
-import { errorResourceStatus, forbiddenOrUserErrorMessage } from '../utils/errorMessage'
+import {
+  errorResourceStatus,
+  forbiddenOrUserErrorMessage,
+  LocalizedError,
+  userErrorMessage
+} from '../utils/errorMessage'
 import { isIPAddress, isLoopbackAddress } from '../utils/ipAddress'
 import { proxyCredentialError } from '../utils/proxyCredentials'
 
@@ -157,14 +162,13 @@ export function resetNetworkState(): void {
   networkState.notice = ''
 }
 
-async function handleMutationFailure(error: unknown, fallback: string): Promise<void> {
-  const message = failureMessage(error, fallback)
-  if (error instanceof ApiError && error.status === 409) {
-    await loadNetwork(true, true)
-    networkState.error = translate('runtime.proxyConflict')
-    return
-  }
-  networkState.error = message
+/** Why a proxy was not changed, in the words of this page where it has its own. */
+async function mutationFailure(error: unknown): Promise<unknown> {
+  if (!(error instanceof ApiError)) return error
+  if (error.status === 403) return new LocalizedError(translate('runtime.networkForbidden'))
+  if (error.status !== 409) return error
+  await loadNetwork(true, true)
+  return new LocalizedError(translate('runtime.proxyConflict'))
 }
 
 export async function saveProxy(
@@ -214,7 +218,8 @@ export async function saveProxy(
     networkState.notice = applyNotice(result.applied, result.status)
     return true
   } catch (error) {
-    await handleMutationFailure(error, translate('runtime.proxySaveFailed'))
+    networkState.error =
+      userErrorMessage(await mutationFailure(error), translate('runtime.proxySaveFailed'))
     return false
   } finally {
     networkState.busyID = ''
@@ -224,10 +229,9 @@ export async function saveProxy(
 export async function setProxyEnabled(
   proxy: ProxyInstance,
   enabled: boolean
-): Promise<boolean> {
-  if (networkState.busyID) return false
+): Promise<void> {
+  if (networkState.busyID) return
   networkState.busyID = proxy.id
-  networkState.error = ''
   networkState.notice = ''
   try {
     const result = await gateway.updateProxy(proxy.id, {
@@ -245,29 +249,24 @@ export async function setProxyEnabled(
     if (index >= 0) networkState.proxies[index] = result.proxy
     await loadNetwork(true, true)
     networkState.notice = applyNotice(result.applied, result.status)
-    return true
   } catch (error) {
-    await handleMutationFailure(error, translate('runtime.proxyToggleFailed'))
-    return false
+    throw await mutationFailure(error)
   } finally {
     networkState.busyID = ''
   }
 }
 
-export async function removeProxy(proxy: ProxyInstance): Promise<boolean> {
-  if (networkState.busyID) return false
+export async function removeProxy(proxy: ProxyInstance): Promise<void> {
+  if (networkState.busyID) return
   networkState.busyID = proxy.id
-  networkState.error = ''
   networkState.notice = ''
   try {
     const result = await gateway.deleteProxy(proxy.id, proxy.revision)
     networkState.proxies = networkState.proxies.filter(item => item.id !== proxy.id)
     await loadNetwork(true, true)
     networkState.notice = applyNotice(result.applied, result.status)
-    return true
   } catch (error) {
-    await handleMutationFailure(error, translate('runtime.proxyDeleteFailed'))
-    return false
+    throw await mutationFailure(error)
   } finally {
     networkState.busyID = ''
   }

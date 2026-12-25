@@ -103,3 +103,24 @@ for (const [page, request] of [['messages', 'updateMessageThreads'], ['calls', '
     assert.deepEqual(await twice('Swipe: Mark unread'), [[`Mark unread · ${why}`], []])
   })
 }
+
+test('a proxy that cannot be switched off is told in a notice, until it is, and its switch shows how it is', async t => {
+  const Traffic = await loadComponent(source('views/TrafficView'), {
+    components: { '../components/ProxyCard.vue': await loadComponent(source('components/ProxyCard')) }
+  })
+  const shell = await mountShell(t, '/traffic', {}, { traffic: Traffic })
+  await settle(); await settle()
+  const { updateProxy } = gateway
+  const [control] = shell.nodes(node => node.props?.role === 'switch' && node.props.checked)
+  const switchOff = async () => {
+    // As the browser leaves it.
+    const target = { checked: false }
+    control.props.onChange({ target })
+    await settle(); await settle()
+    return [target.checked, control.props.checked, feedbackState.items.map(item => item.message)]
+  }
+  gateway.updateProxy = async () => { throw new ApiError('bad gateway', 502) }
+  assert.deepEqual(await switchOff(), [true, true, [`Unable to switch the proxy · ${why}`]])
+  gateway.updateProxy = updateProxy
+  assert.deepEqual((await switchOff()).slice(1), [false, []])
+})

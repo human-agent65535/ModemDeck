@@ -31,7 +31,7 @@ const props = defineProps<{
   busy: boolean
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   edit: [proxy: ProxyInstance]
   toggle: [proxy: ProxyInstance, enabled: boolean]
   remove: [proxy: ProxyInstance]
@@ -40,6 +40,12 @@ defineEmits<{
 type DisplayRuntimeState = NetworkProxyStatus['state'] | 'unknown'
 
 const pendingDelete = computed(() => props.proxy.apply_state === 'pending_delete')
+
+// The switch shows how the proxy is, and moves once that has changed.
+function toggle(event: Event): void {
+  (event.target as HTMLInputElement).checked = props.proxy.enabled
+  emit('toggle', props.proxy, !props.proxy.enabled)
+}
 
 function runtimeState(): DisplayRuntimeState {
   return props.runtime?.state || 'unknown'
@@ -93,7 +99,7 @@ function applyStateLabel(): string {
         :aria-label="proxy.enabled ? t('proxy.disable') : t('proxy.enable')"
         :title="pendingDelete ? t('proxy.deleting') : proxy.enabled ? t('proxy.disable') : t('proxy.enable')"
         :disabled="busy || pendingDelete"
-        @change="$emit('toggle', proxy, !proxy.enabled)"
+        @change="toggle"
       />
     </header>
 

@@ -18,6 +18,7 @@ import TrafficSummary from '../components/TrafficSummary.vue'
 import LoadingSkeletonBoundary from '../components/skeletons/LoadingSkeletonBoundary.vue'
 import TrafficSkeleton from '../components/skeletons/TrafficSkeleton.vue'
 import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
+import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import { showSuccess } from '../state/feedback'
 import {
@@ -202,7 +203,9 @@ async function submitProxy(draft: ProxyDraft): Promise<void> {
 }
 
 async function toggleProxy(proxy: ProxyInstance, enabled: boolean): Promise<void> {
-  await setProxyEnabled(proxy, enabled)
+  await attempt(`proxy-toggle:${proxy.id}`, t('runtime.proxyToggleFailed'), () =>
+    setProxyEnabled(proxy, enabled)
+  )
 }
 
 async function deleteProxy(proxy: ProxyInstance): Promise<void> {
@@ -214,7 +217,7 @@ async function deleteProxy(proxy: ProxyInstance): Promise<void> {
     tone: 'danger'
   })
   if (!confirmed) return
-  await removeProxy(proxy)
+  await attempt(`proxy-delete:${proxy.id}`, t('runtime.proxyDeleteFailed'), () => removeProxy(proxy))
 }
 
 watch(lines, current => {
