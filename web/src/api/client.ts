@@ -315,11 +315,13 @@ function stringProperty(source: Record<string, unknown> | undefined, key: string
 function errorDetails(value: unknown): ApiErrorBody | undefined {
   const source = recordValue(value)
   if (!source) return undefined
+  const outcome = source.outcome
   return {
     code: stringProperty(source, 'code'),
     message: stringProperty(source, 'message'),
     detail: stringProperty(source, 'detail'),
-    field: stringProperty(source, 'field')
+    field: stringProperty(source, 'field'),
+    outcome: outcome === 'not_sent' || outcome === 'unknown' ? outcome : undefined
   }
 }
 
@@ -1070,7 +1072,7 @@ async function requestWithResponse(
       details?.message ||
       details?.detail ||
       (typeof body === 'string' && body.trim() ? body.trim() : `Request failed (${response.status})`)
-    throw new ApiError(message, response.status, details?.code, details?.field)
+    throw new ApiError(message, response.status, details?.code, details?.field, details?.outcome)
   }
   if (!statusExpected) {
     throw new ApiError(

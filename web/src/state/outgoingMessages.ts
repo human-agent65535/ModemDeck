@@ -177,7 +177,7 @@ type MessageSendFailure = 'failed' | 'pending' | 'indeterminate' | 'uncertain' |
 
 /** `failed` is the server's word that an earlier attempt with the same request was never sent. */
 export function messageSendFailure(error: unknown): MessageSendFailure {
-  if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) return 'uncertain'
+  if (!(error instanceof ApiError)) return 'uncertain'
   const replay = communicationContracts.sendMessage.replayConflict
   if (error.status === replay.status) {
     if (error.code === replay.failed) return 'failed'
@@ -185,7 +185,9 @@ export function messageSendFailure(error: unknown): MessageSendFailure {
     if (error.code === replay.indeterminate) return 'indeterminate'
     return 'conflict'
   }
-  return error.status === 408 ? 'uncertain' : 'rejected'
+  if (error.outcome) return error.outcome === 'not_sent' ? 'rejected' : 'uncertain'
+  const refused = error.status >= 400 && error.status < 500 && error.status !== 408
+  return refused ? 'rejected' : 'uncertain'
 }
 
 function stop(message: OutgoingMessage, failure: MessageSendFailure, error: unknown): void {

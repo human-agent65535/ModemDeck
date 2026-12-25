@@ -156,6 +156,27 @@ test('a message that may have been sent is not called undelivered, and trying ag
   }
 })
 
+test('the server says of a failed attempt whether it may have been sent all the same', async t => {
+  const unavailable = outcome => ({ code: 'communications_unavailable', message: 'agent is gone', outcome })
+  const page = await mountMessagesView(t)
+  await page.send('on my way')
+  await page.sends[0].answer(503, unavailable('not_sent'))
+  assert.deepEqual(sent(page), [
+    'on my way | Not delivered Send again Edit The modem service is unavailable right now. Try again shortly.'
+  ])
+  await page.press('Send again')
+  await page.sends[1].answer(503, unavailable('unknown'))
+  assert.deepEqual(sent(page), ['on my way | Not confirmed Retry'])
+
+  // The answer to the next attempt says nothing about the one that may have been sent.
+  await page.press('Retry')
+  await page.sends[2].answer(503, unavailable('not_sent'))
+  assert.deepEqual(sent(page), ['on my way | Not confirmed Retry'])
+  const [first, second, repeated] = requestIDs(page)
+  assert.notEqual(second, first)
+  assert.equal(repeated, second)
+})
+
 test('refusing a repeated request says nothing about the first attempt', async t => {
   const page = await mountMessagesView(t)
   await page.send('on my way')

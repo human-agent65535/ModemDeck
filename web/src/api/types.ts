@@ -1347,6 +1347,7 @@ export type ApiErrorBody = {
   message?: string
   detail?: string
   field?: string
+  outcome?: SendOutcome
 }
 
 export type SessionResponse = {
@@ -1429,17 +1430,22 @@ export type ChangePasswordInput = {
   new_password: string
 }
 
+/** What became of an SMS whose request failed. It covers this attempt, not an earlier one. */
+export type SendOutcome = 'not_sent' | 'unknown'
+
 export class ApiError extends Error {
   readonly status: number
   readonly code?: string
   readonly field?: string
+  readonly outcome?: SendOutcome
 
-  constructor(message: string, status = 0, code?: string, field?: string) {
+  constructor(message: string, status = 0, code?: string, field?: string, outcome?: SendOutcome) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.field = field
+    this.outcome = outcome
   }
 }
 

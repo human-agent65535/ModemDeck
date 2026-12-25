@@ -21,6 +21,7 @@ const globals = {
   window: { addEventListener() {}, removeEventListener() {} },
   document: { visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {} }
 }
+const original = { ...gateway }
 // More messages than fit the screen.
 const scrolled = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 }
 const Component = await loadComponent(source('views/MessagesView.vue'), {
@@ -62,7 +63,6 @@ function resetMessages() {
 
 export async function mountMessagesView(t, initialProps = {}) {
   resetMessages()
-  const original = { ...gateway }
   const fixture = createFixtureGateway()
   const bootstrap = await fixture.getBootstrap()
   const lineID = bootstrap.lines.find(line => line.capabilities?.message)?.id
@@ -119,7 +119,17 @@ export async function mountMessagesView(t, initialProps = {}) {
     return message
   }
   gateway.sendMessage = input => new Promise((resolve, reject) => {
-    sends.push({ input, reject, store: () => store(input), complete: () => resolve(store(input)) })
+    sends.push({
+      input, reject, store: () => store(input), complete: () => resolve(store(input)),
+      /** An answer of the server, as the real client reads it. */
+      async answer(status, body) {
+        const { fetch } = globalThis
+        globalThis.fetch = async () => Response.json(body, { status })
+        await original.sendMessage(input).then(resolve, reject)
+        globalThis.fetch = fetch
+        await flushView()
+      }
+    })
   })
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { name: 'messages', path: '/messages/:threadRef?', component: {} },
