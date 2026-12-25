@@ -206,6 +206,11 @@ const emit = defineEmits<{
   overscroll-behavior: contain;
 }
 
+/* The bar to save with stays at the very end, and nothing shows below it. */
+.settings-master-detail__detail-content:has(.settings-form-actions) {
+  padding-bottom: 0;
+}
+
 /* Beside a call there may be room for one of them only, as on a phone. */
 @container (max-width: 420px) {
   .settings-master-detail {

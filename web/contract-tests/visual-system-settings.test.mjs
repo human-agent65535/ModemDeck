@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { useUnsavedChangesGuard } from '../src/composables/useUnsavedChangesGuard.ts'
 import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
 import { mountComponent } from './helpers/component-harness.mjs'
+import { paddingBottom, rulesFor, styleBlocks } from './helpers/css-rules.mjs'
 
 async function source(path) {
   return readFile(new URL(path, import.meta.url), 'utf8')
@@ -59,10 +60,11 @@ test('appearance follows the system or a saved choice without a light flash', as
 })
 
 test('explicit-save settings keep Save in reach and ask before discarding edits', async () => {
-  const [guard, users, telegram, styles] = await Promise.all([
+  const [guard, users, telegram, page, styles] = await Promise.all([
     source('../src/composables/useUnsavedChangesGuard.ts'),
     source('../src/components/UserSettingsPanel.vue'),
     source('../src/components/TelegramSettingsForm.vue'),
+    source('../src/components/settings/SettingsMasterDetail.vue'),
     source('../src/style.css')
   ])
 
@@ -71,6 +73,9 @@ test('explicit-save settings keep Save in reach and ask before discarding edits'
   assert.match(guard, /window\.addEventListener\('beforeunload', onBeforeUnload\)/)
   for (const form of [users, telegram]) assert.match(form, /t\('common\.unsavedChanges'\)/)
   assert.match(styles, /\.settings-form-actions \{[\s\S]*?position: sticky;[\s\S]*?bottom: 0;/)
+  // Room below it would show what is scrolled by.
+  const [withSave] = rulesFor(styleBlocks(page).join(), '.settings-master-detail__detail-content:has(.settings-form-actions)')
+  assert.equal(paddingBottom(withSave), '0')
 })
 
 test('every explicit-save settings panel with drafts is guarded by the shared check', async () => {

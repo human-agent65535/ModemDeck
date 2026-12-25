@@ -1043,6 +1043,11 @@ onMounted(() => {
   min-width: 0;
 }
 
+.user-form-actions__buttons {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .user-form-actions__buttons,
 .user-password-dialog > header,
 .user-password-dialog > header > span,
