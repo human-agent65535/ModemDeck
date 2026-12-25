@@ -80,6 +80,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const search = ref('')
+const contactList = ref<HTMLElement | null>(null)
 const editorOpen = ref(false)
 const editing = ref<Contact | undefined>()
 const saving = ref(false)
@@ -145,7 +146,10 @@ const contactLines = computed(
 )
 const batchContacts = computed(() => selection.selected(filteredContacts.value))
 
-watch(search, () => selection.clear())
+watch(search, () => {
+  selection.clear()
+  if (contactList.value) contactList.value.scrollTop = 0
+})
 watch(filteredContacts, contacts => selection.reconcile(contacts))
 
 function selectContact(contact: ListedContact): void {
@@ -329,7 +333,7 @@ onMounted(() => {
           retryable
           @retry="searching ? loadContactIndex() : loadContacts(true)"
         />
-        <div v-else class="item-list" role="list">
+        <div v-else ref="contactList" class="item-list" role="list">
         <div
           v-if="
             filteredContacts.length === 0 &&
