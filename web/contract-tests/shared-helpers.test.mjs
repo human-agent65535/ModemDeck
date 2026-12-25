@@ -26,8 +26,7 @@ import {
   lineWithKey,
   RECORD_NAME_ONLY,
   resetMissingLineFilter,
-  resetWorkspaceState,
-  unreadMissedCallCount
+  resetWorkspaceState
 } from '../src/state/workspace.ts'
 import { translate } from '../src/i18n/index.ts'
 import { communicationAvatarFallback } from '../src/utils/communicationAvatar.ts'
@@ -264,17 +263,6 @@ test('API base validators keep each parser\'s leniency and error type', async ()
   assert.match(client, /const invalidResponse: ParseFailure = message => new ApiError\(message, 0, 'invalid_response'\)/)
   assert.match(client, /return objectValue\(value, path, invalidResponse\)/)
   assert.match(client, /return requiredBoolean\(source, path, key, invalidResponse\)/)
-})
-
-test('unread missed calls are missed and not yet read', () => {
-  assert.equal(
-    unreadMissedCallCount([
-      { missed: true, read: false },
-      { missed: true, read: true },
-      { missed: false, read: false }
-    ]),
-    1
-  )
 })
 
 test('a contact maps to a whole-contact input, with only the overridden fields changed', () => {

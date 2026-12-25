@@ -40,7 +40,7 @@ test('mobile navigation exposes routes that fit and falls back to More on narrow
   const english = await source('../src/i18n/locales/en-US.ts')
 
   assert.match(shell, /class="mobile-nav__label"/)
-  assert.match(shell, /:aria-label="item\.label"/)
+  assert.match(shell, /:aria-label="navLabel\(item\)"/)
   assert.match(
     shell,
     /\['dashboard', 'contacts', 'messages'\]\.includes\(item\.name\)/

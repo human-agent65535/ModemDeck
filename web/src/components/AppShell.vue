@@ -58,11 +58,14 @@ import { overlayOpen } from '../state/overlay'
 import { openDialer, showCallSurface, uiState } from '../state/ui'
 import { messageComposeRoute } from '../router/messageRoute'
 import { useContactIndexRefresh } from '../composables/useContactIndexRefresh'
+import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import {
   bootstrapResource,
   capabilityReason,
   loadBootstrap,
-  loadContactIndex
+  loadContactIndex,
+  refreshUnreadSummary,
+  unreadSummaryResource
 } from '../state/workspace'
 import { NON_MODAL_DIALER_QUERY, PERSISTENT_DIALER_QUERY } from '../utils/breakpoints'
 import AccountMenu from './AccountMenu.vue'
@@ -72,12 +75,14 @@ import DialerPanel from './DialerPanel.vue'
 import GlobalSearch from './GlobalSearch.vue'
 import KeyboardShortcutsDialog from './KeyboardShortcutsDialog.vue'
 import IncomingCallModeControl from './IncomingCallModeControl.vue'
+import NavigationIcon from './NavigationIcon.vue'
 import OverlayDialog from './OverlayDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 useContactIndexRefresh()
+useDurablePageRefresh(refreshUnreadSummary, { includeFirstWatermark: true, whileHidden: true })
 const permanentDialer = ref(false)
 const nonModalDialer = ref(false)
 const mobileMoreOpen = ref(false)
@@ -147,6 +152,25 @@ const mobileSettingsNavItem = computed(() => ({
   icon: Settings,
   to: { name: 'settings' }
 }))
+const unreadMessages = computed(() => unreadSummaryResource.data?.messages ?? 0)
+const missedCalls = computed(() => unreadSummaryResource.data?.missed_calls ?? 0)
+
+function badge(count: number): string {
+  if (count > 99) return '99+'
+  return count > 0 ? String(count) : ''
+}
+
+function navBadge(name: string): string {
+  if (name === 'messages') return badge(unreadMessages.value)
+  return name === 'calls' ? badge(missedCalls.value) : ''
+}
+
+function navLabel(item: { name: string; label: string }): string {
+  if (!navBadge(item.name)) return item.label
+  return item.name === 'messages'
+    ? `${item.label}, ${t('dashboard.unreadMessages')}: ${unreadMessages.value}`
+    : `${item.label}, ${t('dashboard.missedCalls')}: ${missedCalls.value}`
+}
 const mobileNavBeforeDial = computed(() =>
   primaryNav.value
     .filter(item => ['dashboard', 'contacts', 'messages'].includes(item.name))
@@ -241,7 +265,8 @@ const documentTitle = computed(() => {
     route.name === 'settings'
       ? [mobileSettingsSection.value, t('shell.settings')].filter(Boolean).join(' · ')
       : primaryNav.value.find(item => item.name === route.name)?.label || ''
-  return page ? `${page} · ModemDeck` : 'ModemDeck'
+  const waiting = badge(unreadMessages.value + missedCalls.value)
+  return `${waiting && `(${waiting}) `}${page && `${page} · `}ModemDeck`
 })
 
 watch(documentTitle, title => { document.title = title }, { immediate: true })
@@ -482,9 +507,10 @@ onBeforeUnmount(() => {
           :class="{ 'is-current': route.name === item.name }"
           :to="{ name: item.name }"
           :title="item.label"
+          :aria-label="navLabel(item)"
           :aria-current="route.name === item.name ? 'page' : undefined"
         >
-          <component :is="item.icon" :size="22" />
+          <NavigationIcon :icon="item.icon" :size="22" :badge="navBadge(item.name)" :missed="item.name === 'calls'" />
           <span>{{ item.label }}</span>
         </RouterLink>
       </nav>
@@ -636,10 +662,10 @@ onBeforeUnmount(() => {
         }"
         :to="item.to"
         :title="item.label"
-        :aria-label="item.label"
+        :aria-label="navLabel(item)"
         :aria-current="mobileNavItemCurrent(item.name) ? 'page' : undefined"
       >
-        <component :is="item.icon" :size="21" />
+        <NavigationIcon :icon="item.icon" :size="21" :badge="navBadge(item.name)" :missed="item.name === 'calls'" />
         <span class="mobile-nav__label">{{ item.label }}</span>
       </RouterLink>
       <button
@@ -680,10 +706,10 @@ onBeforeUnmount(() => {
         }"
         :to="item.to"
         :title="item.label"
-        :aria-label="item.label"
+        :aria-label="navLabel(item)"
         :aria-current="mobileNavItemCurrent(item.name) ? 'page' : undefined"
       >
-        <component :is="item.icon" :size="21" />
+        <NavigationIcon :icon="item.icon" :size="21" :badge="navBadge(item.name)" :missed="item.name === 'calls'" />
         <span class="mobile-nav__label">{{ item.label }}</span>
       </RouterLink>
       <button

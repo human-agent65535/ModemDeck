@@ -103,6 +103,12 @@ export type CallPhase =
   | 'ending'
   | 'ended'
   | 'failed'
+/** What the signed-in person has not seen yet. */
+export type UnreadSummary = {
+  messages: number
+  missed_calls: number
+}
+
 export type CallFilter = 'all' | 'missed' | 'incoming' | 'outgoing'
 export type CallAction = 'answer' | 'reject' | 'hangup'
 export type CallControlState = 'available' | 'owned' | 'occupied'

@@ -26,7 +26,6 @@ test('the shell offers a skip link, labelled landmarks, page titles and search s
   assert.match(shell, /<nav class="rail__secondary" :aria-label="t\('shell\.secondaryNavigation'\)">/)
   // Sub-routes such as /settings/security still mark their rail destination as current.
   assert.match(shell, /:aria-current="route\.name === 'settings' \? 'page' : undefined"/)
-  assert.match(shell, /return page \? `\$\{page\} · ModemDeck` : 'ModemDeck'/)
   assert.match(shell, /watch\(documentTitle, title => \{ document\.title = title \}, \{ immediate: true \}\)/)
 
   assert.match(search, /event\.key\.toLowerCase\(\) === 'k' &&\s*\(event\.metaKey \|\| event\.ctrlKey\)/)

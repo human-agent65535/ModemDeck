@@ -72,6 +72,7 @@ import {
   parseTelegramUnitResponse,
   parseTelegramUnitsResponse,
   parseTLSSettingsResponse,
+  parseUnreadSummary,
   parseUserResponse,
   parseUsersResponse,
   telegramUnitContract,
@@ -1630,6 +1631,10 @@ const realGateway: ConfiguredModemDeckGateway = {
         })}`
       )
     )
+  },
+
+  async getUnreadSummary() {
+    return parseUnreadSummary(await get(`${API_ROOT}/unread-summary`))
   },
 
   async markThreadRead(query): Promise<void> {

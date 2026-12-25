@@ -10,7 +10,7 @@ globalThis.ShadowRoot ??= class {}
 
 // Nodes are plain objects: props and listeners are recorded, and `contains`
 // and `getRootNode` follow the parent chain like their DOM counterparts.
-function createTestNode(fields) {
+export function createTestNode(fields) {
   const listeners = new Map()
   const node = {
     props: {},
@@ -149,6 +149,8 @@ async function evaluateModule(code, result, url, { globals = {}, components = {}
     .filter(node => !ts.isImportDeclaration(node))
     .map(node => node.getText(ast).replace(/^export /, ''))
     .join('\n')
+    // A script, unlike a module, has no `import.meta`.
+    .replaceAll('import.meta.env', '({ DEV: true })')
   return vm.runInNewContext(
     `${ts.transpileModule(body, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }

@@ -51,6 +51,7 @@ import type {
   RecordingSettings,
   RenameDeviceInput,
   RuntimeEventStreamHandlers,
+  RuntimeState,
   SaveConnectionProfileInput,
   SendMessageInput,
   SIMCommandInput,
@@ -850,6 +851,22 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
   ]
   let fixtureUpdateOperation: UpdateOperation | undefined
   const runtimeEventSubscribers = new Map<RuntimeEventStreamHandlers, string>()
+
+  let dataRevision = 1
+
+  function fixtureRuntimeState(): RuntimeState {
+    return {
+      epoch: 'fixture',
+      revision: dataRevision,
+      data_revision: dataRevision,
+      observed_at: new Date().toISOString()
+    }
+  }
+
+  function publishDataChange(): void {
+    dataRevision += 1
+    for (const subscriber of runtimeEventSubscribers.keys()) subscriber.onState(fixtureRuntimeState())
+  }
 
   function publishFixtureUpdateOperation(): void {
     if (!fixtureUpdateOperation) return
@@ -2206,6 +2223,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       queueMicrotask(() => {
         if (!runtimeEventSubscribers.has(handlers)) return
         handlers.onOpen()
+        handlers.onState(fixtureRuntimeState())
         if (
           fixtureUpdateOperation &&
           normalizedUpdateOperationID === fixtureUpdateOperation.id
@@ -2218,12 +2236,23 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       }
     },
 
+    async getUnreadSummary() {
+      return {
+        messages: threads.reduce(
+          (total, thread) => total + Math.max(thread.unread_count, thread.marked_unread ? 1 : 0),
+          0
+        ),
+        missed_calls: calls.filter(call => call.missed && !call.read).length
+      }
+    },
+
     async markThreadRead(query: MessageReadInput): Promise<void> {
       const thread = fixtureThreadForQuery(query)
       if (thread) {
         thread.unread_count = 0
         thread.marked_unread = false
       }
+      publishDataChange()
     },
 
     async updateMessageThreads(action, inputs): Promise<void> {
@@ -2252,6 +2281,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
           }
         }
       }
+      publishDataChange()
     },
 
     async deleteThread(query: MessageReadInput): Promise<void> {
@@ -2260,6 +2290,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       const index = threads.findIndex(item => item.key === thread.key)
       if (index >= 0) threads.splice(index, 1)
       delete messagesByThread[thread.key]
+      publishDataChange()
     },
 
     async sendMessage(input: SendMessageInput): Promise<Message> {
@@ -2312,6 +2343,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
         message_id: message.id,
         delivery_status: message.delivery_status
       })
+      publishDataChange()
       return clone(message)
     },
 
@@ -2339,12 +2371,14 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       for (const call of calls) {
         if (call.missed) call.read = true
       }
+      publishDataChange()
     },
 
     async markMissedCallRead(id: string): Promise<void> {
       const call = calls.find(item => item.id === id)
       if (!call) throw new ApiError('通话记录不存在', 404)
       if (call.missed) call.read = true
+      publishDataChange()
     },
 
     async updateCalls(action, ids): Promise<void> {
@@ -2358,12 +2392,14 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
           call.favorite = action === 'favorite'
         } else if (call.missed) call.read = action === 'read'
       }
+      publishDataChange()
     },
 
     async deleteCall(id: string): Promise<void> {
       const index = calls.findIndex(call => call.id === id)
       if (index < 0) throw new ApiError('通话记录不存在', 404)
       calls.splice(index, 1)
+      publishDataChange()
     },
 
     async getActiveCallSnapshot(): Promise<ActiveCallSnapshot> {
