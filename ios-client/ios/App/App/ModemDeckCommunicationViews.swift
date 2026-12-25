@@ -2903,6 +2903,7 @@ private struct ModemDeckMessageHeading: View {
             .background(Color.mdDateChip)
             .clipShape(RoundedRectangle.modemDeck(ModemDeckLayout.dateChipMinHeight / 2))
             .padding(.vertical, 7)
+            .accessibilityIdentifier("message-heading")
     }
 }
 

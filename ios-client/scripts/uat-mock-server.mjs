@@ -689,6 +689,16 @@ async function fixtureWrite(request, response, pathname) {
       messages.push({ ...structuredClone(messages[0]), id: 40, content: '退回来的 UAT 短信', timestamp: '2026-08-09T09:00:00Z', delivery_status: 'failed' })
       Object.assign(thread, { last_message_id: 40, last_timestamp: '2026-08-09T09:00:00Z', last_content: '退回来的 UAT 短信' })
     }
+    if (body.messagesToday) {
+      // The last three came today, the third after a pause, and with a code somebody has to read.
+      const [thread] = threads
+      const today = messages.filter(message => message.peer === thread.peer).slice(-3)
+      for (const [index, time] of [[9, 5], [9, 20], [12, 33]].entries()) {
+        today[index].timestamp = new Date(new Date().setHours(...time, 0, 0)).toISOString()
+      }
+      today[2].content = '【示例银行】验证码 482913，您正在登录手机银行，5 分钟内有效，请勿告诉他人。'
+      Object.assign(thread, { last_timestamp: today[2].timestamp, last_content: today[2].content })
+    }
     for (let index = 1; index <= Math.min(200, Number(body.moreContacts) || 0); index++) {
       const extra = structuredClone(initial.contacts[0])
       extra.id = `uat-contact-more-${index}`

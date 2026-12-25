@@ -1453,6 +1453,19 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(back.exists, "Timestamp reveal must keep the conversation open")
 
         let contentStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.45))
+    /// When a message came can be read without a swipe.
+    func testConversationSaysWhenMessagesCame() async throws {
+        let app = try await launch(configuration: ["messagesToday": true])
+        section(app, "messages").tap()
+        app.buttons["message-\(threadID)"].tap()
+        let received = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "482913")).element(boundBy: sideBySide(app) ? 1 : 0)
+        XCTAssertTrue(received.waitForExistence(timeout: 6))
+        let headings = app.staticTexts.matching(identifier: "message-heading").allElementsBoundByIndex
+        XCTAssertEqual(headings.suffix(2).map(\.label), ["今天 09:05", "12:33"], "At first, and again after a pause; not at 09:20, right after the first")
+        XCTAssertLessThan(headings.last!.frame.midY, received.frame.minY)
+        capture("message-times", app: app)
+    }
+
         let contentEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.45))
         let cancelledEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45))
         let restingBackX = back.frame.minX
