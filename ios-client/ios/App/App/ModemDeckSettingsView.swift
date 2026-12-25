@@ -283,9 +283,8 @@ private struct ModemDeckSettingsDirectoryRow: View {
                 Text(subtitle)
                     .font(.footnote)
                     .foregroundColor(.mdMuted)
-                    .lineLimit(2)
             }
-            Spacer(minLength: 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.mdFaint)
@@ -444,7 +443,8 @@ private struct ModemDeckSettingsMenuRow: View {
                 Text(value)
                     .font(.subheadline)
                     .foregroundColor(.mdAccent)
-                    .lineLimit(1)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(.mdFaint)
@@ -493,14 +493,14 @@ private struct ModemDeckSettingsStatusRow: View {
                 Text(detail)
                     .font(.caption)
                     .foregroundColor(.mdMuted)
-                    .lineLimit(3)
             }
-            Spacer(minLength: 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Circle()
                 .fill(active ? Color.mdAccent : Color.mdFaint)
                 .frame(width: ModemDeckLayout.indicatorDotSize, height: ModemDeckLayout.indicatorDotSize)
         }
         .padding(.horizontal, 14)
+        .padding(.vertical, ModemDeckSpacing.xs)
         .frame(minHeight: ModemDeckLayout.settingsStatusRowMinHeight)
     }
 }

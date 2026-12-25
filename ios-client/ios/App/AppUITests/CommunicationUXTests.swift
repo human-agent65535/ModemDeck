@@ -1168,7 +1168,7 @@ final class CommunicationUXTests: XCTestCase {
         func times() -> Int { app.scrollViews.staticTexts.matching(NSPredicate(format: "label CONTAINS '2026' AND label CONTAINS ':'")).firstMatch.label.split(separator: "\n").count }
         await waitUntil(unseen, says: "新未接来电")
         XCTAssertTrue(unseen.label.contains("4"), unseen.label)
-        await waitUntil(recent, says: "+1 202 555 0103, 3 通")
+        await waitUntil(recent, says: "+1 202 555 0103，3 通")
         XCTAssertTrue(app.buttons["activity-call-uat-missed-before"].exists, "The call in between parts them")
         capture("missed-again-home", app: app)
         recent.tap()

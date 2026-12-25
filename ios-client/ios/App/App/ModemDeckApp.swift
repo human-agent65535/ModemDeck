@@ -2433,13 +2433,14 @@ struct ModemDeckValueRow: View {
     let value: String
     var icon: String?
     var valueColor = Color.mdMuted
-    var lineLimit: Int? = 3
 
     var body: some View {
         HStack(spacing: 11) {
             if let icon {
+                // Any larger, it would cover the title.
                 Image(systemName: icon)
                     .font(.body.weight(.medium))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundColor(.mdMuted)
                     .frame(width: ModemDeckLayout.iconColumnWidth)
                     .accessibilityHidden(true)
@@ -2452,7 +2453,6 @@ struct ModemDeckValueRow: View {
                 .font(.subheadline)
                 .foregroundColor(valueColor)
                 .multilineTextAlignment(.trailing)
-                .lineLimit(lineLimit)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 14)

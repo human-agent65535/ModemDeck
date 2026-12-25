@@ -1444,16 +1444,13 @@ struct ModemDeckCallRecordRow: View {
                     : controller.compactDateText(call.startedAt)),
                 line: line, recorded: recorded ? controller.text("有录音", "Recorded") : nil, favorite: group.favorite
             ) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(displayName)
-                    if group.calls.count > 1 {
-                        Text("(\(group.calls.count))")
-                            .fixedSize()
-                            .accessibilityLabel(controller.text("\(group.calls.count) 通", "\(group.calls.count) calls"))
-                    }
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(call.missed ? .mdDanger : .mdText)
+                let count = group.calls.count
+                // A name that is too long is cut in its middle, so that the count stays.
+                Text(count > 1 ? "\(displayName) (\(count))" : displayName)
+                    .truncationMode(count > 1 ? .middle : .tail)
+                    .accessibilityLabel(count > 1 ? controller.text("\(displayName)，\(count) 通", "\(displayName), \(count) calls") : displayName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(call.missed ? .mdDanger : .mdText)
             } detail: {
                 HStack(spacing: 7) {
                     Image(systemName: directionIcon)
@@ -2045,8 +2042,7 @@ struct ModemDeckCallDetailView: View {
                         ModemDeckValueRow(
                             title: controller.text("时间", "Time"),
                             value: group.calls.map { controller.dateText($0.startedAt) }.joined(separator: "\n"),
-                            icon: "clock",
-                            lineLimit: nil
+                            icon: "clock"
                         )
                         ModemDeckRowDivider()
                         ModemDeckValueRow(
