@@ -2172,6 +2172,8 @@ final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerD
     private let callID: String
     private let segmentID: String
     private var player: AVAudioPlayer?
+    /// Whether to play once loaded.
+    private var wanted = false
     /// True while this player holds the media session it activated.
     private var ownsPlaybackSession = false
 
@@ -2196,18 +2198,25 @@ final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerD
         seek(to: currentTime + seconds)
     }
 
+    func pause() {
+        wanted = false
+        guard let player, player.isPlaying else { return }
+        player.pause()
+        playing = false
+        deactivatePlaybackSession()
+    }
+
+    private func play(_ player: AVAudioPlayer) {
+        activatePlaybackSession()
+        playing = player.play()
+    }
+
     func toggle() {
         if let player {
-            if player.isPlaying {
-                player.pause()
-                playing = false
-                deactivatePlaybackSession()
-            } else {
-                activatePlaybackSession()
-                playing = player.play()
-            }
+            if player.isPlaying { pause() } else { play(player) }
             return
         }
+        wanted = true
         guard !loading else { return }
         loading = true
         errorMessage = ""
@@ -2218,8 +2227,7 @@ final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerD
                 player.delegate = self
                 player.prepareToPlay()
                 self.player = player
-                activatePlaybackSession()
-                playing = player.play()
+                if wanted { play(player) }
             } catch {
                 ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
                 errorMessage = error.localizedDescription

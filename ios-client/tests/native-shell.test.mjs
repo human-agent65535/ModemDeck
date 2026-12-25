@@ -519,7 +519,7 @@ test('native tabs retain an independent NavigationStack per module', async () =>
   // Only the section being left resets its open swipes, while it is hidden.
   // Every section change, including ones the app makes, resets swipes after the switch settles,
   // and only if the user has not already returned.
-  assert.match(app, /\.onChange\(of: controller\.selectedSection\) \{ _, section in[\s\S]{0,240}closeSwipesInSectionLeft\(for: tabSection\(section\)\)/)
+  assert.match(app, /\.onChange\(of: controller\.selectedSection\) \{ _, section in[\s\S]{0,240}settleSectionLeft\(for: tabSection\(section\)\)/)
   assert.match(app, /guard tabSection\(controller\.selectedSection\) != left else \{ return \}\s*leftNavigation\.swipeResetRevision &\+= 1/)
   // Short scenes (iPhone Duo held wide, phones in landscape) keep page titles inline.
   assert.match(app, /static let largeTitleMinimumHeight: CGFloat = 760/)
