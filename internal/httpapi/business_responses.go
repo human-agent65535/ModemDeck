@@ -108,6 +108,7 @@ type messageThreadResponse struct {
 	LastTimestamp        string `json:"last_timestamp"`
 	LastContent          string `json:"last_content,omitempty"`
 	LastType             int64  `json:"last_type"`
+	LastDeliveryStatus   string `json:"last_delivery_status"`
 	UnreadCount          int64  `json:"unread_count"`
 	FirstUnreadMessageID int64  `json:"first_unread_message_id,omitempty"`
 	MarkedUnread         bool   `json:"marked_unread"`
@@ -127,6 +128,7 @@ func messageThreadResponses(threads []store.MessageThread) []messageThreadRespon
 			LastTimestamp:        thread.LastTimestamp,
 			LastContent:          thread.LastContent,
 			LastType:             thread.LastType,
+			LastDeliveryStatus:   string(thread.LastDeliveryStatus),
 			UnreadCount:          thread.UnreadCount,
 			FirstUnreadMessageID: thread.FirstUnreadMessageID,
 			MarkedUnread:         thread.MarkedUnread,
