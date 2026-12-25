@@ -250,9 +250,10 @@ MODEMDECK_UAT_TOKEN=md_ios_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \
 
 `--mutable` only changes synthetic in-memory fixtures on loopback. It allows
 read/favorite/delete tests, simulated service outages, messages that come in
-while the app is open, synthetic SMS sends (appended to the fixture conversation; text containing `#fail` is refused as
-not sent, and text containing `#lost` goes out without an answer), contact
-create/edit and the language preference. It never
+while the app is open, synthetic SMS sends (appended to the fixture
+conversation; text containing `#fail` is refused as not sent, and text
+containing `#lost` goes out without an answer), contact create/edit and the
+language preference. It never
 reaches a modem, places a call, or proxies requests to a real server. Without
 this flag the fixture server remains read-only. Each UI test resets the fixture; run devices
 sequentially to avoid resetting another test's state.
