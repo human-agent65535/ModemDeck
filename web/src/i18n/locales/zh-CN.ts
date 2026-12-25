@@ -170,7 +170,8 @@ export default {
     notificationsEnable: '启用短信与来电通知',
     applicationUpdateReady: 'ModemDeck {version} 已就绪',
     applicationUpdateReadyDuringCall: 'ModemDeck {version} 已就绪 · 通话中',
-    refreshApplication: '刷新页面'
+    refreshApplication: '刷新页面',
+    disconnected: '与服务器断开，内容可能不是最新的'
   },
   incomingCallMode: {
     settings: '来电设置',
@@ -306,7 +307,8 @@ export default {
     setupFailed: '无法完成初始化',
     passwordChanged: '密码已更新，请使用新密码登录',
     sessionExpired: '登录状态已失效，请重新登录',
-    checkFailed: '无法确认登录状态',
+    unreachable: '连不上服务器',
+    unreachableHint: '它可能正在重启。恢复后，这里会自动继续。',
     invalidCredentials: '用户名或密码不正确',
     loginFailed: '登录失败'
   },
@@ -905,7 +907,6 @@ export default {
     messageReady: '可短信',
     manageDevices: '管理设备',
     loadingLines: '正在载入线路',
-    loadLinesFailed: '无法载入线路',
     noLines: '尚未发现线路',
     viewTraffic: '查看流量',
     loadingTraffic: '正在载入流量',
@@ -1026,7 +1027,7 @@ export default {
     fileUnavailable: '录音文件不可用',
     loading: '正在载入录音',
     forbidden: '无权查看通话录音',
-    loadFailed: '无法载入通话录音',
+    loadFailed: '无法载入录音',
     noMatches: '没有匹配的录音',
     empty: '还没有通话录音',
     back: '返回录音',

@@ -9,6 +9,7 @@ import {
   BellOff,
   BellRing,
   ChartNoAxesCombined,
+  CloudOff,
   FlaskConical,
   House,
   Menu,
@@ -50,6 +51,7 @@ import {
   initializeRuntimeEvents,
   shutdownRuntimeEvents
 } from '../state/runtimeEvents'
+import { retryServer, serverNotice } from '../state/serverNotice'
 import { sessionState } from '../state/session'
 import {
   initializeApplicationVersionChecks
@@ -367,12 +369,16 @@ watch(
   }
 )
 
-async function bootstrap(): Promise<void> {
-  await loadBootstrap(true)
+const retrying = ref(false)
+
+async function tryAgain(): Promise<void> {
+  retrying.value = true
+  await retryServer()
+  retrying.value = false
 }
 
 async function initializeWorkspaceRuntime(currentGeneration: number): Promise<void> {
-  await bootstrap()
+  await loadBootstrap(true)
   if (currentGeneration !== mountGeneration) return
   if (!fixtureMode && !import.meta.env.DEV) {
     stopApplicationVersionChecks = initializeApplicationVersionChecks(
@@ -591,14 +597,14 @@ onBeforeUnmount(() => {
       </header>
 
       <div
-        v-if="bootstrapResource.status === 'error' || bootstrapResource.status === 'forbidden'"
-        class="bootstrap-alert"
+        v-if="serverNotice"
+        class="server-notice"
+        :class="{ 'is-warning': bootstrapResource.data }"
         role="alert"
       >
-        <span>{{ bootstrapResource.error }}</span>
-        <button v-if="bootstrapResource.status === 'error'" type="button" @click="bootstrap">
-          {{ t('common.retry') }}
-        </button>
+        <CloudOff :size="17" aria-hidden="true" />
+        <span>{{ serverNotice }}</span>
+        <button type="button" :disabled="retrying" @click="tryAgain">{{ t('common.retry') }}</button>
       </div>
 
       <div

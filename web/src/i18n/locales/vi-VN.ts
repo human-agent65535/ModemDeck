@@ -170,7 +170,8 @@ export default {
     "notificationsEnable": "Bật thông báo tin nhắn và cuộc gọi",
     "applicationUpdateReady": "ModemDeck {version} sẵn sàng",
     "applicationUpdateReadyDuringCall": "ModemDeck {version} sẵn sàng · Đang gọi",
-    "refreshApplication": "Tải lại"
+    "refreshApplication": "Tải lại",
+    "disconnected": "Mất kết nối với máy chủ. Nội dung có thể không phải mới nhất."
   },
   "incomingCallMode": {
     "settings": "Cài đặt cuộc gọi đến",
@@ -306,7 +307,8 @@ export default {
     "setupFailed": "Không thể hoàn tất thiết lập",
     "passwordChanged": "Đã cập nhật mật khẩu. Đăng nhập bằng mật khẩu mới của bạn.",
     "sessionExpired": "Phiên của bạn đã hết hạn. Vui lòng đăng nhập lại.",
-    "checkFailed": "Không thể kiểm tra phiên đăng nhập",
+    "unreachable": "Không kết nối được với máy chủ",
+    "unreachableHint": "Máy chủ có thể đang khởi động lại. Trang này sẽ tự tiếp tục khi kết nối trở lại.",
     "invalidCredentials": "Tên người dùng hoặc mật khẩu không chính xác",
     "loginFailed": "Đăng nhập không thành công"
   },
@@ -891,7 +893,6 @@ export default {
     "messageReady": "tin nhắn đã sẵn sàng",
     "manageDevices": "Quản lý thiết bị",
     "loadingLines": "Đang tải đường dây",
-    "loadLinesFailed": "Không thể tải đường dây",
     "noLines": "Không tìm thấy đường dây nào",
     "viewTraffic": "Xem lưu lượng dữ liệu",
     "loadingTraffic": "Đang tải lưu lượng truy cập",
@@ -1012,7 +1013,7 @@ export default {
     "fileUnavailable": "Tập tin ghi âm không có sẵn",
     "loading": "Đang tải bản ghi",
     "forbidden": "Bạn không có quyền truy cập vào bản ghi cuộc gọi",
-    "loadFailed": "Không thể tải bản ghi cuộc gọi",
+    "loadFailed": "Không thể tải bản ghi âm",
     "noMatches": "Không có bản ghi phù hợp",
     "empty": "Chưa có bản ghi cuộc gọi nào",
     "back": "Quay lại bản ghi",

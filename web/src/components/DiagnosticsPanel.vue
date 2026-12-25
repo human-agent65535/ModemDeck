@@ -57,6 +57,7 @@ import {
   servingBandLabel,
   servingChannelLabel
 } from '../utils/radioAccess'
+import LoadFailure from './LoadFailure.vue'
 import SettingsLoadBoundary from './settings/SettingsLoadBoundary.vue'
 import SelectControl from './SelectControl.vue'
 import LoadingSkeletonBoundary from './skeletons/LoadingSkeletonBoundary.vue'
@@ -1252,29 +1253,30 @@ onBeforeUnmount(() => {
             </button>
           </article>
         </div>
-        <div
+        <LoadFailure
           v-else-if="
             !snapshot &&
             (bootstrapResource.status === 'error' ||
               bootstrapResource.status === 'forbidden')
           "
-          class="runtime-errors"
-          role="alert"
+          @retry="loadBootstrap(true)"
         >
-          <p>
-            <AlertTriangle :size="15" />
-            <strong>{{ t('runtime.requestFailed') }}</strong>
-            <span v-if="bootstrapResource.error">{{ bootstrapResource.error }}</span>
-          </p>
-          <button
-            v-if="bootstrapResource.status === 'error'"
-            class="text-button"
-            type="button"
-            @click="loadBootstrap(true)"
-          >
-            {{ t('common.retry') }}
-          </button>
-        </div>
+          <div class="runtime-errors" role="alert">
+            <p>
+              <AlertTriangle :size="15" />
+              <strong>{{ t('runtime.requestFailed') }}</strong>
+              <span v-if="bootstrapResource.error">{{ bootstrapResource.error }}</span>
+            </p>
+            <button
+              v-if="bootstrapResource.status === 'error'"
+              class="text-button"
+              type="button"
+              @click="loadBootstrap(true)"
+            >
+              {{ t('common.retry') }}
+            </button>
+          </div>
+        </LoadFailure>
         <p
           v-else-if="bootstrapResource.status === 'loading'"
           class="empty-row"

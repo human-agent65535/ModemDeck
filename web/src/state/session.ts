@@ -1,4 +1,4 @@
-import { computed, reactive, readonly } from 'vue'
+import { computed, reactive, readonly, watch } from 'vue'
 import { ApiError } from '../api/types'
 import type { ChangePasswordInput, SessionResponse } from '../api/types'
 import {
@@ -21,7 +21,8 @@ import { resetRecordingState } from './recording'
 import { resetUIState } from './ui'
 import { resetWorkspaceState } from './workspace'
 
-export type SessionStatus = 'unknown' | 'checking' | 'authenticated' | 'anonymous'
+/** `unavailable`: the server did not say whether somebody is signed in. */
+export type SessionStatus = 'unknown' | 'checking' | 'unavailable' | 'authenticated' | 'anonymous'
 
 const state = reactive({
   status: (fixtureMode ? 'authenticated' : 'unknown') as SessionStatus,
@@ -36,7 +37,7 @@ const state = reactive({
   error: ''
 })
 
-let inspection: Promise<boolean> | undefined
+let inspection: Promise<void> | undefined
 let sessionTerminationInProgress = false
 let sessionInvalidatedDuringTermination = false
 
@@ -177,29 +178,40 @@ export function setSessionProfileContact(contactID: string): void {
   state.profileContactID = contactID.trim()
 }
 
-export async function ensureSession(): Promise<boolean> {
+/** Asks the server who is signed in. */
+export async function inspectSession(): Promise<void> {
   if (fixtureMode) {
     await setSystemLanguage('auto')
-    return true
+    return
   }
-  if (state.status === 'authenticated') return true
-  if (state.status === 'anonymous') return false
-  if (inspection) return inspection
-
-  state.status = 'checking'
-  state.error = ''
-  inspection = gateway
+  if (state.status === 'unknown') state.status = 'checking'
+  inspection ??= gateway
     .getSession()
-    .then(session => applySession(session))
-    .catch(error => {
-      const message = userErrorMessage(error, translate('auth.checkFailed'))
-      clearSession(message)
-      return false
+    .then(async session => { await applySession(session) })
+    .catch(async () => {
+      state.status = 'unavailable'
+      // A language that cannot be loaded either leaves the page in English.
+      await setSystemLanguage('auto').catch(() => undefined)
     })
     .finally(() => {
       inspection = undefined
     })
-  return inspection
+  await inspection
+}
+
+/** Whether somebody is signed in, as soon as the server says so. */
+export async function ensureSession(): Promise<boolean> {
+  if (state.status === 'unknown' || state.status === 'checking') await inspectSession()
+  if (state.status === 'unavailable') {
+    await new Promise<void>(resolve => {
+      const stop = watch(() => state.status, status => {
+        if (status === 'unavailable') return
+        stop()
+        resolve()
+      }, { flush: 'sync' })
+    })
+  }
+  return state.status === 'authenticated'
 }
 
 export async function login(username: string, password: string): Promise<void> {

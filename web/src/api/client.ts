@@ -199,6 +199,7 @@ const NETWORK_SCAN_REQUEST_TIMEOUT_MS = 130_000
 const CALL_LEASE_REQUEST_TIMEOUT_MS = 4_000
 const MESSAGE_EVENT_INACTIVITY_TIMEOUT_MS = 40_000
 const RUNTIME_EVENT_INACTIVITY_TIMEOUT_MS = 12_000
+const REFUSED_EVENT_SOURCE_RETRY_MS = 3_000
 const RUNTIME_STATE_COALESCE_MS = 50
 
 const runtimeEnvironment = import.meta.env
@@ -270,6 +271,7 @@ let authenticationRequestGeneration = 0
 let authenticationRequestController = new AbortController()
 let authenticationRequiredHandler: () => void = () => undefined
 let checkSession: () => Promise<void> = async () => undefined
+let serverAnswerHandler: (answered: boolean) => void = () => undefined
 // The last response of each list: its pages, searches and lengths are all different paths.
 const conditionalJSONCache = new Map<string, { path: string; etag: string; body: unknown }>()
 const parsedContactIndexes = new WeakMap<object, ReturnType<typeof parseContactIndex>>()
@@ -291,6 +293,11 @@ export function setAuthenticationRequiredHandler(handler: () => void): void {
 
 export function setSessionCheck(check: () => Promise<void>): void {
   checkSession = check
+}
+
+/** Learns with every request whether the server answered it. */
+export function setServerAnswerHandler(handler: (answered: boolean) => void): void {
+  serverAnswerHandler = handler
 }
 
 function queryString(query: Record<string, string | undefined>): string {
@@ -1029,7 +1036,8 @@ async function requestWithResponse(
     if (timeoutSignal.aborted) {
       throw new ApiError('ModemDeck 请求超时', 0, 'request_timeout')
     }
-    throw new ApiError('无法连接 ModemDeck 服务')
+    serverAnswerHandler(false)
+    throw new ApiError('无法连接 ModemDeck 服务', 0, 'network')
   }
 
   let body: unknown
@@ -1048,8 +1056,11 @@ async function requestWithResponse(
     ? expectedStatus
     : [expectedStatus]
   const statusExpected = expectedStatuses.includes(response.status)
+  const details = response.ok ? undefined : errorDetails(body)
+  // ModemDeck names its own failures. Without a name one comes from a proxy that did not reach it.
+  const answered = response.status < 500 || Boolean(details?.code)
+  serverAnswerHandler(answered)
   if (!response.ok && !statusExpected) {
-    const details = errorDetails(body)
     if (
       response.status === 401 &&
       authenticationRequired &&
@@ -1073,7 +1084,13 @@ async function requestWithResponse(
       details?.message ||
       details?.detail ||
       (typeof body === 'string' && body.trim() ? body.trim() : `Request failed (${response.status})`)
-    throw new ApiError(message, response.status, details?.code, details?.field, details?.outcome)
+    throw new ApiError(
+      message,
+      response.status,
+      answered ? details?.code : 'network',
+      details?.field,
+      details?.outcome
+    )
   }
   if (!statusExpected) {
     throw new ApiError(
@@ -1250,8 +1267,13 @@ function subscribeEventSource(
     current.onerror = () => {
       if (!isActive()) return
       handlers.onError()
+      if (current.readyState !== EventSource.CLOSED) return
       // The browser restores a lost connection, but gives up on a refused one without a reason.
-      if (current.readyState === EventSource.CLOSED) void checkSession().catch(() => undefined)
+      void checkSession().catch(() => undefined)
+      clearInactivityTimer()
+      inactivityTimer = globalThis.setTimeout(() => {
+        restart(new Error('事件流被拒绝'))
+      }, REFUSED_EVENT_SOURCE_RETRY_MS)
     }
     bind(current, restart, isActive, markActivity)
     markActivity()

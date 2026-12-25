@@ -170,7 +170,8 @@ export default {
     "notificationsEnable": "Aktivieren Sie Nachrichten- und Anrufbenachrichtigungen",
     "applicationUpdateReady": "ModemDeck {version} ist bereit",
     "applicationUpdateReadyDuringCall": "ModemDeck {version} ist bereit · Anruf aktiv",
-    "refreshApplication": "Aktualisieren"
+    "refreshApplication": "Aktualisieren",
+    "disconnected": "Keine Verbindung zum Server. Der Inhalt ist möglicherweise nicht aktuell."
   },
   "incomingCallMode": {
     "settings": "Einstellungen für eingehende Anrufe",
@@ -306,7 +307,8 @@ export default {
     "setupFailed": "Die Einrichtung konnte nicht abgeschlossen werden",
     "passwordChanged": "Passwort aktualisiert. Melden Sie sich mit Ihrem neuen Passwort an.",
     "sessionExpired": "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
-    "checkFailed": "Die Anmeldesitzung kann nicht überprüft werden",
+    "unreachable": "Server nicht erreichbar",
+    "unreachableHint": "Er startet vielleicht gerade neu. Danach geht es hier von selbst weiter.",
     "invalidCredentials": "Der Benutzername oder das Passwort ist falsch",
     "loginFailed": "Die Anmeldung ist fehlgeschlagen"
   },
@@ -891,7 +893,6 @@ export default {
     "messageReady": "Nachricht bereit",
     "manageDevices": "Geräte verwalten",
     "loadingLines": "Ladelinien",
-    "loadLinesFailed": "Leitungen können nicht geladen werden",
     "noLines": "Keine Leitungen gefunden",
     "viewTraffic": "Verkehr anzeigen",
     "loadingTraffic": "Ladeverkehr",
@@ -1012,7 +1013,7 @@ export default {
     "fileUnavailable": "Die Aufnahmedatei ist nicht verfügbar",
     "loading": "Aufnahmen werden geladen",
     "forbidden": "Sie haben keinen Zugriff auf Anrufaufnahmen",
-    "loadFailed": "Anrufaufnahmen können nicht geladen werden",
+    "loadFailed": "Aufnahmen können nicht geladen werden",
     "noMatches": "Keine passenden Aufnahmen",
     "empty": "Noch keine Anrufaufnahmen",
     "back": "Zurück zu den Aufnahmen",

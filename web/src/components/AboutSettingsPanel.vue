@@ -37,6 +37,7 @@ import {
 } from '../state/staleAssetRecovery'
 import { userErrorMessage } from '../utils/errorMessage'
 import { releaseNoteRemainder, releaseNoteSummary } from '../utils/releaseNotes'
+import LoadFailure from './LoadFailure.vue'
 import SettingsLoadBoundary from './settings/SettingsLoadBoundary.vue'
 import SettingsModuleCard from './settings/SettingsModuleCard.vue'
 
@@ -328,7 +329,9 @@ onBeforeUnmount(() => {
     >
       <template #icon>M</template>
 
-      <p v-if="loadError" class="about-product__error" role="alert">{{ loadError }}</p>
+      <LoadFailure v-if="loadError" @retry="load">
+        <p class="about-product__error" role="alert">{{ loadError }}</p>
+      </LoadFailure>
 
       <dl class="about-facts">
         <div>

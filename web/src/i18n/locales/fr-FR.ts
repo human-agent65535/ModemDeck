@@ -170,7 +170,8 @@ export default {
     "notificationsEnable": "Activer les notifications de messages et d'appels",
     "applicationUpdateReady": "ModemDeck {version} prêt",
     "applicationUpdateReadyDuringCall": "ModemDeck {version} prêt · Appel en cours",
-    "refreshApplication": "Actualiser"
+    "refreshApplication": "Actualiser",
+    "disconnected": "Connexion au serveur perdue. Le contenu n’est peut-être pas à jour."
   },
   "incomingCallMode": {
     "settings": "Paramètres des appels entrants",
@@ -306,7 +307,8 @@ export default {
     "setupFailed": "Impossible de terminer la configuration",
     "passwordChanged": "Mot de passe mis à jour. Connectez-vous avec votre nouveau mot de passe.",
     "sessionExpired": "Votre session a expiré. Veuillez vous reconnecter.",
-    "checkFailed": "Impossible de vérifier la session de connexion",
+    "unreachable": "Serveur injoignable",
+    "unreachableHint": "Il redémarre peut-être. Cette page reprendra d’elle-même à son retour.",
     "invalidCredentials": "Le nom d'utilisateur ou le mot de passe est incorrect",
     "loginFailed": "La connexion a échoué"
   },
@@ -891,7 +893,6 @@ export default {
     "messageReady": "message prêt",
     "manageDevices": "Gérer les appareils",
     "loadingLines": "Lignes de chargement",
-    "loadLinesFailed": "Impossible de charger les lignes",
     "noLines": "Aucune ligne trouvée",
     "viewTraffic": "Afficher le trafic",
     "loadingTraffic": "Chargement du trafic",
@@ -1012,7 +1013,7 @@ export default {
     "fileUnavailable": "Le fichier d'enregistrement n'est pas disponible",
     "loading": "Chargement des enregistrements",
     "forbidden": "Vous n'avez pas accès aux enregistrements d'appels",
-    "loadFailed": "Impossible de charger les enregistrements d'appels",
+    "loadFailed": "Impossible de charger les enregistrements",
     "noMatches": "Aucun enregistrement correspondant",
     "empty": "Aucun enregistrement d'appel pour l'instant",
     "back": "Retour aux enregistrements",

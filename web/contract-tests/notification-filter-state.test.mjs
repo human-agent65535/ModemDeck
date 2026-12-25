@@ -35,7 +35,7 @@ test('dashboard notification cards activate their corresponding filters', () => 
   )
   assert.match(
     dashboard,
-    /const missedCalls = computed\(\(\) => unreadSummaryResource\.data\?\.missed_calls \?\? 0\)/
+    /const missedCalls = computed\(\(\) => unreadSummaryResource\.data\?\.missed_calls\)/
   )
   assert.match(chinese, /missedCalls: '新未接来电'/)
   assert.match(english, /missedCalls: 'New missed calls'/)

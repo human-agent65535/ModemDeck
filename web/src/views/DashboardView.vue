@@ -33,6 +33,7 @@ import ContactEditor from '../components/ContactEditor.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
 import ModuleCard from '../components/ModuleCard.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
+import LoadFailure from '../components/LoadFailure.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
 import SelectableListRow from '../components/SelectableListRow.vue'
 import StatePanel from '../components/StatePanel.vue'
@@ -162,13 +163,17 @@ useDurablePageRefresh(
   ]),
   { enabled: () => route.name === 'dashboard' }
 )
-const unreadMessages = computed(() => unreadSummaryResource.data?.messages ?? 0)
-const missedCalls = computed(() => unreadSummaryResource.data?.missed_calls ?? 0)
+// Stands for a number that is not known, which is not the same as none.
+const UNKNOWN = '—'
+const unreadMessages = computed(() => unreadSummaryResource.data?.messages)
+const missedCalls = computed(() => unreadSummaryResource.data?.missed_calls)
 // Communication metrics only: monthly traffic already has its own section below.
 const callsToday = computed(() => {
+  if (callsResource.status !== 'ready') return UNKNOWN
   const today = new Date().toDateString()
   return callsResource.data.filter(call => new Date(call.started_at).toDateString() === today).length
 })
+const linesKnown = computed(() => Boolean(bootstrapResource.data))
 const onlineModules = computed(
   () => presentModules.value.filter(line => isRegisteredNetwork(line)).length
 )
@@ -273,16 +278,17 @@ const activityLoading = computed(
       threadsResource.status === 'loading') &&
       activities.value.length === 0)
 )
-const activityErrors = computed(() =>
-  [
+const activityErrors = computed(() => {
+  const errors = [
     callsResource.status === 'error' || callsResource.status === 'forbidden'
       ? callsResource.error || t('dashboard.loadCallsFailed')
       : '',
     threadsResource.status === 'error' || threadsResource.status === 'forbidden'
       ? threadsResource.error || t('dashboard.loadMessagesFailed')
       : ''
-  ].filter(Boolean)
-)
+  ]
+  return Array.from(new Set(errors.filter(Boolean)))
+})
 const activityRetryable = computed(
   () => callsResource.status === 'error' || threadsResource.status === 'error'
 )
@@ -670,7 +676,7 @@ onMounted(() => {
     <template #list>
       <WorkspaceListHeader
         :title="t('dashboard.activity')"
-        :count="activityLoading ? undefined : activities.length"
+        :count="activityLoading || activityErrors.length ? undefined : activities.length"
         compact-mode="hidden"
       >
         <template #actions>
@@ -715,10 +721,9 @@ onMounted(() => {
           <strong>{{ t('dashboard.overview') }}</strong>
           <small>
             {{
-              t('dashboard.modulesOnline', {
-                online: onlineModules,
-                total: presentModules.length
-              })
+              linesKnown
+                ? t('dashboard.modulesOnline', { online: onlineModules, total: presentModules.length })
+                : UNKNOWN
             }}
           </small>
         </span>
@@ -749,13 +754,15 @@ onMounted(() => {
           <AlertCircle :size="15" />
           <span>{{ activityMutationError }}</span>
         </div>
-        <div v-if="activityErrors.length > 0" class="dashboard-inline-error" role="alert">
-          <AlertCircle :size="15" />
-          <span>{{ activityErrors.join('；') }}</span>
-          <button v-if="activityRetryable" type="button" @click="retryActivities">
-            {{ t('common.retry') }}
-          </button>
-        </div>
+        <LoadFailure v-if="activityErrors.length > 0" @retry="retryActivities">
+          <div class="dashboard-inline-error" role="alert">
+            <AlertCircle :size="15" />
+            <span>{{ activityErrors.join('；') }}</span>
+            <button v-if="activityRetryable" type="button" @click="retryActivities">
+              {{ t('common.retry') }}
+            </button>
+          </div>
+        </LoadFailure>
         <SelectableListRow
           v-for="activity in activities"
           :key="activity.key"
@@ -933,13 +940,13 @@ onMounted(() => {
           >
             <RouterLink
               class="dashboard-summary-card is-message"
-              :class="{ 'needs-attention': unreadMessages > 0 }"
+              :class="{ 'needs-attention': unreadMessages }"
               :to="{ name: 'messages', query: { filter: 'unread' } }"
             >
               <span class="dashboard-summary-icon">
                 <MessageSquareText :size="20" />
               </span>
-              <span class="dashboard-summary-value">{{ unreadMessages }}</span>
+              <span class="dashboard-summary-value">{{ unreadMessages ?? UNKNOWN }}</span>
               <span class="dashboard-summary-label">
                 {{ t('dashboard.unreadMessages') }}
               </span>
@@ -947,13 +954,13 @@ onMounted(() => {
             </RouterLink>
             <RouterLink
               class="dashboard-summary-card is-missed"
-              :class="{ 'needs-attention': missedCalls > 0 }"
+              :class="{ 'needs-attention': missedCalls }"
               :to="{ name: 'calls', query: { filter: 'missed' } }"
             >
               <span class="dashboard-summary-icon">
                 <PhoneMissed :size="20" />
               </span>
-              <span class="dashboard-summary-value">{{ missedCalls }}</span>
+              <span class="dashboard-summary-value">{{ missedCalls ?? UNKNOWN }}</span>
               <span class="dashboard-summary-label">
                 {{ t('dashboard.missedCalls') }}
               </span>
@@ -968,7 +975,10 @@ onMounted(() => {
                 <RadioTower :size="20" />
               </span>
               <span class="dashboard-summary-value">
-                {{ onlineModules }}<small>/{{ presentModules.length }}</small>
+                <template v-if="linesKnown">
+                  {{ onlineModules }}<small>/{{ presentModules.length }}</small>
+                </template>
+                <template v-else>{{ UNKNOWN }}</template>
               </span>
               <span class="dashboard-summary-label">
                 {{ t('dashboard.onlineModules') }}
@@ -1009,21 +1019,22 @@ onMounted(() => {
                   :rows="3"
                 />
               </template>
-              <div
+              <LoadFailure
                 v-if="contactsResource.status === 'error' || contactsResource.status === 'forbidden'"
-                class="dashboard-section-state dashboard-section-state--error"
-                role="alert"
+                @retry="loadContacts(true)"
               >
-              <AlertCircle :size="17" />
-              <span>{{ contactsResource.error || t('contacts.loadFailed') }}</span>
-              <button
-                v-if="contactsResource.status === 'error'"
-                type="button"
-                @click="loadContacts(true)"
-              >
-                {{ t('common.retry') }}
-              </button>
-              </div>
+                <div class="dashboard-section-state dashboard-section-state--error" role="alert">
+                  <AlertCircle :size="17" />
+                  <span>{{ contactsResource.error || t('contacts.loadFailed') }}</span>
+                  <button
+                    v-if="contactsResource.status === 'error'"
+                    type="button"
+                    @click="loadContacts(true)"
+                  >
+                    {{ t('common.retry') }}
+                  </button>
+                </div>
+              </LoadFailure>
               <div
                 v-else-if="favoriteContacts.length === 0"
                 class="dashboard-section-state dashboard-favorites-empty"
@@ -1097,21 +1108,22 @@ onMounted(() => {
                   :rows="4"
                 />
               </template>
-              <div
+              <LoadFailure
                 v-if="networkState.status === 'error' || networkState.status === 'forbidden'"
-                class="dashboard-section-state dashboard-section-state--error"
-                role="alert"
+                @retry="loadNetwork(true)"
               >
-              <AlertCircle :size="17" />
-              <span>{{ networkState.error || t('dashboard.loadTrafficFailed') }}</span>
-              <button
-                v-if="networkState.status === 'error'"
-                type="button"
-                @click="loadNetwork(true)"
-              >
-                {{ t('common.retry') }}
-              </button>
-              </div>
+                <div class="dashboard-section-state dashboard-section-state--error" role="alert">
+                  <AlertCircle :size="17" />
+                  <span>{{ networkState.error || t('dashboard.loadTrafficFailed') }}</span>
+                  <button
+                    v-if="networkState.status === 'error'"
+                    type="button"
+                    @click="loadNetwork(true)"
+                  >
+                    {{ t('common.retry') }}
+                  </button>
+                </div>
+              </LoadFailure>
               <div
                 v-else-if="!trafficSnapshot?.available"
                 class="dashboard-section-state"
@@ -1136,10 +1148,10 @@ onMounted(() => {
               <div>
                 <h3 id="dashboard-lines-title">{{ t('dashboard.moduleStatus') }}</h3>
                 <span class="dashboard-section-metrics">
-                  <span><b>{{ presentModules.length }}</b> {{ t('device.modules') }}</span>
-                  <span><b>{{ onlineModules }}</b> {{ t('dashboard.online') }}</span>
-                  <span><b>{{ callReadyLines }}</b> {{ t('dashboard.callReady') }}</span>
-                  <span><b>{{ messageReadyLines }}</b> {{ t('dashboard.messageReady') }}</span>
+                  <span><b>{{ linesKnown ? presentModules.length : UNKNOWN }}</b> {{ t('device.modules') }}</span>
+                  <span><b>{{ linesKnown ? onlineModules : UNKNOWN }}</b> {{ t('dashboard.online') }}</span>
+                  <span><b>{{ linesKnown ? callReadyLines : UNKNOWN }}</b> {{ t('dashboard.callReady') }}</span>
+                  <span><b>{{ linesKnown ? messageReadyLines : UNKNOWN }}</b> {{ t('dashboard.messageReady') }}</span>
                 </span>
               </div>
               <RouterLink :to="{ name: 'settings', params: { section: 'devices' } }">
@@ -1157,22 +1169,9 @@ onMounted(() => {
                   :rows="3"
                 />
               </template>
-              <div
-                v-if="bootstrapResource.status === 'error' || bootstrapResource.status === 'forbidden'"
-                class="dashboard-section-state dashboard-section-state--error"
-                role="alert"
-              >
-              <AlertCircle :size="17" />
-              <span>{{ bootstrapResource.error || t('dashboard.loadLinesFailed') }}</span>
-              <button
-                v-if="bootstrapResource.status === 'error'"
-                type="button"
-                @click="loadBootstrap(true)"
-              >
-                {{ t('common.retry') }}
-              </button>
-              </div>
-              <div v-else-if="moduleLines.length === 0" class="dashboard-section-state">
+              <!-- Without the lines the shell says that the server fails. -->
+              <template v-if="linesKnown">
+              <div v-if="moduleLines.length === 0" class="dashboard-section-state">
                 <Inbox :size="17" />
                 {{ t('dashboard.noLines') }}
               </div>
@@ -1188,6 +1187,7 @@ onMounted(() => {
                 @select="openLineSettings(line)"
               />
               </div>
+              </template>
             </LoadingSkeletonBoundary>
           </section>
             </div>

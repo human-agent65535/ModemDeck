@@ -182,7 +182,7 @@ test('fixture gateway persists language with optimistic revision control', async
 })
 
 test('app loads the public session before mounting the i18n-enabled UI', () => {
-  assert.match(main, /await ensureSession\(\)/)
+  assert.match(main, /await inspectSession\(\)/)
   assert.match(main, /createApp\(App\)\.use\(i18n\)\.use\(router\)\.mount/)
 })
 

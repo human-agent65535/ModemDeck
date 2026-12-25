@@ -569,6 +569,15 @@ export function loadBootstrap(force = false): Promise<BootstrapResponse | null> 
   return bootstrapLoad
 }
 
+/** Like loadBootstrap, but what is there, data or failure, stays until the answer. */
+export function refreshBootstrap(): Promise<BootstrapResponse | null> {
+  if (bootstrapRefresh) return bootstrapRefresh
+  bootstrapRefresh = refreshResource(bootstrapResource, () => gateway.getBootstrap()).finally(() => {
+    bootstrapRefresh = undefined
+  })
+  return bootstrapRefresh
+}
+
 export function acceptRuntimeCommunicationState(
   state: RuntimeCommunicationState
 ): void {
@@ -957,19 +966,12 @@ export function loadDevices(force = false): Promise<Device[] | null> {
 }
 
 export async function refreshDeviceWorkspace(): Promise<void> {
-  if (!bootstrapRefresh) {
-    bootstrapRefresh = refreshResource(bootstrapResource, () => gateway.getBootstrap()).finally(
-      () => {
-        bootstrapRefresh = undefined
-      }
-    )
-  }
   if (!devicesRefresh) {
     devicesRefresh = refreshResource(devicesResource, () => gateway.listDevices()).finally(() => {
       devicesRefresh = undefined
     })
   }
-  await Promise.all([bootstrapRefresh, devicesRefresh])
+  await Promise.all([refreshBootstrap(), devicesRefresh])
 }
 
 export async function createDevice(input: CreateDeviceInput): Promise<Device> {

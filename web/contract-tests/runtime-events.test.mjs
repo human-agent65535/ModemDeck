@@ -421,6 +421,34 @@ test('a call that ended while the stream was down stops ringing on reconnect', a
   }
 })
 
+test('a stream that the server refused is tried again soon, one that broke by the browser itself', t => {
+  const { EventSource } = globalThis
+  const sources = []
+  globalThis.EventSource = class {
+    static CLOSED = 2
+    constructor() { this.readyState = 0; sources.push(this) }
+    addEventListener() {}
+    close() {}
+  }
+  t.after(() => { globalThis.EventSource = EventSource })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const close = gateway.subscribeRuntimeEvents({
+    onOpen() {}, onHeartbeat() {}, onState() {}, onUpdateOperation() {}, onError() {}
+  })
+  sources[0].onerror()
+  t.mock.timers.tick(5_000)
+  assert.equal(sources.length, 1)
+  sources[0].readyState = 2
+  sources[0].onerror()
+  t.mock.timers.tick(2_900)
+  assert.equal(sources.length, 1)
+  t.mock.timers.tick(200)
+  assert.equal(sources.length, 2)
+  close()
+  t.mock.timers.tick(60_000)
+  assert.equal(sources.length, 2)
+})
+
 test('runtime state is global to the authenticated application shell', async () => {
   const shell = await readFile(
     new URL('../src/components/AppShell.vue', import.meta.url),
@@ -455,7 +483,7 @@ test('runtime state is global to the authenticated application shell', async () 
   assert.match(client, /RUNTIME_EVENT_INACTIVITY_TIMEOUT_MS = 12_000/)
   assert.match(
     shell,
-    /async function initializeWorkspaceRuntime[\s\S]*?await bootstrap\(\)[\s\S]*?initializeRuntimeEvents\(\)/
+    /async function initializeWorkspaceRuntime[\s\S]*?await loadBootstrap\(true\)[\s\S]*?initializeRuntimeEvents\(\)/
   )
   assert.match(shell, /shutdownRuntimeEvents\(\)/)
   assert.match(runtime, /acceptRuntimeCommunicationState\(runtime\.communication\)/)

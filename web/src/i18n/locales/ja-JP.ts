@@ -170,7 +170,8 @@ export default {
     "notificationsEnable": "メッセージと通話の通知を有効にする",
     "applicationUpdateReady": "ModemDeck {version} 準備完了",
     "applicationUpdateReadyDuringCall": "ModemDeck {version} 準備完了 · 通話中",
-    "refreshApplication": "再読み込み"
+    "refreshApplication": "再読み込み",
+    "disconnected": "サーバーとの接続が切れました。表示内容が最新でない可能性があります。"
   },
   "incomingCallMode": {
     "settings": "着信設定",
@@ -306,7 +307,8 @@ export default {
     "setupFailed": "セットアップを完了できません",
     "passwordChanged": "パスワードが更新されました。新しいパスワードでログインします。",
     "sessionExpired": "セッションの有効期限が切れました。再度ログインしてください。",
-    "checkFailed": "ログインセッションを確認できません",
+    "unreachable": "サーバーに接続できません",
+    "unreachableHint": "再起動中の可能性があります。復旧すると自動的に続行します。",
     "invalidCredentials": "ユーザー名またはパスワードが間違っています",
     "loginFailed": "ログインに失敗しました"
   },
@@ -891,7 +893,6 @@ export default {
     "messageReady": "メッセージの準備ができました",
     "manageDevices": "デバイスの管理",
     "loadingLines": "回線を読み込み中",
-    "loadLinesFailed": "回線を読み込めません",
     "noLines": "回線が見つかりません",
     "viewTraffic": "トラフィックを表示する",
     "loadingTraffic": "トラフィックの読み込み中",
@@ -1012,7 +1013,7 @@ export default {
     "fileUnavailable": "録音ファイルが利用できません",
     "loading": "録音をロードしています",
     "forbidden": "通話録音にアクセスできません",
-    "loadFailed": "通話録音をロードできません",
+    "loadFailed": "録音を読み込めません",
     "noMatches": "一致する録音はありません",
     "empty": "まだ通話録音はありません",
     "back": "録音に戻る",
