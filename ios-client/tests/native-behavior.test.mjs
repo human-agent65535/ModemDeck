@@ -257,6 +257,37 @@ test('a conversation says when its messages came without a swipe', {
   assert.match(stdout, /message heading cases passed/)
 })
 
+test('every time is written with the hours of the system and the words of the app', {
+  skip: process.platform !== 'darwin', timeout: 60_000
+}, async () => {
+  const app = await productSource('ModemDeckApp.swift')
+  const stdout = await runSwiftHelper('hours', [
+    swiftDeclaration(app, 'enum ModemDeckDateText')
+  ], `@main struct Main { static func main() {
+  let calendar = Calendar.current
+  func moment(_ day: Date) -> String {
+    ModemDeckDateText.timestamp(calendar.date(bySettingHour: 17, minute: 45, second: 0, of: day)!, fractionalSeconds: false)
+  }
+  let today = moment(Date()), lastYear = moment(calendar.date(from: DateComponents(year: 2025, month: 1, day: 2))!)
+  // Stands in for the system: "en_US" has twelve hours, "zh_CN" twenty-four.
+  for (chinese, system, time) in [(true, "zh_CN", "17:45"), (true, "en_US", "下午5:45"), (false, "zh_CN", "17:45"), (false, "en_US", "5:45 PM")] {
+    let locale = ModemDeckDateText.locale(chinese: chinese, hoursAsIn: Locale(identifier: system))
+    func check(_ text: String, _ words: String) {
+      let text = text.replacingOccurrences(of: "\\u{202F}", with: " ")
+      precondition(text.hasSuffix(time) && text.hasPrefix(words), "\\(chinese) \\(system): \\(text)")
+    }
+    check(ModemDeckDateText.time(today, locale: locale), "")
+    check(ModemDeckDateText.compact(today, locale: locale), "")
+    check(ModemDeckDateText.short(lastYear, locale: locale), chinese ? "2025年1月2日" : "Jan 2, 2025")
+    check(ModemDeckDateText.text(.time, today, locale: locale, today: "", yesterday: ""), "")
+    check(ModemDeckDateText.text(.dayAndTime, today, locale: locale, today: chinese ? "今天" : "Today", yesterday: ""), chinese ? "今天" : "Today")
+    check(ModemDeckDateText.text(.dayAndTime, lastYear, locale: locale, today: "", yesterday: ""), chinese ? "2025年1月2日" : "Thu, Jan 2, 2025")
+  }
+  print("hours cases passed")
+} }`)
+  assert.match(stdout, /hours cases passed/)
+})
+
 test('phone identity keeps the contact, conversation, avatar and import rules apart', {
   skip: process.platform !== 'darwin', timeout: 60_000
 }, async () => {

@@ -252,8 +252,8 @@ extension ModemDeckSessionController {
         }
     }
 
-    /// The locale every date in the app is written in, following the app's language.
-    private var dateLocale: Locale { Locale(identifier: usesChinese ? "zh_CN" : "en_US") }
+    /// The locale every date in the app is written in.
+    var dateLocale: Locale { ModemDeckDateText.locale(chinese: usesChinese) }
 
     func dateText(_ value: String) -> String {
         ModemDeckDateText.short(value, locale: dateLocale)
@@ -303,6 +303,13 @@ enum ModemDeckDateText {
     /// (macOS 27.4): half a second on the main thread to put 200 messages in order.
     static func date(_ value: String) -> Date? {
         try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value)
+    }
+
+    /// The words are those of the app's language, the hours those of the system's 24-hour setting.
+    static func locale(chinese: Bool, hoursAsIn system: Locale = .current) -> Locale {
+        var parts = Locale.Components(identifier: chinese ? "zh_CN" : "en_US")
+        parts.hourCycle = system.hourCycle
+        return Locale(components: parts)
     }
 
     /// An ISO 8601 timestamp in UTC, with milliseconds when `fractionalSeconds` is true.
@@ -633,6 +640,10 @@ struct ModemDeckRootView: View {
             started = true
             await controller.start()
             consumePendingNotificationRoute()
+        }
+        // The 24-hour setting was changed: every time on screen is written again.
+        .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification).receive(on: RunLoop.main)) { _ in
+            controller.objectWillChange.send()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             callController.refreshFromCallKit()

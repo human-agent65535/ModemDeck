@@ -1875,7 +1875,7 @@ private struct ModemDeckDeviceDiagnosticsSettingsView: View {
                     value: String(status.pending), icon: "arrow.up.circle")
                 ModemDeckRowDivider()
                 ModemDeckValueRow(title: controller.text("最近上传", "Last Upload"),
-                    value: status.lastUpload.map { $0.formatted(date: .abbreviated, time: .standard) }
+                    value: status.lastUpload.map { $0.formatted(Date.FormatStyle(date: .abbreviated, time: .standard, locale: controller.dateLocale)) }
                         ?? controller.text("暂无", "None"), icon: "clock")
                 if status.dropped > 0 {
                     ModemDeckRowDivider()

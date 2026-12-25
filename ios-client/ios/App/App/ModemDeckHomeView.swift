@@ -187,7 +187,7 @@ struct ModemDeckHomeView: View {
         if Calendar.current.isDateInToday(day) { return controller.text("今天", "Today") }
         if Calendar.current.isDateInYesterday(day) { return controller.text("昨天", "Yesterday") }
         if day == Calendar.current.startOfDay(for: .distantPast) { return controller.text("更早", "Earlier") }
-        return day.formatted(Date.FormatStyle().month().day().locale(Locale(identifier: controller.usesChinese ? "zh_CN" : "en_US")))
+        return day.formatted(Date.FormatStyle().month().day().locale(controller.dateLocale))
     }
 
     private var loadError: String {
