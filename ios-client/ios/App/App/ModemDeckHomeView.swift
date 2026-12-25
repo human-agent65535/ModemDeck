@@ -72,10 +72,8 @@ private struct ModemDeckActivitySnapshot {
     }
 }
 
-/// Home is a quick view of the shared communication stores. Search, filters
-/// and bulk management belong to the dedicated pages; row actions stay shared.
-/// The account-wide incoming-call mode, one tap from the home page. The moon is
-/// filled and coloured while do-not-disturb is on, so the state shows unopened.
+/// The account-wide incoming-call mode, one tap from the home page: a handset, or a coloured moon
+/// while do-not-disturb is on.
 struct ModemDeckIncomingCallModeMenu: View {
     @ObservedObject var controller: ModemDeckSessionController
     @ObservedObject private var store: ModemDeckIncomingCallModeStore
@@ -98,7 +96,7 @@ struct ModemDeckIncomingCallModeMenu: View {
                 Label(controller.text("免打扰", "Do Not Disturb"), systemImage: "moon").tag(true)
             }
         } label: {
-            Image(systemName: doNotDisturb ? "moon.fill" : "moon")
+            Image(systemName: doNotDisturb ? "moon.fill" : "phone")
                 .foregroundColor(doNotDisturb ? .mdWarning : nil)
         }
         .disabled(store.settings == nil || store.saving || !controller.isOnline)
@@ -114,26 +112,59 @@ struct ModemDeckIncomingCallModeMenu: View {
                 ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
             }
         }
-        .alert(
-            controller.text("无法更改来电模式", "Couldn’t Change Incoming Calls"),
-            isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })
-        ) {
-            Button(controller.text("好", "OK"), role: .cancel) {}
-        } message: {
-            Text(failure)
-        }
+        .modemDeckCallModeFailure($failure, controller: controller)
     }
 
     private func choose(_ enabled: Bool) {
-        Task {
-            do { try await store.setDoNotDisturb(enabled) } catch {
-                ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
-                failure = error.localizedDescription
+        Task { failure = await store.choose(doNotDisturb: enabled) }
+    }
+}
+
+/// The first line of Home while the account-wide do-not-disturb is on.
+private struct ModemDeckDoNotDisturbNotice: View {
+    @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject private var store: ModemDeckIncomingCallModeStore
+    @State private var failure = ""
+
+    init(controller: ModemDeckSessionController) {
+        self.controller = controller
+        store = controller.incomingCallMode
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if store.doNotDisturb == true {
+                ModemDeckNoticeBar(
+                    icon: "moon.fill",
+                    text: controller.text("免打扰已开，来电会自动拒接", "Do Not Disturb is on. Calls are declined automatically."),
+                    action: controller.session?.role == "admin" ? ModemDeckContextAction(
+                        title: controller.text("关闭", "Turn Off"), icon: "phone", disabled: store.saving || !controller.isOnline
+                    ) {
+                        Task { failure = await store.choose(doNotDisturb: false) }
+                    } : nil
+                )
+                .accessibilityIdentifier("do-not-disturb-notice")
             }
+        }
+        .modemDeckCallModeFailure($failure, controller: controller)
+    }
+}
+
+private extension View {
+    func modemDeckCallModeFailure(_ failure: Binding<String>, controller: ModemDeckSessionController) -> some View {
+        alert(
+            controller.text("无法更改来电模式", "Couldn’t Change Incoming Calls"),
+            isPresented: Binding(get: { !failure.wrappedValue.isEmpty }, set: { if !$0 { failure.wrappedValue = "" } })
+        ) {
+            Button(controller.text("好", "OK"), role: .cancel) {}
+        } message: {
+            Text(failure.wrappedValue)
         }
     }
 }
 
+/// Home is a quick view of the shared communication stores. Search, filters
+/// and bulk management belong to the dedicated pages; row actions stay shared.
 struct ModemDeckHomeView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @ObservedObject private var messages: ModemDeckMessagesStore
@@ -197,6 +228,7 @@ struct ModemDeckHomeView: View {
     private var activityColumn: some View {
         VStack(spacing: 0) {
             ModemDeckPageHeader(title: controller.text("最近", "Recents"), controller: controller)
+            ModemDeckDoNotDisturbNotice(controller: controller).zIndex(1)
             activityList
         }
         .modemDeckPageNotices(controller)

@@ -191,6 +191,7 @@ const calls = [
 
 // Incoming-call policy: the account-wide mode and each line's own choice.
 const callSettings = { receive_calls: true, revision: 1 }
+let role = 'admin'
 const linePolicies = new Map()
 function lineIncomingCalls(lineID) {
   if (!linePolicies.has(lineID)) linePolicies.set(lineID, { policy: 'follow_global', revision: 1 })
@@ -390,7 +391,7 @@ function readOnlyBody(pathname) {
       setup_required: false,
       user_id: 'ios-uat-user',
       username: 'ios-uat-admin',
-      role: 'admin',
+      role,
       profile_contact_id: 'uat-contact-example',
       ios_pairing_enabled: true,
       language: bootstrap.system_settings.language,
@@ -618,6 +619,7 @@ async function fixtureWrite(request, response, pathname) {
     return send(response, 200, lineIncomingCalls(lineID))
   }
   if (pathname === '/__uat/reset') {
+    role = 'admin'
     callSettings.receive_calls = true
     linePolicies.clear()
     for (const [name, items] of Object.entries({ contacts, threads, messages, calls, recordings })) {
@@ -650,6 +652,8 @@ async function fixtureWrite(request, response, pathname) {
       }
     }
     if (body.messagesRead) applyState(threads, () => true, 'read')
+    if (body.role) role = body.role
+    if (typeof body.doNotDisturb === 'boolean') Object.assign(callSettings, { receive_calls: !body.doNotDisturb, revision: callSettings.revision + 1 })
     if (body.shortUnreadThread) Object.assign(threads[1], { unread_count: 1, first_unread_message_id: 31 })
     if (Number.isInteger(body.firstUnreadMessageID) && body.firstUnreadMessageID >= 1 && body.firstUnreadMessageID <= 30) {
       threads[0].first_unread_message_id = body.firstUnreadMessageID
