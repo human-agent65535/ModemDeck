@@ -675,6 +675,13 @@ func (api *API) commitPreparedCall(response http.ResponseWriter, request *http.R
 	}
 	preparation.setStateLocked(preparationCommitted)
 
+	if err := api.repository.MarkMissedCallsReadByIDs(
+		context.WithoutCancel(request.Context()),
+		[]string{call.ID},
+	); err != nil {
+		api.logger.Warn("missed calls from the dialled number stay unread", "component", "calls", "call_id", call.ID, "error", err)
+	}
+	api.publishDurableChange()
 	api.publishLiveState()
 	writeJSON(response, http.StatusCreated, callSessionEnvelope{Call: callSession(call, calllease.ControlOwned)})
 }

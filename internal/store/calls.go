@@ -346,126 +346,54 @@ func (s *Store) UnreadMissedCallCount(ctx context.Context) (int64, error) {
 }
 
 func (s *Store) MarkMissedCallsRead(ctx context.Context) error {
-	if principal, scoped := auth.PrincipalFromContext(ctx); scoped {
-		condition, arguments, _ := principalLineScope(ctx, "call_history.line_id")
-		values := []any{principal.UserID}
-		values = append(values, arguments...)
-		if _, err := s.database.ExecContext(ctx, `
-			INSERT INTO modemdeck_user_call_state (
-				user_id, call_id, is_read, is_favorite, updated_at
-			)
-			SELECT ?, id, 1, 0, CURRENT_TIMESTAMP
-			FROM call_history
-			WHERE `+condition+` AND `+fmt.Sprintf(missedCallSQL, "call_history")+`
-			ON CONFLICT(user_id, call_id) DO UPDATE SET
-				is_read = 1,
-				updated_at = CURRENT_TIMESTAMP
-		`, values...); err != nil {
-			return fmt.Errorf("mark user missed calls read: %w", err)
-		}
-		return nil
-	}
-	if _, err := s.database.ExecContext(
-		ctx,
-		`UPDATE call_history
-		 SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
-		 WHERE read_at IS NULL AND `+fmt.Sprintf(missedCallSQL, "call_history"),
-	); err != nil {
-		return fmt.Errorf("mark missed calls read: %w", err)
-	}
-	return nil
+	return s.setMissedCallsRead(ctx, true, "1 = 1", nil)
 }
 
+// MarkMissedCallsReadByIDs marks every missed call from the numbers of the given
+// calls: whoever opened one of them, or called back, has dealt with them all. A
+// call without a number stands only for itself.
 func (s *Store) MarkMissedCallsReadByIDs(ctx context.Context, callIDs []string) error {
-	return s.SetMissedCallsReadByIDs(ctx, callIDs, true)
+	ids := uniqueNonEmptyStrings(callIDs)
+	return s.setMissedCallsRead(
+		ctx,
+		true,
+		`(id IN (`+placeholders(len(ids))+`) OR remote_number <> '' AND remote_number IN (
+			SELECT remote_number FROM call_history WHERE id IN (`+placeholders(len(ids))+`)
+		))`,
+		append(ids, ids...),
+	)
 }
 
 func (s *Store) MarkMissedCallsUnreadByIDs(ctx context.Context, callIDs []string) error {
-	return s.SetMissedCallsReadByIDs(ctx, callIDs, false)
+	ids := uniqueNonEmptyStrings(callIDs)
+	return s.setMissedCallsRead(ctx, false, "id IN ("+placeholders(len(ids))+")", ids)
 }
 
-func (s *Store) SetMissedCallsReadByIDs(
-	ctx context.Context,
-	callIDs []string,
-	read bool,
-) error {
-	normalized := make([]string, 0, len(callIDs))
-	seen := make(map[string]struct{}, len(callIDs))
-	for _, value := range callIDs {
-		callID := strings.TrimSpace(value)
-		if callID == "" {
-			continue
-		}
-		if _, exists := seen[callID]; exists {
-			continue
-		}
-		seen[callID] = struct{}{}
-		normalized = append(normalized, callID)
+func (s *Store) setMissedCallsRead(ctx context.Context, read bool, which string, callIDs []string) error {
+	conditions := which + " AND " + fmt.Sprintf(missedCallSQL, "call_history")
+	arguments := make([]any, 0, len(callIDs))
+	for _, callID := range callIDs {
+		arguments = append(arguments, callID)
 	}
-	if len(normalized) == 0 {
-		return nil
-	}
-	if len(normalized) > 100 {
-		return fmt.Errorf("update missed call read state: too many call IDs")
-	}
+	statement := `UPDATE call_history
+		SET read_at = CASE WHEN ? THEN COALESCE(read_at, CURRENT_TIMESTAMP) END
+		WHERE ` + conditions
+	values := []any{read}
 	if principal, scoped := auth.PrincipalFromContext(ctx); scoped {
-		transaction, err := s.database.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("begin user missed call state update: %w", err)
-		}
-		defer transaction.Rollback()
-		for _, callID := range normalized {
-			var lineID string
-			err := transaction.QueryRowContext(
-				ctx,
-				`SELECT line_id FROM call_history
-				 WHERE id = ?
-					AND direction = 'incoming'
-					AND active_at IS NULL`,
-				callID,
-			).Scan(&lineID)
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrCallNotFound
-			}
-			if err != nil {
-				return fmt.Errorf("query missed call line: %w", err)
-			}
-			if !principal.CanAccessLine(lineID) {
-				return ErrCallNotFound
-			}
-			if _, err := transaction.ExecContext(ctx, `
-				INSERT INTO modemdeck_user_call_state (
-					user_id, call_id, is_read, is_favorite, updated_at
-				) VALUES (?, ?, ?, 0, CURRENT_TIMESTAMP)
-				ON CONFLICT(user_id, call_id) DO UPDATE SET
-					is_read = excluded.is_read,
-					updated_at = CURRENT_TIMESTAMP
-			`, principal.UserID, callID, read); err != nil {
-				return fmt.Errorf("update user missed call state: %w", err)
-			}
-		}
-		if err := transaction.Commit(); err != nil {
-			return fmt.Errorf("commit user missed call state: %w", err)
-		}
-		return nil
+		lines, lineIDs, _ := principalLineScope(ctx, "line_id")
+		statement = `INSERT INTO modemdeck_user_call_state (
+				user_id, call_id, is_read, is_favorite, updated_at
+			)
+			SELECT ?, id, ?, 0, CURRENT_TIMESTAMP
+			FROM call_history
+			WHERE ` + lines + ` AND ` + conditions + `
+			ON CONFLICT(user_id, call_id) DO UPDATE SET
+				is_read = excluded.is_read,
+				updated_at = CURRENT_TIMESTAMP`
+		values = append([]any{principal.UserID, read}, lineIDs...)
 	}
-	arguments := make([]any, len(normalized))
-	for index, callID := range normalized {
-		arguments[index] = callID
-	}
-	readValue := "NULL"
-	if read {
-		readValue = "COALESCE(read_at, CURRENT_TIMESTAMP)"
-	}
-	if _, err := s.database.ExecContext(
-		ctx,
-		`UPDATE call_history
-		 SET read_at = `+readValue+`
-		 WHERE `+fmt.Sprintf(missedCallSQL, "call_history")+`
-			AND id IN (`+placeholders(len(normalized))+`)`,
-		arguments...,
-	); err != nil {
-		return fmt.Errorf("update missed call read state by ID: %w", err)
+	if _, err := s.database.ExecContext(ctx, statement, append(values, arguments...)...); err != nil {
+		return fmt.Errorf("mark missed calls: %w", err)
 	}
 	return nil
 }
