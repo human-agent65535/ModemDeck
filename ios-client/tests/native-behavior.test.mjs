@@ -293,7 +293,8 @@ test('phone identity keeps the contact, conversation, avatar and import rules ap
 }, async () => {
   const api = await productSource('ModemDeckAPI.swift')
   const stdout = await runSwiftHelper('phone-identity', ['enum ModemDeckPhoneIdentity', 'struct ModemDeckContactPhone:', 'struct ModemDeckContact:',
-    'extension Collection where Element == ModemDeckContact'].map(marker => swiftDeclaration(api, marker)),
+    'extension Collection where Element == ModemDeckContact', 'enum ModemDeckDelivery:', 'struct ModemDeckMessageThread:',
+    'extension Collection where Element == ModemDeckMessageThread'].map(marker => swiftDeclaration(api, marker)),
     `@main struct Main { static func main() {
   typealias P = ModemDeckPhoneIdentity
   func check(_ actual: String?, _ expected: String?) { precondition(actual == expected, "\\(String(describing: actual)) != \\(String(describing: expected))") }
@@ -319,6 +320,25 @@ test('phone identity keeps the contact, conversation, avatar and import rules ap
   check(found("+12025550101"), "abroad")
   for number in ["12025550101", "3800138000", "008613800138000", "+13800138000", "", " ", "-", "NOTICES"] { check(found(number), nil) }
   check((contacts + [contact("another", "13800138000", "+84138001380")]).modemDeckContact(id: nil, number: "13800138000")?.id, nil)
+  // From a contact to the conversation with it. The server gives every number of a contact a country, but leaves that of
+  // a sender of notices as it came.
+  func thread(_ line: String, _ peer: String) -> ModemDeckMessageThread {
+    .init(key: line + "|" + peer, lineId: line, peer: peer, contactId: nil, contactName: nil, lastMessageId: 1, lastTimestamp: "", lastContent: nil,
+          lastDeliveryStatus: nil, unreadCount: 0, firstUnreadMessageId: nil, markedUnread: false, favorite: false)
+  }
+  let threads = [thread("a", "10690000005"), thread("a", "+8613800138000"), thread("b", "+12025550101")]
+  func conversation(_ contact: Int, _ line: String) -> String? { threads.modemDeckThread(lineID: line, phone: contacts[contact].phones[0])?.peer }
+  check(conversation(0, "a"), "10690000005")
+  check(conversation(0, "b"), nil)
+  check(conversation(1, "a"), "+8613800138000")
+  check(conversation(2, "b"), "+12025550101")
+  // The number that found a contact tells which of its phones it is.
+  let phones = [contacts[0].phones[0], contacts[1].phones[0]]
+  let both = ModemDeckContact(id: "both", displayName: "", avatar: nil, phones: phones, favorite: false, notes: nil, preferredLineId: nil, revision: nil, createdAt: nil, updatedAt: nil)
+  for (number, phone) in [("10690000005", 0), ("+8610690000005", 0), ("13800138000", 1), ("+86 138 0013 8000", 1)] {
+    precondition([both].modemDeckContact(id: nil, number: number) == both && both.phone(for: number) == phones[phone], number)
+  }
+  precondition(both.phone(for: "3800138000") == nil)
   // Conversations: canonical when both sides have one, otherwise the digits as written.
   precondition(P.sameThreadPeer("+86 138 0013 8000", "+8613800138000"))
   precondition(P.sameThreadPeer("138-0013-8000", "13800138000"))

@@ -501,6 +501,12 @@ struct ModemDeckContact: Codable, Identifiable, Hashable {
     var primaryPhone: ModemDeckContactPhone? {
         phones.first(where: \.primary) ?? phones.first
     }
+
+    /// Which of its phones the number is that this contact was found by.
+    func phone(for number: String) -> ModemDeckContactPhone? {
+        phones.first { $0.destination == ModemDeckPhoneIdentity.canonical(number) } ??
+            phones.first { ModemDeckPhoneIdentity.isWritten($0.displayNumber, with: ModemDeckPhoneIdentity.compact(number)) }
+    }
 }
 
 extension Collection where Element == ModemDeckContact {
@@ -537,6 +543,12 @@ extension Collection where Element == ModemDeckMessageThread {
         return first { thread in
             thread.lineId == lineID && ModemDeckPhoneIdentity.sameThreadPeer(number, thread.peer)
         }
+    }
+
+    /// The conversation with somebody from the contacts. The server gives every number of a contact a country, but in a
+    /// conversation it leaves one that is nobody's phone there, such as 10690000005, the way it came.
+    func modemDeckThread(lineID: String, phone: ModemDeckContactPhone) -> ModemDeckMessageThread? {
+        modemDeckThread(lineID: lineID, number: phone.destination) ?? modemDeckThread(lineID: lineID, number: phone.displayNumber)
     }
 }
 

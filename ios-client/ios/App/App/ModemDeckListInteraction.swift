@@ -124,6 +124,7 @@ struct ModemDeckRouteContent: View {
             let contact = contacts.contacts.modemDeckContact(id: contactID, number: number)
             ModemDeckDirectMessageView(
                 number: number,
+                phone: contact?.phone(for: number),
                 displayName: contact?.displayName ?? number,
                 avatarSource: contact?.avatar,
                 contactBound: contact != nil,

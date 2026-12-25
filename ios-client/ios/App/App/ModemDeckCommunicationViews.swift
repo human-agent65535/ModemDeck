@@ -1323,6 +1323,8 @@ struct ModemDeckOneWaySenderNotice: View {
 
 struct ModemDeckDirectMessageView: View {
     let number: String
+    /// The number as the contacts have it, if it is there: it leads to the conversation that is there already.
+    var phone: ModemDeckContactPhone? = nil
     let displayName: String
     var avatarSource: String? = nil
     var contactBound = false
@@ -1342,6 +1344,7 @@ struct ModemDeckDirectMessageView: View {
 
     init(
         number: String,
+        phone: ModemDeckContactPhone? = nil,
         displayName: String,
         avatarSource: String? = nil,
         contactBound: Bool = false,
@@ -1349,6 +1352,7 @@ struct ModemDeckDirectMessageView: View {
         preferredLineID: String? = nil
     ) {
         self.number = number
+        self.phone = phone
         self.displayName = displayName
         self.avatarSource = avatarSource
         self.contactBound = contactBound
@@ -1483,7 +1487,8 @@ struct ModemDeckDirectMessageView: View {
 
     private var existingThread: ModemDeckMessageThread? {
         guard let line else { return nil }
-        return messagesStore.threads.modemDeckThread(lineID: line.id, number: number)
+        let threads = messagesStore.threads
+        return threads.modemDeckThread(lineID: line.id, number: number) ?? phone.flatMap { threads.modemDeckThread(lineID: line.id, phone: $0) }
     }
 
     /// The conversation takes the editor's place, and what was typed in the editor along.
