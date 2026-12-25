@@ -33,6 +33,8 @@ export default [
       'no-undef': 'off',
       'no-unused-vars': 'off',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      // vite.config.ts leaves the Options API out of the build.
+      'vue/component-api-style': ['error', ['script-setup']],
       'vue/multi-word-component-names': 'off'
     }
   }
