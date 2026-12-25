@@ -914,8 +914,13 @@ struct ModemDeckCallGroup: Identifiable, Hashable {
     var favorite: Bool { calls.allSatisfy(\.favorite) }
 
     /// The rows of a list of these calls, the latest on top.
-    static func groups(of calls: [ModemDeckCallRecord]) -> [Self] {
-        let latestFirst = calls.map { (call: $0, date: ModemDeckDateText.date($0.startedAt) ?? .distantPast) }.sorted { $0.date > $1.date }
+    static func groups(of calls: [ModemDeckCallRecord]) -> [Self] { groups(latestFirst: latestFirst(calls)) }
+
+    static func latestFirst(_ calls: [ModemDeckCallRecord]) -> [(call: ModemDeckCallRecord, date: Date)] {
+        calls.map { (call: $0, date: ModemDeckDateText.date($0.startedAt) ?? .distantPast) }.sorted { $0.date > $1.date }
+    }
+
+    static func groups(latestFirst: [(call: ModemDeckCallRecord, date: Date)]) -> [Self] {
         var groups: [Self] = [], day = Date.distantPast
         for (call, date) in latestFirst {
             if let last = groups.indices.last, groups[last].sharesCaller(with: call), Calendar.current.isDate(date, inSameDayAs: day) {
@@ -949,25 +954,45 @@ final class ModemDeckCallsFilter: ObservableObject {
     @Published var favoriteOnly = false
     @Published var query = ""
 
+    /// What the rows are made from.
+    private struct Source: Equatable {
+        let calls: [ModemDeckCallRecord], recordings: [ModemDeckRecording], contacts: [ModemDeckContact]
+        let kind: String, direction: String, lineID: String, favoriteOnly: Bool, query: String
+    }
+    /// The rows shown last: the page beside the list asks for them as well, and the list whenever it is drawn again.
+    private var shown: (source: Source, groups: [ModemDeckCallGroup])?
+    /// The calls, latest first, and the names they go by. Working these out takes longest, and no letter typed changes them.
+    private var listed: (calls: [ModemDeckCallRecord], contacts: [ModemDeckContact], latestFirst: [(call: ModemDeckCallRecord, date: Date)], names: [String])?
+
     func groups(in store: ModemDeckCallsStore) -> [ModemDeckCallGroup] {
-        let recorded = Set(store.recordings.map(\.call.id)), search = ModemDeckPeopleSearch(query)
-        return ModemDeckCallGroup.groups(of: store.calls.filter { call in
-            (kind == "all" || (kind == "missed" && call.missed) || (kind == "recorded" && recorded.contains(call.id))) &&
+        let source = Source(calls: store.calls, recordings: store.recordings, contacts: store.contacts,
+                            kind: kind, direction: direction, lineID: lineID, favoriteOnly: favoriteOnly, query: query)
+        if let shown, shown.source == source { return shown.groups }
+        let recorded = Set(store.recordings.map(\.call.id)), search = ModemDeckPeopleSearch(query), (latestFirst, names) = list(store)
+        let groups = ModemDeckCallGroup.groups(latestFirst: zip(latestFirst, names).filter { listed, name in
+            let call = listed.call
+            return (kind == "all" || (kind == "missed" && call.missed) || (kind == "recorded" && recorded.contains(call.id))) &&
                 (direction == "all" || call.direction == direction) &&
                 (lineID.isEmpty || call.lineId == lineID) &&
                 (!favoriteOnly || call.favorite) &&
-                (search.isEmpty || search.finds(name: name(of: call, in: store), number: call.remoteNumber))
-        })
+                (search.isEmpty || search.finds(name: name, number: call.remoteNumber))
+        }.map(\.0))
+        shown = (source, groups)
+        return groups
     }
 
     /// The row that a call is in. While a filter hides it, that is the one the whole list would show.
     func group(of id: String, in store: ModemDeckCallsStore) -> ModemDeckCallGroup? {
         let named = { (group: ModemDeckCallGroup) in group.calls.contains { $0.id == id } }
-        return groups(in: store).first(where: named) ?? ModemDeckCallGroup.groups(of: store.calls).first(where: named)
+        return groups(in: store).first(where: named) ?? ModemDeckCallGroup.groups(latestFirst: list(store).latestFirst).first(where: named)
     }
 
-    private func name(of call: ModemDeckCallRecord, in store: ModemDeckCallsStore) -> String {
-        store.contacts.modemDeckContact(id: call.contactId, number: call.remoteNumber)?.displayName ?? call.displayName
+    private func list(_ store: ModemDeckCallsStore) -> (latestFirst: [(call: ModemDeckCallRecord, date: Date)], names: [String]) {
+        if let listed, listed.calls == store.calls, listed.contacts == store.contacts { return (listed.latestFirst, listed.names) }
+        let latestFirst = ModemDeckCallGroup.latestFirst(store.calls)
+        let names = latestFirst.map { store.contacts.modemDeckContact(id: $0.call.contactId, number: $0.call.remoteNumber)?.displayName ?? $0.call.displayName }
+        listed = (store.calls, store.contacts, latestFirst, names)
+        return (latestFirst, names)
     }
 }
 

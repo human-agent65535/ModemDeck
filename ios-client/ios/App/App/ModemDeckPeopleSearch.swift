@@ -23,6 +23,8 @@ struct ModemDeckPeopleSearch {
     var isEmpty: Bool { text.isEmpty }
 
     @MainActor func finds(name: String) -> Bool {
+        // Somebody who is not saved goes by the number. Without a letter there is no pinyin to work out.
+        guard name.utf8.contains(where: { $0 > UInt8(ascii: "@") }) else { return name.contains(text) }
         let forms = ModemDeckNameForms.of(name)
         return forms.written.contains(text) || (!letters.isEmpty &&
             (forms.initials.contains(letters) || forms.suffixes.contains { $0.hasPrefix(letters) }))

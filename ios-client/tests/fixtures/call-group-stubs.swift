@@ -9,7 +9,7 @@ struct ModemDeckContactPhone: Hashable {
     var displayNumber: String { originalNumber }
 }
 struct ModemDeckContact: Identifiable, Hashable { let id: String, displayName: String, phones: [ModemDeckContactPhone] }
-struct ModemDeckRecording {
+struct ModemDeckRecording: Hashable {
     let call: ModemDeckCallRecord
     var favorite = false
 }
@@ -40,6 +40,15 @@ struct ModemDeckCallsStore {
     static let calledBack = missed("out", 10, answered: true, direction: "outgoing")
 
     static func ids(_ groups: [ModemDeckCallGroup]) -> [[String]] { groups.map { $0.calls.map(\.id) } }
+
+    /// The time the processor worked, whatever else it had to do.
+    static func work(_ job: () -> Void) -> Double {
+        var start = timespec(), end = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start)
+        job()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &end)
+        return Double(end.tv_sec - start.tv_sec) + Double(end.tv_nsec - start.tv_nsec) / 1e9
+    }
 
     @MainActor static func main() {
         // From one number, on one line and day, with nothing between them. The rest have a row each, as does who hid the number.
@@ -100,6 +109,22 @@ struct ModemDeckCallsStore {
             precondition(shown { $0.query = typed }.flatMap(\.self) == found, "calls, \(typed)")
             precondition(RecordingsPage(store: store, query: typed).filteredRecordings.map(\.call.id) == found, "recordings, \(typed)")
         }
+
+        // Typing does not hold up a long list. A number that nobody saved has no pinyin to look for, and the page beside the
+        // list asks for the same rows once more.
+        store.contacts = []
+        store.calls = (0..<2_000).map { missed("stranger-\($0)", Double($0), number: "+861390000\(1_000 + $0)") }
+        filter.kind = "all"
+        filter.direction = "all"
+        precondition(filter.groups(in: store).count == 2_000)
+        let spelled = work { for number in 0..<2_000 { _ = ModemDeckPeopleSearch("m").finds(name: "妈妈\(number)") } }
+        filter.query = "m"
+        let typed = work { precondition(filter.groups(in: store).isEmpty) }
+        precondition(typed * 3 < spelled, "\(typed) s for numbers, \(spelled) s for names")
+        filter.query = "139"
+        let first = work { precondition(filter.groups(in: store).count == 2_000) }
+        let again = work { for _ in 0..<10 { precondition(filter.group(of: "stranger-7", in: store)?.id == "stranger-7") } }
+        precondition(again < first, "\(first) s, then \(again) s for the same rows ten times")
         print("call rows passed")
     }
 }
