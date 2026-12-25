@@ -21,6 +21,7 @@ import ContactNumberActions from '../components/ContactNumberActions.vue'
 import InfiniteScrollTrigger from '../components/InfiniteScrollTrigger.vue'
 import FavoriteFilterButton from '../components/FavoriteFilterButton.vue'
 import ContactSuggestInput from '../components/ContactSuggestInput.vue'
+import CopyCodeButton from '../components/CopyCodeButton.vue'
 import LineSelector from '../components/LineSelector.vue'
 import LineTag from '../components/LineTag.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
@@ -1588,6 +1589,7 @@ onBeforeUnmount(() => {
                       </template>
                     </span>
                   </div>
+                  <CopyCodeButton v-if="entry.message?.code" :code="entry.message.code" />
                   <div v-if="isUnsent(entry)" class="message-unsent" :class="`is-${entry.state}`">
                     <!-- What has just stopped is read out; what the history holds is not. -->
                     <span class="message-unsent__state" :role="entry.outgoing ? 'alert' : undefined">

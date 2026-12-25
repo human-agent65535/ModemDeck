@@ -673,6 +673,8 @@ export type Message = {
   peer: string
   direction: CallDirection
   content: string
+  /** The one-time code in a received message, as it is to be typed. */
+  code?: string
   timestamp: string
   type: 1 | 2
   status: number

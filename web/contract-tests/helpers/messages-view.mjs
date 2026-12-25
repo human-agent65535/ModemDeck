@@ -67,6 +67,7 @@ export const MessagesView = await loadComponent(source('views/MessagesView.vue')
         role: 'combobox', value: props.modelValue, onInput: value => emit('update:modelValue', value)
       })
     },
+    '../components/CopyCodeButton.vue': await loadComponent(source('components/CopyCodeButton.vue')),
     '../components/FavoriteFilterButton.vue': await loadComponent(source('components/FavoriteFilterButton.vue')),
     // Instead of the end of a list coming into sight, which nothing does here.
     '../components/InfiniteScrollTrigger.vue': {

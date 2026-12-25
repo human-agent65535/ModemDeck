@@ -270,6 +270,7 @@ export function parseMessage(value: unknown): Message {
     peer: requiredString(source, 'message', 'peer'),
     direction: type === 1 ? 'incoming' : 'outgoing',
     content: stringValue(source, 'content'),
+    code: stringValue(source, 'code') || undefined,
     timestamp: stringValue(source, 'timestamp'),
     type,
     status: numberValue(source, 'status'),
