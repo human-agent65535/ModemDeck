@@ -1,6 +1,9 @@
 package smstext
 
-import "testing"
+import (
+	"testing"
+	"unicode"
+)
 
 // TestCode lists messages as they really look. An empty want means that there is
 // no one-time code, or that it is not clear which of the numbers it is.
@@ -249,5 +252,17 @@ func TestCode(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCodeAfterEveryCapitalLetter(t *testing.T) {
+	t.Parallel()
+	for letter := range rune(unicode.MaxRune) {
+		if !unicode.IsUpper(letter) {
+			continue
+		}
+		if got := Code(string(letter) + " code: 4829139"); got != "4829139" {
+			t.Errorf("after %c (%U) the code is %q", letter, letter, got)
+		}
 	}
 }

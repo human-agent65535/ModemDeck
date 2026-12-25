@@ -1,7 +1,6 @@
 package smstext
 
 import (
-	"bytes"
 	"regexp"
 	"strings"
 	"unicode"
@@ -139,7 +138,7 @@ var (
 )
 
 type message struct {
-	// written is folded with its capital letters.
+	// written is folded, byte for byte, with the capital letters A to Z.
 	folded, written []byte
 	labels          []label
 	numbers         []span
@@ -166,10 +165,10 @@ func readMessage(text string) message {
 			folded = textsearch.AppendFolded(folded, character)
 		}
 		added := folded[len(m.folded):]
-		if unicode.IsUpper(character) {
-			added = bytes.ToUpper(added)
-		}
 		m.folded, m.written = folded, append(m.written, added...)
+		if unicode.IsUpper(character) && len(added) == 1 && 'a' <= added[0] && added[0] <= 'z' {
+			m.written[len(m.written)-1] = added[0] - 'a' + 'A'
+		}
 	}
 	numbers := numberPattern.FindAllIndex(m.folded, -1)
 	if numbers == nil {
