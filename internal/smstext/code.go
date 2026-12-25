@@ -72,7 +72,7 @@ var labelPattern = regexp.MustCompile(
 		`(?:[a-z]+-?)?number|no|nr|[a-z]*nummer|numero|reference|ref|id|ending(?: in)?|hotline|support|phone|telefon\w*|tel|call|service client|stk|sdt|tong dai|lien he|goi|amount|betrag|montant(?: de)?|importe|monto|valor|so tien`,
 		`valid(?: only)? (?:until|till|thru|through|to|for)|expir(?:es?|a|y|ation)(?: date)?(?: on| at| in| le| el| em)?|gultig(?: nur)? bis(?: zum)?|val(?:able|ide) jusqu['’]au`,
 		`valid[oa] (?:hasta(?: el)?|ate(?: o)?)|(?:vence|caduca)(?: el| em)?|vencimiento|vencimento|caducidad|validade|het han|hieu luc (?:den|toi)|han (?:su )?dung|hsd`,
-	) + `|有效(?:期限?|期間|期间|时间|時間|日期|至|到)(?:仅|僅|截止|至|到)*|(?:截止|到期)(?:时间|時間|日期?)?[至到]?|(?:[过過]期|失效)(?:时间|時間|日期)|有効期[限間]|期限[至到]?` +
+	) + `|有效(?:期[限間间]?|时间|時間|日期|至|到)(?:仅|僅|截[止至]|至|到)*|(?:截[止至]|到期)(?:时间|時間|日期?)?[至到]?|(?:[过過]期|失效)(?:时间|時間|日期)|有効期[限間]|期限[至到]?` +
 		`|(?:クーポン|プロモーション|割引|招待|紹介|キャンペーン|優待|エラー|qr|バー|商品|店舗|証券|銘柄|国)コード` +
 		`|[号號]码?|番号|下4桁|[末后後][四4][位码碼]|邮编|客服|联系|咨询|电话|電話|热线|專線|致电|拨打|回[复復覆]|金[额額])` +
 		`|(` + words(
