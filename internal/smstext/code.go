@@ -93,9 +93,13 @@ var labelPattern = regexp.MustCompile(
 		`|(?:\b(ma) \d{4,8} de (?:xac (?:thuc|nhan|minh)|dang (?:nhap|ky)|kich hoat|hoan tat)\b)` +
 		`|(` + words(`(?:[a-z0-9]+-)?codes?`, `codigos?`, `claves?`) + `|コード)`)
 
-// vietnameseTan is no TAN of a German bank, which has only that word in capitals:
-// "giao hang tan nha", "Tan Binh", "TAN SON NHAT".
-var vietnameseTan = regexp.MustCompile(`^(?:[Tt]an\b|TAN [A-Z]{2,}(?:[^A-Z0-9]|$))`)
+var (
+	// vietnameseTan is no TAN of a German bank, which has only that word in capitals:
+	// "giao hang tan nha", "Tan Binh", "TAN SON NHAT".
+	vietnameseTan = regexp.MustCompile(`^(?:[Tt]an\b|TAN [A-Z]{2,}(?:[^A-Z0-9]|$))`)
+	// germanTan is one even if the whole message is in capitals.
+	germanTan = regexp.MustCompile(`^TAN (?:IST|LAUTET|FUE?R|ZU[MR])\b`)
+)
 
 func words(alternatives ...string) string {
 	return `\b(?:` + strings.Join(alternatives, "|") + `)\b`
@@ -190,8 +194,11 @@ func readMessage(text string) message {
 		return m
 	}
 	for _, match := range labelPattern.FindAllSubmatchIndex(m.folded, -1) {
+		if rest := m.written[match[0]:]; vietnameseTan.Match(rest) && !germanTan.Match(rest) {
+			continue
+		}
 		for group, kind := range labelGroups {
-			if start, end := match[2*group+2], match[2*group+3]; start >= 0 && !vietnameseTan.Match(m.written[start:]) {
+			if start, end := match[2*group+2], match[2*group+3]; start >= 0 {
 				m.labels = append(m.labels, label{kind: kind, start: start, end: end})
 			}
 		}

@@ -208,6 +208,8 @@ func TestCode(t *testing.T) {
 			{"mTAN 482913 für die Zahlung von 49,90 EUR an Example GmbH", "482913"},
 			{"TAN 482913 für die Zahlung von 49,90 EUR an Example GmbH", "482913"},
 			{"482913 ist Ihre TAN.", "482913"},
+			{"IHRE TAN LAUTET 482913. BITTE NICHT WEITERGEBEN.", "482913"},
+			{"IHRE TAN FUER DIE UEBERWEISUNG VON 250,00 EUR IST: 482913", "482913"},
 			{"Ihre smsTAN: 482913", "482913"},
 			{"Ihr Code ist 5 Minuten gültig: 482913", "482913"},
 			{"Ihr Einmalpasswort lautet: 739104.", "739104"},
