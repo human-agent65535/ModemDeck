@@ -1405,26 +1405,23 @@ struct ModemDeckDirectMessageView: View {
                 ]
             )
             ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(sentMessages) { message in
+                VStack(spacing: ModemDeckMessageBubble.gap) {
+                    ForEach(ModemDeckConversationEntry.conversation(sentMessages, outbox: unconfirmed)) { entry in
+                        let outgoing = entry.outgoing(in: unconfirmed)
                         ModemDeckMessageBubble(
-                            message: message,
+                            entry: entry,
                             controller: controller,
-                            timestampReveal: 0,
-                            showsDeliveryStatus: true
-                        )
-                    }
-                    // Unconfirmed sends to this number, including ones from before a relaunch.
-                    ForEach(unconfirmed) { outgoing in
-                        ModemDeckOutgoingBubble(
-                            outgoing: outgoing,
-                            controller: controller,
-                            retry: { deliver(outgoing.content, attempt: outgoing.id, lineID: outgoing.lineID) },
-                            edit: {
-                                pendingSends.discard(outgoing.id)
-                                if draft.text.isEmpty { draft.text = outgoing.content }
+                            showsDelivery: true,
+                            retry: controller.isOnline && !entry.repeated ? outgoing.map { outgoing in
+                                { deliver(outgoing.content, attempt: outgoing.id, lineID: outgoing.lineID) }
+                            } : nil,
+                            edit: outgoing.map { outgoing in
+                                {
+                                    draft.takeBack(outgoing.content)
+                                    pendingSends.discard(outgoing.id)
+                                }
                             },
-                            discard: { pendingSends.discard(outgoing.id) }
+                            discard: outgoing.map { outgoing in { pendingSends.discard(outgoing.id) } }
                         )
                     }
                 }
@@ -1718,8 +1715,9 @@ struct ModemDeckNewMessageView: View {
                 ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
                 // This form keeps a refused message for correction. One that may have gone
                 // out stays recorded, and shows in its conversation until it is settled.
-                if !controller.api.sendOutcomeUnknown(error) {
-                    controller.messagesStore.pendingSends.discard(attempt)
+                let pendingSends = controller.messagesStore.pendingSends
+                if pendingSends.messages.first(where: { $0.id == attempt })?.delivery == .failed {
+                    pendingSends.discard(attempt)
                 }
                 errorMessage = error.localizedDescription
                 sending = false
@@ -1751,7 +1749,7 @@ struct ModemDeckMessagesView: View {
 
     private var filteredThreads: [ModemDeckMessageThread] {
         let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return store.threads.filter { thread in
+        return store.conversations.filter { thread in
             let unread = thread.unreadCount > 0 || thread.markedUnread
             let matchesQuery = normalized.isEmpty ||
                 displayName(for: thread).localizedCaseInsensitiveContains(normalized) ||
@@ -2207,6 +2205,12 @@ struct ModemDeckMessageThreadRow: View {
                             .font(.caption.weight(.medium))
                             .foregroundColor(.mdMuted)
                     }
+                    if let delivery = thread.lastDelivery, delivery.unsettled || delivery == .sending {
+                        Text(controller.deliveryText(delivery))
+                            .font(.footnote.weight(delivery.unsettled ? .medium : .regular))
+                            .foregroundColor(delivery.unsettled ? .mdDanger : .mdFaint)
+                            .fixedSize()
+                    }
                     Text(controller.messageText(thread.lastContent))
                         .font(.footnote.weight(unread ? .medium : .regular))
                         .foregroundColor(.mdMuted)
@@ -2505,6 +2509,8 @@ struct ModemDeckConversationView: View {
                 Task { await store.load() }
             }
         } else {
+            let entries = store.entries
+            let lastListedOutgoing = lastOutgoingMessageID.map(ModemDeckConversationEntry.ID.listed)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if store.hasMore {
@@ -2523,49 +2529,30 @@ struct ModemDeckConversationView: View {
                         .disabled(store.loadingOlder)
                         .padding(.bottom, ModemDeckSpacing.xs)
                     }
-                    if store.messages.isEmpty && store.outbox.isEmpty {
+                    if entries.isEmpty {
                         ModemDeckStateView(
                             icon: "message",
                             title: controller.text("没有短信", "No Messages"),
                             detail: controller.text("发送第一条短信。", "Send the first message.")
                         )
                     }
-                    ForEach(Array(store.messages.enumerated()), id: \.element.id) { index, message in
-                        let joinsPrevious = joinsPreviousMessage(at: index)
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        let joined = joinsPrevious(at: index, in: entries, lastListedOutgoing)
                         VStack(spacing: 8) {
-                            if showsDateDivider(at: index) {
-                                dateDivider(for: message)
+                            if showsDateDivider(at: index, in: entries) {
+                                dateDivider(for: entry.timestamp)
                             }
-                            if message.id == initialUnreadMessageID {
+                            if entry.id == initialUnread {
                                 unreadDivider
                             }
-                            ModemDeckMessageBubble(
-                                message: message,
-                                controller: controller,
-                                timestampReveal: -timestampPan,
-                                showsDeliveryStatus: message.id == lastOutgoingMessageID ||
-                                    message.deliveryStatus?.lowercased() == "failed",
-                                joinsPrevious: joinsPrevious,
-                                joinsNext: joinsPreviousMessage(at: index + 1)
-                            )
+                            bubble(entry, joinsPrevious: joined, joinsNext: joinsPrevious(at: index + 1, in: entries, lastListedOutgoing),
+                                   showsDelivery: entry.id == lastListedOutgoing)
                         }
                         // Grouped bubbles sit close; a new speaker or day opens a gap.
-                        .padding(.top, index == 0 ? 0 : (joinsPrevious ? 2 : 10))
-                        .id(message.id)
-                    }
-                    ForEach(store.outbox) { outgoing in
-                        ModemDeckOutgoingBubble(
-                            outgoing: outgoing,
-                            controller: controller,
-                            retry: { Task { _ = await store.retry(outgoing) } },
-                            edit: {
-                                store.discard(outgoing)
-                                if draft.text.isEmpty { draft.text = outgoing.content }
-                            },
-                            discard: { store.discard(outgoing) }
-                        )
-                        .padding(.top, 10)
-                        .id("outgoing-\(outgoing.id)")
+                        .padding(.top, index == 0 ? 0 : (joined ? 2 : ModemDeckMessageBubble.gap))
+                        // The line below a bubble can be tapped down into this gap, which the next row would cover.
+                        .zIndex(-Double(index))
+                        .id(entry.id)
                     }
                     Color.clear
                         .frame(height: 1)
@@ -2582,7 +2569,7 @@ struct ModemDeckConversationView: View {
                 .frame(maxWidth: ModemDeckLayout.readableContentWidth)
                 .frame(maxWidth: .infinity)
             }
-            .defaultScrollAnchor(initialUnreadMessageID == nil ? .bottom : .top, for: .initialOffset)
+            .defaultScrollAnchor(initialUnread == nil ? .bottom : .top, for: .initialOffset)
             .scrollPosition($position)
             // A lazy stack needs a layout pass to resolve message heights.
             // Keep its initial offset correction out of the visible UI.
@@ -2633,10 +2620,10 @@ struct ModemDeckConversationView: View {
         }
     }
 
-    private var initialUnreadMessageID: Int64? {
+    private var initialUnread: ModemDeckConversationEntry.ID? {
         guard let id = unreadDividerMessageID, id > 0,
               store.messages.contains(where: { $0.id == id }) else { return nil }
-        return id
+        return .listed(id)
     }
 
     // Read receipts use ingestion order. Historical modem imports can have
@@ -2653,27 +2640,55 @@ struct ModemDeckConversationView: View {
         store.messages.last(where: { !$0.incoming })?.id
     }
 
-    /// True when the message at `index` continues the previous one: same side, same day, no unread break.
-    private func joinsPreviousMessage(at index: Int) -> Bool {
-        guard index > 0, index < store.messages.count else { return false }
-        let message = store.messages[index]
-        let previous = store.messages[index - 1]
-        return message.incoming == previous.incoming &&
-            !showsDateDivider(at: index) &&
-            message.id != initialUnreadMessageID
-    }
-
-    private func showsDateDivider(at index: Int) -> Bool {
-        guard store.messages.indices.contains(index) else { return false }
-        guard index > 0 else { return true }
-        return !ModemDeckDateText.sameDay(
-            store.messages[index - 1].timestamp,
-            store.messages[index].timestamp
+    @ViewBuilder private func bubble(
+        _ entry: ModemDeckConversationEntry, joinsPrevious: Bool, joinsNext: Bool, showsDelivery: Bool
+    ) -> some View {
+        let outgoing = entry.outgoing(in: store.outbox)
+        let unsettled = entry.delivery?.unsettled == true
+        ModemDeckMessageBubble(
+            entry: entry,
+            controller: controller,
+            timestampReveal: -timestampPan,
+            showsDelivery: showsDelivery,
+            joinsPrevious: joinsPrevious,
+            joinsNext: joinsNext,
+            retry: unsettled && !entry.repeated && controller.isOnline ? {
+                scrollToBottom()
+                Task {
+                    if let outgoing { _ = await store.retry(outgoing) } else {
+                        // What the server remembers as failed goes out as a new message.
+                        _ = await store.send(entry.content, attempt: ModemDeckOutgoingMessage.newAttempt())
+                    }
+                    scrollToBottom()
+                }
+            } : nil,
+            edit: unsettled ? {
+                draft.takeBack(entry.content)
+                if let outgoing { store.discard(outgoing) }
+                composerFocused = true
+            } : nil,
+            discard: unsettled ? outgoing.map { outgoing in { store.discard(outgoing) } } : nil
         )
     }
 
-    private func dateDivider(for message: ModemDeckMessage) -> some View {
-        Text(controller.messageDayText(message.timestamp))
+    /// True when the message at `index` continues the previous one: same side, same day, no unread break,
+    /// and nothing to say below the previous one.
+    private func joinsPrevious(
+        at index: Int, in entries: [ModemDeckConversationEntry], _ lastListedOutgoing: ModemDeckConversationEntry.ID?
+    ) -> Bool {
+        guard index > 0, index < entries.count else { return false }
+        return entries[index].incoming == entries[index - 1].incoming &&
+            entries[index - 1].delivery?.unsettled != true && entries[index - 1].id != lastListedOutgoing &&
+            !showsDateDivider(at: index, in: entries) &&
+            entries[index].id != initialUnread
+    }
+
+    private func showsDateDivider(at index: Int, in entries: [ModemDeckConversationEntry]) -> Bool {
+        index == 0 || !ModemDeckDateText.sameDay(entries[index - 1].timestamp, entries[index].timestamp)
+    }
+
+    private func dateDivider(for timestamp: String) -> some View {
+        Text(controller.messageDayText(timestamp))
             .font(.caption.weight(.semibold))
             .foregroundColor(.mdMuted)
             .padding(.horizontal, 10)
@@ -2698,13 +2713,13 @@ struct ModemDeckConversationView: View {
     private func applyInitialPosition() {
         guard !initialPositionStarted, !store.messages.isEmpty else { return }
         initialPositionStarted = true
-        let unreadID = initialUnreadMessageID
+        let unread = initialUnread
         Task { @MainActor in
             await Task.yield()
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                if let unreadID { position.scrollTo(id: unreadID, anchor: .top) } else { position.scrollTo(edge: .bottom) }
+                if let unread { position.scrollTo(id: unread, anchor: .top) } else { position.scrollTo(edge: .bottom) }
             }
             await Task.yield()
             withTransaction(transaction) {
@@ -2739,7 +2754,7 @@ struct ModemDeckConversationView: View {
         Task {
             guard let anchor = await store.loadOlder() else { return }
             await Task.yield()
-            position.scrollTo(id: anchor, anchor: .top)
+            position.scrollTo(id: ModemDeckConversationEntry.ID.listed(anchor), anchor: .top)
         }
     }
 
@@ -2838,104 +2853,30 @@ struct ModemDeckConversationView: View {
     }
 }
 
-/// An unconfirmed outgoing SMS: faded while sending; when it fails it says so on the bubble and
-/// a tap retries, with edit and discard in its menu.
-private struct ModemDeckOutgoingBubble: View {
-    let outgoing: ModemDeckOutgoingMessage
-    @ObservedObject var controller: ModemDeckSessionController
-    let retry: () -> Void
-    let edit: () -> Void
-    let discard: () -> Void
-
-    /// Not in flight: the user decides whether to retry, edit or delete it.
-    private var failed: Bool { outgoing.state != .sending }
-
-    private var status: String {
-        switch outgoing.state {
-        case .sending: return controller.text("发送中…", "Sending…")
-        case .failed: return controller.text("未送达 · 轻点重试", "Not Delivered · Tap to Retry")
-        case .unconfirmed: return controller.text("未确认送达 · 轻点重试", "Not Confirmed · Tap to Retry")
-        case .possiblySent: return controller.text("可能已发出 · 轻点再发一条", "May Have Been Sent · Tap to Send Again")
-        }
-    }
-
-    var body: some View {
-        HStack {
-            Spacer(minLength: 48)
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(outgoing.content)
-                    .font(.body)
-                    .foregroundColor(.mdOnAccent)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(failed ? Color.mdOutgoingBubbleFailed : Color.mdOutgoingBubble)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .contextMenu {
-                        if failed {
-                            Button(action: retry) {
-                                Label(controller.text("重新发送", "Try Again"), systemImage: "arrow.clockwise")
-                            }
-                            Button(action: edit) {
-                                Label(controller.text("编辑", "Edit"), systemImage: "pencil")
-                            }
-                        }
-                        Button {
-                            UIPasteboard.general.string = outgoing.content
-                        } label: {
-                            Label(controller.text("复制短信", "Copy Message"), systemImage: "doc.on.doc")
-                        }
-                        if failed {
-                            Divider()
-                            Button(role: .destructive, action: discard) {
-                                Label(controller.text("删除", "Delete"), systemImage: "trash")
-                            }
-                        }
-                    }
-                if failed {
-                    Button(action: retry) {
-                        Label(status, systemImage: "exclamationmark.circle.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(.mdDanger)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("message-retry")
-                } else {
-                    Text(status)
-                        .font(.caption2)
-                        .foregroundColor(.mdFaint)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel([
-            controller.text("发出", "Sent"),
-            outgoing.content,
-            status
-        ].joined(separator: ", "))
-        .accessibilityHint(failed ? failureReason : "")
-        .accessibilityAction(named: Text(controller.text("重新发送", "Try Again"))) { if failed { retry() } }
-    }
-
-    private var failureReason: String {
-        if case .failed(let reason) = outgoing.state { return reason }
-        return ""
-    }
-}
-
+/// A message, the same whether the server lists it or only this app has it. One that is not known to
+/// have gone out says so in red below its bubble; a tap tries again, a long press offers the rest.
 private struct ModemDeckMessageBubble: View {
-    let message: ModemDeckMessage
+    private static let spacing: CGFloat = 4
+    /// The space kept free below a message with a status line, before the next one.
+    static let gap: CGFloat = 10
+    let entry: ModemDeckConversationEntry
     @ObservedObject var controller: ModemDeckSessionController
-    let timestampReveal: CGFloat
-    let showsDeliveryStatus: Bool
+    var timestampReveal: CGFloat = 0
+    let showsDelivery: Bool
     /// Neighbouring bubbles from the same side and day; their facing corners tighten.
     var joinsPrevious = false
     var joinsNext = false
+    /// What can be done about a message that is not known to have gone out.
+    var retry: (() -> Void)?
+    var edit: (() -> Void)?
+    var discard: (() -> Void)?
+    @State private var bubbleSize = CGSize.zero
+    @State private var statusHeight: CGFloat = 0
 
     private var bubbleShape: UnevenRoundedRectangle {
         let tight: CGFloat = 6
         let round: CGFloat = 18
-        return message.incoming
+        return entry.incoming
             ? UnevenRoundedRectangle(
                 topLeadingRadius: joinsPrevious ? tight : round, bottomLeadingRadius: joinsNext ? tight : round,
                 bottomTrailingRadius: round, topTrailingRadius: round, style: .circular
@@ -2947,29 +2888,20 @@ private struct ModemDeckMessageBubble: View {
             )
     }
 
-    private var deliveryText: String? {
-        guard !message.incoming, showsDeliveryStatus else { return nil }
-        switch message.deliveryStatus?.lowercased() {
-        case "delivered":
-            return controller.text("已送达", "Delivered")
-        case "submitted":
-            return controller.text("已发送", "Sent")
-        case "failed":
-            return controller.text("发送失败", "Not Delivered")
-        default:
-            return message.failureCode?.isEmpty == false
-                ? controller.text("发送失败", "Not Delivered")
-                : nil
-        }
-    }
+    private var unsettled: Bool { entry.delivery?.unsettled == true }
 
-    private var deliveryFailed: Bool {
-        message.deliveryStatus?.lowercased() == "failed" || message.failureCode?.isEmpty == false
+    private var status: String? {
+        guard let delivery = entry.delivery, showsDelivery || unsettled || delivery == .sending else { return nil }
+        let state = controller.deliveryText(delivery)
+        guard unsettled, retry != nil else { return state }
+        return state + " · " + (delivery == .possiblySent
+            ? controller.text("轻点再发一条", "Tap to Send Again")
+            : controller.text("轻点重试", "Tap to Retry"))
     }
 
     var body: some View {
         ZStack(alignment: .trailing) {
-            Text(controller.messageTimeText(message.timestamp))
+            Text(controller.messageTimeText(entry.timestamp))
                 .font(.caption2.monospacedDigit())
                 .foregroundColor(.mdFaint)
                 .frame(width: ModemDeckLayout.messageTimestampWidth, alignment: .trailing)
@@ -2977,33 +2909,36 @@ private struct ModemDeckMessageBubble: View {
                 .accessibilityHidden(true)
 
             HStack {
-                if !message.incoming { Spacer(minLength: 48) }
-                VStack(alignment: message.incoming ? .leading : .trailing, spacing: 4) {
-                    Text(controller.messageText(message.content))
+                if !entry.incoming { Spacer(minLength: 48) }
+                VStack(alignment: entry.incoming ? .leading : .trailing, spacing: Self.spacing) {
+                    Text(controller.messageText(entry.content))
                         .font(.body)
-                        .italic(message.content.isEmpty)
-                        .foregroundColor(message.incoming ? (message.content.isEmpty ? .mdMuted : .mdText) : .mdOnAccent)
+                        .italic(entry.content.isEmpty)
+                        .foregroundColor(entry.incoming ? (entry.content.isEmpty ? .mdMuted : .mdText) : .mdOnAccent)
                         .textSelection(.enabled)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 9)
-                        .background(message.incoming ? Color.mdSurface : Color.mdAccent)
+                        .background(entry.incoming ? Color.mdSurface : Color.mdAccent)
                         .clipShape(bubbleShape)
                         .contentShape(.contextMenuPreview, bubbleShape)
+                        // The line below is too small to hit, so the lower edge of the bubble counts as well.
+                        // Inside the menu, this leaves a long press there to the menu.
+                        .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+                            let below = Self.spacing + statusHeight + Self.gap
+                            if tap.location.y > bubbleSize.height + below - ModemDeckLayout.controlHitSize { retry?() }
+                        }, isEnabled: retry != nil)
                         // Only the bubble opens the menu: a full-width long-press target
                         // claimed any back swipe that started with a brief pause.
                         .modemDeckCopyMenu([
                             ModemDeckCopyItem(
                                 label: controller.text("复制短信", "Copy Message"),
-                                value: message.content
+                                value: entry.content
                             )
-                        ])
-                    if let deliveryText {
-                        Label(deliveryText, systemImage: deliveryFailed ? "exclamationmark.circle" : "checkmark")
-                            .font(.caption2)
-                            .foregroundColor(deliveryFailed ? .mdDanger : .mdFaint)
-                    }
+                        ], actions: actions)
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { bubbleSize = $0 }
+                    if let status { statusLine(status) }
                 }
-                if message.incoming { Spacer(minLength: 48) }
+                if entry.incoming { Spacer(minLength: 48) }
             }
             .frame(maxWidth: .infinity)
             .background(Color.mdBackground)
@@ -3013,12 +2948,46 @@ private struct ModemDeckMessageBubble: View {
         .clipped()
         .accessibilityElement(children: .combine)
         .accessibilityLabel([
-            message.incoming
+            entry.incoming
                 ? controller.text("收到", "Received")
                 : controller.text("发出", "Sent"),
-            controller.messageText(message.content),
-            controller.dateText(message.timestamp),
-            deliveryText
+            controller.messageText(entry.content),
+            controller.dateText(entry.timestamp),
+            status
         ].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityActions {
+            ForEach(actions) { action in Button(action.title, action: action.perform) }
+        }
+    }
+
+    @ViewBuilder private func statusLine(_ status: String) -> some View {
+        let label = Label(status, systemImage: unsettled ? "exclamationmark.circle.fill" : "checkmark")
+            .font(unsettled ? .caption2.weight(.semibold) : .caption2)
+            .foregroundColor(unsettled ? .mdDanger : .mdFaint)
+        if entry.delivery == .sending {
+            label.labelStyle(.titleOnly)
+        } else if let retry {
+            Button(action: retry) {
+                label
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { statusHeight = $0 }
+                    // As wide as the bubble, and down to the next message.
+                    .frame(minWidth: bubbleSize.width, alignment: .trailing)
+                    .padding(.top, Self.spacing).padding(.bottom, Self.gap)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, -Self.spacing).padding(.bottom, -Self.gap)
+            .accessibilityIdentifier("message-retry")
+        } else {
+            label
+        }
+    }
+
+    private var actions: [ModemDeckContextAction] {
+        [
+            retry.map { ModemDeckContextAction(title: controller.text("重新发送", "Try Again"), icon: "arrow.clockwise", perform: $0) },
+            edit.map { ModemDeckContextAction(title: controller.text("编辑", "Edit"), icon: "pencil", perform: $0) },
+            discard.map { ModemDeckContextAction(title: controller.text("删除", "Delete"), icon: "trash", destructive: true, perform: $0) }
+        ].compactMap { $0 }
     }
 }

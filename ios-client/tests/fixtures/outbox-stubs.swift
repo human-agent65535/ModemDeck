@@ -1,0 +1,204 @@
+import Combine
+import Foundation
+import os
+
+enum ModemDeckDateText {
+    static func date(_ value: String) -> Date? { ISO8601DateFormatter().date(from: value) }
+    static func timestamp(_ date: Date, fractionalSeconds: Bool) -> String { ISO8601DateFormatter().string(from: date) }
+}
+
+// INSERT_PRODUCT_METHODS
+
+/// The server's side of a send. It notes every request it passes to the modem and never passes one on twice;
+/// what it cannot pass on at all, it refuses without a note.
+@MainActor final class ModemDeckAPIClient {
+    enum Line { case works, unplugged, modemRefuses, answerLost, noNetwork }
+    var line = Line.works
+    /// Servers up to v1.27.7 do not say what became of a failed send.
+    var saysOutcome = true
+    /// The messages that left the modem.
+    private(set) var sent: [String] = []
+    private var notes: [String: String] = [:]
+
+    private func refusal(_ status: Int, _ code: String, _ outcome: String) -> ModemDeckAPIError {
+        let answer = saysOutcome ? #"{"code":"\#(code)","message":"developer text","outcome":"\#(outcome)"}"# : #"{"code":"\#(code)","message":"developer text"}"#
+        return .server(status: status, code: code, body: ModemDeckServerError.decode(Data(answer.utf8)))
+    }
+
+    func sendMessage(lineID: String, to peer: String, content: String, requestID: String) async throws -> ModemDeckMessage {
+        if line == .noNetwork { throw URLError(.timedOut) }
+        // The line is looked up before the request is.
+        if line == .unplugged { throw refusal(404, "not_found", "not_sent") }
+        switch notes[requestID] {
+        case "sent": break
+        case let note?: throw refusal(409, note, note == "request_failed" ? "not_sent" : "unknown")
+        case nil:
+            if line == .modemRefuses { notes[requestID] = "request_failed"; throw refusal(503, "communications_unavailable", "not_sent") }
+            sent.append(content)
+            notes[requestID] = line == .answerLost ? "request_indeterminate" : "sent"
+            if line == .answerLost { throw URLError(.timedOut) }
+        }
+        return ModemDeckMessage(id: Int64(100 + sent.count), lineId: lineID, peer: peer, direction: "outgoing", content: content,
+                                timestamp: "2026-12-25T10:00:00Z", type: 2, status: 0, state: nil, deliveryStatus: "submitted")
+    }
+    // INSERT_API_METHODS
+
+    // What the phone keeps when the app is closed.
+    var stored = Data("[]".utf8)
+    func cachedOutbox() -> [ModemDeckOutgoingMessage] { (try? JSONDecoder().decode([ModemDeckOutgoingMessage].self, from: stored)) ?? [] }
+    func cacheOutbox(_ outbox: [ModemDeckOutgoingMessage]) { stored = try! JSONEncoder().encode(outbox) }
+}
+
+@main struct Tests {
+    /// The app with one message somebody is trying to send.
+    @MainActor final class Phone {
+        let api = ModemDeckAPIClient()
+        lazy var outbox = ModemDeckMessageOutbox(api: api)
+        func tapSend(while line: ModemDeckAPIClient.Line, _ content: String = "hello", attempt: String = "attempt") async {
+            api.line = line
+            _ = try? await outbox.deliver(lineID: "line", to: "+8613000000102", content: content, attempt: attempt)
+        }
+        func restartApp() { outbox = ModemDeckMessageOutbox(api: api) }
+        /// What stands below the message; nil once the server lists it.
+        var bubble: ModemDeckDelivery? { outbox.messages.first?.delivery }
+    }
+
+    /// A send whose answer does not come, then one that ends another way.
+    @MainActor static func unanswered(then line: ModemDeckAPIClient.Line, restart: Bool = false) async -> Phone {
+        let phone = Phone()
+        await phone.tapSend(while: .answerLost)
+        precondition(phone.bubble == .unconfirmed, "no answer does not mean that it was not sent")
+        if restart { phone.restartApp() }
+        await phone.tapSend(while: line)
+        return phone
+    }
+
+    static func listed(_ id: Int64, _ content: String, incoming: Bool = false, _ status: String = "delivered", _ time: String = "2026-12-25T10:00:00Z") -> ModemDeckMessage {
+        ModemDeckMessage(id: id, lineId: "line", peer: "+8613000000102", direction: incoming ? "incoming" : "outgoing", content: content,
+                         timestamp: time, type: incoming ? 1 : 2, status: 0, state: nil, deliveryStatus: incoming ? "" : status)
+    }
+
+    static func thread(_ peer: String, _ lastID: Int64, _ content: String, _ status: String, _ time: String) -> ModemDeckMessageThread {
+        ModemDeckMessageThread(key: "line:" + peer, lineId: "line", peer: peer, contactId: nil, contactName: nil, lastMessageId: lastID, lastTimestamp: time,
+                               lastContent: content, lastDeliveryStatus: status, unreadCount: 0, firstUnreadMessageId: nil, markedUnread: false, favorite: false)
+    }
+
+    @MainActor static func main() async {
+        await sends()
+        conversation()
+        list()
+        print("outbox passed")
+    }
+
+    @MainActor static func sends() async {
+        // The answer is lost, the retry is refused because the line is just out of service, then it works again.
+        let lost = await unanswered(then: .unplugged)
+        precondition(lost.bubble == .unconfirmed, "refusing the second attempt says nothing about the first")
+        await lost.tapSend(while: .works)
+        precondition(lost.api.sent == ["hello"], "the other side must not get the message twice: \(lost.api.sent)")
+        precondition(lost.bubble == .possiblySent, "the server says that it cannot find out")
+        await lost.tapSend(while: .works)
+        precondition(lost.api.sent == ["hello", "hello"] && lost.bubble == nil, "told so, the user sends another one")
+
+        // The same when the app was closed in between.
+        let closed = await unanswered(then: .unplugged, restart: true)
+        precondition(closed.bubble == .unconfirmed)
+        await closed.tapSend(while: .works)
+        precondition(closed.api.sent == ["hello"], "closing the app must not make it forget the first attempt")
+
+        // Refused for certain: not sent, and the next tap sends it.
+        for line in [ModemDeckAPIClient.Line.unplugged, .modemRefuses] {
+            let refused = Phone()
+            await refused.tapSend(while: line)
+            precondition(refused.bubble == .failed && refused.api.sent.isEmpty, "\(line)")
+            await refused.tapSend(while: .works)
+            precondition(refused.bubble == nil && refused.api.sent == ["hello"], "\(line)")
+        }
+
+        // No network, more than once: still nobody knows, and it goes out once.
+        let offline = Phone()
+        await offline.tapSend(while: .noNetwork)
+        await offline.tapSend(while: .noNetwork)
+        precondition(offline.bubble == .unconfirmed)
+        await offline.tapSend(while: .works)
+        precondition(offline.bubble == nil && offline.api.sent == ["hello"])
+
+        // A server that does not say what became of it: only a clear refusal is one.
+        let earlier = Phone()
+        earlier.api.saysOutcome = false
+        await earlier.tapSend(while: .modemRefuses)
+        precondition(earlier.bubble == .unconfirmed, "503 alone does not say that it was not sent")
+        await earlier.tapSend(while: .works)
+        precondition(earlier.bubble == nil && earlier.api.sent == ["hello"], "the server knows the first one never left")
+        let earlierUnplugged = Phone()
+        earlierUnplugged.api.saysOutcome = false
+        await earlierUnplugged.tapSend(while: .unplugged)
+        precondition(earlierUnplugged.bubble == .failed)
+
+        // The app was closed while a message was on its way.
+        let killed = Phone()
+        killed.api.stored = Data(#"[{"id":"a","requestID":"a","lineID":"line","peer":"+8613000000102","content":"hello","state":{"sending":{}},"mayHaveBeenSent":false}]"#.utf8)
+        precondition(killed.bubble == .unconfirmed)
+        // Kept by a version that called every failure failed.
+        let updated = Phone()
+        updated.api.stored = Data(#"[{"id":"a","requestID":"a-kept","lineID":"line","peer":"+8613000000102","content":"hello","state":{"failed":{"reason":"x"}}}]"#.utf8)
+        precondition(updated.bubble == .unconfirmed && updated.outbox.messages[0].requestID == "a-kept")
+        await updated.tapSend(while: .unplugged, attempt: "a")
+        precondition(updated.bubble == .unconfirmed && updated.outbox.messages[0].requestID == "a-kept", "it may have gone out before the update")
+    }
+
+    static func outgoing(_ content: String, _ state: ModemDeckOutgoingMessage.State, after: Int64?, at time: String = "2026-12-25T12:00:00Z") -> ModemDeckOutgoingMessage {
+        ModemDeckOutgoingMessage(id: ModemDeckOutgoingMessage.newAttempt(), requestID: "r", lineID: "line", peer: "+86 130 0000 0102", content: content, state: state,
+                                 mayHaveBeenSent: false, triedAt: ModemDeckDateText.date(time), after: after)
+    }
+
+    /// A conversation as it reads: "content: what stands below it", with "again" where the same text went out later.
+    static func reads(_ messages: [ModemDeckMessage], _ outbox: [ModemDeckOutgoingMessage] = []) -> [String] {
+        ModemDeckConversationEntry.conversation(messages, outbox: outbox)
+            .map { "\($0.content):\($0.delivery?.rawValue ?? "")\($0.repeated ? " again" : "")" }
+    }
+
+    static func conversation() {
+        let failed = ModemDeckOutgoingMessage.State.failed(reason: "")
+        precondition(reads([listed(1, "a"), listed(2, "b", incoming: true)], [outgoing("c", failed, after: 2)]) == ["a:delivered", "b:", "c:failed"])
+        precondition(reads([listed(1, "a"), listed(2, "b", incoming: true)], [outgoing("c", failed, after: 1)]) == ["a:delivered", "c:failed", "b:"],
+                     "what stopped stays where it was tried")
+        precondition(reads([listed(1, "a"), listed(2, "b", incoming: true)], [outgoing("c", .sending, after: 1)]).last == "c:sending", "what is on its way stands last")
+        precondition(reads([listed(1, "a")], [outgoing("c", .unconfirmed, after: nil)]).last == "c:unconfirmed", "kept by a version that did not note its place")
+        // Both kinds of failure alike: once the same text went out or may have gone out again, there is nothing left to do.
+        precondition(reads([listed(1, "a", "failed"), listed(2, "x", incoming: true)]) == ["a:failed", "x:"])
+        precondition(reads([listed(1, "a", "failed"), listed(2, "a")]) == ["a:failed again", "a:delivered"])
+        precondition(reads([listed(1, "a", "failed"), listed(2, "a", incoming: true)]) == ["a:failed", "a:"], "the other side writing the same is not a second try")
+        precondition(reads([listed(1, "a", "failed")], [outgoing("a", .sending, after: 1)]) == ["a:failed again", "a:sending"])
+        precondition(reads([listed(2, "a")], [outgoing("a", failed, after: 1)]) == ["a:failed again", "a:delivered"])
+        for later in [ModemDeckOutgoingMessage.State.sending, .unconfirmed, .possiblySent] {
+            for earlier in [failed, .unconfirmed, .possiblySent] {
+                precondition(reads([], [outgoing("a", earlier, after: 1), outgoing("a", later, after: 1)]).first?.hasSuffix(" again") == true, "\(earlier) \(later)")
+            }
+        }
+        // A later try that certainly did not go out settles nothing about one that may have: asking again about
+        // that one is safe, and sending the later one again could deliver the text twice.
+        precondition(reads([], [outgoing("a", .unconfirmed, after: 1), outgoing("a", failed, after: 1)]) == ["a:unconfirmed", "a:failed"])
+        precondition(reads([listed(2, "a", "failed")], [outgoing("a", .possiblySent, after: 1)]) == ["a:possiblySent", "a:failed"])
+        precondition(reads([], [outgoing("a", failed, after: 1), outgoing("a", failed, after: 1)]) == ["a:failed again", "a:failed"])
+        precondition(reads([], [outgoing("a", .unconfirmed, after: 1), outgoing("a", failed, after: 1), outgoing("a", .sending, after: 1)])
+                     == ["a:unconfirmed again", "a:failed again", "a:sending"])
+    }
+
+    static func list() {
+        let threads = [
+            thread("+8613000000104", 9, "new", "", "2026-12-25T11:00:00Z"),
+            thread("+8613000000102", 8, "old", "submitted", "2026-12-24T09:00:00Z"),
+            thread("+8613000000103", 7, "bounced", "failed", "2026-12-23T09:00:00Z")
+        ]
+        func reads(_ outbox: [ModemDeckOutgoingMessage]) -> [String] {
+            threads.ending(with: outbox).map { "\($0.lastContent ?? "") \($0.lastDelivery?.rawValue ?? "")" }
+        }
+        precondition(reads([]) == ["new ", "old submitted", "bounced failed"])
+        let failed = ModemDeckOutgoingMessage.State.failed(reason: "")
+        precondition(reads([outgoing("c", failed, after: 9)]) == ["c failed", "new ", "bounced failed"], "written last, so it comes first, sent or not")
+        precondition(reads([outgoing("c", .unconfirmed, after: 9)]).first == "c unconfirmed")
+        precondition(reads([outgoing("c", failed, after: 7)]) == ["new ", "old submitted", "bounced failed"], "a newer message ends the conversation")
+        precondition(reads([outgoing("c", failed, after: 9), outgoing("d", failed, after: 9)]).first == "d failed")
+    }
+}

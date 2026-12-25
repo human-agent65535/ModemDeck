@@ -898,6 +898,75 @@ final class CommunicationUXTests: XCTestCase {
         capture("short-conversation-during-call", app: app)
     }
 
+    /// A message that did not go out looks and works the same, whether the server remembers it or only this app.
+    func testMessageThatDidNotGoOutIsMarkedAndSentAgain() async throws {
+        let app = try await launch(configuration: ["messagesRead": true, "bouncedReply": true])
+        func says(_ row: XCUIElement, _ state: String, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(row.waitForExistence(timeout: 20), file: file, line: line)
+            XCTAssertTrue(row.label.contains("\(state), \(text)"), row.label, file: file, line: line)
+        }
+        /// A message of mine that reads like this, with what stands below it.
+        func message(_ text: String, _ state: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "发出, \(text)", ", \(state)")).firstMatch
+        }
+        let recent = app.buttons["activity-message-\(threadID)"], row = app.buttons["message-\(threadID)"]
+        func write(_ text: String) {
+            let composer = app.textFields["短信内容"]
+            XCTAssertTrue(composer.waitForExistence(timeout: 5))
+            composer.tap()
+            composer.typeText(text)
+            app.buttons["发送"].tap()
+        }
+
+        says(recent, "未送达", "退回来的 UAT 短信")
+        capture("unsent-recents", app: app)
+        section(app, "messages").tap()
+        says(row, "未送达", "退回来的 UAT 短信")
+        capture("unsent-list", app: app)
+
+        // The server remembers this one. It goes out as a new message, after which nothing is left to do about the old one.
+        row.tap()
+        XCTAssertTrue(message("退回来的 UAT 短信", "未送达 · 轻点重试").waitForExistence(timeout: 6))
+        capture("unsent-remembered", app: app)
+        // The line itself is small, so the lower edge of the bubble counts as well.
+        let text = app.staticTexts["退回来的 UAT 短信"].firstMatch.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: text.midX, dy: text.maxY + 5)).tap()
+        XCTAssertTrue(message("退回来的 UAT 短信", "已发送").waitForExistence(timeout: 5))
+        XCTAssertTrue(message("退回来的 UAT 短信", "未送达").exists)
+        XCTAssertFalse(message("退回来的 UAT 短信", "未送达 · 轻点重试").exists)
+
+        // Only this app has this one. It is taken back, written again, and refused again.
+        write("today #fail")
+        XCTAssertTrue(message("today #fail", "未送达 · 轻点重试").waitForExistence(timeout: 5))
+        capture("unsent-here", app: app)
+        app.staticTexts["today #fail"].firstMatch.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["重新发送"].waitForExistence(timeout: 3) && app.buttons["复制短信"].exists)
+        app.buttons["编辑"].tap()
+        let typed = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "today #fail")).firstMatch
+        XCTAssertTrue(typed.waitForExistence(timeout: 3), "It is back in the composer")
+        XCTAssertFalse(message("today #fail", "未送达 · 轻点重试").exists)
+        app.buttons["发送"].tap()
+        XCTAssertTrue(message("today #fail", "未送达 · 轻点重试").waitForExistence(timeout: 5))
+        if !sideBySide(app) { backButton(app).tap() }
+        says(row, "未送达", "today #fail")
+        section(app, "home").tap()
+        says(recent, "未送达", "today #fail")
+        XCTAssertLessThan(recent.frame.minY, app.buttons["activity-message-uat-line-a:UAT-SERVICE"].frame.minY, "Written last, so it comes first")
+        capture("unsent-recents-here", app: app)
+
+        // The app remembers it until it is deleted, also after this test.
+        recent.tap()
+        let refused = message("today #fail", "未送达 · 轻点重试")
+        XCTAssertTrue(refused.waitForExistence(timeout: 6))
+        app.staticTexts["today #fail"].firstMatch.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["删除"].waitForExistence(timeout: 3))
+        app.buttons["删除"].tap()
+        XCTAssertTrue(refused.waitForNonExistence(timeout: 5))
+        if !sideBySide(app) { backButton(app).tap() }
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        XCTAssertFalse(recent.label.contains("未送达"), recent.label)
+    }
+
     /// A number as people write it at home is saved; one that is refused says why beside it, above the keyboard.
     func testNewContactTakesANumberWithoutItsCountryCode() async throws {
         let app = try await launch()

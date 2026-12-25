@@ -1791,6 +1791,11 @@ final class ModemDeckMessageDraft: ObservableObject {
     func clear(ifRevision expected: Int) {
         if revision == expected { text = "" }
     }
+
+    /// A message that did not go out is written again here, before what was typed since.
+    func takeBack(_ content: String) {
+        text = modemDeckHandOffDirectDraft(typed: text, conversationDraft: content)
+    }
 }
 
 @MainActor
@@ -1810,6 +1815,8 @@ final class ModemDeckMessagesStore: ObservableObject {
     private var drafts: [String: ModemDeckMessageDraft] = [:]
     /// Unconfirmed sends belong to the pairing, not to a screen or a thread's draft.
     let pendingSends: ModemDeckMessageOutbox
+    /// The threads as lists show them: one ends with the message this app is still sending or could not send.
+    @Published private(set) var conversations: [ModemDeckMessageThread] = []
 
     func draft(for threadID: String) -> ModemDeckMessageDraft {
         if let existing = drafts[threadID] { return existing }
@@ -1827,6 +1834,10 @@ final class ModemDeckMessagesStore: ObservableObject {
         self.contactsStore = contactsStore
         pendingSends = ModemDeckMessageOutbox(api: api, onDelivered: onDelivered)
         contactsStore.$contacts.assign(to: &$contacts)
+        $threads.combineLatest(pendingSends.$messages)
+            .map { threads, outbox in threads.ending(with: outbox) }
+            .assign(to: &$conversations)
+        pendingSends.newestMessageID = { [weak self] in self?.threads.map(\.lastMessageId).max() }
     }
 
     func restore(threads: [ModemDeckMessageThread], unread: ModemDeckUnreadSummary) {
@@ -1950,8 +1961,9 @@ final class ModemDeckMessagesStore: ObservableObject {
 struct ModemDeckOutgoingMessage: Identifiable, Equatable, Codable {
     enum State: Equatable, Codable {
         case sending
+        /// It certainly did not go out.
         case failed(reason: String)
-        /// The app stopped before the server answered; the SMS may or may not have gone out.
+        /// No answer has settled what became of it; the SMS may or may not have gone out.
         case unconfirmed
         /// The server cannot find out whether the SMS went out, so sending it again is up to the user.
         case possiblySent
@@ -1963,6 +1975,21 @@ struct ModemDeckOutgoingMessage: Identifiable, Equatable, Codable {
     let peer: String
     let content: String
     var state: State
+    /// An attempt under this request may have reached the modem. nil if the app did not note it yet.
+    var mayHaveBeenSent: Bool?
+    /// When it was last tried, and the newest message the app knew then: it stands right after that
+    /// one, or last if the app knew none.
+    var triedAt: Date?
+    var after: Int64?
+
+    var delivery: ModemDeckDelivery {
+        switch state {
+        case .sending: return .sending
+        case .failed: return .failed
+        case .unconfirmed: return .unconfirmed
+        case .possiblySent: return .possiblySent
+        }
+    }
 
     static func newAttempt() -> String { "ios-\(UUID().uuidString.lowercased())" }
 
@@ -1970,12 +1997,87 @@ struct ModemDeckOutgoingMessage: Identifiable, Equatable, Codable {
         self.lineID == lineID && ModemDeckPhoneIdentity.sameThreadPeer(self.peer, peer)
     }
 
-    /// A send that was in flight when the app stopped can no longer be waited for.
+    /// Whether the server's message with this ID was there before the last attempt.
+    func follows(_ messageID: Int64) -> Bool { after.map { messageID <= $0 } ?? true }
+
+    /// A send that was in flight when the app stopped can no longer be waited for. Before the app
+    /// noted `mayHaveBeenSent`, it called a message that may have gone out failed as well.
     var afterRelaunch: ModemDeckOutgoingMessage {
-        guard state == .sending else { return self }
         var copy = self
-        copy.state = .unconfirmed
+        switch state {
+        case .failed where mayHaveBeenSent == nil: copy.state = .unconfirmed
+        case .sending:
+            copy.state = .unconfirmed
+            copy.mayHaveBeenSent = true
+        default: break
+        }
         return copy
+    }
+}
+
+extension [ModemDeckMessageThread] {
+    /// The latest conversation first, each ending with its last message, whether or not that went out.
+    func ending(with outbox: [ModemDeckOutgoingMessage]) -> [ModemDeckMessageThread] {
+        guard !outbox.isEmpty else { return self }
+        return map { thread in
+            guard let last = outbox.last(where: {
+                $0.belongs(toLine: thread.lineId, peer: thread.peer) && $0.follows(thread.lastMessageId)
+            }) else { return thread }
+            var thread = thread
+            thread.lastContent = last.content
+            thread.lastDeliveryStatus = last.delivery.rawValue
+            if let triedAt = last.triedAt { thread.lastTimestamp = ModemDeckDateText.timestamp(triedAt, fractionalSeconds: false) }
+            return thread
+        }
+        .map { (thread: $0, date: ModemDeckDateText.date($0.lastTimestamp) ?? .distantPast) }
+        .sorted { $0.date > $1.date }
+        .map(\.thread)
+    }
+}
+
+/// One message of a conversation as it reads: from the server's list, or one that this app is still
+/// sending or could not send.
+struct ModemDeckConversationEntry: Identifiable, Equatable {
+    enum ID: Hashable { case listed(Int64), outgoing(String) }
+
+    let id: ID
+    let incoming: Bool
+    let content: String
+    let timestamp: String
+    let delivery: ModemDeckDelivery?
+    /// The same text was tried again later, so nothing is left to do about this one.
+    var repeated = false
+
+    /// The entry's message in the outbox, unless the server lists it.
+    func outgoing(in outbox: [ModemDeckOutgoingMessage]) -> ModemDeckOutgoingMessage? {
+        outbox.first { .outgoing($0.id) == id }
+    }
+
+    /// What is on its way stands last. What stopped stays where it was tried, and newer messages follow it.
+    static func conversation(_ messages: [ModemDeckMessage], outbox: [ModemDeckOutgoingMessage]) -> [Self] {
+        var entries = messages.map {
+            Self(id: .listed($0.id), incoming: $0.incoming, content: $0.content, timestamp: $0.timestamp, delivery: $0.delivery)
+        }
+        for outgoing in outbox {
+            let place = outgoing.state == .sending ? entries.endIndex : entries.lastIndex { entry in
+                guard case .listed(let id) = entry.id else { return true }
+                return outgoing.follows(id)
+            }.map { $0 + 1 } ?? entries.startIndex
+            entries.insert(Self(
+                id: .outgoing(outgoing.id), incoming: false, content: outgoing.content,
+                timestamp: outgoing.triedAt.map { ModemDeckDateText.timestamp($0, fractionalSeconds: false) } ?? messages.last?.timestamp ?? "",
+                delivery: outgoing.delivery
+            ), at: place)
+        }
+        // Asking again about a message that may have gone out is safe, so a later try that certainly did
+        // not go out leaves it to be asked about; it only stands in for one that did not go out either.
+        var gone = Set<String>(), failed = Set<String>()
+        for index in entries.indices.reversed() where !entries[index].incoming {
+            let entry = entries[index], unsent = entry.delivery == .failed
+            entries[index].repeated = gone.contains(entry.content) || (unsent && failed.contains(entry.content))
+            if unsent { failed.insert(entry.content) } else { gone.insert(entry.content) }
+        }
+        return entries
     }
 }
 
@@ -1992,6 +2094,7 @@ final class ModemDeckMessageOutbox: ObservableObject {
     /// Called with the peer of each SMS the server confirms, so the system can
     /// offer this app for that contact.
     private let onDelivered: (String) -> Void
+    var newestMessageID: () -> Int64? = { nil }
 
     init(api: ModemDeckAPIClient, onDelivered: @escaping (String) -> Void = { _ in }) {
         self.api = api
@@ -2023,12 +2126,15 @@ final class ModemDeckMessageOutbox: ObservableObject {
         restore()
         let scope = scope
         var outgoing = ModemDeckOutgoingMessage(
-            id: attempt, requestID: attempt, lineID: lineID, peer: peer, content: content, state: .sending
+            id: attempt, requestID: attempt, lineID: lineID, peer: peer, content: content, state: .sending,
+            mayHaveBeenSent: false, triedAt: Date(), after: newestMessageID()
         )
         if let known = messages.first(where: { $0.id == attempt }) {
             // A request ID stands for one exact SMS; anything else under it is a different one.
             let sameMessage = known.lineID == lineID && known.peer == peer && known.content == content
             outgoing.requestID = sameMessage ? known.requestID : ModemDeckOutgoingMessage.newAttempt()
+            outgoing.mayHaveBeenSent = sameMessage && known.mayHaveBeenSent != false
+            messages.removeAll { $0.id == attempt }
         }
         store(outgoing)
         do {
@@ -2041,6 +2147,7 @@ final class ModemDeckMessageOutbox: ObservableObject {
                 // An earlier attempt never left the server and its request stays refused, so
                 // this one sends the SMS under a new request.
                 outgoing.requestID = ModemDeckOutgoingMessage.newAttempt()
+                outgoing.mayHaveBeenSent = false
                 if scope == self.scope { store(outgoing) }
                 message = try await api.sendMessage(
                     lineID: lineID, to: peer, content: content, requestID: outgoing.requestID
@@ -2051,17 +2158,19 @@ final class ModemDeckMessageOutbox: ObservableObject {
             return message
         } catch {
             if scope == self.scope {
-                switch (error as? ModemDeckAPIError)?.code {
-                case "request_pending":
-                    outgoing.state = .unconfirmed
-                case "request_indeterminate":
+                if (error as? ModemDeckAPIError)?.code == "request_indeterminate" {
                     outgoing.state = .possiblySent
                     outgoing.requestID = ModemDeckOutgoingMessage.newAttempt()
-                default:
+                    outgoing.mayHaveBeenSent = false
+                } else if outgoing.mayHaveBeenSent == true || api.sendOutcomeUnknown(error) {
+                    // Refusing this attempt says nothing about the one before it, so the request stays
+                    // the same until the server says what became of it.
+                    outgoing.state = .unconfirmed
+                    outgoing.mayHaveBeenSent = true
+                } else {
                     outgoing.state = .failed(reason: error.localizedDescription)
-                    // The server answers a request it has already refused with the same refusal,
-                    // so only a send whose outcome is unknown keeps its request for the retry.
-                    if !api.sendOutcomeUnknown(error) { outgoing.requestID = ModemDeckOutgoingMessage.newAttempt() }
+                    // The server answers a request it has already refused with the same refusal.
+                    outgoing.requestID = ModemDeckOutgoingMessage.newAttempt()
                 }
                 store(outgoing)
             }
@@ -2087,8 +2196,9 @@ final class ModemDeckMessageOutbox: ObservableObject {
 @MainActor
 final class ModemDeckConversationStore: ObservableObject {
     @Published private(set) var messages: [ModemDeckMessage] = []
-    /// Unconfirmed sends, shown as bubbles after the conversation until they land or are discarded.
+    /// Unconfirmed sends, shown as bubbles in the conversation until they land or are discarded.
     @Published private(set) var outbox: [ModemDeckOutgoingMessage] = []
+    var entries: [ModemDeckConversationEntry] { ModemDeckConversationEntry.conversation(messages, outbox: outbox) }
     @Published private(set) var loading = false
     @Published private(set) var sending = false
     @Published private(set) var loadingOlder = false

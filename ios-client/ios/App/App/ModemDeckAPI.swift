@@ -591,6 +591,19 @@ enum ModemDeckPhoneIdentity {
     }
 }
 
+/// How far a message that goes out has got: what the server remembers, or what this app knows of
+/// one that the server does not list yet.
+enum ModemDeckDelivery: String {
+    case sending, submitted, delivered, failed
+    /// The server did not answer, so the message may have gone out.
+    case unconfirmed
+    /// The server cannot find out either.
+    case possiblySent
+
+    /// Not known to have gone out: it is marked, and the user decides what becomes of it.
+    var unsettled: Bool { self == .failed || self == .unconfirmed || self == .possiblySent }
+}
+
 struct ModemDeckMessageThread: Codable, Identifiable, Hashable {
     let key: String
     let lineId: String
@@ -598,8 +611,10 @@ struct ModemDeckMessageThread: Codable, Identifiable, Hashable {
     let contactId: String?
     let contactName: String?
     let lastMessageId: Int64
-    let lastTimestamp: String
-    let lastContent: String?
+    var lastTimestamp: String
+    var lastContent: String?
+    /// nil from servers up to v1.27.7.
+    var lastDeliveryStatus: String?
     let unreadCount: Int
     let firstUnreadMessageId: Int64?
     let markedUnread: Bool
@@ -610,6 +625,7 @@ struct ModemDeckMessageThread: Codable, Identifiable, Hashable {
         let name = contactName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty ? peer : name
     }
+    var lastDelivery: ModemDeckDelivery? { lastDeliveryStatus.flatMap(ModemDeckDelivery.init) }
 }
 
 struct ModemDeckMessage: Codable, Identifiable, Hashable {
@@ -623,9 +639,9 @@ struct ModemDeckMessage: Codable, Identifiable, Hashable {
     let status: Int
     let state: String?
     let deliveryStatus: String?
-    let failureCode: String?
 
     var incoming: Bool { type == 1 }
+    var delivery: ModemDeckDelivery? { deliveryStatus.flatMap(ModemDeckDelivery.init) }
 }
 
 struct ModemDeckUnreadSummary: Codable, Equatable {
@@ -1043,6 +1059,7 @@ extension ModemDeckMessageThread {
             lastMessageId: lastMessageId,
             lastTimestamp: lastTimestamp,
             lastContent: lastContent,
+            lastDeliveryStatus: lastDeliveryStatus,
             unreadCount: action == .read ? 0 : unreadCount,
             firstUnreadMessageId: action == .read ? nil : firstUnreadMessageId,
             markedUnread: action == .unread ? true : (action == .read ? false : markedUnread),
@@ -1169,6 +1186,8 @@ struct ModemDeckServerError: Decodable {
     let message: String?
     /// The part of the request that was refused.
     let field: String?
+    /// After a failed send, `not_sent` or `unknown`. Servers up to v1.27.7 leave it out.
+    let outcome: String?
 
     /// The error body of a failed response; nil when there is no body or it is not one.
     /// Each caller still turns it into its own error and text.
@@ -2140,7 +2159,8 @@ final class ModemDeckAPIClient: Sendable {
             switch apiError {
             case .invalidResponse:
                 return true
-            case .server(let status, _, _):
+            case .server(let status, _, let body):
+                if let outcome = body?.outcome { return outcome != "not_sent" }
                 return status == 408 || status == 409 || status == 425 ||
                     status == 429 || status >= 500
             case .notPaired:

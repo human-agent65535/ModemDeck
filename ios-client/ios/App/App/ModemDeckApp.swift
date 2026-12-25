@@ -56,8 +56,6 @@ extension Color {
     static let mdUnreadDotOutline = mdAccentStrong.opacity(0.52)
     static let mdUnreadDivider = mdAccent.opacity(0.28)
     static let mdDateChip = mdSurfaceHover.opacity(0.86)
-    static let mdOutgoingBubble = mdAccent.opacity(0.7)
-    static let mdOutgoingBubbleFailed = mdAccent.opacity(0.55)
 }
 
 enum ModemDeckStroke {
@@ -279,6 +277,17 @@ extension ModemDeckSessionController {
 
     func messageTimeText(_ value: String) -> String {
         ModemDeckDateText.time(value, locale: dateLocale)
+    }
+
+    func deliveryText(_ delivery: ModemDeckDelivery) -> String {
+        switch delivery {
+        case .sending: return text("发送中…", "Sending…")
+        case .submitted: return text("已发送", "Sent")
+        case .delivered: return text("已送达", "Delivered")
+        case .failed: return text("未送达", "Not Delivered")
+        case .unconfirmed: return text("未确认送达", "Not Confirmed")
+        case .possiblySent: return text("可能已发出", "May Have Been Sent")
+        }
     }
 
     /// What a message shows as its text. Some messages, such as an MMS notification, have none.
