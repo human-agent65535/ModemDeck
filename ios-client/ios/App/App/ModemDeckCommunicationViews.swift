@@ -2164,6 +2164,7 @@ struct ModemDeckMessageThreadRow: View {
     @ObservedObject var controller: ModemDeckSessionController
     var contextActions: [ModemDeckContextAction] = []
     @Environment(\.modemDeckRowsShowTimeOnly) private var rowsShowTimeOnly
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Named only when there is a choice.
     private var line: ModemDeckLine? {
@@ -2207,7 +2208,8 @@ struct ModemDeckMessageThreadRow: View {
                     Text(controller.deliveryText(delivery))
                         .font(.footnote.weight(delivery.unsettled ? .medium : .regular))
                         .foregroundColor(delivery.unsettled ? .mdDanger : .mdFaint)
-                        .fixedSize()
+                        // Shown whole in front of the text; in very large text it has lines of its own.
+                        .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
                 }
                 Text(controller.messageText(thread.lastContent))
                     .font(.footnote.weight(unread ? .medium : .regular))

@@ -1790,7 +1790,7 @@ struct ModemDeckRowText<Title: View, Detail: View>: View {
             if dynamicTypeSize.isAccessibilitySize {
                 title.lineLimit(3)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 7) { when; lineAndMarks }
+                    HStack(spacing: 7) { when.layoutPriority(1); lineAndMarks }
                     VStack(alignment: .leading, spacing: 4) { when; lineAndMarks }
                 }
                 detail.lineLimit(3)
