@@ -119,10 +119,22 @@ test('native conversation refresh removes deleted cache entries and send complet
   const api = await readFile(new URL('../ios/App/App/ModemDeckAPI.swift', import.meta.url), 'utf8')
   await verify('conversation-stubs.swift', [
     declaration(api, 'func modemDeckFollowPages('),
-    declaration(source, 'struct ModemDeckOutgoingMessage:'),
+    declaration(api, 'enum ModemDeckDelivery:'),
+    ...['struct ModemDeckOutgoingMessage:', 'struct ModemDeckConversationEntry:', 'func modemDeckHandOffDirectDraft('].map(marker => declaration(source, marker)),
     ...['final class ModemDeckMessageOutbox:', 'final class ModemDeckConversationStore:', 'final class ModemDeckMessageDraft:']
       .map(marker => '@MainActor\n' + declaration(source, marker))
   ])
+})
+
+test('a message is never sent twice without asking, and says what is known about it', { skip: process.platform !== 'darwin' }, async () => {
+  const [session, api] = await Promise.all(['ModemDeckSession', 'ModemDeckAPI']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  await verify('outbox-stubs.swift', [
+    ...['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:', 'enum ModemDeckDelivery:', 'struct ModemDeckMessage:',
+      'struct ModemDeckMessageThread:', 'enum ModemDeckPhoneIdentity'].map(marker => declaration(api, marker)),
+    ...['struct ModemDeckOutgoingMessage:', 'extension [ModemDeckMessageThread]', 'struct ModemDeckConversationEntry:'].map(marker => declaration(session, marker)),
+    '@MainActor\n' + declaration(session, 'final class ModemDeckMessageOutbox:')
+  ], { '// INSERT_API_METHODS': declaration(api, 'func sendOutcomeUnknown(') })
 })
 
 test('a phone is paired, disconnected and signed out completely, and only when it should be', { skip: process.platform !== 'darwin' }, async () => {

@@ -676,7 +676,7 @@ test('the system alone decides when a swipe goes back', async () => {
   }
   assert.match(communication, /return movement\.x < 0 && abs\(movement\.x\) > abs\(movement\.y\)/)
   // A full-width message long-press target claimed back swipes that began with a pause.
-  assert.match(communication, /\.clipShape\(bubbleShape\)\s*\.contentShape\(\.contextMenuPreview, bubbleShape\)[\s\S]{0,240}\.modemDeckCopyMenu\(/)
+  assert.match(communication, /\.clipShape\(bubbleShape\)\s*\.contentShape\(\.contextMenuPreview, bubbleShape\)[\s\S]{0,900}\.modemDeckCopyMenu\(/)
 })
 
 test('conversations and selection hide the system tab bar natively', async () => {
@@ -1024,13 +1024,10 @@ test('native interaction feedback follows platform conventions', async () => {
     source('scripts/uat-mock-server.mjs')
   ])
 
-  // A sent SMS becomes a bubble at once; a failure stays on it with retry, not a banner.
-  assert.match(session, /struct ModemDeckOutgoingMessage: Identifiable, Equatable/)
-  assert.match(session, /outgoing\.state = \.failed\(reason: error\.localizedDescription\)/)
-  assert.match(communication, /"未确认送达 · 轻点重试", "Not Confirmed · Tap to Retry"/)
+  // A sent SMS becomes a bubble at once, and what became of it stands on that bubble, not in a banner.
+  // A conversation and a number written to for the first time share the one bubble for it.
   assert.match(session, /func retry\(_ outgoing: ModemDeckOutgoingMessage\) async -> Bool \{\s*await send\(outgoing\.content, attempt: outgoing\.id\)/)
-  assert.match(communication, /private struct ModemDeckOutgoingBubble: View/)
-  assert.match(communication, /"未送达 · 轻点重试", "Not Delivered · Tap to Retry"/)
+  assert.equal((communication.match(/ModemDeckMessageBubble\(/g) || []).length, 2)
   // Replying keeps the newest message above the keyboard and a growing composer.
   assert.match(communication, /defaultScrollAnchor\(\.bottom, for: \.sizeChanges\)/)
   assert.match(communication, /keyboardDidShowNotification[\s\S]{0,120}if composerFocused \{ scrollToBottom\(\) \}/)

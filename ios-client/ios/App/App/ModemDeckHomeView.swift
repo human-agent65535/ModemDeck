@@ -154,7 +154,7 @@ struct ModemDeckHomeView: View {
     }
 
     private var activitySource: ModemDeckActivitySource {
-        ModemDeckActivitySource(threads: messages.threads, calls: calls.calls)
+        ModemDeckActivitySource(threads: messages.conversations, calls: calls.calls)
     }
 
     private func dayTitle(_ day: Date) -> String {

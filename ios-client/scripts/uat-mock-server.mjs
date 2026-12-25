@@ -401,7 +401,13 @@ function readOnlyBody(pathname) {
   case '/api/v1/contacts':
     return { contacts, meta: pageMeta }
   case '/api/v1/messages/threads':
-    return { threads, meta: pageMeta }
+    return {
+      threads: threads.map(thread => {
+        const last = messages.findLast(item => item.line_id === thread.line_id && item.peer === thread.peer)
+        return { ...thread, last_type: last?.type ?? 1, last_delivery_status: last?.delivery_status ?? '' }
+      }),
+      meta: pageMeta
+    }
   case '/api/v1/messages/unread-summary':
     return unreadSummary()
   case '/api/v1/messages':
@@ -534,6 +540,7 @@ function unreadSummary() {
 }
 
 const diagnosticBatches = []
+const sends = new Map()
 
 // A simulated server update: the API "restarts" partway through, as a real update does.
 const updateFixture = { current: '1.24.0', latest: '1.25.0', operation: null, startedAt: 0 }
@@ -627,6 +634,7 @@ async function fixtureWrite(request, response, pathname) {
     historyReadsStarted = 0
     historyReadsCompleted = 0
     operations.length = 0
+    sends.clear()
     diagnosticBatches.length = 0
     Object.assign(updateFixture, { current: '1.24.0', operation: null, startedAt: 0 })
   } else if (pathname === '/api/v1/mobile/diagnostics') {
@@ -655,6 +663,11 @@ async function fixtureWrite(request, response, pathname) {
       extra.phones[0].original_number = '+1 202 555 0102'
       extra.phones[0].canonical_e164 = '+12025550102'
       contacts.push(extra)
+    }
+    if (body.bouncedReply) {
+      const [thread] = threads
+      messages.push({ ...structuredClone(messages[0]), id: 40, content: '退回来的 UAT 短信', timestamp: '2026-08-09T09:00:00Z', delivery_status: 'failed' })
+      Object.assign(thread, { last_message_id: 40, last_timestamp: '2026-08-09T09:00:00Z', last_content: '退回来的 UAT 短信' })
     }
     for (let index = 1; index <= Math.min(200, Number(body.moreContacts) || 0); index++) {
       const extra = structuredClone(initial.contacts[0])
@@ -686,9 +699,26 @@ async function fixtureWrite(request, response, pathname) {
   } else if (pathname === '/api/v1/recordings/batch') {
     applyState(recordings, item => body.recordings?.some(target => target.id === item.segment.id && target.call_id === item.call.id), body.action)
   } else if (pathname === '/api/v1/messages') {
-    // Mutable UAT sends append an outgoing message; "#fail" in the text simulates a modem refusal.
-    if (String(body.content || '').includes('#fail')) {
-      send(response, 502, { code: 'message_send_failed', message: 'The modem rejected the message' })
+    // The server passes a request to the modem once and notes what became of it. "#fail" in the
+    // text is refused by the modem, "#lost" may have gone out but gets no answer.
+    const text = String(body.content || '')
+    const noted = sends.get(body.request_id)
+    if (noted?.id) {
+      send(response, 201, { message: noted })
+      return
+    }
+    if (noted) {
+      send(response, 409, { code: noted, message: 'This request was already handled', outcome: noted === 'request_failed' ? 'not_sent' : 'unknown' })
+      return
+    }
+    if (text.includes('#fail')) {
+      sends.set(body.request_id, 'request_failed')
+      send(response, 503, { code: 'communications_unavailable', message: 'The modem rejected the message', outcome: 'not_sent' })
+      return
+    }
+    if (text.includes('#lost')) {
+      sends.set(body.request_id, 'request_indeterminate')
+      response.destroy()
       return
     }
     const message = {
@@ -696,14 +726,15 @@ async function fixtureWrite(request, response, pathname) {
       line_id: body.line_id,
       peer: body.to,
       direction: 'outgoing',
-      content: String(body.content || ''),
+      content: text,
       timestamp: new Date().toISOString(),
       type: 2,
       status: 0,
-      delivery_status: 'sent',
+      delivery_status: 'submitted',
       revision: 1
     }
     messages.push(message)
+    sends.set(body.request_id, message)
     const thread = threads.find(item => item.line_id === message.line_id && item.peer === message.peer)
     if (thread) Object.assign(thread, { last_message_id: message.id, last_timestamp: message.timestamp, last_content: message.content })
     else threads.unshift({ key: `${message.line_id}:${message.peer}`, line_id: message.line_id, peer: message.peer,
