@@ -142,7 +142,8 @@ function applyUser(user?: UserAccount): void {
   password.value = ''
   enabled.value = user?.enabled ?? true
   iosPairingEnabled.value = user?.ios_pairing_enabled ?? false
-  lineIDs.value = [...(user?.line_ids || [])]
+  const newUserLines = lines.value.length === 1 ? lines.value.map(lineKey) : []
+  lineIDs.value = [...(user?.line_ids || newUserLines)]
   saveError.value = ''
   appliedForm.value = formSignature()
 }
@@ -698,10 +699,13 @@ onMounted(() => {
               class="settings-form-actions"
             >
               <span class="user-feedback">
-                <span v-if="validationError" class="field-error">{{ validationError }}</span>
+                <span v-if="validationError && formChanged" class="field-error">{{ validationError }}</span>
                 <span v-else-if="saveError" class="field-error">{{ saveError }}</span>
                 <span v-else-if="!creating && formChanged" class="settings-form-actions__dirty">
                   {{ t('common.unsavedChanges') }}
+                </span>
+                <span v-if="lineIDs.length === 0 && selectedUser?.role !== 'admin'">
+                  {{ t('users.seesNothing') }}
                 </span>
               </span>
               <span class="user-form-actions__buttons">
@@ -1040,7 +1044,11 @@ onMounted(() => {
 }
 
 .user-feedback {
+  display: grid;
   min-width: 0;
+  gap: 2px;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 .user-form-actions__buttons {

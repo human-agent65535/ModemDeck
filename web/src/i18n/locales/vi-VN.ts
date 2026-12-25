@@ -519,6 +519,7 @@ export default {
     "newMember": "Thành viên mới",
     "unsaved": "Chưa lưu",
     "noLines": "Chưa phân đường dây",
+    "seesNothing": "Người này sẽ không thấy tin nhắn hay cuộc gọi nào",
     "unknownLine": "Đường dây không xác định",
     "disabled": "Đã tắt",
     "accountAccess": "Quyền truy cập tài khoản",

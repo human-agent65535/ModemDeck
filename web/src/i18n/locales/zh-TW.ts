@@ -522,6 +522,7 @@ export default {
     newMember: '新增成員',
     unsaved: '未儲存',
     noLines: '未分配線路',
+    seesNothing: '這個人將看不到任何簡訊和通話',
     unknownLine: '未知線路',
     disabled: '已停用',
     accountAccess: '賬戶存取',

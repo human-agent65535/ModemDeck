@@ -519,6 +519,7 @@ export default {
     "newMember": "新しいメンバー",
     "unsaved": "未保存",
     "noLines": "割り当て回線なし",
+    "seesNothing": "このユーザーにはメッセージも通話も表示されません",
     "unknownLine": "不明な回線",
     "disabled": "無効",
     "accountAccess": "アカウントへのアクセス",

@@ -519,6 +519,7 @@ export default {
     "newMember": "Novo membro",
     "unsaved": "Não salvo",
     "noLines": "Nenhuma linha atribuída",
+    "seesNothing": "Esta pessoa não verá nenhuma mensagem ou chamada",
     "unknownLine": "Linha desconhecida",
     "disabled": "Desabilitado",
     "accountAccess": "Acesso à conta",

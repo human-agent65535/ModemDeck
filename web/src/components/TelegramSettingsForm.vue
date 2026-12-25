@@ -828,7 +828,7 @@ onMounted(() => {
           <span v-else />
 
           <div class="settings-form-feedback">
-            <p v-if="validationError" class="field-error" role="alert">{{ validationError }}</p>
+            <p v-if="validationError && formChanged" class="field-error" role="alert">{{ validationError }}</p>
             <p v-else-if="saveError" class="field-error" role="alert">{{ saveError }}</p>
             <p v-else-if="!creating && formChanged" class="settings-form-actions__dirty">
               {{ t('common.unsavedChanges') }}

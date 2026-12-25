@@ -519,6 +519,7 @@ export default {
     "newMember": "Neues Mitglied",
     "unsaved": "Nicht gespeichert",
     "noLines": "Keine Leitungen zugewiesen",
+    "seesNothing": "Diese Person sieht keine Nachrichten und Anrufe",
     "unknownLine": "Unbekannte Leitung",
     "disabled": "Deaktiviert",
     "accountAccess": "Kontozugriff",

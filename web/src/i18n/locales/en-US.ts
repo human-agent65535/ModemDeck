@@ -528,6 +528,7 @@ export default {
     newMember: 'New member',
     unsaved: 'Not saved',
     noLines: 'No assigned lines',
+    seesNothing: 'This person won\'t see any messages or calls',
     unknownLine: 'Unknown line',
     disabled: 'Disabled',
     accountAccess: 'Account access',

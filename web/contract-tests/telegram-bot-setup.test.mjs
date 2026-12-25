@@ -82,6 +82,14 @@ test('what is not saved yet cannot be tested, and the answer goes with what was 
   assert.deepEqual(state(), [false, 'Save first'])
 })
 
+test('a new bot does not complain before anything has been entered', async t => {
+  const { shell, fill } = await open(t, {}, '/settings/telegram?newBot=1')
+  const errors = () => shell.byClass('settings-form-feedback').flatMap(node => findNodes(node, item => hasClass(item, 'field-error'))).map(textOf)
+  assert.deepEqual(errors(), [])
+  await fill('Chat ID', '4242')
+  assert.deepEqual(errors(), ['Enter a name'])
+})
+
 test('the test goes to the bot that is meant, without a body', async t => {
   const { fetch } = globalThis
   const sent = []

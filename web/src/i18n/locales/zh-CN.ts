@@ -522,6 +522,7 @@ export default {
     newMember: '新建成员',
     unsaved: '未保存',
     noLines: '未分配线路',
+    seesNothing: '这个人将看不到任何短信和通话',
     unknownLine: '未知线路',
     disabled: '已停用',
     accountAccess: '账户访问',
