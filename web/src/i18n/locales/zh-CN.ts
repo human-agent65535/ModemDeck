@@ -1071,7 +1071,7 @@ export default {
     unknownUser: '未知用户',
     enterName: '请输入名称',
     enterChatID: '请输入 Chat ID',
-    enterAdminID: '请输入管理员 ID',
+    enterAdminID: '请输入 Telegram 用户 ID',
     tokenRequired: '新建 Bot 需要 token',
     selectLine: '请选择至少一条线路',
     updateForbidden: '当前账户无权修改 Telegram Bot',

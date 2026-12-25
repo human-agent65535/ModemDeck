@@ -1094,7 +1094,7 @@ export default {
     unknownUser: 'Unknown user',
     enterName: 'Enter a name',
     enterChatID: 'Enter a Chat ID',
-    enterAdminID: 'Enter an administrator ID',
+    enterAdminID: 'Enter a Telegram user ID',
     tokenRequired: 'A token is required for a new bot',
     selectLine: 'Select at least one line',
     updateForbidden: 'Your account cannot modify Telegram bots',
