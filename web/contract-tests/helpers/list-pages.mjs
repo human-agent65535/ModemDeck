@@ -68,6 +68,8 @@ export async function mountListPage(t, name, server = {}) {
     rows: () => rows().map(textOf),
     /** Whom each row is about. */
     names: () => rows().map(row => textOf(findNodes(row, node => node.tag === 'strong')[0])),
+    /** The places of the rows that are selected. */
+    selected: () => rows().flatMap((row, index) => hasClass(row, 'is-checked') ? [index] : []),
     async search(text) {
       nodes(node => node.props?.type === 'search')[0].props.onInput({ target: { value: text } })
       await flushView()
@@ -80,6 +82,10 @@ export async function mountListPage(t, name, server = {}) {
     },
     async click(index, event = {}) {
       rows()[index].props.onClickCapture({ preventDefault() {}, stopPropagation() {}, ...event })
+      await flushView()
+    },
+    async key(index, key, event = {}) {
+      rows()[index].props.onKeydownCapture({ key, preventDefault() {}, stopPropagation() {}, ...event })
       await flushView()
     }
   }

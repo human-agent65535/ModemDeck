@@ -1,4 +1,13 @@
+<script lang="ts">
+type Row = { selected: () => boolean; toggle: () => void }
+
+// By their elements, because the rows between two others are those that stand between them on the page.
+const rows = new WeakMap<Element, Row>()
+let latest: Element | undefined
+</script>
+
 <script setup lang="ts">
+import { onMounted, ref } from 'vue'
 import SelectionCheckIndicator from './SelectionCheckIndicator.vue'
 
 const props = defineProps<{
@@ -12,23 +21,40 @@ const emit = defineEmits<{
   toggle: []
 }>()
 
-function intercept(event: MouseEvent): void {
+const root = ref<HTMLElement>()
+onMounted(() => {
+  if (root.value) rows.set(root.value, { selected: () => props.selected, toggle: () => emit('toggle') })
+})
+
+function intercept(event: MouseEvent | KeyboardEvent): void {
   if (!props.active) return
   event.preventDefault()
   event.stopPropagation()
-  emit('toggle')
+  if (!event.shiftKey || !selectRange()) emit('toggle')
+  latest = root.value
 }
 
 function interceptKey(event: KeyboardEvent): void {
-  if (!props.active || (event.key !== 'Enter' && event.key !== ' ')) return
-  event.preventDefault()
-  event.stopPropagation()
-  emit('toggle')
+  if (event.key === 'Enter' || event.key === ' ') intercept(event)
+}
+
+/** Selects every row from the latest one up to this one, as long as that one is still selected. */
+function selectRange(): boolean {
+  const siblings = Array.from(root.value?.parentElement?.children ?? [])
+  const from = siblings.findIndex(sibling => sibling === latest && rows.get(sibling)?.selected())
+  if (from < 0) return false
+  const to = siblings.findIndex(sibling => sibling === root.value)
+  for (const sibling of siblings.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+    const row = rows.get(sibling)
+    if (row && !row.selected()) row.toggle()
+  }
+  return true
 }
 </script>
 
 <template>
   <div
+    ref="root"
     class="selectable-list-row"
     :class="{
       'is-selecting': active,
@@ -95,6 +121,12 @@ function interceptKey(event: KeyboardEvent): void {
   left: 14px;
   pointer-events: none;
   transform: translateY(-50%);
+}
+
+/* A click with Shift would mark the text in between as well. */
+.selectable-list-row.is-selecting {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .selectable-list-row.is-selecting :deep(.list-item) {

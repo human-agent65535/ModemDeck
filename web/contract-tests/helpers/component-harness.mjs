@@ -48,7 +48,8 @@ export function createTestNode(fields) {
   // enumerable link would make it write the page out over and over until memory runs out.
   return Object.defineProperties(node, {
     children: { value: node.children ?? [], writable: true },
-    parent: { value: null, writable: true }
+    parent: { value: null, writable: true },
+    parentElement: { get: () => node.parent }
   })
 }
 
