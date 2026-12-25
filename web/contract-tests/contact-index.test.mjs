@@ -1176,10 +1176,13 @@ test('Enter dials the number that was typed, not a contact whose number contains
   await press('Enter')
   assert.equal(input.props.value.replace(/\s/g, ''), '+8613811012345')
 
-  // A name cannot be dialled, so Enter takes its first match.
+  // A name cannot be dialled, so Enter takes its first match, unless it ends the writing of the name.
   input.props.onFocus({})
   input.props.onInput({ target: { value: 'zhangwei' } })
   await nextTick()
+  input.props.onKeydown({ key: 'Enter', isComposing: true, preventDefault() {} })
+  await flush()
+  assert.equal(input.props.value, 'zhangwei')
   await press('Enter')
   assert.equal(input.props.value.replace(/\s/g, ''), '+8613811012345')
   assert.deepEqual(prepared, ['110'])

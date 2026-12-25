@@ -102,6 +102,7 @@ function choose(suggestion: Suggestion): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.isComposing) return
   if (event.key === 'Enter') {
     event.preventDefault()
     const suggestion = showSuggestions.value
