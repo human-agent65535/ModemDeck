@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { MessageThread } from '../api/types'
-import { threadDrafts } from '../state/messageDrafts'
+import { openedByKey, threadDrafts } from '../state/messageDrafts'
 import { lastOutgoing } from '../state/outgoingMessages'
 import type { LineTagLine } from '../utils/lineIdentity'
 import { formatRelativeDate } from '../utils/format'
@@ -51,6 +51,11 @@ const draft = computed(() =>
 )
 const content = computed(() => draft.value || (outgoing.value?.input.content ?? props.thread.last_content))
 const timestamp = computed(() => outgoing.value?.triedAt ?? props.thread.last_timestamp)
+
+function open(byKey: boolean): void {
+  openedByKey.value = byKey ? props.thread.key : ''
+  emit('select', props.thread.key)
+}
 </script>
 
 <template>
@@ -63,9 +68,9 @@ const timestamp = computed(() => outgoing.value?.triedAt ?? props.thread.last_ti
     role="button"
     tabindex="0"
     :aria-current="selected ? 'true' : undefined"
-    @click="emit('select', props.thread.key)"
-    @keydown.enter.prevent="emit('select', props.thread.key)"
-    @keydown.space.prevent="emit('select', props.thread.key)"
+    @click="open(false)"
+    @keydown.enter.prevent="open(true)"
+    @keydown.space.prevent="open(true)"
   >
     <ListItemAvatarStatus
       :unread-label="

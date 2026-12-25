@@ -860,6 +860,7 @@ export default {
     conversationLoadFailed: '无法载入对话',
     conversationEmpty: '这段对话还没有短信',
     noText: '没有文字内容，可能是彩信',
+    you: '我',
     viewExistingConversation: '查看该线路上的已有对话',
     sendingLine: '发送线路',
     unsupported: '不支持短信',

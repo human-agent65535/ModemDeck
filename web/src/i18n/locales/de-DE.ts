@@ -848,6 +848,7 @@ export default {
     "conversationLoadFailed": "Unterhaltung konnte nicht geladen werden",
     "conversationEmpty": "Zu dieser Unterhaltung gibt es noch keine Nachrichten",
     "noText": "Kein Text. Möglicherweise eine MMS.",
+    "you": "Ich",
     "viewExistingConversation": "Sehen Sie sich die bestehende Unterhaltung auf dieser Leitung an",
     "sendingLine": "Sendeleitung",
     "unsupported": "Nachrichten werden nicht unterstützt",

@@ -39,9 +39,10 @@ const globals = {
   document: { visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {} }
 }
 const original = { ...gateway }
+let focused
 // More messages than fit the screen.
-const scrolled = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 }
-const Component = await loadComponent(source('views/MessagesView.vue'), {
+const scrolled = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200, focus() { focused = toRaw(this) } }
+export const MessagesView = await loadComponent(source('views/MessagesView.vue'), {
   exposeSetup: true,
   globals,
   components: {
@@ -109,6 +110,7 @@ export async function mountMessagesView(t, initialProps = {}) {
     return { items: [...(messages.get(query.peer) || [])], meta }
   }
   gateway.markThreadRead = async () => {}
+  focused = undefined
   // What the server does with an SMS that the modem has taken, once per request.
   function store(input) {
     const peer = input.to.replace(/[^+\d]/g, '')
@@ -163,12 +165,15 @@ export async function mountMessagesView(t, initialProps = {}) {
   const nodes = predicate => findNodes(container, predicate)
   const button = label => nodes(node => node.tag === 'button' &&
     [node.props['aria-label'], node.props.title, textOf(node).trim()].includes(label))[0]
+  globals.document.querySelector = selector => nodes(
+    node => selector.split('.').filter(Boolean).every(name => hasClass(node, name))
+  )[0]
   const view = {
     state: null, props, router, events, sends, requests, network, threads, messages, meta,
     async mount() {
       await router.push(location)
       container = { children: [], props: {} }
-      app = createTestRenderer(scrolled).createApp({ render: () => h(Component, {
+      app = createTestRenderer(scrolled).createApp({ render: () => h(MessagesView, {
         ...props, onSent: key => events.push(['sent', key]), onClose: () => events.push(['close'])
       }) })
       app.use(router)
@@ -231,10 +236,14 @@ export async function mountMessagesView(t, initialProps = {}) {
       await view.write(text)
       await view.press(i18n.global.t('messages.send'))
     },
-    /** Each bubble's text with all that stands beside it, but for the time. */
+    /** What a screen reader says for each message, and what it says by itself. */
+    readOut: () => nodes(node => hasClass(node, 'message-row')).map(row => textOf(row).replace(/\s+/g, ' ').trim()),
+    alerts: () => nodes(node => node.props?.role === 'alert').map(node => textOf(node).trim()),
+    /** Each bubble's text with all that is seen beside it, but for the time. */
     bubbles: () => nodes(node => hasClass(node, 'message-row')).map(row => {
       const [content] = findNodes(row, node => node.tag === 'p')
-      const beside = row.children.map(textOf).join(' ').replace(textOf(content), '')
+      const [sender] = findNodes(row, node => hasClass(node, 'sr-only'))
+      const beside = row.children.map(textOf).join(' ').replace(textOf(content), '').replace(sender ? textOf(sender) : '', '')
         .replace(/\d{1,2}:\d{2}(?:\s?[AP]M)?/i, '').replace(/[\s·]+/g, ' ').trim()
       return [textOf(content), beside].filter(Boolean).join(' | ')
     }),
@@ -243,7 +252,19 @@ export async function mountMessagesView(t, initialProps = {}) {
     row: key => view.rows()[view.state.filteredThreads.findIndex(thread => thread.key === key)],
     async choose(key) { view.row(key).props.onClick({}); await flushView() },
     /** What a conversation's row says below the name. */
-    preview: key => textOf(findNodes(view.row(key), node => hasClass(node, 'message-thread-meta'))[0])
+    preview: key => textOf(findNodes(view.row(key), node => hasClass(node, 'message-thread-meta'))[0]),
+    /** What has the focus since the last click or key. */
+    get focused() { return focused },
+    async click(node) {
+      focused = node
+      node.props.onClick({})
+      await flushView()
+    },
+    async key(node, key) {
+      focused = node
+      for (const listener of [node.props.onKeydown].flat()) listener({ key, preventDefault() {} })
+      await flushView()
+    }
   }
   t.after(() => { view.unmount(); Object.assign(gateway, original); resetMessages(); tab.clear() })
   await view.mount()

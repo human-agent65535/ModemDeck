@@ -6,6 +6,8 @@ import { messageComposeRoute, messageThreadRoute } from '../src/router/messageRo
 import { gateway } from '../src/api/client.ts'
 import { feedbackState, resetFeedback } from '../src/state/feedback.ts'
 import { bootstrapResource, refreshMessages, refreshMessageWorkspace, refreshThreads } from '../src/state/workspace.ts'
+import { hasClass, textOf } from './helpers/component-harness.mjs'
+import { mountListPage } from './helpers/list-pages.mjs'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
 
 const refused = () => new ApiError('network rejected', 422, 'network_rejected')
@@ -128,6 +130,31 @@ test('a reply belongs to its conversation, and a message that arrives does not m
   await c.press('Cancel new message')
   assert.equal(c.state.selectedKey, 'B')
   assert.equal(c.input.value, 'B draft')
+})
+
+test('a conversation opened with Enter takes the focus to its field, and Escape brings it back', async t => {
+  const c = await mountMessagesView(t)
+  await c.click(c.row('B'))
+  assert.ok(c.focused === c.row('B'), 'a click leaves the focus where it is')
+
+  for (const key of ['A', 'B', 'B']) {
+    await c.key(c.row(key), 'Enter')
+    assert.equal(c.state.selectedKey, key)
+    assert.ok(c.focused === c.input, key)
+    await c.key(c.input, 'Escape')
+    assert.ok(c.focused === c.row(key), key)
+  }
+})
+
+test('on the home page, too, Enter leads into the field of the conversation it opens', async t => {
+  const page = await mountListPage(t, 'dashboard')
+  for (const name of ['Alex Rowan', 'Sample Contact']) {
+    const [row] = page.nodes(node => hasClass(node, 'list-item--thread') && textOf(node).includes(name))
+    for (const listener of row.props.onKeydown) listener({ key: 'Enter', preventDefault() {} })
+    await flushView()
+    const [field] = page.nodes(node => node.tag === 'textarea')
+    assert.ok(field && page.focused === field, name)
+  }
 })
 
 test('a reply that was only begun shows in the list once its conversation is left', async t => {

@@ -877,6 +877,7 @@ export default {
     conversationLoadFailed: 'Unable to load conversation',
     conversationEmpty: 'This conversation has no messages yet',
     noText: 'No text. It may be an MMS.',
+    you: 'You',
     viewExistingConversation: 'View the existing conversation on this line',
     sendingLine: 'Sending line',
     unsupported: 'Messages unsupported',

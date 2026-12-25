@@ -46,6 +46,19 @@ test('pressing send empties the field at once and shows the message on its way',
   assert.deepEqual(page.bubbles(), ['older | Delivered', 'see you on Thursday | Sent'])
 })
 
+test('a screen reader hears who sent each message, and at once that one was not delivered', async t => {
+  const page = await mountMessagesView(t)
+  await receive(page, 0, '7', 'are you home?')
+  const [mine, theirs] = page.readOut()
+  assert.match(mine, /^You: older/)
+  assert.match(theirs, /^\+1 202-?.555.?0101: are you home\?/)
+
+  await page.send('on my way')
+  assert.deepEqual(page.alerts(), [])
+  await reject(page.sends[0], refused())
+  assert.deepEqual(page.alerts(), ['Not delivered', 'The mobile network rejected this request.'])
+})
+
 test('messages written in a row go out one after the other, in order', async t => {
   const page = await mountMessagesView(t)
   await page.send('first')

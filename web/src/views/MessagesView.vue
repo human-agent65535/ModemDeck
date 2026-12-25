@@ -54,6 +54,7 @@ import {
 } from '../router/messageRoute'
 import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
+import { openedByKey } from '../state/messageDrafts'
 import {
   conversationOf,
   deleteConversations,
@@ -409,6 +410,8 @@ function displayNameForThread(thread: MessageThread): string {
     CONTACT_NAME_FIRST
   )
 }
+
+const peerName = computed(() => selectedThread.value ? displayNameForThread(selectedThread.value) : '')
 
 function threadDisplayNumber(thread: MessageThread): string {
   return displayPhoneNumber(thread.peer, thread.line_id)
@@ -951,13 +954,19 @@ function resizeComposer(): void {
   if (viewportAtBottom.value) scrollMessageViewportToEnd()
 }
 
+watch([openedByKey, composerInput], ([key, input]) => {
+  if (!key || key !== selectedKey.value || !input) return
+  openedByKey.value = ''
+  input.focus()
+}, { flush: 'post' })
+
 function handleComposerKeydown(event: KeyboardEvent): void {
-  if (
-    event.key !== 'Enter' ||
-    event.shiftKey ||
-    event.altKey ||
-    isComposing(event)
-  ) return
+  if (isComposing(event)) return
+  if (event.key === 'Escape') {
+    document.querySelector<HTMLElement>('.list-item--thread.is-selected')?.focus()
+    return
+  }
+  if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
 
   event.preventDefault()
   submit()
@@ -1465,6 +1474,8 @@ onBeforeUnmount(() => {
                   ]"
                 >
                   <div class="message-bubble">
+                    <!-- The side of a bubble says this to those who see it. -->
+                    <span class="sr-only">{{ entry.direction === 'outgoing' ? t('messages.you') : peerName }}: </span>
                     <p :class="{ 'is-empty': !entry.content }">{{ entry.content || t('messages.noText') }}</p>
                     <span class="num">
                       {{ formatMessageTime(entry.timestamp) }}
@@ -1494,7 +1505,7 @@ onBeforeUnmount(() => {
                       <button type="button" @click="removeUnsent(entry.outgoing)">{{ t('common.delete') }}</button>
                     </template>
                   </div>
-                  <small v-if="entry.outgoing?.reason" class="message-unsent__reason">
+                  <small v-if="entry.outgoing?.reason" class="message-unsent__reason" role="alert">
                     {{ entry.outgoing.reason }}
                   </small>
                 </div>
@@ -1696,6 +1707,7 @@ onBeforeUnmount(() => {
 }
 
 .message-bubble {
+  position: relative;
   max-width: min(75%, 560px);
   padding: 8px 12px 6px;
   background: var(--surface);
@@ -1736,7 +1748,13 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 
-.message-bubble span {
+/* Copied text is what is seen. */
+.message-bubble .sr-only {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.message-bubble .num {
   display: block;
   margin-top: 2px;
   color: var(--muted);
@@ -1744,7 +1762,7 @@ onBeforeUnmount(() => {
   text-align: right;
 }
 
-.message-row--outgoing .message-bubble span {
+.message-row--outgoing .message-bubble .num {
   color: color-mix(in srgb, var(--on-accent) 90%, transparent);
 }
 

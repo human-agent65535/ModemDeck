@@ -14,6 +14,7 @@ const shortcuts = computed(() => [
   { keys: ['/'], label: t('shortcuts.search') },
   { keys: ['↑', '↓'], label: t('shortcuts.moveInList') },
   { keys: ['Enter'], label: t('shortcuts.openItem') },
+  { keys: ['Esc'], label: t('messages.back') },
   { keys: ['C'], label: t('shortcuts.newMessage') },
   { keys: ['D'], label: t('shortcuts.dial') },
   { keys: ['?'], label: t('shortcuts.showShortcuts') }

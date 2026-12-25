@@ -1,4 +1,4 @@
-import { reactive, shallowReactive, watch } from 'vue'
+import { reactive, ref, shallowReactive, watch } from 'vue'
 import type { MessageComposeContext } from '../router/messageRoute'
 import { isAuthenticated } from './session'
 
@@ -24,6 +24,8 @@ export type Draft = {
  */
 export const threadDrafts = shallowReactive(new Map<string, Draft>())
 export const composeDrafts = new Map<string, Draft>()
+/** The conversation opened last, if that was with the keyboard: its field takes the focus once it is there. */
+export const openedByKey = ref('')
 let nextID = 0
 
 export function createDraft(

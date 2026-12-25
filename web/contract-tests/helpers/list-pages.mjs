@@ -1,23 +1,25 @@
 import assert from 'node:assert/strict'
+import { toRaw } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { gateway } from '../../src/api/client.ts'
 import { createFixtureGateway } from '../../src/api/fixture.ts'
 import { i18n } from '../../src/i18n/index.ts'
 import { resetRecordingState } from '../../src/state/recording.ts'
 import { resetWorkspaceState } from '../../src/state/workspace.ts'
-import { flushView } from './messages-view.mjs'
+import { flushView, MessagesView } from './messages-view.mjs'
 import {
   createTestNode, createTestRenderer, findNodes, hasClass, loadComponent, renderAllSlots, textOf
 } from './component-harness.mjs'
 
 // The lists of messages, calls, contacts, recordings and the home page with their real rows, over
-// the demo server. What stands beside a list is left out.
+// the demo server. Beside them only the conversation that the home page opens is real.
 const source = path => new URL(`../../src/${path}`, import.meta.url)
 const component = async (name, components) => loadComponent(source(`components/${name}.vue`), { components })
 const listeners = { addEventListener() {}, removeEventListener() {} }
 const globals = { window: listeners, document: { ...listeners, visibilityState: 'visible', hasFocus: () => true } }
 const LineTag = await component('LineTag')
 const components = {
+  './MessagesView.vue': MessagesView,
   '../components/LineTag.vue': LineTag,
   '../components/MessageThreadListItem.vue': await component('MessageThreadListItem', { './LineTag.vue': LineTag }),
   '../components/CallHistoryListItem.vue': await component('CallHistoryListItem', { './LineTag.vue': LineTag }),
@@ -31,7 +33,7 @@ const components = {
   '../components/workspace/CommunicationListToolbar.vue': renderAllSlots,
   '../components/workspace/WorkspaceListHeader.vue': await component('workspace/WorkspaceListHeader'),
   '../components/workspace/WorkspaceMasterDetail.vue': {
-    inheritAttrs: false, setup: (_props, { slots }) => () => slots.list?.()
+    inheritAttrs: false, setup: (_props, { slots }) => () => [slots.list?.(), slots.detail?.()]
   }
 }
 const views = Object.fromEntries(await Promise.all(Object.entries({
@@ -48,11 +50,12 @@ export async function mountListPage(t, name, server = {}) {
   Object.assign(gateway, createFixtureGateway(), server)
   const router = createRouter({ history: createMemoryHistory(), routes: [
     ['dashboard', '/'], ['contacts', '/contacts/:contactId?'], ['messages', '/messages/:threadRef?'], ['calls', '/calls'],
-    ['recordings', '/recordings']
+    ['recordings', '/recordings'], ['traffic', '/traffic'], ['settings', '/settings/:section?']
   ].map(([route, path]) => ({ name: route, path, component: {} })) })
   await router.push({ name })
   const container = createTestNode()
-  const app = createTestRenderer().createApp(views[name])
+  let focused
+  const app = createTestRenderer({ focus() { focused = toRaw(this) } }).createApp(views[name])
   app.use(router)
   app.use(i18n)
   app.mount(container)
@@ -62,6 +65,7 @@ export async function mountListPage(t, name, server = {}) {
   const rows = () => nodes(node => hasClass(node, 'selectable-list-row'))
   return {
     router, nodes,
+    get focused() { return focused },
     /** The number beside the title of the list. */
     count: () => textOf(findNodes(nodes(node => hasClass(node, 'workspace-list-header__title'))[0], node => node.tag === 'span')[0]),
     /** What each row says. */

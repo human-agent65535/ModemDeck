@@ -848,6 +848,7 @@ export default {
     "conversationLoadFailed": "Impossible de charger la conversation",
     "conversationEmpty": "Cette conversation n'a pas encore de messages",
     "noText": "Aucun texte. Il s'agit peut-être d'un MMS.",
+    "you": "Vous",
     "viewExistingConversation": "Afficher la conversation existante sur cette ligne",
     "sendingLine": "Ligne d'envoi",
     "unsupported": "Messages non pris en charge",
