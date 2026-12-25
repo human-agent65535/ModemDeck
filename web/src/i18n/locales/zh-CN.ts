@@ -836,6 +836,7 @@ export default {
     sendAnotherTitle: '再发一条？',
     sendAnotherMessage: '这条短信可能已经发出。再发一条，对方可能会收到两条。',
     writeAgain: '编辑',
+    deleteUnsentTitle: '删除这条短信？',
     filter: '短信已读筛选',
     unread: '未读',
     read: '已读',

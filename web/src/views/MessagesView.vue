@@ -871,6 +871,15 @@ function writeAgain(message: OutgoingMessage): void {
   composerInput.value?.focus()
 }
 
+async function removeUnsent(message: OutgoingMessage): Promise<void> {
+  const confirmed = await requestConfirmation({
+    title: t('messages.deleteUnsentTitle'),
+    confirmLabel: t('common.delete'),
+    tone: 'danger'
+  })
+  if (confirmed) takeBackOutgoing(message)
+}
+
 const stopShowing = showOutgoing({
   // A page that is being left shows nothing any more.
   conversation: () =>
@@ -1433,6 +1442,10 @@ onBeforeUnmount(() => {
                           {{ t('messages.writeAgain') }}
                         </button>
                       </template>
+                    </template>
+                    <template v-if="entry.outgoing">
+                      <span aria-hidden="true">·</span>
+                      <button type="button" @click="removeUnsent(entry.outgoing)">{{ t('common.delete') }}</button>
                     </template>
                   </div>
                   <small v-if="entry.outgoing?.reason" class="message-unsent__reason">

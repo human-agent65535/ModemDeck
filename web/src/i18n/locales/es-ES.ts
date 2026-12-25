@@ -824,6 +824,7 @@ export default {
     "sendAnotherTitle": "¿Enviar otro mensaje?",
     "sendAnotherMessage": "Puede que este mensaje ya haya salido. Si envías otro, es posible que llegue dos veces.",
     "writeAgain": "Editar",
+    "deleteUnsentTitle": "¿Eliminar este mensaje?",
     "filter": "Filtro de lectura de mensajes",
     "unread": "No leído",
     "read": "leer",

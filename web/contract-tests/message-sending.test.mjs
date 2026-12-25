@@ -214,7 +214,7 @@ test('a message that was certainly not sent says so and why, and goes again as a
     const page = await mountMessagesView(t)
     await page.send('on my way')
     await reject(page.sends[0], error)
-    assert.deepEqual(sent(page), [`on my way | Not delivered Send again Edit${reason}`])
+    assert.deepEqual(sent(page), [`on my way | Not delivered Send again Edit Delete${reason}`])
 
     await page.press('Send again')
     assert.deepEqual(sent(page), ['on my way | Sending…'])
@@ -242,7 +242,7 @@ test('a message that may have been sent is not called undelivered, and trying ag
     const page = await mountMessagesView(t)
     await page.send('on my way')
     await reject(page.sends[0], error)
-    assert.deepEqual(sent(page), ['on my way | Not confirmed Retry'])
+    assert.deepEqual(sent(page), ['on my way | Not confirmed Retry Delete'])
     await page.press('Retry')
     assert.deepEqual(page.sends[1].input, page.sends[0].input)
     page.unmount()
@@ -255,16 +255,16 @@ test('the server says of a failed attempt whether it may have been sent all the 
   await page.send('on my way')
   await page.sends[0].answer(503, unavailable('not_sent'))
   assert.deepEqual(sent(page), [
-    'on my way | Not delivered Send again Edit The modem service is unavailable right now. Try again shortly.'
+    'on my way | Not delivered Send again Edit Delete The modem service is unavailable right now. Try again shortly.'
   ])
   await page.press('Send again')
   await page.sends[1].answer(503, unavailable('unknown'))
-  assert.deepEqual(sent(page), ['on my way | Not confirmed Retry'])
+  assert.deepEqual(sent(page), ['on my way | Not confirmed Retry Delete'])
 
   // The answer to the next attempt says nothing about the one that may have been sent.
   await page.press('Retry')
   await page.sends[2].answer(503, unavailable('not_sent'))
-  assert.deepEqual(sent(page), ['on my way | Not confirmed Retry'])
+  assert.deepEqual(sent(page), ['on my way | Not confirmed Retry Delete'])
   const [first, second, repeated] = requestIDs(page)
   assert.notEqual(second, first)
   assert.equal(repeated, second)
@@ -281,7 +281,7 @@ test('refusing a repeated request says nothing about the first attempt', async t
   ].entries()) {
     await page.press('Retry')
     await reject(page.sends[attempt + 1], error)
-    assert.deepEqual(sent(page), ['on my way | Not confirmed Retry'])
+    assert.deepEqual(sent(page), ['on my way | Not confirmed Retry Delete'])
   }
   await page.press('Retry')
   assert.equal(new Set(requestIDs(page)).size, 1)
@@ -312,7 +312,7 @@ test('a request that the server never sent goes out by itself once more, as a ne
 
   await reject(page.sends[2], neverSent)
   assert.equal(page.sends.length, 3, 'only once')
-  assert.deepEqual(sent(page), ['on my way | Not delivered Send again Edit'])
+  assert.deepEqual(sent(page), ['on my way | Not delivered Send again Edit Delete'])
   await page.press('Send again')
   assert.notEqual(page.sends[3].input.request_id, renewed)
 })
@@ -322,7 +322,7 @@ test('another copy of a message that may have arrived goes out only after a ques
   t.after(() => answerConfirmation(false))
   await page.send('on my way')
   await reject(page.sends[0], new ApiError('outcome unknown', 409, 'request_indeterminate'))
-  assert.deepEqual(sent(page), ['on my way | May have been sent Send another'])
+  assert.deepEqual(sent(page), ['on my way | May have been sent Send another Delete'])
 
   await page.press('Send another')
   assert.match(confirmationState.request.message, /may arrive twice/)
@@ -344,7 +344,7 @@ test('a message the conversation lists is not shown a second time as on its way 
 
   await page.send('nearly there')
   await reject(page.sends[1], new TypeError('the phone was locked'))
-  assert.deepEqual(sent(page), ['on my way | Sent', 'nearly there | Not confirmed Retry'])
+  assert.deepEqual(sent(page), ['on my way | Sent', 'nearly there | Not confirmed Retry Delete'])
   page.sends[1].store()
   await refreshMessageWorkspace('A'); await flushView()
   assert.deepEqual(sent(page), ['on my way | Sent', 'nearly there | Sent'])
@@ -357,7 +357,7 @@ test('a message that was not sent stays where it was tried', async t => {
   await receive(page, 0, '50', 'ring the bell')
   await page.send('at the door')
   await complete(page.sends[1])
-  const undelivered = 'are you home? | Not delivered Send again Edit The mobile network rejected this request.'
+  const undelivered = 'are you home? | Not delivered Send again Edit Delete The mobile network rejected this request.'
   assert.deepEqual(sent(page), [undelivered, 'ring the bell', 'at the door | Sent'])
 
   await page.press('Send again')
@@ -402,7 +402,7 @@ for (const [earlier, later, keeps] of [
     }
     const [, state, button] = outcomes[earlier]
     const [first, second] = sent(page)
-    assert.equal(first.replace(' The mobile network rejected this request.', ''), keeps ? `${state} ${button}` : state)
+    assert.equal(first.replace(' The mobile network rejected this request.', ''), keeps ? `${state} ${button} Delete` : `${state} Delete`)
     assert.ok(second.startsWith(`${outcomes[later][1]} ${outcomes[later][2]}`), second)
 
     await page.send('on my way')
@@ -418,7 +418,7 @@ test('nothing can be sent again from a line that is not there', async t => {
   const { lines } = bootstrapResource.data
   bootstrapResource.data.lines = []
   await flushView()
-  assert.match(sent(page)[0], /^on my way \| Not delivered The mobile/)
+  assert.match(sent(page)[0], /^on my way \| Not delivered Delete The mobile/)
   bootstrapResource.data.lines = lines
   await flushView()
   assert.ok(page.offers('Send again'))
@@ -432,6 +432,24 @@ test('Edit takes a message that was not sent back into the field', async t => {
   await page.press('Edit')
   assert.deepEqual(sent(page), [])
   assert.equal(page.input.value, 'the adress is 12 High Street\nsee you there')
+})
+
+test('what is not known to be sent can be deleted, after a question', async t => {
+  const page = await mountMessagesView(t)
+  t.after(() => answerConfirmation(false))
+  for (const [index, [outcome]] of Object.values(outcomes).entries()) {
+    await page.send('on my way')
+    await reject(page.sends[index], outcome())
+    const before = sent(page)
+    await page.press('Delete')
+    answerConfirmation(false); await flushView()
+    assert.deepEqual(sent(page), before)
+    await page.press('Delete')
+    answerConfirmation(true); await flushView()
+    assert.deepEqual(sent(page), [])
+    assert.equal(page.preview('A'), 'older')
+    assert.equal(page.input.value, '')
+  }
 })
 
 test('the conversation list shows a last message that is on its way or was not sent', async t => {
@@ -456,7 +474,7 @@ test('a message that was not sent follows its new-message page to another recipi
   await page.address('+12025550188')
   await page.send('is the flat still free?')
   await reject(page.sends[0], new ApiError('invalid recipient', 400, 'invalid_argument'))
-  assert.deepEqual(page.bubbles(), ['is the flat still free? | Not delivered Send again Edit'])
+  assert.deepEqual(page.bubbles(), ['is the flat still free? | Not delivered Send again Edit Delete'])
 
   await page.address('+12025550189')
   assert.deepEqual(page.bubbles(), [])
@@ -489,7 +507,7 @@ for (const preferred of ['original SIM', 'second SIM']) {
     }]
     await refreshContactIndex()
     await flushView()
-    assert.deepEqual(page.bubbles(), ['keep this SMS | Not confirmed Retry'])
+    assert.deepEqual(page.bubbles(), ['keep this SMS | Not confirmed Retry Delete'])
     await page.press('Retry')
     assert.deepEqual(page.sends[1].input, input)
     await reject(page.sends[1], unavailable())

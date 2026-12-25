@@ -836,6 +836,7 @@ export default {
     sendAnotherTitle: '再傳一則？',
     sendAnotherMessage: '這則簡訊可能已經送出。再傳一則，對方可能會收到兩則。',
     writeAgain: '編輯',
+    deleteUnsentTitle: '刪除這則簡訊？',
     filter: '簡訊已讀篩選',
     unread: '未讀',
     read: '已讀',

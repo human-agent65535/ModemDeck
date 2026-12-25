@@ -103,7 +103,7 @@ export function resendOutgoing(message: OutgoingMessage): void {
   start(message)
 }
 
-/** Drops a message that was certainly not sent and returns its text, to be written again. */
+/** Drops a message and returns its text, which may be written again. */
 export function takeBackOutgoing(message: OutgoingMessage): string {
   forget(item => item === message)
   return message.input.content
