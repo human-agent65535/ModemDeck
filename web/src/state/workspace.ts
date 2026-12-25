@@ -118,6 +118,8 @@ let missedCallsReadRequest: Promise<void> | undefined
 let unreadSummaryRequests = 0
 const messageLoads = new Map<string, { through: string; operation: Promise<Message[] | null> }>()
 const messageRefreshes = new Map<string, Promise<Message[] | null>>()
+/** The message that each conversation was last opened at, or '' for its end. */
+const messageTargets = new Map<string, string>()
 const arrivalTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const pendingIncomingThreadMessageIDs = new Map<string, string>()
 const pendingIncomingMessageIDs = new Map<string, Set<string>>()
@@ -1084,9 +1086,25 @@ function messageReadThroughInput(thread: MessageThread): MessageReadThroughInput
   }
 }
 
+function isGone(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'message_not_found'
+}
+
+/** The latest messages of a conversation, or with `through` all of them back to that one. */
+async function openingMessages(thread: MessageThread, through: string): Promise<Page<Message>> {
+  messageTargets.set(thread.key, through)
+  try {
+    return await gateway.listMessages({ ...messageQueryForThread(thread), through })
+  } catch (error) {
+    // A refresh asks for the same again, which would not bring this one back.
+    if (isGone(error)) messageTargets.delete(thread.key)
+    throw error
+  }
+}
+
 /**
- * Loads the latest messages of a conversation, or with `through` all of them back to that one. While
- * it is being loaded already, only what was asked for last counts, whichever answer comes first.
+ * Loads a conversation for whoever opens it at one of its messages, or at its end. While it is being
+ * loaded already, only what was asked for last counts, whichever answer comes first.
  */
 export async function loadMessages(
   thread: MessageThread,
@@ -1100,7 +1118,7 @@ export async function loadMessages(
   const operation = loadFirstPage(
     target,
     messagePaginationFor(thread.key),
-    () => gateway.listMessages({ ...messageQueryForThread(thread), through })
+    () => openingMessages(thread, through)
   ).finally(() => {
     if (messageLoads.get(thread.key)?.operation === operation) messageLoads.delete(thread.key)
   })
@@ -1139,7 +1157,7 @@ async function reloadMessages(thread: MessageThread): Promise<Page<Message>> {
     page = await gateway.listMessages({ ...query, through: from.id, limit })
   } catch (error) {
     // The conversation was deleted elsewhere, and began again since.
-    if (error instanceof ApiError && error.code === 'message_not_found') return gateway.listMessages(query)
+    if (isGone(error)) return gateway.listMessages(query)
     throw error
   }
   // An earlier page may have come meanwhile.
@@ -1152,7 +1170,10 @@ async function reloadMessages(thread: MessageThread): Promise<Page<Message>> {
   }
 }
 
-/** The first time a conversation is left to whoever opens it, who knows which message is wanted. */
+/**
+ * Reads again all that is loaded of a conversation. The first time is left to whoever opens it and knows
+ * which message is wanted. If that failed, the same is asked for again.
+ */
 export function refreshMessages(thread: MessageThread): Promise<Message[] | null> {
   // What is only being loaded may lack what came since.
   const loading = messageLoads.get(thread.key)
@@ -1160,11 +1181,13 @@ export function refreshMessages(thread: MessageThread): Promise<Message[] | null
   const pending = messageRefreshes.get(thread.key)
   if (pending) return pending
   const target = messagesFor(thread.key)
-  if (target.status !== 'ready') return Promise.resolve(null)
+  const loaded = target.status === 'ready'
+  const opening = loaded ? undefined : messageTargets.get(thread.key)
+  if (!loaded && opening === undefined) return Promise.resolve(null)
   const operation = refreshLoaded(
     target,
     messagePaginationFor(thread.key),
-    () => reloadMessages(thread)
+    () => opening === undefined ? reloadMessages(thread) : openingMessages(thread, opening)
   ).finally(() => {
     if (messageRefreshes.get(thread.key) === operation) messageRefreshes.delete(thread.key)
   })
@@ -1320,6 +1343,7 @@ export function resetWorkspaceState(): void {
   pendingIncomingMessageIDs.clear()
   messageLoads.clear()
   messageRefreshes.clear()
+  messageTargets.clear()
   threadsLoad = undefined
   bootstrapLoad = undefined
   contactsLoad = undefined

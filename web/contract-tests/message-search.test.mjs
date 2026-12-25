@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { nextTick } from 'vue'
 import { ApiError } from '../src/api/types.ts'
 import { gateway } from '../src/api/client.ts'
 import { messageThreadRoute } from '../src/router/messageRoute.ts'
@@ -367,18 +368,8 @@ test('until the wanted message is there, nothing else takes its place', async t 
   page.unmount()
   resetWorkspaceState()
   await loadThreads()
-  const { listMessages } = gateway
-  gateway.listMessages = async () => { throw down() }
-  await page.mount(messageThreadRoute('A', { at: '230' }))
-  assert.match(page.alerts().join(), /ModemDeck ran into a problem/)
-  gateway.listMessages = listMessages
-  // Something changes on the server.
-  await refreshMessageWorkspace('A')
-  await flushView()
-  assert.match(page.alerts().join(), /ModemDeck ran into a problem/)
-
   const server = holdBack()
-  await page.press('Retry')
+  await page.mount(messageThreadRoute('A', { at: '230' }))
   // One that was just sent is shown while the others are still on their way.
   showSentMessage({ ...page.history[page.threads[0].peer].at(-1), id: '400', direction: 'outgoing', content: 'on my way' })
   await flushView()
@@ -388,6 +379,40 @@ test('until the wanted message is there, nothing else takes its place', async t 
   assert.equal(page.viewport.scrollTop, 300)
   assert.deepEqual(page.reads, [])
 })
+
+for (const [place, at] of [['an old message', '230'], ['its end', '']]) {
+  test(`a conversation that could not be opened at ${place} is there with the next change`, async t => {
+    const page = await mountSearch(t)
+    page.unmount()
+    resetWorkspaceState()
+    await loadThreads()
+    const { listMessages } = gateway
+    gateway.listMessages = async () => { throw down() }
+    await page.mount(messageThreadRoute('A', { ...(at && { at }) }))
+    // As long as it cannot, it goes on saying so, whatever changes.
+    for (let change = 0; change < 3; change += 1) {
+      assert.match(page.alerts().join(), /ModemDeck ran into a problem/)
+      const refresh = refreshMessageWorkspace('A')
+      await nextTick()
+      assert.match(page.alerts().join(), /ModemDeck ran into a problem/)
+      await refresh
+      await flushView()
+    }
+    gateway.listMessages = listMessages
+    page.receive('A', 1)
+    await refreshMessageWorkspace('A')
+    await flushView()
+    assert.deepEqual(page.alerts(), [])
+    if (at) {
+      assert.deepEqual(page.marked(), ['The water is off on day 30'])
+      assert.deepEqual([page.viewport.scrollTop, page.reads], [300, []])
+      assert.deepEqual(page.shown(), ['200', '320', 121])
+    } else {
+      assert.deepEqual([page.viewport.scrollTop, page.reads], [page.viewport.scrollHeight, ['320']])
+      assert.deepEqual(page.shown(), ['271', '320', 50])
+    }
+  })
+}
 
 test('a result that was open before is gone to again after many others came in', async t => {
   const page = await mountSearch(t)
@@ -454,6 +479,13 @@ test('a message that is gone by now says so', async t => {
   await flushView()
   assert.match(page.alerts().join(), /This item no longer exists\./)
   assert.deepEqual(page.reads, [])
+
+  const asked = page.opened.length
+  page.receive('A', 1)
+  await refreshMessageWorkspace('A')
+  await flushView()
+  assert.match(page.alerts().join(), /This item no longer exists\./)
+  assert.equal(page.opened.length, asked, 'it does not come back by asking again')
 })
 
 for (const latency of [50, 150, 600]) {
