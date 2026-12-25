@@ -503,6 +503,10 @@ private struct ModemDeckTrailingBarColumnKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct ModemDeckKeyboardShownKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct ModemDeckOpenSettingsKey: EnvironmentKey {
     static var defaultValue: (() -> Void)? { nil }
 }
@@ -543,6 +547,11 @@ extension EnvironmentValues {
         set { self[ModemDeckTrailingBarColumnKey.self] = newValue }
     }
 
+    var modemDeckKeyboardShown: Bool {
+        get { self[ModemDeckKeyboardShownKey.self] }
+        set { self[ModemDeckKeyboardShownKey.self] = newValue }
+    }
+
     /// Settings opens from a button at the leading edge of each top-level page, which lets the
     /// tab bar hold four sections and the keypad.
     var modemDeckOpenSettings: (() -> Void)? {
@@ -563,13 +572,14 @@ struct ModemDeckRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var started = false
-    @State private var callExpanded = true
     @AppStorage("modemdeck.appearance") private var appearance = ModemDeckAppearance.system.rawValue
 
     init(controller: ModemDeckSessionController) {
         self.controller = controller
         _callController = ObservedObject(wrappedValue: controller.callController)
     }
+
+    private var callExpanded: Bool { callController.expanded }
 
     var body: some View {
         ZStack {
@@ -582,7 +592,7 @@ struct ModemDeckRootView: View {
                     call: call,
                     controller: controller,
                     callController: callController,
-                    collapse: { callExpanded = false }
+                    collapse: { callController.expanded = false }
                 )
                 .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(callExpanded ? .isModal : [])
@@ -662,7 +672,7 @@ struct ModemDeckRootView: View {
         }
         .onChange(of: callController.call?.id) { _, callID in
             guard callID != nil else { return }
-            callExpanded = true
+            callController.expanded = true
             UIApplication.shared.sendAction(
                 #selector(UIResponder.resignFirstResponder),
                 to: nil,
@@ -682,12 +692,7 @@ struct ModemDeckRootView: View {
         case .unpaired:
             ModemDeckPairingView(session: controller)
         case .paired:
-            ModemDeckAdaptiveShell(controller: controller, callExpanded: $callExpanded)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if controller.connectionState == .offline {
-                        ModemDeckOfflineBanner(controller: controller)
-                    }
-                }
+            ModemDeckAdaptiveShell(controller: controller)
         case .unavailable:
             ModemDeckUnavailableView(controller: controller)
         }
@@ -698,6 +703,65 @@ struct ModemDeckRootView: View {
             return
         }
         controller.openMessage(threadKey: route.threadKey)
+    }
+}
+
+/// The offline notice under a page's navigation bar and the collapsed call at its bottom edge, above
+/// the tab bar or the page's composer. Pages make room for both themselves: from iOS 26, a safe area
+/// inset outside a navigation stack does not reach the pages in it, so there the bars covered their
+/// buttons. Side by side, the list carries them for both columns.
+private struct ModemDeckPageNotices: ViewModifier {
+    @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject private var callController: ModemDeckCallController
+    let error: String
+    @Environment(\.modemDeckInSplitDetail) private var inSplitDetail
+
+    init(controller: ModemDeckSessionController, error: String) {
+        self.controller = controller
+        self.error = error
+        _callController = ObservedObject(wrappedValue: controller.callController)
+    }
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            // A row of its own: when a list's top inset grows instead, its first rows stay under the notice.
+            if !inSplitDetail, controller.connectionState == .offline {
+                ModemDeckOfflineBanner(controller: controller)
+            }
+            content
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                ModemDeckInlineError(message: error)
+                    .padding(.horizontal, ModemDeckSpacing.md)
+                if !inSplitDetail, let call = callController.collapsedCall {
+                    ModemDeckMiniCallBar(call: call, controller: controller, callController: callController,
+                                         restore: { callController.expanded = true })
+                        .padding(.horizontal, ModemDeckSpacing.sm).padding(.vertical, ModemDeckSpacing.xs)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Put this on the part of a page that scrolls, so a composer below it stays below the call.
+    /// `error` is the page's own failure, shown above the call.
+    func modemDeckPageNotices(_ controller: ModemDeckSessionController, error: String = "") -> some View {
+        modifier(ModemDeckPageNotices(controller: controller, error: error))
+    }
+}
+
+/// Without a keyboard on screen a page leaves no space for one. iPadOS 27.3 does: when the device is
+/// turned after typing it announces a keyboard of height zero, and a page that is first shown then
+/// keeps the height of the one that was up before.
+private struct ModemDeckKeyboardSpace: ViewModifier {
+    @Environment(\.modemDeckKeyboardShown) private var keyboardShown
+
+    func body(content: Content) -> some View {
+        content
+            .ignoresSafeArea(.keyboard, edges: keyboardShown ? [] : .bottom)
+            .background(Color.mdBackground)
     }
 }
 
@@ -722,7 +786,7 @@ private struct ModemDeckOfflineBanner: View {
         .foregroundColor(.mdText)
         .padding(.horizontal, ModemDeckSpacing.sm)
         .frame(minHeight: 34)
-        .background(Color.mdWarningSoft)
+        .background(Color.mdWarningSoft, ignoresSafeAreaEdges: .horizontal)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("connection-offline")
         .overlay(alignment: .bottom) {
@@ -901,8 +965,10 @@ private struct ModemDeckSectionRoot: View {
             } else {
                 NavigationStack(path: $navigation.path) {
                     destination
+                        .modifier(ModemDeckKeyboardSpace())
                         .navigationDestination(for: ModemDeckRoute.self) { route in
                             ModemDeckRouteContent(route: route, controller: controller)
+                                .modifier(ModemDeckKeyboardSpace())
                         }
                 }
             }
@@ -950,7 +1016,6 @@ private struct ModemDeckSectionRoot: View {
 
 private struct ModemDeckAdaptiveShell: View {
     @ObservedObject var controller: ModemDeckSessionController
-    @Binding var callExpanded: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -959,7 +1024,7 @@ private struct ModemDeckAdaptiveShell: View {
             let sceneWidth = geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
             let usesSplitWorkspace = sceneWidth >= ModemDeckLayout.splitWorkspaceMinimumWidth
             let sceneHeight = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
-            ModemDeckWorkspaceShell(controller: controller, callExpanded: $callExpanded)
+            ModemDeckWorkspaceShell(controller: controller)
                 .environment(\.modemDeckUsesSplitWorkspace, usesSplitWorkspace)
                 .environment(\.modemDeckTrailingBarColumn, geometry.safeAreaInsets.trailing > 0)
                 .environment(
@@ -979,19 +1044,16 @@ private struct ModemDeckAdaptiveShell: View {
 /// buttons beside it.
 private struct ModemDeckWorkspaceShell: View {
     @ObservedObject var controller: ModemDeckSessionController
-    @ObservedObject private var callController: ModemDeckCallController
-    @Binding var callExpanded: Bool
     @StateObject private var navigation = ModemDeckShellNavigation()
     @State private var showingDialer: Bool
     @State private var shownDialRequest = 0
     @State private var showingSettings = false
+    @State private var keyboardShown = false
     @Environment(\.colorScheme) private var colorScheme
     private let badges: ModemDeckSectionBadgeSource
 
-    init(controller: ModemDeckSessionController, callExpanded: Binding<Bool>) {
+    init(controller: ModemDeckSessionController) {
         self.controller = controller
-        _callController = ObservedObject(wrappedValue: controller.callController)
-        _callExpanded = callExpanded
         _showingDialer = State(initialValue: ModemDeckSection.initialSection == .dial)
         badges = ModemDeckSectionBadgeSource(controller: controller)
     }
@@ -1000,6 +1062,12 @@ private struct ModemDeckWorkspaceShell: View {
         tabs
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.mdBackground.ignoresSafeArea())
+        .environment(\.modemDeckKeyboardShown, keyboardShown)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+            guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+                  let screen = notification.object as? UIScreen else { return }
+            keyboardShown = !frame.isEmpty && screen.bounds.intersects(frame)
+        }
         .sheet(isPresented: $showingDialer) {
             ModemDeckDialerPanel(controller: controller, close: { showingDialer = false })
                 .presentationDetents([.height(640), .large])
@@ -1100,23 +1168,10 @@ private struct ModemDeckWorkspaceShell: View {
             openSettings: { showingSettings = true },
             navigation: navigation.navigation(for: section)
         )
-        // A collapsed call stays one tap away above the tab bar, and above a conversation's
-        // composer when the tab bar steps aside.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let call = miniCall {
-                ModemDeckMiniCallBar(call: call, controller: controller, callController: callController,
-                                     restore: { callExpanded = true })
-                    .padding(.horizontal, ModemDeckSpacing.sm).padding(.vertical, ModemDeckSpacing.xs)
-            }
-        }
-    }
-
-    private var miniCall: ModemDeckPresentedCall? {
-        callExpanded ? nil : callController.visibleCall
     }
 
     private func openDialer() {
-        if callController.call != nil { callExpanded = true } else { showingDialer = true }
+        if controller.callController.call != nil { controller.callController.expanded = true } else { showingDialer = true }
     }
 
     /// A request made before this shell existed (a cold launch from Phone Recents) is
@@ -1209,6 +1264,7 @@ struct ModemDeckSplitColumns<ListColumn: View, DetailColumn: View>: View {
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             list()
+                .modifier(ModemDeckKeyboardSpace())
                 .navigationSplitViewColumnWidth(listWidth)
                 // The list column always shows; there is nothing for a sidebar toggle to hide.
                 .toolbar(removing: .sidebarToggle)
@@ -1253,14 +1309,20 @@ private struct ModemDeckSplitDetailStack<Root: View>: View {
 
     var body: some View {
         NavigationStack(path: $navigation.detailPath) {
-            root()
+            detailPage(root())
                 .navigationDestination(for: ModemDeckRoute.self) { route in
-                    ModemDeckRouteContent(route: route, controller: controller)
+                    detailPage(ModemDeckRouteContent(route: route, controller: controller))
                 }
         }
-        // Pages pushed here are single-column, and leave the sidebar or tab bar alone.
-        .environment(\.modemDeckUsesSplitWorkspace, false)
-        .environment(\.modemDeckInSplitDetail, true)
+    }
+
+    /// Pages here are single-column, and leave the sidebar or tab bar alone. Each page is told so:
+    /// one pushed in a split view's column does not inherit what is set on the stack around it.
+    private func detailPage(_ page: some View) -> some View {
+        page
+            .modifier(ModemDeckKeyboardSpace())
+            .environment(\.modemDeckUsesSplitWorkspace, false)
+            .environment(\.modemDeckInSplitDetail, true)
     }
 }
 

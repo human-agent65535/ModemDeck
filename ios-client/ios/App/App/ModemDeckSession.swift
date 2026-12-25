@@ -912,6 +912,9 @@ final class ModemDeckCallController: NSObject, ObservableObject, ModemDeckCallSt
     @Published private(set) var endedCall: ModemDeckEndedCall?
     @Published private(set) var endedCallClosing = false
     var visibleCall: ModemDeckPresentedCall? { call ?? endedCall?.call }
+    /// Whether the call covers the app; collapsed, every page carries it as a bar.
+    @Published var expanded = true
+    var collapsedCall: ModemDeckPresentedCall? { expanded ? nil : visibleCall }
     private var endedCallGeneration = 0
     private var endedCallDismissWorkItem: DispatchWorkItem?
     private var localEndRequestedCallID: String?

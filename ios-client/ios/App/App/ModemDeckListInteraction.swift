@@ -134,6 +134,7 @@ struct ModemDeckRouteContent: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.mdBackground)
+        .modemDeckPageNotices(controller)
     }
 }
 

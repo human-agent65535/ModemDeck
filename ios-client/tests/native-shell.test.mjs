@@ -680,9 +680,11 @@ test('the system alone decides when a swipe goes back', async () => {
 })
 
 test('conversations and selection hide the system tab bar natively', async () => {
-  const [app, communication] = await Promise.all([
+  const [app, communication, calls, home] = await Promise.all([
     source('ios/App/App/ModemDeckApp.swift'),
-    source('ios/App/App/ModemDeckCommunicationViews.swift')
+    source('ios/App/App/ModemDeckCommunicationViews.swift'),
+    source('ios/App/App/ModemDeckCallViews.swift'),
+    source('ios/App/App/ModemDeckHomeView.swift')
   ])
 
   // The system hides the tab bar and resizes the page together, keeping transitions and swipe-back.
@@ -693,8 +695,12 @@ test('conversations and selection hide the system tab bar natively', async () =>
   assert.match(communication, /\.modemDeckImmersiveScreen\(showsBackButton\)/)
   // Selection's actions sit in the system bottom toolbar, in the tab bar's place.
   assert.match(app, /ToolbarItemGroup\(placement: \.bottomBar\) \{\s*actions\s*\}\s*\}\s*\.toolbar\(\.hidden, for: \.tabBar\)/)
-  // A collapsed call sits above the tab bar, or above the composer when it steps aside.
-  assert.match(app, /\.safeAreaInset\(edge: \.bottom, spacing: 0\) \{\s*if let call = miniCall \{\s*ModemDeckMiniCallBar/)
+  // Every page makes room for the offline notice and a collapsed call itself: contacts and their detail, messages,
+  // a conversation and writing to a number; calls, recordings and their details; Recents.
+  assert.equal((communication.match(/\.modemDeckPageNotices\(controller/g) || []).length, 5)
+  assert.equal((calls.match(/\.modemDeckPageNotices\(controller/g) || []).length, 4)
+  assert.equal((home.match(/\.modemDeckPageNotices\(controller/g) || []).length, 1)
+  assert.doesNotMatch(app, /\.safeAreaInset\(/)
   assert.doesNotMatch(app, /modemDeckTabBarClearance|ModemDeckBottomChrome|immersiveScreenCount/)
 })
 
@@ -723,7 +729,7 @@ test('native iPad communication workspaces mirror the Web list-detail geometry',
     (communication.match(/showsBackButton: false/g) || []).length >= 2
   )
   assert.ok((calls.match(/ModemDeckSplitColumns\(/g) || []).length >= 2)
-  assert.match(app, /list\(\)\s*\.navigationSplitViewColumnWidth\(listWidth\)/)
+  assert.match(app, /\.navigationSplitViewColumnWidth\(listWidth\)/)
   assert.ok((calls.match(/showsBackButton: false/g) || []).length >= 2)
 })
 

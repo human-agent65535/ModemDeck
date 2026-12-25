@@ -801,6 +801,88 @@ final class CommunicationUXTests: XCTestCase {
         capture("rotation-keeps-contact-form", app: app)
     }
 
+    /// The offline notice and a collapsed call, together, on a list and on the pages opened from it.
+    func testNoticesCoverNothing() async throws {
+        let app = try await launch(configuration: ["moreContacts": 30], callSurface: true)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.buttons["call-collapse"].waitForExistence(timeout: 12))
+        app.buttons["call-collapse"].tap()
+        let call = app.buttons["call-restore"]
+        XCTAssertTrue(call.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["activity-message-\(threadID)"].waitForExistence(timeout: 20))
+        _ = try await fixture("/__uat/connectivity", body: ["online": false])
+        let offline = app.otherElements["connection-offline"]
+
+        /// The page's own controls stay clear of both notices, which do not touch each other either.
+        func assertClear(_ page: String, _ controls: [XCUIElement], file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(app.otherElements.matching(identifier: "connection-offline").count, 1, "\(page): one offline notice", file: file, line: line)
+            XCTAssertEqual(app.buttons.matching(identifier: "call-restore").count, 1, "\(page): one call bar", file: file, line: line)
+            for control in controls {
+                XCTAssertTrue(control.exists, "\(page): \(control) is missing", file: file, line: line)
+                // XCTest reports the notice 6 pt taller than its strip, above and below.
+                let frame = control.frame.insetBy(dx: 1, dy: 7)
+                XCTAssertFalse(frame.intersects(offline.frame), "\(page): the offline notice covers \(control)", file: file, line: line)
+                XCTAssertFalse(frame.intersects(call.frame), "\(page): the call covers \(control)", file: file, line: line)
+                XCTAssertTrue(control.isHittable, "\(page): \(control) cannot be tapped", file: file, line: line)
+            }
+            XCTAssertFalse(offline.frame.intersects(call.frame), file: file, line: line)
+        }
+
+        // Turned sideways the iPad shows both columns: the notices belong to the list, once.
+        for wide in UIDevice.current.userInterfaceIdiom == .pad ? [false, true] : [false] {
+            if wide { await rotate(app, to: .landscapeLeft) }
+            section(app, "contacts").tap()
+            XCTAssertTrue(app.buttons["contact-uat-contact-example"].waitForExistence(timeout: 5))
+            XCTAssertTrue(offline.waitForExistence(timeout: 12))
+            assertClear("contacts", [app.buttons["open-settings"].firstMatch, app.buttons["新建联系人"],
+                                     app.buttons["contact-uat-contact-example"], section(app, "home"), section(app, "calls")])
+            capture("notices-list-\(wide ? "wide" : "tall")", app: app)
+            let last = app.buttons["contact-uat-contact-more-30"]
+            // The sidebar beside the list shows or not as iPadOS likes, so the list itself says where it is.
+            let column = app.buttons["contact-uat-contact-example"].frame.midX / app.frame.width
+            var end: CGFloat?
+            for _ in 0..<15 {
+                app.coordinate(withNormalizedOffset: CGVector(dx: column, dy: 0.7))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: column, dy: 0.25)))
+                let position = last.exists ? last.frame.minY : nil
+                if let position, position == end { break }
+                end = position
+            }
+            assertClear("end of contacts", [last])
+            capture("notices-list-end-\(wide ? "wide" : "tall")", app: app)
+
+            section(app, "messages").tap()
+            let row = app.buttons["message-\(threadID)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            assertClear("messages", [app.buttons["open-settings"].firstMatch, app.buttons["新建短信"], app.buttons["未读"], row])
+            row.tap()
+            // The draft typed in the first round is still there in the second.
+            let typed = app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS %@", "写得了字")).firstMatch
+            let composer = wide ? typed : app.textFields["短信内容"]
+            XCTAssertTrue(composer.waitForExistence(timeout: 6))
+            let more = app.buttons["detail-more-actions"].firstMatch
+            assertClear("conversation", wide ? [more, composer, row] : [backButton(app), more, composer])
+            composer.tap()
+            if !wide { composer.typeText("写得了字") }
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+            XCTAssertTrue(typed.waitForExistence(timeout: 4), "During a call a message can still be written")
+            assertClear("conversation while typing", wide ? [typed] : [backButton(app), typed])
+            if !wide { XCTAssertLessThanOrEqual(call.frame.maxY, typed.frame.minY, "The call sits above the composer") }
+            capture("notices-conversation-typing-\(wide ? "wide" : "tall")", app: app)
+            if !wide { backButton(app).tap() }
+        }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        // A page pushed beside the list leaves the notices, and the tabs, to the list.
+        section(app, "calls").tap()
+        let recorded = app.buttons["call-uat-call-example"]
+        XCTAssertTrue(recorded.waitForExistence(timeout: 5))
+        recorded.tap()
+        app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 5))
+        assertClear("recording beside the list", [recorded, backButton(app), section(app, "home")])
+        capture("notices-pushed-beside-list", app: app)
+    }
+
     func testContactBatchDeleteKeepsItsOriginalSelection() async throws {
         let app = try await launch(configuration: ["secondContact": true, "contactDeleteDelayMS": 8000])
         section(app, "contacts").tap()
