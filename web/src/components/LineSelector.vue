@@ -519,13 +519,6 @@ function selectOption(option: SelectorOption): void {
   width: min(300px, calc(100vw - 28px));
 }
 
-@media (max-width: 560px) {
-  .line-selector.is-compact {
-    width: 96px;
-    max-width: 96px;
-  }
-}
-
 .line-selector__option-icon {
   display: inline-flex;
   width: 32px;
