@@ -32,19 +32,20 @@ const call = {
 async function mountShell(t, layout) {
   callState.session = { ...call }
   showCallSurface()
-  const dialogs = reactive({ editor: false, question: false, row: true })
+  const dialogs = reactive({ editor: false, question: false, row: true, saving: false })
   const container = Object.assign({ children: [], props: {} }, { tag: 'main' })
   page.querySelector = selector => selector === '#app' ? container : null
   globalThis.document = page
   // Like in a browser, what is inert does not take the focus, and the focus is announced upwards.
   const renderer = createTestRenderer({ focus() {
+    if (this.props.disabled) return
     for (let node = toRaw(this); node; node = toRaw(node.parent)) if (node.inert || node.props?.inert) return
     page.activeElement = this
     for (let node = toRaw(this); node; node = toRaw(node.parent)) node.props?.onFocusin?.({ target: this })
   } })
   const app = renderer.createApp({ render: () => [
     h('input', { class: 'page' }),
-    h(Dialog, { open: dialogs.editor }, () => dialogs.row ? [h('input', { class: 'editor' })] : []),
+    h(Dialog, { open: dialogs.editor }, () => dialogs.row ? [h('input', { class: 'editor', disabled: dialogs.saving })] : []),
     h(Dialog, { open: dialogs.question }, () => h('button', { class: 'question' })),
     h(Dialer, layout),
     callState.session && uiState.callMinimized ? h(Pill, { ringing: true }) : null
@@ -168,19 +169,21 @@ for (const [where, layout] of Object.entries(layouts)) {
   }
 }
 
-test('the dialog itself takes the focus if the field somebody was in is gone', async t => {
-  const shell = await mountShell(t, layouts['floating over the page'])
-  t.after(() => { page.activeElement = null })
-  shell.dialogs.editor = true
-  await opened()
-  shell.nodes('editor')[0].focus()
-  shell.nodes('answer')[0].focus()
-  shell.dialogs.row = false
-  await nextTick()
-  minimizeCallSurface()
-  await nextTick()
-  assert.equal(toRaw(page.activeElement), toRaw(shell.nodes('overlay-dialog')[0]))
-})
+for (const [what, change] of [['is gone', { row: false }], ['cannot be used', { saving: true }]]) {
+  test(`the dialog itself takes the focus if the field somebody was in ${what} meanwhile`, async t => {
+    const shell = await mountShell(t, layouts['floating over the page'])
+    t.after(() => { page.activeElement = null })
+    shell.dialogs.editor = true
+    await opened()
+    shell.nodes('editor')[0].focus()
+    shell.nodes('answer')[0].focus()
+    Object.assign(shell.dialogs, change)
+    await nextTick()
+    minimizeCallSurface()
+    await nextTick()
+    assert.equal(toRaw(page.activeElement), toRaw(shell.nodes('overlay-dialog')[0]))
+  })
+}
 
 test('a call that comes and goes leaves the focus with somebody who is typing', async t => {
   const field = name => Object.assign(new HTMLInputElement(), { name, isConnected: true, focus() { page.activeElement = this } })

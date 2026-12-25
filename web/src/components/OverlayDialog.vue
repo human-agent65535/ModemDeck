@@ -83,6 +83,12 @@ function rememberFocus(event: FocusEvent): void {
   ownFocus = event.target as HTMLElement
 }
 
+function returnFocus(): void {
+  ownFocus?.focus()
+  // It may be gone, hidden or disabled by now.
+  if (!surface.value?.contains(document.activeElement)) surface.value?.focus()
+}
+
 function requestClose(): void {
   if (!overlayIsTopmost(overlayID)) return
   void closeUnlessGuarded()
@@ -108,7 +114,7 @@ watch(
         typeof document === 'undefined'
           ? null
           : (document.activeElement as HTMLElement | null)
-      registerOverlay(overlayID, () => (ownFocus?.isConnected ? ownFocus : surface.value)?.focus())
+      registerOverlay(overlayID, returnFocus)
       registered = true
       await nextTick()
       focusInitialControl()
