@@ -1510,7 +1510,7 @@ func upsertHardwareCall(
 				stored.ID,
 				stored.LineID,
 				stored.RemoteNumber,
-				stored.ContactName,
+				"",
 				call.ObservedAt,
 			); err != nil {
 				return Call{}, false, false, err

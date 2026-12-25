@@ -573,6 +573,14 @@ func applePushRetryDelay(attempt int) time.Duration {
 	return delays[min(attempt-1, len(delays)-1)]
 }
 
+// otherPerson names who called or wrote: as the owner of the phone saved them, else by number.
+func otherPerson(delivery store.ApplePushDelivery) string {
+	if name := truncateAlert(delivery.ContactName); name != "" {
+		return name
+	}
+	return truncateAlert(delivery.Peer)
+}
+
 func (runtime *Runtime) notificationForDelivery(
 	ctx context.Context,
 	delivery store.ApplePushDelivery,
@@ -605,10 +613,7 @@ func (runtime *Runtime) notificationForDelivery(
 				ThreadKey string `json:"thread_key"`
 			} `json:"modemdeck_message"`
 		}{}
-		payload.APS.Alert.Title = truncateAlert(delivery.ContactName)
-		if payload.APS.Alert.Title == "" {
-			payload.APS.Alert.Title = truncateAlert(delivery.Peer)
-		}
+		payload.APS.Alert.Title = otherPerson(delivery)
 		if payload.APS.Alert.Title == "" {
 			payload.APS.Alert.Title = "New message"
 		}
@@ -665,10 +670,6 @@ func (runtime *Runtime) notificationForDelivery(
 			return Notification{}, errors.New("incoming call has no call ID")
 		}
 		callUUID := deterministicUUID("callkit", callID)
-		displayName := strings.TrimSpace(delivery.Body)
-		if displayName == "" {
-			displayName = strings.TrimSpace(delivery.Peer)
-		}
 		payload := struct {
 			APS  struct{} `json:"aps"`
 			Call struct {
@@ -685,7 +686,7 @@ func (runtime *Runtime) notificationForDelivery(
 		payload.Call.UUID = callUUID
 		payload.Call.LineID = strings.TrimSpace(delivery.LineID)
 		payload.Call.RemoteNumber = strings.TrimSpace(delivery.Peer)
-		payload.Call.DisplayName = displayName
+		payload.Call.DisplayName = otherPerson(delivery)
 		return Notification{
 			PushType:   PushTypeVoIP,
 			APNSID:     callUUID,
