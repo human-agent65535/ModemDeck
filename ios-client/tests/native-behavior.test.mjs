@@ -292,7 +292,8 @@ test('phone identity keeps the contact, conversation, avatar and import rules ap
   skip: process.platform !== 'darwin', timeout: 60_000
 }, async () => {
   const api = await productSource('ModemDeckAPI.swift')
-  const stdout = await runSwiftHelper('phone-identity', [swiftDeclaration(api, 'enum ModemDeckPhoneIdentity')],
+  const stdout = await runSwiftHelper('phone-identity', ['enum ModemDeckPhoneIdentity', 'struct ModemDeckContactPhone:', 'struct ModemDeckContact:',
+    'extension Collection where Element == ModemDeckContact'].map(marker => swiftDeclaration(api, marker)),
     `@main struct Main { static func main() {
   typealias P = ModemDeckPhoneIdentity
   func check(_ actual: String?, _ expected: String?) { precondition(actual == expected, "\\(String(describing: actual)) != \\(String(describing: expected))") }
@@ -305,6 +306,19 @@ test('phone identity keeps the contact, conversation, avatar and import rules ap
   check(P.canonical("008613800138000"), nil)
   check(P.canonical("13800138000"), nil)
   check(P.canonical("+１３８００１３８０００"), nil)
+  // Without a country, only the same digits are the same number.
+  func contact(_ id: String, _ written: String, _ canonical: String?) -> ModemDeckContact {
+    ModemDeckContact(id: id, displayName: id, avatar: nil, phones: [.init(id: nil, label: "", originalNumber: written, canonicalE164: canonical, region: nil, primary: true)],
+                     favorite: false, notes: nil, preferredLineId: nil, revision: nil, createdAt: nil, updatedAt: nil)
+  }
+  let contacts = [contact("notices", "1069 0000 005", "+8610690000005"), contact("friend", "138-0013-8000", "+8613800138000"), contact("abroad", "+1 202 555 0101", nil)]
+  func found(_ number: String) -> String? { contacts.modemDeckContact(id: nil, number: number)?.id }
+  check(found("10690000005"), "notices")
+  check(found("+8610690000005"), "notices")
+  check(found("13800138000"), "friend")
+  check(found("+12025550101"), "abroad")
+  for number in ["12025550101", "3800138000", "008613800138000", "+13800138000", "", " ", "-", "NOTICES"] { check(found(number), nil) }
+  check((contacts + [contact("another", "13800138000", "+84138001380")]).modemDeckContact(id: nil, number: "13800138000")?.id, nil)
   // Conversations: canonical when both sides have one, otherwise the digits as written.
   precondition(P.sameThreadPeer("+86 138 0013 8000", "+8613800138000"))
   precondition(P.sameThreadPeer("138-0013-8000", "13800138000"))

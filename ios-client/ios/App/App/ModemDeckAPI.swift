@@ -511,7 +511,7 @@ extension Collection where Element == ModemDeckContact {
             return directMatch
         }
 
-        guard let identity = ModemDeckPhoneIdentity.canonical(number) else { return nil }
+        guard let identity = ModemDeckPhoneIdentity.canonical(number) else { return modemDeckContact(savedAs: number) }
         let matches = filter { contact in
             contact.phones.contains { phone in
                 // The server's own form needs no reading; reading every number again for every row held up long lists.
@@ -519,6 +519,14 @@ extension Collection where Element == ModemDeckContact {
                 return ModemDeckPhoneIdentity.canonical(phone.displayNumber) == identity
             }
         }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    /// Without its country, a number is only known to be the one that was saved with the same digits.
+    private func modemDeckContact(savedAs number: String) -> ModemDeckContact? {
+        let digits = ModemDeckPhoneIdentity.compact(number)
+        guard !digits.isEmpty, digits.allSatisfy(ModemDeckPhoneIdentity.isASCIIDigit) else { return nil }
+        let matches = filter { $0.phones.contains { ModemDeckPhoneIdentity.isWritten($0.displayNumber, with: digits) } }
         return matches.count == 1 ? matches.first : nil
     }
 }
@@ -534,9 +542,10 @@ extension Collection where Element == ModemDeckMessageThread {
 
 /// The client's rules for telling whether two written numbers name the same party. The server
 /// is the authority (it parses with a number library and the line's home region); these rules
-/// only match what the client already has. The rules differ by purpose, and each is kept as it
-/// was: contacts match only on a full `+` number, conversations fall back to the digits as
-/// written, avatars also read a `00` prefix as `+`, and contact import keeps `+` and digits.
+/// only match what the client already has. The rules differ by purpose: a contact or a
+/// conversation is found by a full `+` number, and by a number without its country only if that
+/// was written with the same digits; avatars also read a `00` prefix as `+`, and contact import
+/// keeps `+` and digits.
 enum ModemDeckPhoneIdentity {
     /// Separators people write inside a number.
     static let separators = " ().-/"
@@ -544,6 +553,12 @@ enum ModemDeckPhoneIdentity {
     /// The number with its separators removed.
     static func compact(_ value: String) -> String {
         value.filter { !separators.contains($0) }
+    }
+
+    /// Whether these are its digits, whatever separates them. It stops at the first other one: every row of a list
+    /// asks this about every contact.
+    static func isWritten(_ value: String, with digits: String) -> Bool {
+        value.utf8.lazy.filter { !separators.utf8.contains($0) }.elementsEqual(digits.utf8)
     }
 
     /// An ASCII digit; other scripts' digits are not phone digits here.
