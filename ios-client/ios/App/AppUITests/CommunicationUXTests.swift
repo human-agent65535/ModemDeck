@@ -1500,6 +1500,51 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertEqual(readOperation?["through_message_id"] as? Int, 30)
     }
 
+    /// At the end of a conversation, new messages come into view. Whoever reads further up stays there, and what came in
+    /// does not count as read before it is in sight.
+    func testNewMessageLeavesWhoReadsFurtherUpInPlace() async throws {
+        let app = try await launch(configuration: ["messagesRead": true])
+        section(app, "messages").tap()
+        app.buttons["message-\(threadID)"].tap()
+        let conversation = app.scrollViews.firstMatch, below = app.buttons["新短信"]
+        func receive(_ text: String) async throws -> XCUIElement {
+            _ = try await fixture("/__uat/receive", body: ["thread_key": threadID, "content": text])
+            return app.staticTexts[text]
+        }
+        func reads() async throws -> Int {
+            let operations = (try await fixture("/__uat/state"))["operations"] as? [[String: Any]] ?? []
+            return operations.filter { $0["pathname"] as? String == "/api/v1/messages/read" }.count
+        }
+        XCTAssertTrue(app.staticTexts["第 3 条未读 UAT 消息。"].waitForExistence(timeout: 6))
+        let followed = try await receive("一条 UAT 短信")
+        XCTAssertTrue(followed.waitForExistence(timeout: 6) && followed.isHittable)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        var seen = try await reads()
+        XCTAssertEqual(seen, 1)
+
+        func drag(from start: CGFloat, to end: CGFloat) {
+            conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: start))
+                .press(forDuration: 0.05, thenDragTo: conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: end)))
+        }
+        drag(from: 0.2, to: 0.9)
+        drag(from: 0.7, to: 0.4)
+        XCTAssertFalse(followed.isHittable, "The end must be out of sight")
+        let reading = app.staticTexts["历史 UAT 消息 12"], place = reading.frame
+        XCTAssertTrue(reading.isHittable)
+        let unseen = try await receive("又一条 UAT 短信")
+        XCTAssertTrue(below.waitForExistence(timeout: 6))
+        XCTAssertEqual(reading.frame.minY, place.minY, accuracy: 1)
+        capture("message-while-reading-up", app: app)
+        seen = try await reads()
+        XCTAssertEqual(seen, 1, "Nobody has seen the second one yet")
+
+        below.tap()
+        XCTAssertTrue(unseen.waitForExistence(timeout: 4))
+        XCTAssertTrue(below.waitForNonExistence(timeout: 4))
+        seen = try await reads()
+        XCTAssertEqual(seen, 2)
+    }
+
     /// When a message came can be read without a swipe, with the hours that the system uses.
     func testConversationSaysWhenMessagesCame() async throws {
         for (region, times) in [("zh_CN", ["今天 09:05", "12:33"]), ("en_US", ["今天 上午9:05", "中午12:33"])] {

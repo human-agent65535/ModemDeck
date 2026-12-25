@@ -2498,15 +2498,6 @@ struct ModemDeckConversationView: View {
                         .zIndex(-Double(index))
                         .id(entry.id)
                     }
-                    Color.clear
-                        .frame(height: 1)
-                        .onAppear {
-                            bottomVisible = true
-                            if initialViewportReady, store.authoritativeLoadCompleted {
-                                acknowledgeReadIfNeeded()
-                            }
-                        }
-                        .onDisappear { bottomVisible = false }
                 }
                 .padding(14)
                 // Long lines stay readable on wide screens instead of spanning them.
@@ -2515,6 +2506,13 @@ struct ModemDeckConversationView: View {
             }
             .defaultScrollAnchor(initialUnread == nil ? .bottom : .top, for: .initialOffset)
             .scrollPosition($position)
+            // A lazy stack lays out its end, and tells it to appear, a page before it comes into view (iOS 27.3).
+            .onScrollGeometryChange(for: Bool.self) { page in
+                page.visibleRect.maxY > page.contentSize.height - ModemDeckLayout.controlHitSize
+            } action: { _, visible in
+                bottomVisible = visible
+                if visible, initialViewportReady, store.authoritativeLoadCompleted { acknowledgeReadIfNeeded() }
+            }
             // A lazy stack needs a layout pass to resolve message heights.
             // Keep its initial offset correction out of the visible UI.
             .opacity(initialViewportReady || store.messages.isEmpty ? 1 : 0)
