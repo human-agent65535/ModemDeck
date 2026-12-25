@@ -14,7 +14,7 @@ import ApplicationUpdateBar from './ApplicationUpdateBar.vue'
 const { t } = useI18n()
 const host = ref<HTMLElement | null>(null)
 
-// Whatever is in this corner of the page ends above the notices, by 12px as they do above its edge.
+// What stands in this corner of the page ends 12px above the notices, which stand 12px above its edge.
 const resizing = new ResizeObserver(([entry]) => {
   const height = entry?.contentRect.height
   document.documentElement.style.setProperty('--notice-room', height ? `${height + 24}px` : '0px')
