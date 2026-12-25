@@ -209,6 +209,7 @@ function selectOption(option: SelectorOption): void {
       'is-filtered': filterMode && Boolean(selectedLine),
       'is-all': isAllSelected
     }"
+    :style="toneStyle(selectedLine)"
   >
     <span :id="labelID" class="line-selector__label">{{ resolvedLabel }}</span>
     <button
@@ -486,7 +487,7 @@ function selectOption(option: SelectorOption): void {
   grid-template-columns: 1fr;
   gap: 0;
   padding: var(--space-1);
-  background: var(--surface-subtle);
+  background: transparent;
   border-color: transparent;
   border-radius: var(--radius-sm);
 }

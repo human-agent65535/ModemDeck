@@ -32,7 +32,15 @@ withDefaults(
 }
 
 .workspace-list-header__title {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
   margin-right: auto;
+}
+
+.workspace-list-header__title span {
+  color: var(--faint);
+  font-size: var(--text-xs);
 }
 
 @media (max-width: 640px) {

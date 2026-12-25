@@ -842,20 +842,9 @@ strong {
   padding: 0 20px;
 }
 
-.pane-header > div {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-}
-
 .pane-header h1 {
   font-size: var(--text-title);
   line-height: 1.2;
-}
-
-.pane-header span {
-  color: var(--faint);
-  font-size: var(--text-xs);
 }
 
 .pane-search {
