@@ -249,7 +249,7 @@ async function addToContact(): Promise<void> {
     size="medium"
     surface-class="quick-contact-dialog"
     :label="t('contacts.addExisting')"
-    initial-focus='input[aria-label]'
+    initial-focus='input[type="search"]'
     @close="closeAdd"
   >
     <div class="quick-contact-dialog">
