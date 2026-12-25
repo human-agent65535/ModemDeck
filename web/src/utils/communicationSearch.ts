@@ -8,7 +8,7 @@ import TinyPinyin from 'tiny-pinyin'
 export type CommunicationQuery = {
   /** As typed, trimmed and in lower case; empty means no search. */
   text: string
-  /** The plain letters and digits typed for a name, to be compared with pinyin and initials. */
+  /** With a plain letter in it, all of it in pinyin; without one, a name is only compared as written. */
   letters: string
   /** The digits typed for a number. */
   digits: string
@@ -21,17 +21,27 @@ export function searchesByName(value: string): boolean {
 
 export function communicationQuery(value: string): CommunicationQuery {
   const text = value.trim().toLocaleLowerCase()
-  const named = searchesByName(text)
   return {
     text,
-    letters: named ? withoutMarks(text).replace(/[^a-z0-9]/g, '') : '',
-    digits: named ? '' : text.replace(/\D/g, '')
+    letters: /[a-z]/.test(withoutMarks(text)) ? plainWords(text).join('') : '',
+    digits: searchesByName(text) ? '' : text.replace(/\D/g, '')
   }
 }
 
 /** Unicode does not take the stroke of the Vietnamese đ for a mark. */
 function withoutMarks(value: string): string {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('đ', 'd')
+}
+
+/** The words of a name in plain letters and digits, and each Chinese character as its pinyin. */
+function plainWords(name: string): string[] {
+  // Without collation data for Chinese the name is still searched as written.
+  const spaced = /\p{Script=Han}/u.test(name) && TinyPinyin.isSupported()
+    ? TinyPinyin.parse(name)
+        .map(token => (token.type === 2 ? ` ${token.target} ` : token.source))
+        .join('')
+    : name
+  return withoutMarks(spaced).split(/[^a-z0-9]+/).filter(Boolean)
 }
 
 type NameForms = {
@@ -47,13 +57,7 @@ const forms = new Map<string, NameForms>()
 export function nameForms(name: string): NameForms {
   const known = forms.get(name)
   if (known) return known
-  // Without collation data for Chinese the name is still searched as written.
-  const spaced = TinyPinyin.isSupported()
-    ? TinyPinyin.parse(name)
-        .map(token => (token.type === 2 ? ` ${token.target} ` : token.source))
-        .join('')
-    : name
-  const words = withoutMarks(spaced).split(/[^a-z0-9]+/).filter(Boolean)
+  const words = plainWords(name)
   const found = {
     written: name.toLocaleLowerCase(),
     suffixes: words.map((_, index) => words.slice(index).join('')),

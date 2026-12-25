@@ -14,7 +14,8 @@ const people = [
   ['林示例', '+1 202 555 0110'],
   ['Đặng Mẫu', '+1 202 555 0143'],
   ['示例2', '+1 202 555 0154'],
-  ['98号 样本', '+1 202 555 0165']
+  ['98号 样本', '+1 202 555 0165'],
+  ['测试20', '+1 202 555 0176']
 ]
 const everybody = people.map(([name]) => name)
 const finds = [
@@ -26,7 +27,14 @@ const finds = [
   ['dang', ['Đặng Mẫu']],
   ['ĐẶNG', ['Đặng Mẫu']],
   ['đm', ['Đặng Mẫu']],
+  // With a letter or a Chinese character in it, only names are compared, and digits with them.
   ['示例2', ['示例2']],
+  ['林示2', []],
+  ['林shi', ['林示例']],
+  ['号 样', ['98号 样本']],
+  // Digits by themselves go for numbers, and for names as they are written.
+  ['20', everybody],
+  ['4', ['Đặng Mẫu', '示例2']],
   ['98', ['98号 样本']],
   ['3', ['Đặng Mẫu']],
   ['555-0110', ['林示例']],
@@ -97,7 +105,9 @@ for (const [box, [Box, isList]] of Object.entries(boxes)) {
       await flushView()
       const names = findNodes(view.container, isList).flatMap(list => findNodes(list, node => node.props.role === 'option'))
         .map(option => people.find(([name]) => textOf(option).includes(name))[0])
-      assert.deepEqual(names.sort(), [...expected].sort(), typed)
+      // The search at the top lists the first four.
+      const listed = box.includes('top') ? expected.slice(0, 4) : expected
+      assert.deepEqual(names.sort(), [...listed].sort(), typed)
     }
   })
 }
