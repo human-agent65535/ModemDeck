@@ -12,6 +12,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
 	"github.com/human-agent65535/modemdeck/internal/auth"
 	"github.com/human-agent65535/modemdeck/internal/communication"
+	"github.com/human-agent65535/modemdeck/internal/runtimeevents"
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
 
@@ -312,10 +313,12 @@ func TestAppCallSettingsAndLinePolicyUseRevisionedWrites(t *testing.T) {
 			LineRevision:   3,
 		},
 	}
+	changes := runtimeevents.NewHub()
 	api, err := New(&fakeRepository{}, Options{
 		Communications:       &fakeCommunications{status: communicationStatusWithReject("line-1")},
 		DeviceConfigurations: configurations,
 		CallPolicies:         policies,
+		RuntimeEvents:        changes,
 		testPrincipal:        testAdmin,
 	})
 	if err != nil {
@@ -340,6 +343,9 @@ func TestAppCallSettingsAndLinePolicyUseRevisionedWrites(t *testing.T) {
 			policies.globalRevisionUpdate,
 			globalResponse.Body.String(),
 		)
+	}
+	if got := changes.Current().DataRevision; got != 1 {
+		t.Fatalf("other open pages heard of %d changes after do not disturb was turned on, want 1", got)
 	}
 	var globalBody map[string]any
 	if err := json.NewDecoder(globalResponse.Body).Decode(&globalBody); err != nil {
@@ -375,6 +381,9 @@ func TestAppCallSettingsAndLinePolicyUseRevisionedWrites(t *testing.T) {
 			configurations.applyRequest,
 			lineResponse.Body.String(),
 		)
+	}
+	if got := changes.Current().DataRevision; got != 2 {
+		t.Fatalf("other open pages heard of %d changes after a line was set to do not disturb, want 2", got)
 	}
 }
 
