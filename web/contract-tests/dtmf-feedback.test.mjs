@@ -92,11 +92,12 @@ test('dial and in-call keypads share a bottom-aligned interaction stage', async 
     source('../src/style.css')
   ])
 
-  assert.match(dialer, /class="dialer-keypad-stage"[\s\S]*class="keypad"/)
-  assert.match(
-    dialer,
-    /\.dialer-keypad-stage \{[\s\S]*flex: 1 1 311px;[\s\S]*align-items: flex-end;/
-  )
+  for (const place of [dialer, call]) assert.match(place, /class="keypad-stage [\w-]+"[\s\S]*class="keypad"/)
+  // The height that is left for them decides how large the keys are.
+  assert.match(styles, /\.keypad-stage \{[^}]*align-items: flex-end;[^}]*container-type: size;/)
+  assert.match(styles, /\.keypad-stage > \.keypad \{[^}]*--keypad-track-size: clamp\([^;]*100cqb/)
+  for (const place of [dialer, call]) assert.doesNotMatch(place, /--keypad-track-size:/)
+  assert.match(dialer, /\.dialer-keypad-stage \{\s*flex: 1 1 311px;/)
   assert.match(
     styles,
     /\.keypad-action-grid \{[\s\S]*min-height: 108px;[\s\S]*grid-template-columns: repeat\(3, var\(--keypad-track-size\)\);/
@@ -105,10 +106,7 @@ test('dial and in-call keypads share a bottom-aligned interaction stage', async 
     styles,
     /\.keypad-action-item \{[\s\S]*grid-template-rows: var\(--keypad-action-primary-size\) 14px;/
   )
-  assert.match(
-    call,
-    /\.call-surface__content\.is-dtmf-open \.call-surface__dtmf \{[\s\S]*margin-top: auto;/
-  )
+  assert.match(call, /\.call-surface__dtmf \{[^}]*margin-top: auto;/)
   assert.match(
     dialer,
     /class="dialer-primary-actions keypad-action-grid"[\s\S]*class="dialer-primary-action keypad-action-item"/

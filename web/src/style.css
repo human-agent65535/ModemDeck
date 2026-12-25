@@ -1850,6 +1850,34 @@ dd {
   letter-spacing: 0;
 }
 
+/* Here the keys are as large as the height that is left for them. */
+.keypad-stage {
+  --keypad-row-gap: 9px;
+
+  display: flex;
+  min-height: calc(4 * 32px + 3 * var(--keypad-row-gap));
+  align-items: flex-end;
+  justify-content: center;
+  container-type: size;
+}
+
+.keypad-stage > .keypad {
+  --keypad-track-size: clamp(32px, calc((100cqb - 3 * var(--keypad-row-gap)) / 4), 62px);
+
+  margin: 0;
+  row-gap: var(--keypad-row-gap);
+}
+
+.keypad-stage .keypad__key strong {
+  font-size: min(var(--text-display), calc(var(--keypad-track-size) * 0.46));
+}
+
+@media (max-height: 760px) {
+  .keypad-stage {
+    --keypad-row-gap: 6px;
+  }
+}
+
 .keypad-action-grid {
   display: grid;
   min-height: 108px;

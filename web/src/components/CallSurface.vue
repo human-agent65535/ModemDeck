@@ -609,18 +609,22 @@ onBeforeUnmount(() => {
             >
               {{ dtmfDigits }}
             </output>
-            <button
-              v-for="key in phoneKeypad"
-              :key="key.digit"
-              class="keypad__key"
-              :class="{ 'keypad__key--zero': key.digit === '0' }"
-              type="button"
-              :aria-label="t('calls.sendDigit', { digit: key.digit })"
-              @click="tone(key.digit)"
-            >
-              <strong>{{ key.digit }}</strong>
-              <small v-if="key.letters">{{ key.letters }}</small>
-            </button>
+            <div class="keypad-stage call-surface__keys">
+              <div class="keypad">
+                <button
+                  v-for="key in phoneKeypad"
+                  :key="key.digit"
+                  class="keypad__key"
+                  :class="{ 'keypad__key--zero': key.digit === '0' }"
+                  type="button"
+                  :aria-label="t('calls.sendDigit', { digit: key.digit })"
+                  @click="tone(key.digit)"
+                >
+                  <strong>{{ key.digit }}</strong>
+                  <small v-if="key.letters">{{ key.letters }}</small>
+                </button>
+              </div>
+            </div>
           </div>
         </Transition>
       </div>
@@ -1080,21 +1084,24 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
 }
 
+/* The pressed keys, and below them the keys at their full size, unless there is less room. */
 .call-surface__dtmf {
-  display: grid;
+  display: flex;
   width: var(--keypad-grid-width);
-  justify-content: space-between;
-  gap: 9px;
-  margin-top: 18px;
-  grid-template-columns: repeat(3, var(--keypad-track-size));
-  grid-template-rows: 38px repeat(4, var(--keypad-track-size));
+  flex: 0 1 322px;
+  flex-direction: column;
+  margin-top: auto;
+}
+
+.call-surface__keys {
+  flex: 1;
 }
 
 .call-surface__dtmf-display {
   display: block;
   width: 100%;
   min-height: 38px;
-  grid-column: 1 / -1;
+  margin-bottom: 9px;
   overflow-x: auto;
   color: var(--text);
   font-size: var(--text-xl);
@@ -1132,10 +1139,6 @@ onBeforeUnmount(() => {
 .call-surface__content.is-dtmf-open .call-surface__status {
   min-height: 42px;
   margin-top: 5px;
-}
-
-.call-surface__content.is-dtmf-open .call-surface__dtmf {
-  margin-top: auto;
 }
 
 .call-surface__primary-actions {
@@ -1281,10 +1284,8 @@ onBeforeUnmount(() => {
     display: none;
   }
 
-  .call-surface__dtmf {
-    --keypad-track-size: 56px;
-
-    grid-template-rows: 34px repeat(4, var(--keypad-track-size));
+  .call-surface__dtmf-display {
+    margin-bottom: 2px;
   }
 
   .call-surface__primary-actions {
@@ -1293,16 +1294,6 @@ onBeforeUnmount(() => {
 
     min-height: 96px;
     padding-block: 8px 10px;
-  }
-}
-
-@media (max-height: 620px) {
-  .call-surface__dtmf {
-    --keypad-track-size: 46px;
-  }
-
-  .call-surface__dtmf .keypad__key strong {
-    font-size: var(--text-lg);
   }
 }
 

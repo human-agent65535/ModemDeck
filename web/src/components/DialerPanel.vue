@@ -816,7 +816,7 @@ onBeforeUnmount(() => {
               </p>
               <p v-if="callState.error" class="field-error">{{ callState.error }}</p>
 
-              <div class="dialer-keypad-stage">
+              <div class="keypad-stage dialer-keypad-stage">
                 <div class="keypad" role="group" :aria-label="t('dialer.keypad')">
                   <button
                     v-for="key in phoneKeypad"
@@ -1281,31 +1281,13 @@ onBeforeUnmount(() => {
 
 /* The keys are as large as the height allows, and stay below whatever is written above. */
 .dialer-keypad-stage {
-  --keypad-row-gap: 9px;
-
-  display: flex;
-  min-height: 146px;
   flex: 1 1 311px;
-  align-items: flex-end;
-  justify-content: center;
   padding: 24px 0 12px;
-  container-type: size;
-}
-
-.dialer-keypad-stage > .keypad {
-  --keypad-track-size: clamp(32px, calc((100cqb - 3 * var(--keypad-row-gap)) / 4), 62px);
-
-  margin: 0;
-  row-gap: var(--keypad-row-gap);
 }
 
 .dialer-keypad-stage .keypad__key {
   touch-action: manipulation;
   user-select: none;
-}
-
-.dialer-keypad-stage .keypad__key strong {
-  font-size: min(var(--text-display), calc(var(--keypad-track-size) * 0.46));
 }
 
 .dialer-primary-actions {
@@ -1440,10 +1422,6 @@ onBeforeUnmount(() => {
 
   .dialer-number-entry :deep(.suggest-input__field) {
     height: 54px;
-  }
-
-  .dialer-keypad-stage {
-    --keypad-row-gap: 6px;
   }
 
   .dialer-primary-actions {
