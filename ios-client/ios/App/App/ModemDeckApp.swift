@@ -503,7 +503,7 @@ private struct ModemDeckTrailingBarColumnKey: EnvironmentKey {
     static let defaultValue = false
 }
 
-private struct ModemDeckKeyboardShownKey: EnvironmentKey {
+private struct ModemDeckKeyboardUndockedKey: EnvironmentKey {
     static let defaultValue = false
 }
 
@@ -547,9 +547,10 @@ extension EnvironmentValues {
         set { self[ModemDeckTrailingBarColumnKey.self] = newValue }
     }
 
-    var modemDeckKeyboardShown: Bool {
-        get { self[ModemDeckKeyboardShownKey.self] }
-        set { self[ModemDeckKeyboardShownKey.self] = newValue }
+    /// The keyboard floats, or is one without any height.
+    var modemDeckKeyboardUndocked: Bool {
+        get { self[ModemDeckKeyboardUndockedKey.self] }
+        set { self[ModemDeckKeyboardUndockedKey.self] = newValue }
     }
 
     /// Settings opens from a button at the leading edge of each top-level page, which lets the
@@ -752,15 +753,15 @@ extension View {
     }
 }
 
-/// Without a keyboard on screen a page leaves no space for one. iPadOS 27.3 does: when the device is
-/// turned after typing it announces a keyboard of height zero, and a page that is first shown then
-/// keeps the height of the one that was up before.
+/// Only a keyboard at the bottom edge takes space from a page. iPadOS 27.3 also gives space to one that
+/// floats and, after typing and then turning the iPad, when it announces a keyboard of height zero, to
+/// the one that is gone: pages ended in a blank block, with the composer or the call above it.
 private struct ModemDeckKeyboardSpace: ViewModifier {
-    @Environment(\.modemDeckKeyboardShown) private var keyboardShown
+    @Environment(\.modemDeckKeyboardUndocked) private var keyboardUndocked
 
     func body(content: Content) -> some View {
         content
-            .ignoresSafeArea(.keyboard, edges: keyboardShown ? [] : .bottom)
+            .ignoresSafeArea(.keyboard, edges: keyboardUndocked ? .bottom : [])
             .background(Color.mdBackground)
     }
 }
@@ -1048,7 +1049,8 @@ private struct ModemDeckWorkspaceShell: View {
     @State private var showingDialer: Bool
     @State private var shownDialRequest = 0
     @State private var showingSettings = false
-    @State private var keyboardShown = false
+    @State private var keyboardSeen = false
+    @State private var keyboardUndocked = false
     @Environment(\.colorScheme) private var colorScheme
     private let badges: ModemDeckSectionBadgeSource
 
@@ -1062,11 +1064,13 @@ private struct ModemDeckWorkspaceShell: View {
         tabs
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.mdBackground.ignoresSafeArea())
-        .environment(\.modemDeckKeyboardShown, keyboardShown)
+        .environment(\.modemDeckKeyboardUndocked, keyboardUndocked)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
             guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
                   let screen = notification.object as? UIScreen else { return }
-            keyboardShown = !frame.isEmpty && screen.bounds.intersects(frame)
+            // An iPad announces an empty keyboard when the app starts, before any page made space for one.
+            if !frame.isEmpty { keyboardSeen = true }
+            keyboardUndocked = keyboardSeen && (frame.isEmpty || frame.maxY < screen.bounds.maxY)
         }
         .sheet(isPresented: $showingDialer) {
             ModemDeckDialerPanel(controller: controller, close: { showingDialer = false })
