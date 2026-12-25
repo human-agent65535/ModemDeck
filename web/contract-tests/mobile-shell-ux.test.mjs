@@ -141,7 +141,7 @@ test('mobile shell removes duplicate global search and compacts page toolbars', 
     listHeader,
     /@media \(max-width: 640px\)[\s\S]*\.workspace-list-header\.workspace-list-header--compact-hidden \{\s*display: none;/
   )
-  assert.doesNotMatch(styles, /\.pane-header:not\(:has/)
+  assert.doesNotMatch(styles, /\.workspace-list-header:not\(:has/)
   assert.match(
     styles,
     /@media \(max-width: 640px\)[\s\S]*\.search-field input \{\s*font-size: var\(--text-md\);/

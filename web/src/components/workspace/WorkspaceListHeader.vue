@@ -13,7 +13,7 @@ withDefaults(
 
 <template>
   <header
-    class="pane-header workspace-list-header"
+    class="workspace-list-header"
     :class="`workspace-list-header--compact-${compactMode}`"
   >
     <div class="workspace-list-header__title">
@@ -26,9 +26,18 @@ withDefaults(
 
 <style scoped>
 .workspace-list-header {
-  justify-content: flex-start;
+  display: flex;
+  min-height: 60px;
+  flex: 0 0 60px;
+  align-items: center;
   gap: var(--detail-action-gap);
+  padding: 0 20px;
   container-type: inline-size;
+}
+
+.workspace-list-header h1 {
+  font-size: var(--text-title);
+  line-height: 1.2;
 }
 
 .workspace-list-header__title {

@@ -22,6 +22,7 @@ import StatePanel from '../components/StatePanel.vue'
 import PageContentFrame from '../components/PageContentFrame.vue'
 import SettingsAsyncBoundary from '../components/settings/SettingsAsyncBoundary.vue'
 import SettingsContentTransition from '../components/settings/SettingsContentTransition.vue'
+import WorkspaceListHeader from '../components/workspace/WorkspaceListHeader.vue'
 import {
   SETTINGS_SECTION_ORDER,
   SETTINGS_SECTION_TEXT,
@@ -262,7 +263,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="workspace settings-workspace" :class="{ 'has-selection': selectedSection }">
     <aside class="list-pane settings-list-pane">
-      <header class="pane-header"><h1>{{ t('settings.title') }}</h1></header>
+      <WorkspaceListHeader :title="t('settings.title')" compact-mode="hidden" />
       <div class="item-list settings-list">
         <section
           v-for="group in sectionGroups"

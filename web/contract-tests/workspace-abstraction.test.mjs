@@ -51,7 +51,7 @@ test('communication pages use one master-detail and header system', async () => 
   assert.doesNotMatch(dashboard, /\.dashboard-contact-actions \.icon-button \{/)
   assert.doesNotMatch(
     dashboard,
-    /\.dashboard-activity-pane > \.pane-header/
+    /\.dashboard-activity-pane > \.workspace-list-header/
   )
 })
 
@@ -81,7 +81,7 @@ test('workspace primitives own action sizing, priority, and transition timing', 
   assert.match(master, /'is-batch-selecting': batchSelecting/)
   assert.match(master, /'is-embedded': embedded/)
   assert.match(master, /<aside v-if="!embedded" class="list-pane"/)
-  assert.match(listHeader, /class="pane-header workspace-list-header"/)
+  assert.match(listHeader, /class="workspace-list-header"/)
   assert.match(listHeader, /<slot name="actions" \/>/)
   assert.match(listHeader, /compactMode\?: 'default' \| 'hidden' \| 'floating-action'/)
   assert.match(
