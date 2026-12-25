@@ -1,12 +1,6 @@
 import { reactive, watch } from 'vue'
-import type { SendMessageInput } from '../api/types'
 import type { MessageComposeContext } from '../router/messageRoute'
 import { isAuthenticated } from './session'
-
-export type DraftRequest = {
-  input: Readonly<SendMessageInput & { request_id: string }>
-  mayHaveBeenSubmitted: boolean
-}
 
 export type Draft = {
   id: number
@@ -21,33 +15,15 @@ export type Draft = {
   recipientSourceLineID: string
   contextLineKey: string
   lineChosen: boolean
-  revision: number
-  // How many composers show it. A page can open before the one it replaces is gone.
-  shown: number
-  error: string
-  // One idempotency key per outgoing message: a retry of the same message
-  // reuses it so the server replays an accepted send instead of sending twice.
-  request: DraftRequest | null
-  sending: MessageSend | null
+  // Where a new message went. Its page keeps to this line and number until another is chosen.
+  sentTo: { lineID: string; number: string } | null
 }
 
-export type MessageComposerPresentation = Readonly<{
-  draftID: number
-  revision: number
-  visit: number
-}>
-
-export type MessageSend = MessageComposerPresentation & Readonly<{
-  input: Readonly<SendMessageInput>
-}>
-
 /**
- * Drafts and the messages on their way belong to the session, not to the page
- * showing them: leaving it must neither lose the text nor hide a failed send.
+ * Drafts belong to the session, not to the page showing them: leaving it must not lose the text.
  */
 export const threadDrafts = new Map<string, Draft>()
 export const composeDrafts = new Map<string, Draft>()
-export const sends = new Map<MessageSend, Draft>()
 let nextID = 0
 
 export function createDraft(
@@ -59,8 +35,7 @@ export function createDraft(
     id: ++nextID, threadKey, composeKey, text: '',
     recipient: context.recipient, recipientContactID: '', lineID: '',
     recipientName: context.name, recipientSourceLineID: '',
-    contextLineKey: context.lineKey, lineChosen: false,
-    revision: 0, shown: 0, error: '', request: null, sending: null
+    contextLineKey: context.lineKey, lineChosen: false, sentTo: null
   })
   if (composeKey === null) threadDrafts.set(threadKey, draft)
   else composeDrafts.set(composeKey, draft)
@@ -75,7 +50,6 @@ export function forgetDraft(draft: Draft): void {
 export function resetMessageDrafts(): void {
   threadDrafts.clear()
   composeDrafts.clear()
-  sends.clear()
 }
 
 // The session does not reset this store itself: that would load it at startup.

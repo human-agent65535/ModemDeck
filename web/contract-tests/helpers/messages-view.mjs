@@ -1,52 +1,50 @@
-import { readFile } from 'node:fs/promises'
-import vm from 'node:vm'
-import ts from 'typescript'
-import { compileScript, parse } from 'vue/compiler-sfc'
-import { createRenderer, h, nextTick, reactive } from 'vue'
+import assert from 'node:assert/strict'
+import { h, nextTick, reactive } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { gateway } from '../../src/api/client.ts'
 import { createFixtureGateway } from '../../src/api/fixture.ts'
 import { i18n } from '../../src/i18n/index.ts'
 import { messageThreadRoute } from '../../src/router/messageRoute.ts'
 import { resetMessageDrafts } from '../../src/state/messageDrafts.ts'
+import { resetOutgoingMessages } from '../../src/state/outgoingMessages.ts'
 import { resetWorkspaceState } from '../../src/state/workspace.ts'
+import {
+  createTestRenderer, findNodes, hasClass, loadComponent, renderAllSlots, textOf
+} from './component-harness.mjs'
 
-// Compile the complete production setup, including every watcher and lifecycle
-// hook. Only visual child components and the browser surface are substituted;
-// routing, composer state, workspace reconciliation and API errors are real.
-const viewURL = new URL('../../src/views/MessagesView.vue', import.meta.url)
-const { descriptor } = parse(await readFile(viewURL, 'utf8'))
-const script = compileScript(descriptor, { id: 'messages-test', genDefaultAs: 'Component' }).content
-const ast = ts.createSourceFile('messages.ts', script, ts.ScriptTarget.Latest, true)
-const bindings = {
+// The complete production page with its setup, template, watchers and lifecycle, and the parts
+// of it that decide what a conversation and a list row show. Only the browser surface and the
+// remaining child components are substituted; routing, composer state, workspace reconciliation
+// and API errors are real.
+const source = path => new URL(`../../src/${path}`, import.meta.url)
+const globals = {
   window: { addEventListener() {}, removeEventListener() {} },
   document: { visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {} }
 }
-for (const node of ast.statements.filter(ts.isImportDeclaration)) {
-  const clause = node.importClause
-  if (!clause || clause.isTypeOnly) continue
-  const specifier = node.moduleSpecifier.text
-  const visual = specifier.endsWith('.vue') || specifier === '@lucide/vue'
-  const module = visual ? {} : await import(specifier.startsWith('.')
-    ? new URL(specifier + '.ts', viewURL).href : specifier)
-  if (clause.name) bindings[clause.name.text] = visual ? {} : module.default
-  for (const item of clause.namedBindings?.elements || []) {
-    if (!item.isTypeOnly) bindings[item.name.text] = visual ? {} : module[item.propertyName?.text || item.name.text]
+// More messages than fit the screen.
+const scrolled = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 }
+const Component = await loadComponent(source('views/MessagesView.vue'), {
+  exposeSetup: true,
+  globals,
+  components: {
+    '../components/ContactSuggestInput.vue': {
+      props: ['modelValue'],
+      emits: ['update:modelValue'],
+      setup: (props, { emit }) => () => h('input', {
+        role: 'combobox', value: props.modelValue, onInput: value => emit('update:modelValue', value)
+      })
+    },
+    '../components/MessageThreadListItem.vue': await loadComponent(source('components/MessageThreadListItem.vue')),
+    '../components/skeletons/LoadingSkeletonBoundary.vue': await loadComponent(
+      source('components/skeletons/LoadingSkeletonBoundary.vue')
+    ),
+    '../components/workspace/WorkspaceDetailHeader.vue': renderAllSlots,
+    '../components/workspace/WorkspaceDetailPane.vue': await loadComponent(
+      source('components/workspace/WorkspaceDetailPane.vue')
+    ),
+    '../components/workspace/WorkspaceListHeader.vue': renderAllSlots,
+    '../components/workspace/WorkspaceMasterDetail.vue': renderAllSlots
   }
-}
-const body = ast.statements.filter(node => !ts.isImportDeclaration(node)).map(node => node.getText(ast)).join('\n')
-const Component = vm.runInNewContext(ts.transpileModule(body, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-}).outputText + '\nComponent', bindings)
-Component.render = () => null
-
-const renderer = createRenderer({
-  createElement: tag => ({ tag, children: [] }),
-  createText: text => ({ text }), createComment: text => ({ text }),
-  insert(child, parent) { child.parent = parent; parent.children.push(child) },
-  remove(child) { child.parent.children = child.parent.children.filter(item => item !== child) },
-  setText(node, text) { node.text = text }, setElementText(node, text) { node.text = text },
-  parentNode: node => node.parent, nextSibling: () => null, patchProp() {}
 })
 
 export async function flushView() {
@@ -56,9 +54,14 @@ export async function flushView() {
   await nextTick()
 }
 
-export async function mountMessagesView(t, initialProps = {}) {
+function resetMessages() {
   resetWorkspaceState()
   resetMessageDrafts()
+  resetOutgoingMessages()
+}
+
+export async function mountMessagesView(t, initialProps = {}) {
+  resetMessages()
   const original = { ...gateway }
   const fixture = createFixtureGateway()
   const bootstrap = await fixture.getBootstrap()
@@ -66,12 +69,12 @@ export async function mountMessagesView(t, initialProps = {}) {
   const meta = { limit: 100, has_more: false, next_cursor: '' }
   const threads = ['A', 'B'].map((key, i) => ({
     key, line_id: lineID, peer: `+1202555010${i + 1}`,
-    last_timestamp: '2026-10-17T00:00:00Z', last_content: 'older',
+    last_timestamp: '2026-10-17T00:00:00Z', last_content: 'older', last_type: 2,
     last_message_id: String(i + 1), unread_count: 0, marked_unread: false, favorite: false
   }))
   const messages = new Map(threads.map(thread => [thread.peer, [{
     id: thread.last_message_id, line_id: lineID, peer: thread.peer,
-    direction: 'outgoing', content: 'older', timestamp: thread.last_timestamp
+    direction: 'outgoing', content: 'older', timestamp: thread.last_timestamp, delivery_status: 'delivered'
   }]]))
   const sends = []
   const requests = []
@@ -89,39 +92,62 @@ export async function mountMessagesView(t, initialProps = {}) {
     return { items: [...(messages.get(query.peer) || [])], meta }
   }
   gateway.markThreadRead = async () => {}
-  gateway.sendMessage = input => new Promise((resolve, reject) => {
-    sends.push({ input, reject, complete() {
-      const message = {
-        id: String(100 + sends.length), line_id: input.line_id, peer: input.to,
-        content: input.content, direction: 'outgoing', timestamp: '2026-10-18T00:00:00Z'
+  // What the server does with an SMS that the modem has taken, once per request.
+  function store(input) {
+    const peer = input.to.replace(/[^+\d]/g, '')
+    const stored = messages.get(peer)?.find(message => message.request_id === input.request_id)
+    if (stored) return stored
+    const message = {
+      id: String(100 + sends.findIndex(send => send.input === input) + 1),
+      request_id: input.request_id, line_id: input.line_id, peer,
+      content: input.content, direction: 'outgoing', timestamp: '2026-10-18T00:00:00Z',
+      delivery_status: 'submitted'
+    }
+    messages.set(peer, [...(messages.get(peer) || []), message])
+    let thread = threads.find(item => item.peer === peer && item.line_id === input.line_id)
+    if (!thread) {
+      thread = {
+        key: `new-${peer}`, line_id: input.line_id, peer,
+        unread_count: 0, marked_unread: false, favorite: false
       }
-      messages.set(input.to, [...(messages.get(input.to) || []), message])
-      const thread = threads.find(item => item.peer === input.to && item.line_id === input.line_id)
-      if (thread) Object.assign(thread, { last_content: message.content, last_timestamp: message.timestamp })
-      resolve(message)
-    } })
+      threads.unshift(thread)
+    }
+    Object.assign(thread, {
+      last_message_id: message.id, last_content: message.content, last_type: 2,
+      last_delivery_status: 'submitted', last_timestamp: message.timestamp
+    })
+    return message
+  }
+  gateway.sendMessage = input => new Promise((resolve, reject) => {
+    sends.push({ input, reject, store: () => store(input), complete: () => resolve(store(input)) })
   })
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { name: 'messages', path: '/messages/:threadRef?', component: {} }
+    { name: 'messages', path: '/messages/:threadRef?', component: {} },
+    { name: 'dashboard', path: '/', component: {} }
   ] })
   // The router forgets its place when the last app using it unmounts.
-  let location = messageThreadRoute('A')
+  let location = initialProps.embeddedCompose || initialProps.embeddedThreadKey
+    ? { name: 'dashboard' }
+    : messageThreadRoute('A')
   const events = []
   const props = reactive(initialProps)
-  const viewport = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 }
+  let container
   let app
+  const nodes = predicate => findNodes(container, predicate)
+  const button = label => nodes(node => node.tag === 'button' &&
+    [node.props['aria-label'], node.props.title, textOf(node).trim()].includes(label))[0]
   const view = {
-    state: null, props, router, events, sends, requests, network, threads, messages, meta, viewport,
+    state: null, props, router, events, sends, requests, network, threads, messages, meta,
     async mount() {
       await router.push(location)
-      app = renderer.createApp({ render: () => h(Component, {
+      container = { children: [], props: {} }
+      app = createTestRenderer(scrolled).createApp({ render: () => h(Component, {
         ...props, onSent: key => events.push(['sent', key]), onClose: () => events.push(['close'])
       }) })
       app.use(router)
       app.use(i18n)
-      app.mount({ children: [] })
+      app.mount(container)
       view.state = app._instance.subTree.component.setupState
-      view.state.messagesViewport = viewport
       await flushView()
     },
     unmount() {
@@ -131,9 +157,49 @@ export async function mountMessagesView(t, initialProps = {}) {
       app = undefined
     },
     async open(key) { await router.push(messageThreadRoute(key)); await flushView() },
-    readOlder() { viewport.scrollTop = 100; view.state.onMessagesScroll() }
+    get viewport() { return nodes(node => hasClass(node, 'messages-scroll'))[0] },
+    readOlder() { view.viewport.scrollTop = 100; view.state.onMessagesScroll() },
+    /** The field a message is written in. */
+    get input() { return nodes(node => node.tag === 'textarea')[0] },
+    async write(text) {
+      const { input } = view
+      input.value = text
+      input.dispatchEvent({ type: 'input', target: input })
+      await flushView()
+    },
+    async address(number) {
+      nodes(node => node.props.role === 'combobox')[0].props.onInput(number)
+      await flushView()
+    },
+    get recipient() { return nodes(node => node.props.role === 'combobox')[0]?.props.value },
+    offers: label => Boolean(button(label)),
+    async press(label) {
+      const target = button(label)
+      assert.ok(target, `there is a button “${label}”`)
+      assert.ok(!target.props.disabled, `“${label}” can be pressed`)
+      target.props.onClick({})
+      await flushView()
+    },
+    async send(text) {
+      await view.write(text)
+      await view.press(i18n.global.t('messages.send'))
+    },
+    /** Each bubble's text with all that stands beside it, but for the time. */
+    bubbles: () => nodes(node => hasClass(node, 'message-row')).map(row => {
+      const [content] = findNodes(row, node => node.tag === 'p')
+      const beside = row.children.map(textOf).join(' ').replace(textOf(content), '')
+        .replace(/\d{1,2}:\d{2}(?:\s?[AP]M)?/i, '').replace(/[\s·]+/g, ' ').trim()
+      return [textOf(content), beside].filter(Boolean).join(' | ')
+    }),
+    /** What a conversation's row in the list says below the name. */
+    preview: key => textOf(findNodes(
+      nodes(node => hasClass(node, 'list-item--thread'))[
+        view.state.filteredThreads.findIndex(thread => thread.key === key)
+      ],
+      node => hasClass(node, 'message-thread-meta')
+    )[0])
   }
-  t.after(() => { view.unmount(); Object.assign(gateway, original); resetWorkspaceState(); resetMessageDrafts() })
+  t.after(() => { view.unmount(); Object.assign(gateway, original); resetMessages() })
   await view.mount()
   return view
 }

@@ -54,8 +54,7 @@ test('primary routes keep their final frame and use structure-specific skeletons
     devices,
     diagnostics,
     settingsShapes,
-    preview,
-    styles
+    preview
   ] = await Promise.all([
     source('../src/views/DashboardView.vue'),
     source('../src/views/ContactsView.vue'),
@@ -66,8 +65,7 @@ test('primary routes keep their final frame and use structure-specific skeletons
     source('../src/components/DeviceConfigurationPanel.vue'),
     source('../src/components/DiagnosticsPanel.vue'),
     source('../src/components/settings/settingsSkeleton.ts'),
-    source('../src/composables/useSkeletonPreview.ts'),
-    source('../src/style.css')
+    source('../src/composables/useSkeletonPreview.ts')
   ])
 
   for (const route of [dashboard, contacts, messages, calls, recordings, traffic]) {
@@ -90,12 +88,12 @@ test('primary routes keep their final frame and use structure-specific skeletons
   assert.match(settingsShapes, /case 'connectivity':\s*return 'connectivity'/)
   assert.match(preview, /fixtureMode/)
   assert.match(preview, /query\.get\('skeleton'\) === '1'/)
-  assert.match(section(styles, '.messages-scroll {', '\n}'), /display:\s*flex/)
+  assert.match(section(messages, '.messages-scroll {', '\n}'), /display:\s*flex/)
   assert.match(
-    section(styles, '.messages-scroll {', '\n}'),
+    section(messages, '.messages-scroll {', '\n}'),
     /flex-direction:\s*column/
   )
-  assert.match(section(styles, '.message-stack {', '\n}'), /margin-top:\s*auto/)
+  assert.match(section(messages, '.message-stack {', '\n}'), /margin-top:\s*auto/)
 })
 
 test('settings initial barriers cover every resource before revealing content', async () => {

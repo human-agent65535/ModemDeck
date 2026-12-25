@@ -2168,6 +2168,10 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       const q = normalizedQuery(query)
       return fixturePage(
         threads
+          .map(thread => {
+            const last = messagesByThread[thread.key]?.at(-1)
+            return { ...thread, last_type: last?.type, last_delivery_status: last?.delivery_status }
+          })
           .filter(
             thread =>
               !q ||
@@ -2289,6 +2293,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       }
       const message: Message = {
         id: String(sequence),
+        request_id: input.request_id,
         line_id: thread.line_id,
         peer: input.to,
         direction: 'outgoing',

@@ -649,6 +649,9 @@ export type MessageThread = {
   last_message_id: string
   last_timestamp: string
   last_content?: string
+  /** 1 was received, 2 was sent. Missing where the server does not tell. */
+  last_type?: 1 | 2
+  last_delivery_status?: MessageDeliveryStatus
   unread_count: number
   first_unread_message_id?: string
   marked_unread: boolean
@@ -659,6 +662,7 @@ export type MessageDeliveryStatus = '' | 'submitted' | 'delivered' | 'failed'
 
 export type Message = {
   id: string
+  request_id?: string
   line_id: string
   peer: string
   direction: CallDirection
@@ -757,7 +761,6 @@ export type RecordingIdentity = {
 }
 
 export type SendMessageInput = {
-  thread_key?: string
   request_id?: string
   line_id: string
   to: string

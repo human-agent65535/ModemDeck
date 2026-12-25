@@ -489,8 +489,7 @@ test('communication notifications share one explicit browser preference', async 
     calls,
     shell,
     workspace,
-    messages,
-    styles
+    messages
   ] = await Promise.all([
     readFile(new URL('../src/state/messageRuntime.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/state/runtimeEvents.ts', import.meta.url), 'utf8'),
@@ -502,8 +501,7 @@ test('communication notifications share one explicit browser preference', async 
     readFile(new URL('../src/state/call.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/components/AppShell.vue', import.meta.url), 'utf8'),
     readFile(new URL('../src/state/workspace.ts', import.meta.url), 'utf8'),
-    readFile(new URL('../src/views/MessagesView.vue', import.meta.url), 'utf8'),
-    readFile(new URL('../src/style.css', import.meta.url), 'utf8')
+    readFile(new URL('../src/views/MessagesView.vue', import.meta.url), 'utf8')
   ])
 
   assert.match(runtime, /gateway\.subscribeMessageEvents\(/)
@@ -579,9 +577,9 @@ test('communication notifications share one explicit browser preference', async 
   assert.match(messages, /document\.visibilityState === 'visible'/)
   assert.match(messages, /document\.hasFocus\(\)/)
   assert.match(messages, /viewportAtBottom\.value/)
-  assert.match(messages, /recentIncomingMessageIDs\[message\.id\]/)
-  assert.match(messages, /`message-row--\$\{message\.direction\}`/)
-  assert.match(styles, /\.message-row--incoming\s*\{[^}]*justify-content: flex-start/s)
-  assert.match(styles, /\.message-row--outgoing\s*\{[^}]*justify-content: flex-end/s)
+  assert.match(messages, /recentIncomingMessageIDs\[entry\.message\.id\]/)
+  assert.match(messages, /`message-row--\$\{entry\.direction\}`/)
+  assert.match(messages, /\.message-row--incoming\s*\{[^}]*align-items: flex-start/s)
+  assert.match(messages, /\.message-row--outgoing\s*\{[^}]*align-items: flex-end/s)
   assert.match(messages, /prefers-reduced-motion: reduce/)
 })

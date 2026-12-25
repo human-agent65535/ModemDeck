@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { bootstrapResource, refreshThreads } from '../src/state/workspace.ts'
+import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
 
 const messagesView = new URL('../src/views/MessagesView.vue', import.meta.url)
 const workspace = new URL('../src/state/workspace.ts', import.meta.url)
@@ -30,30 +32,33 @@ test('existing conversations stay pinned to their original line', async () => {
   )
 })
 
-test('sending an existing conversation uses its original line identity', async () => {
-  const source = await readFile(messagesView, 'utf8')
+test('a reply goes out from the line of its conversation, or not at all', async t => {
+  const page = await mountMessagesView(t)
+  const { lines } = bootstrapResource.data
+  const [, second] = lines
+  const [, thread] = page.threads
+  thread.line_id = second.id
+  await refreshThreads()
+  await page.open('B')
+  await page.send('reply')
+  assert.deepEqual(page.sends.map(({ input }) => [input.line_id, input.to]), [[second.id, thread.peer]])
 
-  assert.match(
-    source,
-    /const activeLine = computed\(\(\) =>[\s\S]*attachedLineForKey\(selectedThread\.value\.line_id\)/
-  )
-  assert.match(
-    source,
-    /return messageThreadUsesLine\(thread, line\) \? thread\.key : undefined/
-  )
-  assert.match(source, /thread_key: replyKey/)
-  assert.match(source, /const replyKey = replyThreadKey\.value/)
-  assert.match(source, /line_id: activeLineID\.value/)
-  assert.doesNotMatch(source, /activeICCID|iccid:/)
-  assert.match(source, /to: activeRecipient\.value/)
-  assert.match(source, /const sentThread = result\.thread/)
-  assert.match(source, /sentThread\.key !== replyKey/)
-  assert.match(
-    source,
-    /router\.replace\([\s\S]*messageThreadRoute\(sentThread\.key, messageFilterQuery\(\)\)[\s\S]*\)/
-  )
-  assert.doesNotMatch(source, /`\$\{sent\.iccid\}\|\$\{sent\.peer\}`/)
-  assert.doesNotMatch(source, /thread_key: selectedThread\.value\?\.key/)
+  bootstrapResource.data.lines = lines.filter(line => line !== second)
+  await page.write('and another')
+  await assert.rejects(page.press('Send'), /can be pressed/)
+})
+
+test('Enter sends, while Shift+Enter and an input method keep writing', async t => {
+  const page = await mountMessagesView(t)
+  await page.write('hello')
+  const enter = async event => {
+    page.input.props.onKeydown({ key: 'Enter', preventDefault() {}, ...event })
+    await flushView()
+  }
+  for (const event of [{ shiftKey: true }, { isComposing: true }, { keyCode: 229 }]) await enter(event)
+  assert.equal(page.sends.length, 0)
+  await enter({})
+  assert.deepEqual(page.sends.map(send => send.input.content), ['hello'])
 })
 
 test('message loads and post-send reconciliation use backend line identity', async () => {
@@ -84,7 +89,6 @@ test('new messages retain contact preference then global default resolution', as
   assert.match(source, /if \(composingNew\.value\) lineSelectionOverridden\.value = true/)
   assert.match(source, /function chooseRecipient[\s\S]*?syncComposeLine\(\)/)
   assert.doesNotMatch(source, /function chooseRecipient[\s\S]*?syncComposeLine\(true\)/)
-  assert.match(source, /findRecipientThread\(/)
   assert.match(source, /messageReturnRoute\(composeReturnThreadKey\)/)
   assert.match(
     source,
@@ -93,13 +97,11 @@ test('new messages retain contact preference then global default resolution', as
   assert.doesNotMatch(source, /'mobile-back'|t\('messages\.back'\)/)
 })
 
-test('message composer uses explicit send and newline keyboard semantics', async () => {
+test('the field for a message grows with its text', async () => {
   const source = await readFile(messagesView, 'utf8')
 
   assert.match(source, /const composerInput = ref<HTMLTextAreaElement \| null>\(null\)/)
   assert.match(source, /function resizeComposer\(\): void[\s\S]*?input\.style\.height = 'auto'/)
   assert.match(source, /resizeComposer\(\)[\s\S]*?input\.style\.overflowY = input\.scrollHeight > maxHeight \? 'auto' : 'hidden'/)
-  assert.match(source, /function handleComposerKeydown\(event: KeyboardEvent\): void[\s\S]*?event\.shiftKey[\s\S]*?event\.preventDefault\(\)[\s\S]*?void submit\(\)/)
-  assert.match(source, /ref="composerInput"[\s\S]*?@input="resizeComposer"[\s\S]*?@keydown="handleComposerKeydown"/)
-  assert.doesNotMatch(source, /@keydown\.enter\.exact\.prevent/)
+  assert.match(source, /ref="composerInput"[\s\S]*?@input="resizeComposer"/)
 })

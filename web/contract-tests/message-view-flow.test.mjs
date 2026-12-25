@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  findRecipientThread,
   messageReturnRoute,
   messageThreadUsesLine
 } from '../src/views/messages/messageFlow.ts'
@@ -46,22 +45,6 @@ test('message conversations match only the stable line id', () => {
   assert.equal(messageThreadUsesLine(mainThread, mainLine), true)
   assert.equal(messageThreadUsesLine(secondaryThread, secondaryLine), true)
   assert.equal(messageThreadUsesLine(mainThread, secondaryLine), false)
-})
-
-test('recipient lookup uses backend-canonical global identity and remains line specific', () => {
-  const threads = [mainThread, secondaryThread]
-
-  assert.equal(
-    findRecipientThread(threads, '+1 (202) 555-0103', mainLine)?.key,
-    mainThread.key
-  )
-  assert.equal(
-    findRecipientThread(threads, '+1 202 555 0103', secondaryLine)?.key,
-    secondaryThread.key
-  )
-  assert.equal(findRecipientThread(threads, '12025550103', secondaryLine), undefined)
-  assert.equal(findRecipientThread(threads, '+1 202 555 0199', mainLine), undefined)
-  assert.equal(findRecipientThread(threads, '+1 202 555 0103'), undefined)
 })
 
 test('leaving compose restores its originating conversation when available', () => {

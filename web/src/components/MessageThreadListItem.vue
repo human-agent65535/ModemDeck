@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { MessageThread } from '../api/types'
+import { lastOutgoing } from '../state/outgoingMessages'
 import type { LineTagLine } from '../utils/lineIdentity'
 import { formatRelativeDate } from '../utils/format'
 import CommunicationAvatar from './CommunicationAvatar.vue'
@@ -36,6 +38,14 @@ const emit = defineEmits<{
   favorite: [thread: MessageThread]
 }>()
 const { t } = useI18n()
+// The last message, which may still be on its way from this browser or could not be sent.
+const outgoing = computed(() => lastOutgoing(props.thread))
+const state = computed(() => {
+  if (outgoing.value) return outgoing.value.state === 'sent' ? '' : outgoing.value.state
+  return props.thread.last_delivery_status === 'failed' ? 'failed' : ''
+})
+const content = computed(() => outgoing.value?.input.content ?? props.thread.last_content)
+const timestamp = computed(() => outgoing.value?.triedAt ?? props.thread.last_timestamp)
 </script>
 
 <template>
@@ -73,12 +83,15 @@ const { t } = useI18n()
       <strong>{{ name }}</strong>
       <span class="message-thread-meta">
         <LineTag :line="line" :fallback="lineFallback" variant="dot" />
-        <small>{{ thread.last_content || t('messages.noText') }}</small>
+        <span v-if="state" class="message-thread-state" :class="`is-${state}`">
+          {{ t(`messages.${state}`) }}
+        </span>
+        <small>{{ content || t('messages.noText') }}</small>
       </span>
     </span>
     <ListItemStatusRail
-      :date="formatRelativeDate(thread.last_timestamp)"
-      :date-time="thread.last_timestamp"
+      :date="formatRelativeDate(timestamp)"
+      :date-time="timestamp"
     >
       <template #favorite>
         <button
@@ -125,6 +138,21 @@ const { t } = useI18n()
   align-items: center;
   gap: 6px;
   overflow: hidden;
+}
+
+.message-thread-state {
+  flex: 0 0 auto;
+  color: var(--warning-strong);
+  font-size: var(--text-sm);
+}
+
+.message-thread-state.is-sending {
+  color: var(--muted);
+}
+
+.message-thread-state.is-failed {
+  color: var(--danger);
+  font-weight: var(--weight-medium);
 }
 
 .message-thread-meta small {

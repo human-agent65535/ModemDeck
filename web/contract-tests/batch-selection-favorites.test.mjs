@@ -156,7 +156,7 @@ test('all communication list panes expose selection and their eligible batch act
   assert.match(dashboard, /@click="batchSetRead\(batchHasUnread\)"/)
   assert.match(dashboard, /const batchAllFavorite = computed/)
   assert.match(dashboard, /@click="batchSetFavorite\(!batchAllFavorite\)"/)
-  assert.match(dashboard, /await Promise\.allSettled\(\[\s*deleteMessageThreads\(threads\),\s*deleteCalls\(calls\)/)
+  assert.match(dashboard, /await Promise\.allSettled\(\[\s*deleteConversations\(threads\),\s*deleteCalls\(calls\)/)
   assert.match(dashboard, /t\('dashboard\.deleteSelectedThreads', \{ count: threads\.length \}, threads\.length\)/)
   assert.match(dashboard, /t\('dashboard\.deleteSelectedCalls', \{ count: calls\.length \}, calls\.length\)/)
   assert.match(dashboard, /'dashboard\.deleteThreadsFailed'/)
@@ -208,10 +208,10 @@ function functionBody(text, name) {
 
 test('every batch delete asks for confirmation and stops on Cancel before deleting', async () => {
   const views = {
-    Messages: ['../src/views/MessagesView.vue', ['deleteMessageThreads']],
+    Messages: ['../src/views/MessagesView.vue', ['deleteConversations']],
     Calls: ['../src/views/CallsView.vue', ['deleteCalls']],
     Recordings: ['../src/views/RecordingsView.vue', ['deleteRecordings']],
-    Dashboard: ['../src/views/DashboardView.vue', ['deleteMessageThreads', 'deleteCalls']],
+    Dashboard: ['../src/views/DashboardView.vue', ['deleteConversations', 'deleteCalls']],
     Contacts: ['../src/views/ContactsView.vue', ['deleteContacts']]
   }
   for (const [name, [path, deletes]] of Object.entries(views)) {

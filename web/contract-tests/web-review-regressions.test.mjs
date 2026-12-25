@@ -57,7 +57,6 @@ test('dialing and messages resolve context, contact, and global default lines', 
   assert.match(messages, /resolveCommunicationTarget\('message'/)
   assert.match(messages, /contextKey: composeContextLineKey\.value/)
   assert.match(messages, /preferredLineID: selectedRecipientPreferredLineID\.value/)
-  assert.match(messages, /messageThreadUsesLine\(thread, line\)/)
   assert.match(
     messages,
     /if \(!activeLineID\.value\) return t\('messages\.selectLine'\)/
