@@ -6,6 +6,7 @@ import type { ContactIndexEntry, ContactIndexPhone } from '../api/types'
 import { contactDetailResource, contactIndexResource, loadContactIndex, searchableContactIndex } from '../state/workspace'
 import { phoneDestination } from '../utils/format'
 import { dialSuggestions, searchesByName, type DialSuggestion } from '../utils/dialSearch'
+import { isComposing } from '../utils/inputMethod'
 import BaseAvatar from './BaseAvatar.vue'
 import LoadFailure from './LoadFailure.vue'
 import PopoverTransition from './PopoverTransition.vue'
@@ -102,7 +103,7 @@ function choose(suggestion: Suggestion): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.isComposing) return
+  if (isComposing(event)) return
   if (event.key === 'Enter') {
     event.preventDefault()
     const suggestion = showSuggestions.value

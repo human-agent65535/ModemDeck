@@ -132,9 +132,11 @@ test('the arrow keys walk through all results and Enter opens the one that is ma
   await walk('ArrowUp', [/^Ann Lee\+1/, /^Bea Lee(?!\+)/])
   assert.match(search.chosen()[0], /See you/)
 
-  // The key that ends typing with an input method opens nothing.
-  await search.press('Enter', { isComposing: true })
-  assert.equal(search.router.currentRoute.value.path, '/')
+  // The key that ends typing with an input method opens nothing. In Safari it comes after the end.
+  for (const ending of [{ isComposing: true }, { isComposing: false, keyCode: 229 }]) {
+    await search.press('Enter', ending)
+    assert.equal(search.router.currentRoute.value.path, '/')
+  }
 
   await search.press('Enter')
   assert.equal(search.router.currentRoute.value.name, 'messages')

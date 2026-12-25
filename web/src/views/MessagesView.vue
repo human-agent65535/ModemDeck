@@ -120,6 +120,7 @@ import {
   messageViewportIsAtBottom
 } from './messages/messageReadVisibility'
 import { LocalizedError } from '../utils/errorMessage'
+import { isComposing } from '../utils/inputMethod'
 import { smsLength } from '../utils/smsSegments'
 
 type MessageReadFilter = 'all' | 'unread' | 'read'
@@ -895,8 +896,7 @@ function handleComposerKeydown(event: KeyboardEvent): void {
     event.key !== 'Enter' ||
     event.shiftKey ||
     event.altKey ||
-    event.isComposing ||
-    event.keyCode === 229
+    isComposing(event)
   ) return
 
   event.preventDefault()

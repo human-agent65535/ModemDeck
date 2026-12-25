@@ -1180,9 +1180,11 @@ test('Enter dials the number that was typed, not a contact whose number contains
   input.props.onFocus({})
   input.props.onInput({ target: { value: 'zhangwei' } })
   await nextTick()
-  input.props.onKeydown({ key: 'Enter', isComposing: true, preventDefault() {} })
-  await flush()
-  assert.equal(input.props.value, 'zhangwei')
+  for (const ending of [{ isComposing: true }, { isComposing: false, keyCode: 229 }]) {
+    input.props.onKeydown({ key: 'Enter', preventDefault() {}, ...ending })
+    await flush()
+    assert.equal(input.props.value, 'zhangwei')
+  }
   await press('Enter')
   assert.equal(input.props.value.replace(/\s/g, ''), '+8613811012345')
   assert.deepEqual(prepared, ['110'])

@@ -15,6 +15,7 @@ import {
 } from '../state/workspace'
 import { formatRelativeDate } from '../utils/format'
 import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
+import { isComposing } from '../utils/inputMethod'
 import { messageThreadRoute } from '../router/messageRoute'
 import SearchField from './SearchField.vue'
 
@@ -137,7 +138,7 @@ async function go(result: Result): Promise<void> {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.isComposing) return
+  if (isComposing(event)) return
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     if (!results.value.length) return
     event.preventDefault()
@@ -176,7 +177,7 @@ function editableTarget(target: EventTarget | null): boolean {
 
 // ⌘K / Ctrl+K from anywhere, and "/" outside text entry, as in Linear, GitHub and Gmail.
 function onDocumentKeydown(event: KeyboardEvent): void {
-  if (event.defaultPrevented || event.isComposing) return
+  if (event.defaultPrevented || isComposing(event)) return
   const commandK =
     event.key.toLowerCase() === 'k' &&
     (event.metaKey || event.ctrlKey) &&
