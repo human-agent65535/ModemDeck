@@ -25,7 +25,7 @@ test('dashboard keeps stable module-card tracks', () => {
 
   assert.match(
     dashboardGrid,
-    /grid-template-columns: repeat\(auto-fill, minmax\(320px, 420px\)\)/
+    /grid-template-columns: repeat\(auto-fill, minmax\(min\(320px, 100%\), 420px\)\)/
   )
   assert.match(dashboardGrid, /justify-content: start/)
   assert.match(dashboardGrid, /gap: var\(--space-3\)/)

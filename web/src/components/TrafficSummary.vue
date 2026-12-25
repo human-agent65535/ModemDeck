@@ -16,57 +16,63 @@ defineProps<{
 
 <template>
   <section class="traffic-summary" :aria-label="t('traffic.overview')">
-    <div>
-      <span class="traffic-summary__icon"><ChartNoAxesCombined :size="19" /></span>
-      <span>
-        <small>{{ t('traffic.todayTraffic') }}</small>
-        <strong>{{ formatBytes(todayBytes) }}</strong>
-      </span>
-    </div>
-    <div>
-      <span class="traffic-summary__icon is-blue"><CalendarDays :size="19" /></span>
-      <span>
-        <small>{{ t('traffic.monthTraffic') }}</small>
-        <strong>{{ formatBytes(monthBytes) }}</strong>
-      </span>
-    </div>
-    <div>
-      <span class="traffic-summary__icon is-green"><RadioTower :size="19" /></span>
-      <span>
-        <small>{{ t('traffic.connectedLines') }}</small>
-        <strong>{{ connectedLines }} / {{ totalLines }}</strong>
-      </span>
-    </div>
-    <div>
-      <span class="traffic-summary__icon is-rose"><Waypoints :size="19" /></span>
-      <span>
-        <small>{{ t('traffic.runningProxies') }}</small>
-        <strong>{{ runningProxies }} / {{ totalProxies }}</strong>
-      </span>
+    <div class="traffic-summary__grid">
+      <div>
+        <span class="traffic-summary__icon"><ChartNoAxesCombined :size="19" /></span>
+        <span>
+          <small>{{ t('traffic.todayTraffic') }}</small>
+          <strong>{{ formatBytes(todayBytes) }}</strong>
+        </span>
+      </div>
+      <div>
+        <span class="traffic-summary__icon is-blue"><CalendarDays :size="19" /></span>
+        <span>
+          <small>{{ t('traffic.monthTraffic') }}</small>
+          <strong>{{ formatBytes(monthBytes) }}</strong>
+        </span>
+      </div>
+      <div>
+        <span class="traffic-summary__icon is-green"><RadioTower :size="19" /></span>
+        <span>
+          <small>{{ t('traffic.connectedLines') }}</small>
+          <strong>{{ connectedLines }} / {{ totalLines }}</strong>
+        </span>
+      </div>
+      <div>
+        <span class="traffic-summary__icon is-rose"><Waypoints :size="19" /></span>
+        <span>
+          <small>{{ t('traffic.runningProxies') }}</small>
+          <strong>{{ runningProxies }} / {{ totalProxies }}</strong>
+        </span>
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
 .traffic-summary {
-  display: grid;
-  background: var(--surface);
+  overflow: hidden;
+  background: var(--border);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  container-type: inline-size;
 }
 
-.traffic-summary > div {
+/* The lines between the cells are the background showing through. */
+.traffic-summary__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+}
+
+.traffic-summary__grid > div {
   display: flex;
   min-width: 0;
   min-height: 82px;
   align-items: center;
   gap: var(--space-3);
   padding: 14px 18px;
-}
-
-.traffic-summary > div + div {
-  border-left: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .traffic-summary__icon {
@@ -98,7 +104,6 @@ defineProps<{
 .traffic-summary small,
 .traffic-summary strong {
   display: block;
-  min-width: 0;
 }
 
 .traffic-summary small {
@@ -108,29 +113,19 @@ defineProps<{
 }
 
 .traffic-summary strong {
-  overflow: hidden;
   font-size: var(--text-lg);
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-@media (max-width: 640px) {
-  .traffic-summary {
+@container (max-width: 720px) {
+  .traffic-summary__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .traffic-summary > div:nth-child(3) {
-    border-left: 0;
-  }
-
-  .traffic-summary > div:nth-child(n + 3) {
-    border-top: 1px solid var(--border);
   }
 }
 
-@media (max-width: 420px) {
-  .traffic-summary > div {
+@container (max-width: 440px) {
+  .traffic-summary__grid > div {
     min-height: 72px;
     gap: 9px;
     padding: 11px;
@@ -141,9 +136,11 @@ defineProps<{
     height: 32px;
     flex-basis: 32px;
   }
+}
 
-  .traffic-summary strong {
-    font-size: var(--text-lg);
+@container (max-width: 280px) {
+  .traffic-summary__grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

@@ -221,7 +221,7 @@ test('dashboard entity grids retain stable desktop columns and card widths', () 
 
   assert.match(
     entityGridBlock,
-    /grid-template-columns: repeat\(auto-fill, minmax\(320px, 420px\)\)/
+    /grid-template-columns: repeat\(auto-fill, minmax\(min\(320px, 100%\), 420px\)\)/
   )
   assert.match(entityGridBlock, /justify-content: start/)
   assert.match(entityCardBlock, /width: 100%/)
