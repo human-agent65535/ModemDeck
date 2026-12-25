@@ -29,7 +29,11 @@ export default {
     "invalid_line": "利用可能な回線を選んでください。",
     "not_supported": "このモデムはその操作に対応していません。",
     "setup_code_invalid": "セットアップコードが正しくありません。セットアップコードファイルからもう一度コピーしてください。",
-    "setup_code_not_configured": "この ModemDeck にはセットアップコードが設定されていません。インストーラーを再実行してから、もう一度お試しください。"
+    "setup_code_not_configured": "この ModemDeck にはセットアップコードが設定されていません。インストーラーを再実行してから、もう一度お試しください。",
+    "telegram_token_invalid": "この token は Telegram に認識されません。{'@'}BotFather からもう一度コピーしてください。",
+    "telegram_chat_not_started": "Bot はこのチャットに送信できません。Telegram で Bot を開いて「開始」を押すか、ブロックを解除してください。グループの場合は先に Bot を追加してください。",
+    "telegram_chat_not_found": "Telegram にこのチャットが見つかりません。Chat ID を確認してください。まだ Bot を使っていない場合は、Telegram で Bot を開いて「開始」を押してください。",
+    "telegram_unreachable": "Telegram に接続できません。しばらくしてからやり直してください。"
   },
   callTest: {
     "title": "通話診断",
@@ -1068,9 +1072,11 @@ export default {
     "botSettings": "ボットの設定",
     "enabled": "有効",
     "name": "名前",
+    "chatIDHint": "自分宛てなら自分のユーザー ID を入力します。グループ宛てなら web.telegram.org/a でグループを開き、アドレス末尾の数字をマイナス記号ごと入力します。",
     "allowedUserID": "許可する Telegram ユーザー ID",
+    "userIDHint": "web.telegram.org/a で Saved Messages（保存したメッセージ）を開くと、アドレス末尾の数字が ID です。",
     "configured": "設定済み",
-    "notConfigured": "未設定",
+    "tokenHint": "Telegram で {'@'}BotFather に /newbot を送ると発行されます。",
     "bots": "通知ボット",
     "count": "{count} ボット",
     "notifications": "通知",
@@ -1089,7 +1095,10 @@ export default {
     "deleteConfirmTitle": "ボットを削除しますか？",
     "deleteConfirmMessage": "「{name}」を削除すると、通知は送信されなくなります。",
     "saved": "保存されました",
-    "saveBot": "Botを保存"
+    "saveBot": "Botを保存",
+    "sendTest": "テストメッセージを送信",
+    "saveFirst": "先に保存してください",
+    "testSent": "送信しました。Telegram で確認してください。"
   },
   "connectivity": {
     "remoteAccess": "リモートアクセス",
@@ -1268,8 +1277,9 @@ export default {
     "calls": "電話",
     "iccidSuffix": "{suffix} で終わる ICCID",
     "dataConnected": "接続済み",
-    "dataConnecting": "接続中",
+    "dataConnecting": "接続中…",
     "dataDisconnected": "切断されました",
+    "dataLocksAPN": "変更するには、先にモバイルデータをオフにしてください。",
     "ipAddress": "{family} アドレス",
     "ipPrefix": "{family} プレフィックス",
     "ipGateway": "{family} ゲートウェイ",

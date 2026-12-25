@@ -29,7 +29,11 @@ export default {
     "invalid_line": "Wählen Sie eine verfügbare Leitung.",
     "not_supported": "Dieses Modem unterstützt das nicht.",
     "setup_code_invalid": "Der Einrichtungscode ist falsch. Kopieren Sie ihn erneut aus der Einrichtungscode-Datei.",
-    "setup_code_not_configured": "Für dieses ModemDeck ist kein Einrichtungscode konfiguriert. Führen Sie das Installationsprogramm erneut aus und versuchen Sie es dann noch einmal."
+    "setup_code_not_configured": "Für dieses ModemDeck ist kein Einrichtungscode konfiguriert. Führen Sie das Installationsprogramm erneut aus und versuchen Sie es dann noch einmal.",
+    "telegram_token_invalid": "Telegram akzeptiert dieses Token nicht. Kopieren Sie es erneut von {'@'}BotFather.",
+    "telegram_chat_not_started": "Der Bot darf in diesen Chat nicht schreiben. Öffnen Sie ihn in Telegram und tippen Sie auf „Starten“, oder heben Sie die Blockierung auf. In eine Gruppe muss er zuerst aufgenommen werden.",
+    "telegram_chat_not_found": "Telegram findet diesen Chat nicht. Prüfen Sie die Chat-ID. Falls Sie den Bot noch nie genutzt haben, öffnen Sie ihn in Telegram und tippen Sie auf „Starten“.",
+    "telegram_unreachable": "Telegram ist nicht erreichbar. Versuchen Sie es gleich noch einmal."
   },
   callTest: {
     "title": "Anrufdiagnose",
@@ -1068,9 +1072,11 @@ export default {
     "botSettings": "Bot-Einstellungen",
     "enabled": "Aktiviert",
     "name": "Name",
+    "chatIDHint": "Für Nachrichten an Sie selbst: Ihre Benutzer-ID. Für eine Gruppe: Öffnen Sie sie auf web.telegram.org/a und übernehmen Sie die Zahl am Ende der Adresse samt Minuszeichen.",
     "allowedUserID": "Zulässige Telegram-Benutzer-ID",
+    "userIDHint": "Öffnen Sie „Gespeichertes“ auf web.telegram.org/a: Es ist die Zahl am Ende der Adresse.",
     "configured": "Konfiguriert",
-    "notConfigured": "Nicht konfiguriert",
+    "tokenHint": "Senden Sie in Telegram /newbot an {'@'}BotFather, um eines zu erhalten.",
     "bots": "Benachrichtigungs-Bots",
     "count": "{count} Bots",
     "notifications": "Benachrichtigungen",
@@ -1089,7 +1095,10 @@ export default {
     "deleteConfirmTitle": "Bot löschen?",
     "deleteConfirmMessage": "„{name}“ wird gelöscht und sendet keine Benachrichtigungen mehr.",
     "saved": "Gespeichert",
-    "saveBot": "Bot speichern"
+    "saveBot": "Bot speichern",
+    "sendTest": "Testnachricht senden",
+    "saveFirst": "Zuerst speichern",
+    "testSent": "Gesendet. Sehen Sie in Telegram nach."
   },
   "connectivity": {
     "remoteAccess": "Fernzugriff",
@@ -1268,8 +1277,9 @@ export default {
     "calls": "Anrufe",
     "iccidSuffix": "ICCID endet auf {suffix}",
     "dataConnected": "Verbunden",
-    "dataConnecting": "Verbinden",
+    "dataConnecting": "Verbindung wird hergestellt…",
     "dataDisconnected": "Nicht verbunden",
+    "dataLocksAPN": "Zum Ändern zuerst die mobilen Daten ausschalten.",
     "ipAddress": "{family} Adresse",
     "ipPrefix": "{family} Präfix",
     "ipGateway": "{family} Gateway",

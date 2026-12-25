@@ -2411,6 +2411,11 @@ const realGateway: ConfiguredModemDeckGateway = {
       },
       contract.successStatus
     )
+  },
+
+  async testTelegramUnit(id: string): Promise<void> {
+    const { path, method, successStatus } = telegramUnitContract(id).test
+    await request(path, { method, headers: { Accept: 'application/json' } }, successStatus)
   }
 }
 

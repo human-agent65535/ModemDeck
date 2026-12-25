@@ -285,7 +285,7 @@ test('mobile data that is lost and comes back shows on the open device page', as
   await view.press('Network')
   assert.equal(shown(), 'Connected')
 
-  for (const [state, now, words] of [['registered', false, 'Connecting'], ['connected', true, 'Connected']]) {
+  for (const [state, now, words] of [['registered', false, 'Connecting…'], ['connected', true, 'Connected']]) {
     connected = now
     line.state = state
     await settle()

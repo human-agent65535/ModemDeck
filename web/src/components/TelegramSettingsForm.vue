@@ -40,7 +40,7 @@ import SettingsLineScopeList from './settings/SettingsLineScopeList.vue'
 import SettingsLoadBoundary from './settings/SettingsLoadBoundary.vue'
 import SettingsMasterDetail from './settings/SettingsMasterDetail.vue'
 import SettingsResourceStatus from './settings/SettingsResourceStatus.vue'
-import { forbiddenOrUserErrorMessage } from '../utils/errorMessage'
+import { forbiddenOrUserErrorMessage, userErrorMessage } from '../utils/errorMessage'
 
 type TelegramScopeOption = {
   id: string
@@ -68,6 +68,9 @@ const botToken = ref('')
 const saving = ref(false)
 const deleting = ref(false)
 const saveError = ref('')
+/** Which saved version of which bot a test message went out for, and what came of it. */
+const testing = ref('')
+const tested = ref<{ version: string; error: string }>()
 const searchQuery = ref('')
 const users = ref<UserAccount[]>([])
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
@@ -217,6 +220,13 @@ function formSignature(): string {
 }
 const appliedForm = ref(formSignature())
 const formChanged = computed(() => formSignature() !== appliedForm.value)
+const savedVersion = computed(() => {
+  const unit = selectedUnit.value
+  return unit && !creating.value && !formChanged.value ? `${unit.id}:${unit.revision}` : ''
+})
+const testResult = computed(() =>
+  tested.value?.version === savedVersion.value ? tested.value : undefined
+)
 // Choosing another entry or leaving Settings asks before an edit is thrown away.
 const confirmDiscardChanges = useUnsavedChangesGuard(
   () => !saving.value && formChanged.value
@@ -410,6 +420,21 @@ async function submit(): Promise<void> {
   } finally {
     saving.value = false
   }
+}
+
+async function sendTestMessage(): Promise<void> {
+  const version = savedVersion.value
+  if (!version || testing.value) return
+  testing.value = version
+  tested.value = undefined
+  let error = ''
+  try {
+    await gateway.testTelegramUnit(selectedID.value)
+  } catch (cause) {
+    error = userErrorMessage(cause, t('runtime.requestFailed'))
+  }
+  testing.value = ''
+  tested.value = { version, error }
 }
 
 async function remove(): Promise<void> {
@@ -653,6 +678,7 @@ onMounted(() => {
                 autocomplete="off"
                 :disabled="saving || deleting"
               />
+              <small>{{ t('telegram.chatIDHint') }}</small>
             </label>
             <label class="field">
               <span>{{ t('telegram.allowedUserID') }}</span>
@@ -662,6 +688,7 @@ onMounted(() => {
                 autocomplete="off"
                 :disabled="saving || deleting"
               />
+              <small>{{ t('telegram.userIDHint') }}</small>
             </label>
             <label class="field">
               <span>Bot token</span>
@@ -672,10 +699,25 @@ onMounted(() => {
                 :placeholder="tokenConfigured ? t('telegram.configured') : ''"
                 :disabled="saving || deleting"
               />
-              <small class="field-status">
-                {{ tokenConfigured ? t('telegram.configured') : t('telegram.notConfigured') }}
-              </small>
+              <small>{{ t('telegram.tokenHint') }}</small>
             </label>
+          </div>
+          <div class="telegram-test">
+            <button
+              class="secondary-button"
+              type="button"
+              :disabled="!savedVersion || Boolean(testing) || saving || deleting"
+              @click="sendTestMessage"
+            >
+              <LoaderCircle v-if="testing" class="spin" :size="16" />
+              <Send v-else :size="16" />
+              <span>{{ t('telegram.sendTest') }}</span>
+            </button>
+            <span role="status">
+              <template v-if="!savedVersion">{{ t('telegram.saveFirst') }}</template>
+              <span v-else-if="testResult?.error" class="field-error">{{ testResult.error }}</span>
+              <template v-else-if="testResult">{{ t('telegram.testSent') }}</template>
+            </span>
           </div>
         </section>
 
@@ -1007,6 +1049,25 @@ onMounted(() => {
 .telegram-bot-identity .field > input {
   width: 100%;
   min-width: 0;
+}
+
+.telegram-bot-identity .field > small {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.telegram-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.telegram-test > span {
+  flex: 1 1 200px;
+  color: var(--muted);
 }
 
 .telegram-access-options {

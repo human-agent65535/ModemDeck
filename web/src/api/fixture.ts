@@ -3563,6 +3563,10 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       if (index < 0 || !current) throw new ApiError('Telegram Bot 不存在', 404)
       if (revision !== current.revision) throw new ApiError('Telegram Bot 已被修改', 409)
       telegramUnits.splice(index, 1)
+    },
+
+    async testTelegramUnit(id: string): Promise<void> {
+      if (!telegramUnits.some(unit => unit.id === id)) throw new ApiError('Telegram Bot 不存在', 404)
     }
   }
 }

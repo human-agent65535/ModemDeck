@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { createI18n } from 'vue-i18n'
 import {
   createSystemSettingsPayload,
   parseSystemSettingsResponse
@@ -59,6 +60,33 @@ test('all locale catalogs contain the same message keys', () => {
   assert.deepEqual(leafKeys(deDE).sort(), leafKeys(enUS).sort())
   assert.deepEqual(leafKeys(frFR).sort(), leafKeys(enUS).sort())
   assert.deepEqual(leafKeys(ptBR).sort(), leafKeys(enUS).sort())
+})
+
+test('every text that the interface asks for exists', async () => {
+  const known = new Set(leafKeys(enUS))
+  const missing = []
+  for (const name of await readdir(new URL('../src/', import.meta.url), { recursive: true })) {
+    if (!/\.(vue|ts)$/.test(name) || name.startsWith('i18n/')) continue
+    const code = await readFile(new URL(`../src/${name}`, import.meta.url), 'utf8')
+    for (const [, key] of code.matchAll(/\b(?:t|translate)\(\s*'([^']+)'/g)) if (!known.has(key)) missing.push(`${name} ${key}`)
+  }
+  assert.deepEqual(missing, [])
+})
+
+// A sign that vue-i18n reads itself, like @, stops the page unless it is written {'@'}.
+test('every text can be shown in every language, with everything it says about', () => {
+  const texts = catalog => leafKeys(catalog).map(key => [key, key.split('.').reduce((value, part) => value[part], catalog)])
+  const placeholders = text => [...new Set(text.match(/\{\w+\}/g))].sort().join()
+  const wanted = new Map(texts(enUS).map(([key, text]) => [key, placeholders(text)]))
+  const wrong = []
+  for (const [locale, catalog] of Object.entries({ zhCN, zhTW, enUS, jaJP, viVN, esES, deDE, frFR, ptBR })) {
+    const { global } = createI18n({ legacy: false, locale, messages: { [locale]: catalog } })
+    for (const [key, text] of texts(catalog)) {
+      try { global.t(key) } catch { wrong.push(`${locale} ${key}: ${text}`) }
+      if (placeholders(text) !== wanted.get(key)) wrong.push(`${locale} ${key}: ${text}`)
+    }
+  }
+  assert.deepEqual(wrong, [])
 })
 
 test('English-capable Vue UI has no hard-coded Chinese interface copy', async () => {

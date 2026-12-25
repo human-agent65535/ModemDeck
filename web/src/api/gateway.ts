@@ -263,6 +263,8 @@ export interface ModemDeckGateway {
   createTelegramUnit(input: TelegramUnitInput): Promise<TelegramUnit>
   updateTelegramUnit(id: string, input: TelegramUnitInput): Promise<TelegramUnit>
   deleteTelegramUnit(id: string, revision: number): Promise<void>
+  /** Sends a fixed message with what is saved, to see whether it arrives. */
+  testTelegramUnit(id: string): Promise<void>
 }
 
 export type ConfiguredModemDeckGateway = ModemDeckGateway & {

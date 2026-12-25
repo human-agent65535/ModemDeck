@@ -29,7 +29,11 @@ export default {
     invalid_line: 'Choose an available line.',
     not_supported: 'This modem doesn\'t support that.',
     setup_code_invalid: 'The setup code is incorrect. Copy it again from the setup code file.',
-    setup_code_not_configured: 'This ModemDeck has no setup code configured. Rerun the installer, then try again.'
+    setup_code_not_configured: 'This ModemDeck has no setup code configured. Rerun the installer, then try again.',
+    telegram_token_invalid: 'Telegram doesn\'t accept this token. Copy it again from {\'@\'}BotFather.',
+    telegram_chat_not_started: 'The bot may not write to this chat. Open the bot in Telegram and press Start, or unblock it. To write to a group, add it there first.',
+    telegram_chat_not_found: 'Telegram can\'t find this chat. Check the Chat ID. If you haven\'t used the bot yet, open it in Telegram and press Start.',
+    telegram_unreachable: 'Can\'t reach Telegram. Try again in a moment.'
   },
   callTest: {
     "title": "Call diagnostics",
@@ -1107,9 +1111,11 @@ export default {
     botSettings: 'Bot settings',
     enabled: 'Enabled',
     name: 'Name',
+    chatIDHint: 'To write to yourself, enter your user ID. For a group, open it at web.telegram.org/a and enter the number at the end of the address, with its minus sign.',
     allowedUserID: 'Allowed Telegram user ID',
+    userIDHint: 'Open Saved Messages at web.telegram.org/a. It is the number at the end of the address.',
     configured: 'Configured',
-    notConfigured: 'Not configured',
+    tokenHint: 'Send /newbot to {\'@\'}BotFather in Telegram to get one.',
     bots: 'Notification bots',
     count: '{count} bot(s)',
     notifications: 'Notifications',
@@ -1129,7 +1135,10 @@ export default {
     deleteConfirmTitle: 'Delete bot?',
     deleteConfirmMessage: '“{name}” will be deleted and its notifications will stop.',
     saved: 'Saved',
-    saveBot: 'Save bot'
+    saveBot: 'Save bot',
+    sendTest: 'Send test message',
+    saveFirst: 'Save first',
+    testSent: 'Sent. Check Telegram for it.'
   },
   connectivity: {
     remoteAccess: 'Remote access',
@@ -1317,8 +1326,9 @@ export default {
     calls: 'Calls',
     iccidSuffix: 'ICCID ending in {suffix}',
     dataConnected: 'Connected',
-    dataConnecting: 'Connecting',
+    dataConnecting: 'Connecting…',
     dataDisconnected: 'Disconnected',
+    dataLocksAPN: 'Turn off mobile data to change this.',
     ipAddress: '{family} address',
     ipPrefix: '{family} prefix',
     ipGateway: '{family} gateway',

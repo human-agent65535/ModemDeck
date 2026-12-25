@@ -29,7 +29,11 @@ export default {
     "invalid_line": "Choisissez une ligne disponible.",
     "not_supported": "Ce modem ne le prend pas en charge.",
     "setup_code_invalid": "Le code de configuration est incorrect. Copiez-le à nouveau depuis le fichier du code de configuration.",
-    "setup_code_not_configured": "Aucun code de configuration n'est défini pour ce ModemDeck. Relancez le programme d'installation, puis réessayez."
+    "setup_code_not_configured": "Aucun code de configuration n'est défini pour ce ModemDeck. Relancez le programme d'installation, puis réessayez.",
+    "telegram_token_invalid": "Telegram n’accepte pas ce token. Copiez-le à nouveau depuis {'@'}BotFather.",
+    "telegram_chat_not_started": "Le bot ne peut pas écrire dans ce chat. Ouvrez-le dans Telegram et appuyez sur Démarrer, ou débloquez-le. Pour un groupe, ajoutez-le d’abord.",
+    "telegram_chat_not_found": "Telegram ne trouve pas ce chat. Vérifiez le Chat ID. Si vous n’avez encore jamais utilisé le bot, ouvrez-le dans Telegram et appuyez sur Démarrer.",
+    "telegram_unreachable": "Impossible de joindre Telegram. Réessayez dans un instant."
   },
   callTest: {
     "title": "Diagnostic des appels",
@@ -1068,9 +1072,11 @@ export default {
     "botSettings": "Paramètres du robot",
     "enabled": "Activé",
     "name": "Nom",
+    "chatIDHint": "Pour vous écrire à vous-même, saisissez votre ID utilisateur. Pour un groupe, ouvrez-le sur web.telegram.org/a et saisissez le nombre à la fin de l’adresse, avec le signe moins.",
     "allowedUserID": "ID utilisateur Telegram autorisé",
+    "userIDHint": "Ouvrez Messages enregistrés sur web.telegram.org/a : c’est le nombre à la fin de l’adresse.",
     "configured": "Configuré",
-    "notConfigured": "Non configuré",
+    "tokenHint": "Envoyez /newbot à {'@'}BotFather dans Telegram pour en obtenir un.",
     "bots": "Bots de notifications",
     "count": "{count} bot(s)",
     "notifications": "Notifications",
@@ -1089,7 +1095,10 @@ export default {
     "deleteConfirmTitle": "Supprimer le bot ?",
     "deleteConfirmMessage": "« {name} » sera supprimé et n'enverra plus de notifications.",
     "saved": "Enregistré",
-    "saveBot": "Enregistrer le bot"
+    "saveBot": "Enregistrer le bot",
+    "sendTest": "Envoyer un message de test",
+    "saveFirst": "Enregistrez d’abord",
+    "testSent": "Envoyé. Vérifiez dans Telegram."
   },
   "connectivity": {
     "remoteAccess": "Accès à distance",
@@ -1268,8 +1277,9 @@ export default {
     "calls": "Appels",
     "iccidSuffix": "ICCID se terminant par {suffix}",
     "dataConnected": "Connecté",
-    "dataConnecting": "Connexion",
+    "dataConnecting": "Connexion…",
     "dataDisconnected": "Déconnecté",
+    "dataLocksAPN": "Désactivez les données mobiles pour modifier ces réglages.",
     "ipAddress": "Adresse {family}",
     "ipPrefix": "Préfixe {family}",
     "ipGateway": "Passerelle {family}",

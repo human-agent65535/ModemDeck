@@ -330,7 +330,7 @@ const connectedDataConnection = computed(() =>
 )
 const dataConnectionStatusLabel = computed(() => {
   if (connectedDataConnection.value) return t('device.dataConnected')
-  return hardware.value?.network_enabled
+  return hardware.value?.network_enabled || savingOperation.value === 'connect_data'
     ? t('device.dataConnecting')
     : t('device.dataDisconnected')
 })
@@ -2149,6 +2149,9 @@ onMounted(() => {
                   </label>
                 </div>
               </fieldset>
+              <p v-if="hardware.network_enabled && dataConnectionWritable">
+                {{ t('device.dataLocksAPN') }}
+              </p>
             </div>
             <div
               class="data-connection-status"
@@ -3306,6 +3309,18 @@ onMounted(() => {
   align-items: end;
   gap: 14px;
   margin-top: 14px;
+}
+
+.data-primary-settings > p {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.data-apn-field input:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+  background: var(--surface-sunken);
 }
 
 .ip-mode-field {

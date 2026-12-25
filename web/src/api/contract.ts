@@ -1230,11 +1230,13 @@ export function telegramUnitPath(id: string): string {
 export function telegramUnitContract(id: string): {
   update: { method: 'PUT'; path: string; successStatus: 200 }
   delete: { method: 'DELETE'; path: string; successStatus: 204 }
+  test: { method: 'POST'; path: string; successStatus: 204 }
 } {
   const path = telegramUnitPath(id)
   return {
     update: { method: 'PUT', path, successStatus: 200 },
-    delete: { method: 'DELETE', path, successStatus: 204 }
+    delete: { method: 'DELETE', path, successStatus: 204 },
+    test: { method: 'POST', path: `${path}/test`, successStatus: 204 }
   }
 }
 

@@ -29,7 +29,11 @@ export default {
     invalid_line: '請選擇可用線路。',
     not_supported: '此模組不支援該操作。',
     setup_code_invalid: '設定碼不正確，請從設定碼檔案重新複製。',
-    setup_code_not_configured: '此 ModemDeck 未設定設定碼。請重新執行安裝程式後再試。'
+    setup_code_not_configured: '此 ModemDeck 未設定設定碼。請重新執行安裝程式後再試。',
+    telegram_token_invalid: 'Telegram 不認這個 token，到 {\'@\'}BotFather 重新複製一次。',
+    telegram_chat_not_started: 'Bot 不能往這個聊天裡發。先在 Telegram 裡打開它，點“開始”，封鎖過就解除；發到群組要先把它加進群組。',
+    telegram_chat_not_found: 'Telegram 找不到這個聊天。檢查 Chat ID；還沒用過這個 Bot 的話，先在 Telegram 裡打開它，點“開始”。',
+    telegram_unreachable: '連不上 Telegram，過一會兒再試。'
   },
   callTest: {
     "title": "通話診斷",
@@ -1084,9 +1088,11 @@ export default {
     botSettings: 'Bot 設定',
     enabled: '啟用',
     name: '名稱',
+    chatIDHint: '發給自己，填你的使用者 ID。發到群組，在 web.telegram.org/a 打開群組，填網址末尾的數字，帶上負號。',
     allowedUserID: '允許使用的 Telegram 使用者 ID',
+    userIDHint: '在 web.telegram.org/a 打開 Saved Messages（自己的收藏），網址末尾的數字就是。',
     configured: '已配置',
-    notConfigured: '未配置',
+    tokenHint: '在 Telegram 裡給 {\'@\'}BotFather 發 /newbot，它會給你 token。',
     bots: '通知 Bot',
     count: '{count} 個 Bot',
     notifications: '通知',
@@ -1105,7 +1111,10 @@ export default {
     deleteConfirmTitle: '刪除 Bot？',
     deleteConfirmMessage: '「{name}」將被刪除，它的通知會停止傳送。',
     saved: '已儲存',
-    saveBot: '儲存 Bot'
+    saveBot: '儲存 Bot',
+    sendTest: '傳送測試訊息',
+    saveFirst: '先儲存',
+    testSent: '已傳送，到 Telegram 看看收到沒有。'
   },
   connectivity: {
     remoteAccess: '遠端存取',
@@ -1284,8 +1293,9 @@ export default {
     calls: '通話',
     iccidSuffix: 'ICCID 尾號 {suffix}',
     dataConnected: '已連線',
-    dataConnecting: '連線中',
+    dataConnecting: '正在連線…',
     dataDisconnected: '未連線',
+    dataLocksAPN: '先關掉行動數據才能改。',
     ipAddress: '{family} 地址',
     ipPrefix: '{family} 字首',
     ipGateway: '{family} 閘道器',

@@ -29,7 +29,11 @@ export default {
     "invalid_line": "Hãy chọn một đường dây khả dụng.",
     "not_supported": "Modem này không hỗ trợ thao tác đó.",
     "setup_code_invalid": "Mã thiết lập không đúng. Hãy sao chép lại từ tệp mã thiết lập.",
-    "setup_code_not_configured": "ModemDeck này chưa được cấu hình mã thiết lập. Hãy chạy lại trình cài đặt rồi thử lại."
+    "setup_code_not_configured": "ModemDeck này chưa được cấu hình mã thiết lập. Hãy chạy lại trình cài đặt rồi thử lại.",
+    "telegram_token_invalid": "Telegram không chấp nhận token này. Hãy sao chép lại từ {'@'}BotFather.",
+    "telegram_chat_not_started": "Bot không thể gửi vào cuộc trò chuyện này. Hãy mở bot trong Telegram và bấm Bắt đầu, hoặc bỏ chặn bot. Với nhóm, hãy thêm bot vào nhóm trước.",
+    "telegram_chat_not_found": "Telegram không tìm thấy cuộc trò chuyện này. Hãy kiểm tra Chat ID. Nếu chưa dùng bot, hãy mở bot trong Telegram và bấm Bắt đầu.",
+    "telegram_unreachable": "Không kết nối được với Telegram. Hãy thử lại sau ít phút."
   },
   callTest: {
     "title": "Chẩn đoán cuộc gọi",
@@ -1068,9 +1072,11 @@ export default {
     "botSettings": "Cài đặt bot",
     "enabled": "Đã bật",
     "name": "Tên",
+    "chatIDHint": "Để gửi cho chính bạn, nhập ID người dùng của bạn. Với nhóm, mở nhóm tại web.telegram.org/a và nhập số ở cuối địa chỉ, kèm dấu trừ.",
     "allowedUserID": "ID người dùng Telegram được phép",
+    "userIDHint": "Mở Tin nhắn đã lưu tại web.telegram.org/a: đó là số ở cuối địa chỉ.",
     "configured": "Đã định cấu hình",
-    "notConfigured": "Chưa được định cấu hình",
+    "tokenHint": "Gửi /newbot cho {'@'}BotFather trong Telegram để nhận token.",
     "bots": "Bot thông báo",
     "count": "{count} bot",
     "notifications": "Thông báo",
@@ -1089,7 +1095,10 @@ export default {
     "deleteConfirmTitle": "Xóa bot?",
     "deleteConfirmMessage": "“{name}” sẽ bị xóa và ngừng gửi thông báo.",
     "saved": "Đã lưu",
-    "saveBot": "Lưu bot"
+    "saveBot": "Lưu bot",
+    "sendTest": "Gửi tin nhắn thử",
+    "saveFirst": "Hãy lưu trước",
+    "testSent": "Đã gửi. Hãy kiểm tra trong Telegram."
   },
   "connectivity": {
     "remoteAccess": "Truy cập từ xa",
@@ -1268,8 +1277,9 @@ export default {
     "calls": "Cuộc gọi",
     "iccidSuffix": "ICCID kết thúc bằng {suffix}",
     "dataConnected": "Đã kết nối",
-    "dataConnecting": "Đang kết nối",
+    "dataConnecting": "Đang kết nối…",
     "dataDisconnected": "Đã ngắt kết nối",
+    "dataLocksAPN": "Hãy tắt dữ liệu di động để thay đổi.",
     "ipAddress": "{family} địa chỉ",
     "ipPrefix": "tiền tố {family}",
     "ipGateway": "{family} cổng",

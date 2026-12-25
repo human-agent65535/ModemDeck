@@ -29,7 +29,11 @@ export default {
     "invalid_line": "Elige una línea disponible.",
     "not_supported": "Este módem no lo admite.",
     "setup_code_invalid": "El código de configuración no es correcto. Cópielo de nuevo desde el archivo del código de configuración.",
-    "setup_code_not_configured": "Este ModemDeck no tiene un código de configuración. Vuelva a ejecutar el instalador e inténtelo de nuevo."
+    "setup_code_not_configured": "Este ModemDeck no tiene un código de configuración. Vuelva a ejecutar el instalador e inténtelo de nuevo.",
+    "telegram_token_invalid": "Telegram no acepta este token. Cópialo de nuevo desde {'@'}BotFather.",
+    "telegram_chat_not_started": "El bot no puede escribir en este chat. Ábrelo en Telegram y pulsa Iniciar, o desbloquéalo. Si es un grupo, añádelo antes.",
+    "telegram_chat_not_found": "Telegram no encuentra este chat. Revisa el Chat ID. Si aún no has usado el bot, ábrelo en Telegram y pulsa Iniciar.",
+    "telegram_unreachable": "No se puede conectar con Telegram. Inténtalo en unos minutos."
   },
   callTest: {
     "title": "Diagnóstico de llamadas",
@@ -1068,9 +1072,11 @@ export default {
     "botSettings": "Configuración de robots",
     "enabled": "Habilitado",
     "name": "Nombre",
+    "chatIDHint": "Para escribirte a ti, pon tu ID de usuario. Para un grupo, ábrelo en web.telegram.org/a y pon el número al final de la dirección, con su signo menos.",
     "allowedUserID": "ID de usuario de Telegram permitido",
+    "userIDHint": "Abre Mensajes guardados en web.telegram.org/a: es el número al final de la dirección.",
     "configured": "Configurado",
-    "notConfigured": "No configurado",
+    "tokenHint": "Envía /newbot a {'@'}BotFather en Telegram para obtenerlo.",
     "bots": "Bots de notificación",
     "count": "{count} bot(s)",
     "notifications": "Notificaciones",
@@ -1089,7 +1095,10 @@ export default {
     "deleteConfirmTitle": "¿Eliminar el bot?",
     "deleteConfirmMessage": "«{name}» se eliminará y dejará de enviar notificaciones.",
     "saved": "Guardado",
-    "saveBot": "Guardar bot"
+    "saveBot": "Guardar bot",
+    "sendTest": "Enviar mensaje de prueba",
+    "saveFirst": "Guarda primero",
+    "testSent": "Enviado. Míralo en Telegram."
   },
   "connectivity": {
     "remoteAccess": "Acceso remoto",
@@ -1268,8 +1277,9 @@ export default {
     "calls": "llamadas",
     "iccidSuffix": "ICCID que termina en {suffix}",
     "dataConnected": "Conectado",
-    "dataConnecting": "Conectando",
+    "dataConnecting": "Conectando…",
     "dataDisconnected": "desconectado",
+    "dataLocksAPN": "Desactiva los datos móviles para cambiarlo.",
     "ipAddress": "{family} dirección",
     "ipPrefix": "{family} prefijo",
     "ipGateway": "{family} puerta de enlace",
