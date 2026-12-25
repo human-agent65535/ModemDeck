@@ -1,4 +1,4 @@
-import { reactive, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import { loadAudioCore } from './audioCore.ts'
 import { fixtureCallMediaPreview, fixtureMode, gateway } from '../api/client'
 import type { CallSession, OutgoingCallPreparation } from '../api/types'
@@ -71,6 +71,11 @@ export const callMediaState = reactive<{
   playbackBlocked: false,
   microphoneLevel: 0
 })
+
+/** There is a microphone to mute and a sound to route. */
+export const callMediaControllable = computed(() =>
+  ['connecting', 'recovering', 'active'].includes(callMediaState.status)
+)
 
 type PreparationMedia = {
   id: string; path: string; callID: string; startedAt: number; encoded: boolean; uplinkReady: boolean;

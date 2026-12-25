@@ -755,6 +755,7 @@ export default {
     minimize: '最小化',
     minimizeCall: '最小化通话',
     closeStatus: '关闭通话状态',
+    saveContact: '存为联系人',
     missed: '未接',
     filter: '通话筛选',
     unread: '未读',

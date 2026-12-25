@@ -5,3 +5,12 @@
 export function isComposing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229
 }
+
+/** Whether a key pressed there is meant as text. */
+export function editableTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null
+  return Boolean(
+    element?.isContentEditable ||
+    element?.closest?.('input, textarea, select, [contenteditable="true"]')
+  )
+}

@@ -745,6 +745,7 @@ export default {
     "minimize": "Minimizar",
     "minimizeCall": "Minimizar chamada",
     "closeStatus": "Fechar status da chamada",
+    "saveContact": "Salvar contato",
     "missed": "Perdido",
     "filter": "Filtro de chamadas",
     "unread": "Não lido",

@@ -745,6 +745,7 @@ export default {
     "minimize": "最小化する",
     "minimizeCall": "通話を最小限に抑える",
     "closeStatus": "危機一髪状態",
+    "saveContact": "連絡先に保存",
     "missed": "逃した",
     "filter": "通話フィルター",
     "unread": "未読",

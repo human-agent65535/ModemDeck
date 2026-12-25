@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import {
+  computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch
+} from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { CallSession } from '../api/types'
 import {
   Circle,
   Delete,
@@ -23,6 +26,7 @@ import {
   closeDialer,
   minimizeCallSurface,
   openDialer,
+  panelsCoverPage,
   showCallSurface,
   uiState
 } from '../state/ui'
@@ -57,6 +61,7 @@ import { callTestInProgress, callTestSession, presentedCallSession } from '../st
 import LineSelector from './LineSelector.vue'
 import LoadFailure from './LoadFailure.vue'
 
+const CallerContactEditor = defineAsyncComponent(() => import('./CallerContactEditor.vue'))
 const { t } = useI18n()
 const props = withDefaults(
   defineProps<{
@@ -539,6 +544,25 @@ async function placeCall(): Promise<void> {
   beginDraft()
 }
 
+// Who is saved during a call. It may end before that is done.
+const caller = shallowRef<CallSession | null>(null)
+const savingCaller = ref(false)
+let returnsToCall = false
+
+function saveCaller(): void {
+  caller.value = presentedCallSession.value
+  // The button for it goes away once it is done, the panel does not.
+  panelRef.value?.focus()
+  savingCaller.value = true
+  returnsToCall = panelsCoverPage()
+  if (returnsToCall) minimizeCallSurface()
+}
+
+function closeCallerEditor(): void {
+  savingCaller.value = false
+  if (returnsToCall) showCallSurface()
+}
+
 function changeRecording(): void {
   setDialerRecording(!dialerRecordingState.enabled)
 }
@@ -697,7 +721,11 @@ onBeforeUnmount(() => {
           </div>
 
           <Transition name="call-presentation" mode="out-in">
-          <CallSurface v-if="showingCall && presentedCallSession" :session="presentedCallSession" />
+          <CallSurface
+            v-if="showingCall && presentedCallSession"
+            :session="presentedCallSession"
+            @save-caller="saveCaller"
+          />
 
           <div v-else class="dialer-panel__body">
             <div class="dialer-panel__scroll">
@@ -876,6 +904,14 @@ onBeforeUnmount(() => {
       </div>
     </Transition>
   </Teleport>
+
+  <CallerContactEditor
+    v-if="caller"
+    :open="savingCaller"
+    :number="caller.remote_number"
+    :line-id="caller.line_id"
+    @close="closeCallerEditor"
+  />
 </template>
 
 <style scoped>

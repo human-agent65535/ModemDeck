@@ -3,7 +3,7 @@ import { gateway } from '../api/client'
 import type { CallSession } from '../api/types'
 import { resolvedLocale, translate } from '../i18n'
 import { stopMicrophoneTest } from './audio'
-import { callState, isLiveCallSession } from './call'
+import { callState, hangupCall, isLiveCallSession } from './call'
 import { callMediaState, stopCallTestMedia, syncCallMedia } from './callMedia'
 import { createCallTestController } from './callTest'
 import { showBrowserNotification } from './browserNotifications'
@@ -89,6 +89,7 @@ export function scheduleCallTest(): void {
 export const answerCallTest = controller.answer
 export const stopCallTest = controller.stop
 export function dismissCallTest(): void { visible.value = false }
+export const hangUpPresentedCall = () => callTestSession.value ? stopCallTest() : hangupCall()
 
 let stops: WatchStopHandle[] = []
 export function initializeCallTestRuntime(): void {

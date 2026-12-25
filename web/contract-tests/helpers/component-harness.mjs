@@ -143,7 +143,7 @@ class ResizeObserver {
 /** Runs a compiled module and returns its `result`; imports resolve as described above. */
 async function evaluateModule(code, result, url, { globals = {}, components = {} }) {
   const ast = ts.createSourceFile('component.ts', code, ts.ScriptTarget.Latest, true)
-  const bindings = { ResizeObserver, ...globals }
+  const bindings = { ResizeObserver, lazyComponent: specifier => components[specifier] || passThrough, ...globals }
   for (const node of ast.statements.filter(ts.isImportDeclaration)) {
     const clause = node.importClause
     if (!clause || clause.isTypeOnly) continue
@@ -163,8 +163,9 @@ async function evaluateModule(code, result, url, { globals = {}, components = {}
     .filter(node => !ts.isImportDeclaration(node))
     .map(node => node.getText(ast).replace(/^export /, ''))
     .join('\n')
-    // A script, unlike a module, has no `import.meta`.
+    // A script, unlike a module, has no `import.meta` and no `import()`.
     .replaceAll('import.meta.env', '({ DEV: true })')
+    .replace(/\bimport\(('[^']+\.vue')\)/g, 'Promise.resolve(lazyComponent($1))')
   return vm.runInNewContext(
     `${ts.transpileModule(body, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }

@@ -71,6 +71,7 @@ import {
   unreadSummaryResource
 } from '../state/workspace'
 import { NON_MODAL_DIALER_QUERY, PERSISTENT_DIALER_QUERY } from '../utils/breakpoints'
+import { editableTarget } from '../utils/inputMethod'
 import AccountMenu from './AccountMenu.vue'
 import ActiveCallPill from './ActiveCallPill.vue'
 import AudioSettingsMenu from './AudioSettingsMenu.vue'
@@ -281,14 +282,6 @@ function skipToContent(): void {
 }
 
 const shortcutsOpen = ref(false)
-
-function editableTarget(target: EventTarget | null): boolean {
-  const element = target as HTMLElement | null
-  return Boolean(
-    element?.isContentEditable ||
-    element?.closest?.('input, textarea, select, [contenteditable="true"]')
-  )
-}
 
 // Arrow keys walk the rows of whichever list has focus, as in Mail and Gmail;
 // Enter and Space already open a row.

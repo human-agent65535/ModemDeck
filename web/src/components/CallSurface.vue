@@ -11,6 +11,7 @@ import {
   MicOff,
   PhoneCall,
   PhoneOff,
+  UserPlus,
   X
 } from '@lucide/vue'
 import {
@@ -18,7 +19,6 @@ import {
   callState,
   declineOtherCall,
   dismissCall as dismissRealCall,
-  hangupCall as hangupRealCall,
   isLiveCallSession,
   rejectCall as rejectRealCall,
   retryActiveCallMedia,
@@ -26,6 +26,7 @@ import {
   showActiveCallForLine
 } from '../state/call'
 import {
+  callMediaControllable,
   callMediaState,
   moveCallAudioHere,
   resumeCallAudio,
@@ -37,25 +38,39 @@ import { playDTMFTone } from '../state/dtmfAudio'
 import {
   bootstrapResource,
   communicationPeerName,
+  contactEditingAvailable,
   contactForNumber,
+  contactIndexResource,
   contactPhoneRegion,
   displayPhoneNumber,
+  isSavedContactNumber,
   lineForKey,
   lineName,
   lineSupports,
   CONTACT_NAME_FIRST
 } from '../state/workspace'
 import { knownCallBearerLabel } from '../callBearer'
+import { isContactPhoneCandidate } from '../utils/communicationAddress'
 import { serverCodeMessage } from '../utils/errorMessage'
 import { formatCallElapsed } from '../utils/format'
+import { editableTarget } from '../utils/inputMethod'
 import { lineTone } from '../utils/lineTone'
 import { phoneKeypad } from '../utils/phoneKeypad'
 import AudioDeviceControls from './AudioDeviceControls.vue'
 import CommunicationAvatar from './CommunicationAvatar.vue'
 import CallTestFeedback from './CallTestFeedback.vue'
-import { answerCallTest, callTestSession, callTestState, callTestStatusLabel, dismissCallTest, stopCallTest } from '../state/callTestRuntime'
+import {
+  answerCallTest,
+  callTestSession,
+  callTestState,
+  callTestStatusLabel,
+  dismissCallTest,
+  hangUpPresentedCall,
+  stopCallTest
+} from '../state/callTestRuntime'
 
 const props = defineProps<{ session: CallSession }>()
+const emit = defineEmits<{ saveCaller: [] }>()
 const { t } = useI18n()
 const now = ref(Date.now())
 const dtmfOpen = ref(false)
@@ -71,7 +86,6 @@ const owned = computed(() => isTestCall.value ? session.value?.control_state ===
 const busy = computed(() => !isTestCall.value && callState.busy)
 const answerCall = () => isTestCall.value ? answerCallTest() : answerRealCall()
 const rejectCall = () => isTestCall.value ? stopCallTest() : rejectRealCall()
-const hangupCall = () => isTestCall.value ? stopCallTest() : hangupRealCall()
 const dismissCall = () => isTestCall.value ? dismissCallTest() : dismissRealCall()
 const dtmfDigits = computed(() => callState.dtmfDigits)
 const line = computed(() => (session.value ? lineForKey(session.value.line_id) : undefined))
@@ -91,6 +105,17 @@ const contactName = computed(() =>
 const contactNumber = computed(() => {
   const number = presentedNumber.value
   return number && number !== contactName.value ? number : ''
+})
+const canSaveCaller = computed(() => {
+  const { remote_number: number, line_id: lineID } = session.value
+  return (
+    !isTestCall.value &&
+    owned.value &&
+    contactEditingAvailable &&
+    contactIndexResource.status === 'ready' &&
+    isContactPhoneCandidate(number) &&
+    !isSavedContactNumber(number, contactPhoneRegion(lineID))
+  )
 })
 const lineLabel = computed(() => (session.value.line_id ? lineName(session.value.line_id) : ''))
 const lineDot = computed(() => (line.value ? lineTone(line.value).dot : ''))
@@ -231,12 +256,6 @@ const mediaLabel = computed(() => {
   if (callMediaState.status === 'active') return t('calls.browserAudioConnected')
   return ''
 })
-const mediaControllable = computed(
-  () =>
-    callMediaState.status === 'connecting' ||
-    callMediaState.status === 'recovering' ||
-    callMediaState.status === 'active'
-)
 const keypadAvailable = computed(() => active.value && !isTestCall.value)
 // One fixed set of controls from dialing to connected: unavailable ones are disabled, not
 // removed, so nothing moves under the pointer as the call progresses.
@@ -338,10 +357,25 @@ watch(
   { immediate: true }
 )
 
-function focusAnswerShortcut(event: KeyboardEvent): void {
-  if (!incoming.value || !event.altKey || !event.shiftKey || event.code !== 'KeyA') return
+function onKeydown(event: KeyboardEvent): void {
+  if (incoming.value && event.altKey && event.shiftKey && event.code === 'KeyA') {
+    event.preventDefault()
+    answerButton.value?.focus()
+    return
+  }
+  const { key } = event
+  if (
+    !dtmfOpen.value ||
+    !phoneKeypad.some(({ digit }) => digit === key) ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    // Keyboards without a key of their own for "#" have it on Alt.
+    (event.altKey && key !== '#') ||
+    editableTarget(event.target)
+  ) return
   event.preventDefault()
-  answerButton.value?.focus()
+  tone(key)
 }
 
 function tone(digit: string): void {
@@ -361,11 +395,11 @@ onMounted(() => {
   timer = window.setInterval(() => {
     now.value = Date.now()
   }, 1000)
-  window.addEventListener('keydown', focusAnswerShortcut)
+  window.addEventListener('keydown', onKeydown)
 })
 onBeforeUnmount(() => {
   if (timer !== undefined) window.clearInterval(timer)
-  window.removeEventListener('keydown', focusAnswerShortcut)
+  window.removeEventListener('keydown', onKeydown)
 })
 </script>
 
@@ -445,6 +479,14 @@ onBeforeUnmount(() => {
             <span v-else-if="isTestCall">{{ t('callTest.testOnly') }}</span>
             <small v-if="bearerLabel" class="call-surface__bearer">{{ bearerLabel }}</small>
           </div>
+          <button
+            v-if="canSaveCaller"
+            class="text-button call-surface__save"
+            type="button"
+            @click="emit('saveCaller')"
+          >
+            <UserPlus :size="15" aria-hidden="true" />{{ t('calls.saveContact') }}
+          </button>
         </div>
 
         <div class="call-surface__status">
@@ -514,78 +556,6 @@ onBeforeUnmount(() => {
         <CallTestFeedback v-if="isTestCall && active" />
 
         <div
-          v-if="showMediaControls"
-          class="call-surface__controls"
-          role="group"
-          :aria-label="t('calls.controls')"
-        >
-          <button
-            class="call-control"
-            :class="{ 'is-active': callMediaState.muted }"
-            type="button"
-            :title="callMediaState.muted ? t('calls.unmute') : t('calls.mute')"
-            :aria-label="t('calls.muteMicrophone')"
-            :aria-pressed="callMediaState.muted"
-            :disabled="!mediaControllable"
-            @click="toggleCallMute"
-          >
-            <span class="call-control__icon"><MicOff :size="22" /></span>
-            <span class="call-control__label">{{ t('calls.mute') }}</span>
-          </button>
-          <button
-            v-if="!isTestCall"
-            class="call-control"
-            type="button"
-            :title="dtmfUnavailable || t('calls.keypad')"
-            :aria-label="t('calls.keypad')"
-            :aria-expanded="dtmfOpen"
-            :disabled="!keypadAvailable || Boolean(dtmfUnavailable)"
-            @click="devicesOpen = false; dtmfOpen = true"
-          >
-            <span class="call-control__icon"><Grip :size="22" /></span>
-            <span class="call-control__label">{{ t('calls.keypadShort') }}</span>
-          </button>
-          <button
-            class="call-control"
-            type="button"
-            :title="t('calls.audioDevices')"
-            :aria-label="t('calls.audioDevices')"
-            :aria-expanded="devicesOpen"
-            :disabled="!mediaControllable && callMediaState.status !== 'error'"
-            @click="dtmfOpen = false; devicesOpen = true"
-          >
-            <span class="call-control__icon"><Headphones :size="22" /></span>
-            <span class="call-control__label">{{ t('calls.audioDevices') }}</span>
-          </button>
-          <button
-            v-if="!isTestCall"
-            class="call-control call-control--recording"
-            :class="{ 'is-active': callRecordingState.enabled }"
-            type="button"
-            :title="
-              callRecordingState.enabled
-                ? t('calls.stopRecording')
-                : t('calls.startRecording')
-            "
-            :aria-label="t('calls.record')"
-            :aria-pressed="callRecordingState.enabled"
-            :disabled="
-              !recordingAdjustable ||
-              busy ||
-              callRecordingState.busy ||
-              !recordingControlReady
-            "
-            @click="toggleRecording"
-          >
-            <span class="call-control__icon" aria-hidden="true">
-              <CircleDot v-if="callRecordingState.enabled" :size="22" />
-              <Circle v-else :size="20" fill="currentColor" />
-            </span>
-            <span class="call-control__label">{{ t('calls.record') }}</span>
-          </button>
-        </div>
-
-        <div
           v-if="devicesOpen && owned && !terminal"
           class="call-surface__devices"
           role="group"
@@ -627,6 +597,78 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </Transition>
+      </div>
+
+      <div
+        v-if="showMediaControls"
+        class="call-surface__controls"
+        role="group"
+        :aria-label="t('calls.controls')"
+      >
+        <button
+          class="call-control"
+          :class="{ 'is-active': callMediaState.muted }"
+          type="button"
+          :title="callMediaState.muted ? t('calls.unmute') : t('calls.mute')"
+          :aria-label="t('calls.muteMicrophone')"
+          :aria-pressed="callMediaState.muted"
+          :disabled="!callMediaControllable"
+          @click="toggleCallMute"
+        >
+          <span class="call-control__icon"><MicOff :size="22" /></span>
+          <span class="call-control__label">{{ t('calls.mute') }}</span>
+        </button>
+        <button
+          v-if="!isTestCall"
+          class="call-control"
+          type="button"
+          :title="dtmfUnavailable || t('calls.keypad')"
+          :aria-label="t('calls.keypad')"
+          :aria-expanded="dtmfOpen"
+          :disabled="!keypadAvailable || Boolean(dtmfUnavailable)"
+          @click="devicesOpen = false; dtmfOpen = true"
+        >
+          <span class="call-control__icon"><Grip :size="22" /></span>
+          <span class="call-control__label">{{ t('calls.keypadShort') }}</span>
+        </button>
+        <button
+          class="call-control"
+          type="button"
+          :title="t('calls.audioDevices')"
+          :aria-label="t('calls.audioDevices')"
+          :aria-expanded="devicesOpen"
+          :disabled="!callMediaControllable && callMediaState.status !== 'error'"
+          @click="dtmfOpen = false; devicesOpen = true"
+        >
+          <span class="call-control__icon"><Headphones :size="22" /></span>
+          <span class="call-control__label">{{ t('calls.audioDevices') }}</span>
+        </button>
+        <button
+          v-if="!isTestCall"
+          class="call-control call-control--recording"
+          :class="{ 'is-active': callRecordingState.enabled }"
+          type="button"
+          :title="
+            callRecordingState.enabled
+              ? t('calls.stopRecording')
+              : t('calls.startRecording')
+          "
+          :aria-label="t('calls.record')"
+          :aria-pressed="callRecordingState.enabled"
+          :disabled="
+            !recordingAdjustable ||
+            busy ||
+            callRecordingState.busy ||
+            !recordingControlReady
+          "
+          @click="toggleRecording"
+        >
+          <span class="call-control__icon" aria-hidden="true">
+            <CircleDot v-if="callRecordingState.enabled" :size="22" />
+            <Circle v-else :size="20" fill="currentColor" />
+          </span>
+          <span class="call-control__label">{{ t('calls.record') }}</span>
+        </button>
       </div>
 
       <div class="call-surface__primary-actions keypad-action-grid">
@@ -671,7 +713,7 @@ onBeforeUnmount(() => {
               :title="t('calls.hangup')"
               :aria-label="t('calls.hangup')"
               :disabled="callState.busy && callState.pendingAction !== 'dial'"
-              @click="hangupCall"
+              @click="hangUpPresentedCall"
             >
               <LoaderCircle v-if="callState.pendingAction === 'hangup'" class="spin" :size="25" />
               <PhoneOff v-else :size="25" />
@@ -911,9 +953,14 @@ onBeforeUnmount(() => {
   font-weight: var(--weight-strong);
 }
 
+.call-surface__save {
+  margin-top: var(--space-1);
+}
+
 .call-surface__status {
   display: flex;
   min-height: 64px;
+  flex: 0 0 auto;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -1004,15 +1051,17 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
-/* A fixed grid: Mute, Keypad, Audio and Record keep their places for the whole call. */
+/* A fixed grid: Mute, Keypad, Audio and Record keep their places for the whole call, and stay in
+   sight whatever is said above them. */
 .call-surface__controls {
   display: grid;
-  width: min(100%, 368px);
+  width: min(100% - 2 * var(--space-5), 368px);
+  flex: 0 0 auto;
   grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
   justify-items: center;
   gap: var(--space-4) var(--space-1);
-  margin-top: auto;
-  padding-top: var(--space-6);
+  margin-inline: auto;
+  padding: var(--space-2) 0 var(--space-4);
 }
 
 .call-control {
@@ -1123,8 +1172,8 @@ onBeforeUnmount(() => {
   padding-bottom: 26px;
 }
 
-.call-surface__content.is-dtmf-open .call-surface__avatar,
-.call-surface__content.is-devices-open .call-surface__avatar {
+.call-surface__content:is(.is-dtmf-open, .is-devices-open)
+  :is(.call-surface__avatar, .call-surface__save) {
   display: none;
 }
 
@@ -1273,7 +1322,7 @@ onBeforeUnmount(() => {
   }
 
   .call-surface__controls {
-    padding-top: var(--space-3);
+    padding-block: 0 var(--space-2);
   }
 
   .call-surface__content.is-dtmf-open {

@@ -772,6 +772,7 @@ export default {
     minimize: 'Minimize',
     minimizeCall: 'Minimize call',
     closeStatus: 'Close call status',
+    saveContact: 'Save as contact',
     missed: 'Missed',
     filter: 'Call filter',
     unread: 'Unread',

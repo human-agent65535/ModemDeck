@@ -745,6 +745,7 @@ export default {
     "minimize": "Giảm thiểu",
     "minimizeCall": "Giảm thiểu cuộc gọi",
     "closeStatus": "Đóng trạng thái cuộc gọi",
+    "saveContact": "Lưu vào danh bạ",
     "missed": "bị bỏ lỡ",
     "filter": "Bộ lọc cuộc gọi",
     "unread": "Chưa đọc",

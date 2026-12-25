@@ -280,7 +280,7 @@ test('desktop shell has one permanent dialer and dashboard renders every modem r
     dialer,
     /v-if="permanent \|\| uiState\.dialerOpen \|\| callSurfaceVisible"/
   )
-  assert.match(dialer, /<CallSurface v-if="showingCall && presentedCallSession" :session="presentedCallSession" \/>/)
+  assert.match(dialer, /<CallSurface\s+v-if="showingCall && presentedCallSession"\s+:session="presentedCallSession"/)
   assert.match(
     dialer,
     /@mousedown\.self="[\s\S]*!permanent && !nonModal && !showingCall && closeDialer\(\)/

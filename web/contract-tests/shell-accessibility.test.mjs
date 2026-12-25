@@ -55,11 +55,13 @@ test('a minimized call stays visible at every width and live calls are not shown
 
 test('call controls keep one layout and audio problems are a banner with the fix', async () => {
   const surface = await source('../src/components/CallSurface.vue')
-  const controls = surface.slice(surface.indexOf('class="call-surface__controls"'), surface.indexOf('class="call-surface__devices"'))
+  const controls = surface.slice(
+    surface.indexOf('class="call-surface__controls"'), surface.indexOf('class="call-surface__primary-actions')
+  )
 
   assert.match(surface, /const showMediaControls = computed\(\s*\(\) =>\s*!terminal\.value &&\s*owned\.value &&\s*!incoming\.value &&\s*!occupied\.value/)
-  assert.doesNotMatch(controls, /v-if="mediaControllable"|v-if="keypadAvailable"|v-if="recordingAdjustable"/)
-  assert.equal((controls.match(/:disabled="!mediaControllable/g) || []).length, 2)
+  assert.doesNotMatch(controls, /v-if="callMediaControllable"|v-if="keypadAvailable"|v-if="recordingAdjustable"/)
+  assert.equal((controls.match(/:disabled="!callMediaControllable/g) || []).length, 2)
   assert.doesNotMatch(controls, /playbackBlocked|retryActiveCallMedia/)
   assert.match(surface, /<div v-if="audioNotice" class="call-surface__audio-notice" role="alert">/)
   assert.match(surface, /if \(callMediaState\.playbackBlocked\) return \{ message: t\('calls\.audioBlockedNotice'\), action: 'resume' \}/)

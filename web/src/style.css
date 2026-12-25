@@ -212,7 +212,7 @@
   --page-side-room: var(--call-panel-room);
   /* What notices take in the lower left corner of the page. FeedbackHost measures it. */
   --notice-room: 0px;
-  --call-pill-width: 240px;
+  --call-pill-width: 300px;
   --call-pill-height: 36px;
   color-scheme: light;
   font-family:
@@ -2649,7 +2649,7 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
 @media (min-width: 641px) and (max-width: 1100px) {
   :root {
     --shell-header-inset: var(--space-4);
-    --call-pill-width: 200px;
+    --call-pill-width: 260px;
     /* A call leaves the page beside it the width of a small phone. */
     --dialer-width: clamp(300px, calc(100vw - var(--rail-width) - 320px), 360px);
   }
@@ -2697,11 +2697,11 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
     --detail-action-size: var(--touch-target);
     --shell-header-inset: var(--space-3);
     --shell-header-top: max(calc(var(--space-2) + env(safe-area-inset-top)), var(--call-pill-room));
-    --call-pill-height: 40px;
+    --call-pill-height: 44px;
   }
 
   :root:has(.active-call-pill) {
-    --call-pill-room: calc(52px + env(safe-area-inset-top));
+    --call-pill-room: calc(56px + env(safe-area-inset-top));
   }
 
   .pane-search {
