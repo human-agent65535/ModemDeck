@@ -377,7 +377,7 @@ enum ModemDeckDateText {
         return formatter(template, locale: locale).string(from: date)
     }
 
-    /// How a length of time is written. The screens differ, and each keeps its own form.
+    /// How a length of time is written. Past an hour, both go on as `h:mm:ss`.
     enum DurationStyle {
         /// `m:ss`, minutes counting on past an hour (`75:00`): call history and recording lengths.
         case minutes
@@ -388,21 +388,11 @@ enum ModemDeckDateText {
     }
 
     /// Negative lengths are written as zero.
-    static func duration(_ seconds: Int, style: DurationStyle = .minutes) -> String {
+    static func duration(_ seconds: Int, style: DurationStyle = .length) -> String {
         let total = max(0, seconds)
         let hours = total / 3_600, minutes = (total % 3_600) / 60, rest = total % 60
-        switch style {
-        case .minutes:
-            return String(format: "%d:%02d", total / 60, rest)
-        case .callClock:
-            return hours > 0
-                ? String(format: "%d:%02d:%02d", hours, minutes, rest)
-                : String(format: "%02d:%02d", minutes, rest)
-        case .playback:
-            return hours > 0
-                ? String(format: "%d:%02d:%02d", hours, minutes, rest)
-                : String(format: "%d:%02d", minutes, rest)
-        }
+        if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, rest) }
+        return String(format: style == .callClock ? "%02d:%02d" : "%d:%02d", minutes, rest)
     }
 }
 

@@ -175,7 +175,7 @@ test('the early end badge applies only to decoded ready recording segments with 
   assert.match(stdout, /recording early end cases passed/)
 })
 
-test('shared date text accepts both timestamp forms and keeps each screen\'s duration form', {
+test('shared date text accepts both timestamp forms and writes lengths of time', {
   skip: process.platform !== 'darwin', timeout: 60_000
 }, async () => {
   const app = await productSource('ModemDeckApp.swift')
@@ -201,18 +201,13 @@ test('shared date text accepts both timestamp forms and keeps each screen\'s dur
   let written = Date(timeIntervalSince1970: 1_700_000_000.25)
   check(ModemDeckDateText.timestamp(written, fractionalSeconds: true), "2023-11-14T22:13:20.250Z")
   check(ModemDeckDateText.timestamp(written, fractionalSeconds: false), "2023-11-14T22:13:20Z")
-  // History and recording lengths: unpadded minutes that keep counting past an hour.
-  for (seconds, text) in [(-5, "0:00"), (0, "0:00"), (65, "1:05"), (3_725, "62:05"), (4_500, "75:00")] {
+  // Call history, recordings and the position in one, on every screen the same: 1:12:15, never 72:15.
+  for (seconds, text) in [(-5, "0:00"), (0, "0:00"), (65, "1:05"), (3_599, "59:59"), (3_600, "1:00:00"), (4_335, "1:12:15"), (36_005, "10:00:05")] {
     check(ModemDeckDateText.duration(seconds), text)
-    check(ModemDeckDateText.duration(seconds, style: .minutes), text)
   }
-  // The live call clock pads minutes and switches to hours.
+  // The live call clock pads its minutes.
   for (seconds, text) in [(-5, "00:00"), (0, "00:00"), (65, "01:05"), (3_599, "59:59"), (3_725, "1:02:05")] {
     check(ModemDeckDateText.duration(seconds, style: .callClock), text)
-  }
-  // The recording player does not pad minutes and switches to hours.
-  for (seconds, text) in [(-5, "0:00"), (0, "0:00"), (65, "1:05"), (3_599, "59:59"), (3_725, "1:02:05")] {
-    check(ModemDeckDateText.duration(seconds, style: .playback), text)
   }
   print("date text cases passed")
 } }`)

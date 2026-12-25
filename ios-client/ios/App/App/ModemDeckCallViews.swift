@@ -3514,6 +3514,6 @@ private struct ModemDeckRecordingPlaybackControls: View {
     }
 
     private func clock(_ seconds: TimeInterval) -> String {
-        ModemDeckDateText.duration(Int(seconds.rounded(.down)), style: .playback)
+        ModemDeckDateText.duration(Int(seconds.rounded(.down)))
     }
 }
