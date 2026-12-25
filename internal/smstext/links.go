@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -26,14 +27,16 @@ type Link struct {
 // path and a usual top-level domain, or file names and numbers would pass.
 var addressPattern = func() *regexp.Regexp {
 	const (
-		characters = `[!#$%&'()*+,\-./0-9:;=?@A-Z\[\]_a-z~\x{c0}-\x{10ff}\x{1e00}-\x{1fff}]`
+		// Outside ASCII these are letters with their marks, and digits. The scripts
+		// of East Asia come after U+2000.
+		characters = `(?:[!#$%&'()*+,\-./0-9:;=?@A-Z\[\]_a-z~]|[^[:ascii:]\p{P}\p{S}\p{Z}\p{C}\p{Hangul}\x{2000}-\x{10ffff}])`
 		domains    = `com|net|org|info|biz|edu|gov|mobi|app|dev|ai|io|co|me|cc|tv|ly|gl|gd|gg|to|im|be|asia|tk|` +
 			`xyz|top|vip|shop|store|site|online|club|link|live|life|fun|icu|work|cloud|tech|page|ink|ltd|wang|win|` +
 			`cn|hk|tw|mo|jp|kr|vn|sg|my|th|id|ph|in|de|at|ch|fr|lu|es|pt|it|nl|pl|cz|se|dk|fi|ie|gr|ro|hu|ru|ua|tr|` +
 			`uk|eu|us|ca|mx|br|ar|cl|pe|au|nz|za|ae`
 	)
-	return regexp.MustCompile(`(?i)https?://` + characters + `+|www\.` + characters + `+|` +
-		`(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:` + domains + `)(?::\d+)?/` + characters + `*`)
+	return regexp.MustCompile(`(?i:https?://|www\.)` + characters + `+|` +
+		`(?i:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:` + domains + `))(?::\d+)?/` + characters + `*`)
 }()
 
 type linkSpan struct {
@@ -85,11 +88,10 @@ func continuesWord(before string) bool {
 	return before != "" && (last < utf8.RuneSelf && strings.ContainsRune("@._-/\\%&=+#~", last) || insideWord(last))
 }
 
+// insideWord reports whether a character is a letter or a digit. Those of East
+// Asia, after U+2000, run on into an address without a space.
 func insideWord(character rune) bool {
-	return '0' <= character && character <= '9' ||
-		'a' <= character && character <= 'z' ||
-		'A' <= character && character <= 'Z' ||
-		'\u00c0' <= character && character <= '\u1fff'
+	return character < '\u2000' && (unicode.IsLetter(character) || unicode.IsDigit(character))
 }
 
 func parseLink(text string) (Link, bool) {

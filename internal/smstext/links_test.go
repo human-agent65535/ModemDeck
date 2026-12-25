@@ -28,6 +28,13 @@ func TestLinks(t *testing.T) {
 			{Text: "https://example.com/a", Host: "example.com"}, {Text: "https://example.org/b", Host: "example.org"},
 		}},
 		{"Zahlen: https://example.de/ü/straße", []Link{{Text: "https://example.de/ü/straße", URL: "https://example.de/%C3%BC/stra%C3%9Fe", Host: "example.de"}}},
+		{"زوروا https://example.com، أو https://example.org/a؟", []Link{
+			{Text: "https://example.com", Host: "example.com"}, {Text: "https://example.org/a", Host: "example.org"},
+		}},
+		{"https://example.com/страница https://example.com/bu\u0308cher", []Link{
+			{Text: "https://example.com/страница", URL: "https://example.com/%D1%81%D1%82%D1%80%D0%B0%D0%BD%D0%B8%D1%86%D0%B0", Host: "example.com"},
+			{Text: "https://example.com/bu\u0308cher", URL: "https://example.com/bu%CC%88cher", Host: "example.com"},
+		}},
 
 		// The host is where the address really leads.
 		{"https://95588.cn@evil.example/login", []Link{{Text: "https://95588.cn@evil.example/login", Host: "evil.example"}}},
@@ -57,6 +64,7 @@ func TestLinks(t *testing.T) {
 		{"https:// 之后没有内容，http://查询 也没有，http://localhost/x 打不开", nil},
 		{"See www.example.com:use code 1234", nil},
 		{"https://example.com:99999/path https://example.com:0/ https://example.com:80:443/", nil},
+		{"https://bu\u0308cher.example/ https://example×.com/", nil},
 	} {
 		got := Links(test.text)
 		want := slices.Clone(test.want)
