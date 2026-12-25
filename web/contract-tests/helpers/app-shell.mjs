@@ -1,5 +1,5 @@
 import { h, nextTick } from 'vue'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { gateway } from '../../src/api/client.ts'
 import { createFixtureGateway } from '../../src/api/fixture.ts'
 import { i18n } from '../../src/i18n/index.ts'
@@ -94,14 +94,18 @@ export async function mountShell(
     },
     ...server
   })
+  const show = ([name, path]) => ({ name, path, component: pages[name] || { render: () => h('section') } })
   const router = createRouter({ history, routes: [
-    ['dashboard', '/'], ['contacts', '/contacts/:contactId?'], ['messages', '/messages/:threadRef?'], ['calls', '/calls'],
-    ['recordings', '/recordings'], ['traffic', '/traffic'], ['settings', '/settings/:section?'], ['login', '/login']
-  ].map(([name, path]) => ({ name, path, component: pages[name] || { render: () => h('section') } })) })
+    { path: '/', component: Shell, children: [
+      ['dashboard', '/'], ['contacts', '/contacts/:contactId?'], ['messages', '/messages/:threadRef?'], ['calls', '/calls'],
+      ['recordings', '/recordings'], ['traffic', '/traffic'], ['settings', '/settings/:section?']
+    ].map(show) },
+    show(['login', '/login'])
+  ] })
   await router.push(path)
   const container = createTestNode()
   const renderer = createTestRenderer()
-  const app = renderer.createApp({ render: () => h(Shell) })
+  const app = renderer.createApp({ render: () => h(RouterView) })
   app.use(router)
   app.use(i18n)
   app.mount(container)

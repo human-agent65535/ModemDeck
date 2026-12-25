@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { requestDiscardConfirmation } from '../state/confirmation'
 import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { useUnloadGuard } from '../composables/useUnloadGuard'
+import { requestDiscardConfirmation } from '../state/confirmation'
 import {
   overlayIsTopmost,
   registerOverlay,
@@ -19,7 +20,7 @@ const props = withDefaults(
     initialFocus?: string
     closeOnBackdrop?: boolean
     closeOnEscape?: boolean
-    /** Ask before an Escape or backdrop dismissal throws away unsaved input. */
+    /** Something in it is not saved: whatever would close it asks first. */
     guardClose?: boolean
     surfaceClass?: string
     /** alertdialog for confirmations that interrupt the user's task. */
@@ -91,23 +92,23 @@ function returnFocus(): void {
 
 function requestClose(): void {
   if (!overlayIsTopmost(overlayID)) return
-  void closeUnlessGuarded()
+  void close()
 }
 
-async function closeUnlessGuarded(): Promise<void> {
-  if (props.guardClose && !(await requestDiscardConfirmation())) return
+/** For Escape, a click beside the dialog, going back and a change of page alike. */
+async function close(): Promise<boolean> {
+  if (props.guardClose && !(await requestDiscardConfirmation())) return false
   emit('close')
+  return true
 }
 
-function dismiss(): void {
-  if (props.closeOnEscape) void closeUnlessGuarded()
-}
+useUnloadGuard(() => props.open && props.guardClose)
 
 function onEscape(event: KeyboardEvent): void {
   if (!props.closeOnEscape || event.defaultPrevented || !overlayIsTopmost(overlayID)) return
   event.preventDefault()
   event.stopPropagation()
-  dismiss()
+  void close()
 }
 
 watch(
@@ -118,7 +119,7 @@ watch(
         typeof document === 'undefined'
           ? null
           : (document.activeElement as HTMLElement | null)
-      registerOverlay(overlayID, { focus: returnFocus, close: dismiss })
+      registerOverlay(overlayID, { focus: returnFocus, close })
       registered = true
       await nextTick()
       focusInitialControl()

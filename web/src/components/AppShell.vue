@@ -2,7 +2,7 @@
 import { isSettingsSection, SETTINGS_SECTION_TEXT } from './settings/settingsNavigation'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterView, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteUpdate, RouterView, useRoute, useRouter } from 'vue-router'
 import {
   AudioLines,
   ArrowLeft,
@@ -57,7 +57,7 @@ import { sessionState } from '../state/session'
 import {
   initializeApplicationVersionChecks
 } from '../state/staleAssetRecovery'
-import { overlayOpen } from '../state/overlay'
+import { closeOverlays, overlayOpen } from '../state/overlay'
 import { openDialer, showCallSurface, uiState } from '../state/ui'
 import { messageComposeRoute } from '../router/messageRoute'
 import { useContactIndexRefresh } from '../composables/useContactIndexRefresh'
@@ -363,12 +363,8 @@ watch(
   }
 )
 
-watch(
-  () => route.fullPath,
-  () => {
-    mobileMoreOpen.value = false
-  }
-)
+// A page takes its dialogs with it. One in which something is not saved asks first.
+onBeforeRouteUpdate((to, from) => to.fullPath === from.fullPath || closeOverlays())
 
 const retrying = ref(false)
 

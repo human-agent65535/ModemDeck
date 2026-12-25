@@ -17,8 +17,12 @@ const page = { activeElement: null, body: {}, querySelector: () => null, querySe
 const query = { matches: false, addEventListener() {}, removeEventListener() {} }
 const globals = {
   document: page, HTMLElement, HTMLInputElement,
-  window: { matchMedia: () => query, setInterval: () => 0, clearInterval() {}, setTimeout, clearTimeout }
+  window: {
+    matchMedia: () => query, setInterval: () => 0, clearInterval() {}, setTimeout, clearTimeout,
+    addEventListener() {}, removeEventListener() {}
+  }
 }
+globalThis.window = globals.window
 const options = { globals, components: { './CallSurface.vue': { render: () => h('button', { class: 'answer' }) } } }
 const [Dialog, Dialer, Pill] = await Promise.all(
   ['OverlayDialog', 'DialerPanel', 'ActiveCallPill'].map(name => loadComponent(source(`components/${name}.vue`), options))

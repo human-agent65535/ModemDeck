@@ -219,6 +219,18 @@ test('in a wide window Back goes back at once, whatever is open beside the page'
   assert.equal(app.at, '/')
 })
 
+test('in a wide window Back takes a question along, as a no', async t => {
+  const app = await openApp(t, { wide: true })
+  for (const path of ['/messages', '/messages/m_1']) await app.open(path)
+  const answers = []
+  void requestConfirmation({ title: 'Delete this conversation?' }).then(answer => answers.push(answer))
+  await settle()
+  await app.back()
+  assert.equal(app.at, '/messages')
+  assert.equal(confirmationState.request, null)
+  assert.deepEqual(answers, [false])
+})
+
 test('a dialog with something unsaved asks before Back closes it', async t => {
   const { closeTopmostOverlay } = await import('../src/state/overlay.ts')
   const closes = []
@@ -322,23 +334,74 @@ test('in a wide window a notification leaves the dialer and a call beside the pa
   assert.deepEqual([uiState.dialerOpen, uiState.callMinimized], [true, false])
 })
 
-test('the notification of a message asks before it leads away from a contact that is not saved', async t => {
+/** The page of contacts with one of them being edited, in the real editor. */
+async function editContact(t, path, { open = openApp, ...options } = {}) {
   const ContactEditor = await component('ContactEditor', { './OverlayDialog.vue': OverlayDialog })
-  const app = await openNotified(t, {
-    pages: { contacts: { setup: () => () => h(ContactEditor, { open: true, defaultLineId: '' }) } }
-  })
-  await app.open('/contacts')
-  const [name] = app.nodes(node => node.tag === 'input' && node.props.autocomplete === 'name')
-  name.value = 'Dad'
-  name.dispatchEvent({ type: 'input', target: name })
+  const editing = ref(false)
+  const app = await open(t, { ...options, pages: { contacts: {
+    setup: () => () => h(ContactEditor, { open: editing.value, defaultLineId: '', onClose() { editing.value = false } })
+  } } })
+  for (const step of [path].flat()) await app.open(step)
+  editing.value = true
   await settle()
+  const field = () => app.nodes(node => node.tag === 'input' && node.props.autocomplete === 'name')[0]
+  return Object.assign(app, {
+    async write(text) {
+      field().value = text
+      field().dispatchEvent({ type: 'input', target: field() })
+      await settle()
+    },
+    /** What is written in the editor, as long as it is there. */
+    written: () => field()?.value,
+    /** Whether the browser asks before it closes the tab. */
+    closingAsks() {
+      let asks = false
+      window.dispatch('beforeunload', { preventDefault() { asks = true } })
+      return asks
+    }
+  })
+}
+
+for (const [where, from, to] of [['to the list of contacts', '/contacts/c-1', '/contacts'], ['to another page', '/contacts', '/messages']]) {
+  test(`in a wide window Back ${where} takes the contact that is being edited along`, async t => {
+    const app = await editContact(t, [to, from], { wide: true })
+    assert.equal(app.closingAsks(), false)
+    await app.back()
+    assert.equal(confirmationState.request, null)
+    assert.equal(app.at, to)
+    assert.equal(app.written(), undefined)
+  })
+
+  test(`in a wide window Back ${where} asks about a contact that is not saved, and then takes it along`, async t => {
+    const app = await editContact(t, [to, from], { wide: true })
+    await app.write('Dad')
+    assert.equal(app.closingAsks(), true)
+    await app.back()
+    assert.ok(confirmationState.request)
+    answerConfirmation(false)
+    await settle()
+    assert.equal(app.at, from)
+    assert.equal(app.written(), 'Dad')
+
+    await app.back()
+    answerConfirmation(true)
+    await settle()
+    assert.equal(app.at, to)
+    assert.equal(app.written(), undefined)
+    assert.equal(app.closingAsks(), false)
+  })
+}
+
+test('the notification of a message asks before it leads away from a contact that is not saved', async t => {
+  const app = await editContact(t, '/contacts', { open: openNotified })
+  await app.write('Dad')
 
   await app.pressMessage('stay')
   assert.ok(confirmationState.request)
   answerConfirmation(false)
   await settle()
   assert.equal(app.at, '/contacts')
-  assert.equal(name.value, 'Dad')
+  assert.equal(app.written(), 'Dad')
 
   await app.pressMessage('leave')
   answerConfirmation(true)

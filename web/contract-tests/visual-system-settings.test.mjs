@@ -70,7 +70,6 @@ test('explicit-save settings keep Save in reach and ask before discarding edits'
 
   assert.match(guard, /onBeforeRouteLeave\(confirmDiscard\)/)
   assert.match(guard, /onBeforeRouteUpdate\([\s\S]*confirmDiscard\(\)\)/)
-  assert.match(guard, /window\.addEventListener\('beforeunload', onBeforeUnload\)/)
   for (const form of [users, telegram]) assert.match(form, /t\('common\.unsavedChanges'\)/)
   assert.match(styles, /\.settings-form-actions \{[\s\S]*?position: sticky;[\s\S]*?bottom: 0;/)
   // Room below it would show what is scrolled by.

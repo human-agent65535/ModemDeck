@@ -3,8 +3,8 @@ import { computed, shallowReactive } from 'vue'
 type OverlayActions = {
   /** Gives the dialog the focus back where it was. */
   focus: () => void
-  /** What Escape does. */
-  close: () => void
+  /** What Escape does. Resolves to whether the dialog has closed. */
+  close: () => Promise<boolean>
 }
 
 const overlayStack = shallowReactive<({ id: string } & OverlayActions)[]>([])
@@ -40,5 +40,13 @@ export function focusTopmostOverlay(): void {
 }
 
 export function closeTopmostOverlay(): void {
-  overlayStack.at(-1)?.close()
+  void overlayStack.at(-1)?.close()
+}
+
+/** Closes every dialog as Escape does, the topmost first. Resolves to whether all of them have closed. */
+export async function closeOverlays(): Promise<boolean> {
+  for (const { close } of [...overlayStack].reverse()) {
+    if (!(await close())) return false
+  }
+  return true
 }
