@@ -121,6 +121,7 @@ func (api *API) callSettings(response http.ResponseWriter, request *http.Request
 			api.writeCommunicationError(response, request, "update global call settings", err)
 			return
 		}
+		api.publishDurableChange()
 		writeJSON(response, http.StatusOK, globalCallSettingsEnvelope(settings))
 	default:
 		response.Header().Set("Allow", http.MethodGet+", "+http.MethodPatch)
@@ -344,6 +345,7 @@ func (api *API) updateDeviceConfiguration(
 			api.writeCommunicationError(response, request, "update line call policy", err)
 			return
 		}
+		api.publishDurableChange()
 		incomingCalls, err := api.lineIncomingCallConfiguration(request, lineID)
 		if err != nil {
 			api.writeCommunicationError(response, request, "read line call policy", err)
