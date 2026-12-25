@@ -1020,8 +1020,8 @@ struct ModemDeckCallsView: View {
         .background(Color.mdBackground)
         .task { await store.load() }
         .onChange(of: filteredCalls.map(\.id)) { _, visibleIDs in
-            if let selectedRoute, !visibleIDs.contains(where: { .call($0) == selectedRoute }) { navigation?.closeSelection() }
-            if selecting { selectedIDs.formIntersection(Set(visibleIDs)) }
+            guard selecting else { return }
+            selectedIDs.formIntersection(Set(visibleIDs))
         }
         .alert(
             controller.text("删除所选通话？", "Delete Selected Calls?"),
@@ -1260,10 +1260,7 @@ struct ModemDeckCallsView: View {
         Task {
             do {
                 try await store.mutate(action, calls: targets)
-                if action == .delete {
-                    if let selectedCall, selectedIDs.contains(selectedCall.id) { navigation?.closeSelection() }
-                    endCallSelection()
-                }
+                if action == .delete { endCallSelection() }
                 await store.load()
                 store.errorMessage = ""
             } catch {
@@ -1278,7 +1275,6 @@ struct ModemDeckCallsView: View {
     }
 
     private func handleDeletedCall(_ id: String) {
-        if selectedRoute == .call(id) { navigation?.closeSelection() }
         selectedIDs.remove(id)
         reloadCalls()
     }
@@ -1676,10 +1672,7 @@ struct ModemDeckRecordingsView: View {
         Task {
             do {
                 try await store.mutate(action, recordings: recordings)
-                if action == .delete {
-                    if let selectedRecording, selectedIDs.contains(selectedRecording.id) { navigation?.closeSelection() }
-                    endRecordingSelection()
-                }
+                if action == .delete { endRecordingSelection() }
                 await store.load()
                 store.errorMessage = ""
             } catch {
@@ -1694,7 +1687,6 @@ struct ModemDeckRecordingsView: View {
     }
 
     private func handleDeletedRecording(_ id: String) {
-        if selectedRoute == .recording(id) { navigation?.closeSelection() }
         selectedIDs.remove(id)
         reloadRecordings()
     }

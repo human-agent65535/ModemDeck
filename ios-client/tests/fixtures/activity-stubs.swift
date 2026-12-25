@@ -31,7 +31,7 @@ enum ModemDeckRoute: Hashable { case message(String), call(String) }
         }
         let snapshot = ModemDeckActivitySnapshot.build(.init(threads: threads, calls: calls))
         let items = snapshot.days.flatMap(\.items)
-        precondition(items.count == 3004 && snapshot.routes.count == 3004, "Historical rows were dropped or duplicated")
+        precondition(items.count == 3004 && Set(items.map(\.route)).count == 3004, "Historical rows were dropped or duplicated")
         precondition(items.prefix(3).map(\.id) == ["message-offset", "message-fraction", "message-utc"], "Time zones or subsecond ordering regressed")
         precondition(items.last?.id == "message-invalid")
         precondition(snapshot.days.map(\.id) == snapshot.days.map(\.id).sorted(by: >))
