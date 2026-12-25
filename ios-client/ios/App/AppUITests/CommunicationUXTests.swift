@@ -1543,6 +1543,31 @@ final class CommunicationUXTests: XCTestCase {
         capture("code-menu", app: app)
     }
 
+    /// A tap on a web address first says to which domain it leads. The words around it stay as they were.
+    func testWebAddressSaysWhereItLeads() async throws {
+        let app = try await launch(configuration: ["webAddress": true])
+        section(app, "messages").tap()
+        app.buttons["message-\(threadID)"].tap()
+        let received = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "详情见 example.com/notice")).firstMatch
+        let sent = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "我发你 www.example.org")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 6))
+        capture("web-addresses", app: app)
+
+        received.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 36, dy: 23)).tap()
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 1), "This is no address")
+        received.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 110, dy: 23)).tap()
+        let asks = app.alerts["example.com"]
+        XCTAssertTrue(asks.waitForExistence(timeout: 3))
+        XCTAssertTrue(asks.staticTexts["http://example.com/notice"].exists)
+        XCTAssertTrue(asks.buttons["打开"].exists && asks.buttons["复制链接"].exists)
+        capture("web-address-asks", app: app)
+        asks.buttons["取消"].tap()
+        XCTAssertTrue(asks.waitForNonExistence(timeout: 3))
+
+        sent.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0)).withOffset(CGVector(dx: -60, dy: 23)).tap()
+        XCTAssertTrue(app.alerts["www.example.org"].waitForExistence(timeout: 3))
+    }
+
     func testMessageSwipeBackAfterSwitchingTabs() async throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
         let app = try await launch()

@@ -2128,12 +2128,26 @@ struct ModemDeckConversationEntry: Identifiable, Equatable {
     let timestamp: String
     let delivery: ModemDeckDelivery?
     var code: String?
+    var links: [ModemDeckMessageLink] = []
     /// The same text was tried again later, so nothing is left to do about this one.
     var repeated = false
 
     /// While a message is on its way, nothing can be done about it.
     var canBeTakenBack: Bool { delivery?.unsettled == true }
     var canBeSentAgain: Bool { canBeTakenBack && !repeated }
+
+    /// The text with its web addresses as links.
+    var linkedContent: AttributedString {
+        var text = AttributedString(), rest = content[...]
+        for link in links {
+            guard let place = rest.range(of: link.text), let url = URL(string: link.url) else { continue }
+            var address = AttributedString(rest[place])
+            address.link = url
+            text += AttributedString(rest[..<place.lowerBound]) + address
+            rest = rest[place.upperBound...]
+        }
+        return text + AttributedString(rest)
+    }
 
     /// The entry's message in the outbox, unless the server lists it.
     func outgoing(in outbox: [ModemDeckOutgoingMessage]) -> ModemDeckOutgoingMessage? {
@@ -2144,7 +2158,7 @@ struct ModemDeckConversationEntry: Identifiable, Equatable {
     static func conversation(_ messages: [ModemDeckMessage], outbox: [ModemDeckOutgoingMessage]) -> [Self] {
         var entries = messages.map {
             Self(id: .listed($0.id), incoming: $0.incoming, content: $0.content, timestamp: $0.timestamp, delivery: $0.delivery,
-                 code: $0.code)
+                 code: $0.code, links: $0.links ?? [])
         }
         for outgoing in outbox {
             let place = outgoing.state == .sending ? entries.endIndex : entries.lastIndex { entry in

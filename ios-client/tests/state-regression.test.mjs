@@ -120,6 +120,7 @@ test('native conversation refresh removes deleted cache entries and send complet
   await verify('conversation-stubs.swift', [
     declaration(api, 'func modemDeckFollowPages('),
     declaration(api, 'enum ModemDeckDelivery:'),
+    declaration(api, 'struct ModemDeckMessageLink:'),
     ...['struct ModemDeckOutgoingMessage:', 'struct ModemDeckConversationEntry:', 'func modemDeckHandOffDirectDraft('].map(marker => declaration(source, marker)),
     ...['final class ModemDeckMessageOutbox:', 'final class ModemDeckConversationStore:', 'final class ModemDeckMessageDraft:']
       .map(marker => '@MainActor\n' + declaration(source, marker))
@@ -130,7 +131,7 @@ test('a message is never sent twice without asking, says what is known about it,
   const [session, api] = await Promise.all(['ModemDeckSession', 'ModemDeckAPI']
     .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
   await verify('outbox-stubs.swift', [
-    ...['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:', 'enum ModemDeckDelivery:', 'struct ModemDeckMessage:',
+    ...['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:', 'enum ModemDeckDelivery:', 'struct ModemDeckMessageLink:', 'struct ModemDeckMessage:',
       'struct ModemDeckMessageThread:', 'enum ModemDeckPhoneIdentity'].map(marker => declaration(api, marker)),
     ...['struct ModemDeckOutgoingMessage:', 'extension [ModemDeckMessageThread]', 'struct ModemDeckConversationEntry:'].map(marker => declaration(session, marker)),
     ...['final class ModemDeckMessageOutbox:', 'final class ModemDeckNewMessageDraft:', 'final class ModemDeckNewMessageDrafts']
@@ -645,4 +646,13 @@ test('a row of a list names its line only while another one is in use', { skip: 
     .map(marker => declaration(api, marker)), {
     '// INSERT_MESSAGE_ROW': row(communication, 'ModemDeckMessageThreadRow')
   })
+})
+
+test('a message comes with its code and its web addresses, each in its place', { skip: process.platform !== 'darwin' }, async () => {
+  const [api, session] = await Promise.all(['ModemDeckAPI', 'ModemDeckSession']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  await verify('message-content-stubs.swift', [
+    ...['enum ModemDeckDelivery:', 'struct ModemDeckMessageLink:', 'struct ModemDeckMessage:'].map(marker => declaration(api, marker)),
+    declaration(session, 'struct ModemDeckConversationEntry:')
+  ])
 })

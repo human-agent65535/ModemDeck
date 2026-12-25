@@ -641,6 +641,13 @@ struct ModemDeckMessageThread: Codable, Identifiable, Hashable {
     var listed: Bool { lastMessageId > 0 }
 }
 
+/// A web address in the text of a message: as it is written there, what it opens, and the domain it really leads to.
+struct ModemDeckMessageLink: Codable, Hashable {
+    let text: String
+    let url: String
+    let host: String
+}
+
 struct ModemDeckMessage: Codable, Identifiable, Hashable {
     let id: Int64
     let lineId: String
@@ -652,8 +659,10 @@ struct ModemDeckMessage: Codable, Identifiable, Hashable {
     let status: Int
     let state: String?
     let deliveryStatus: String?
-    /// The one-time code in a message that came in, as it is to be copied. The server finds it.
+    /// The one-time code in a message that came in, as it is to be copied. The server finds it and the web addresses.
     var code: String?
+    /// In the order in which they are written.
+    var links: [ModemDeckMessageLink]?
 
     var incoming: Bool { type == 1 }
     var delivery: ModemDeckDelivery? { deliveryStatus.flatMap(ModemDeckDelivery.init) }

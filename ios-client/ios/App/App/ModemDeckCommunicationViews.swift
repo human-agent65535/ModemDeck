@@ -2938,6 +2938,8 @@ private struct ModemDeckMessageBubble: View {
     var onDiscard: (() -> Void)?
     @State private var bubbleSize = CGSize.zero
     @State private var statusHeight: CGFloat = 0
+    /// The web address that was tapped.
+    @State private var askedLink: ModemDeckMessageLink?
 
     private var retry: (() -> Void)? { entry.canBeSentAgain && controller.isOnline ? onRetry : nil }
     private var edit: (() -> Void)? { entry.canBeTakenBack ? onEdit : nil }
@@ -2992,7 +2994,7 @@ private struct ModemDeckMessageBubble: View {
             HStack(spacing: 0) {
                 if !entry.incoming { Spacer(minLength: ModemDeckLayout.messageTimeRoom) }
                 VStack(alignment: entry.incoming ? .leading : .trailing, spacing: Self.spacing) {
-                    Text(controller.messageText(entry.content))
+                    text
                         .font(.body)
                         .italic(entry.content.isEmpty)
                         .foregroundColor(entry.incoming ? (entry.content.isEmpty ? .mdMuted : .mdText) : .mdOnAccent)
@@ -3003,11 +3005,11 @@ private struct ModemDeckMessageBubble: View {
                         .clipShape(bubbleShape)
                         .contentShape(.contextMenuPreview, bubbleShape)
                         // The line below is too small to hit, so the lower edge of the bubble counts as well.
-                        // Inside the menu, this leaves a long press there to the menu.
+                        // Inside the menu, this leaves a long press there to the menu. A web address there is opened instead.
                         .simultaneousGesture(SpatialTapGesture().onEnded { tap in
                             let below = Self.spacing + statusHeight + Self.gap
                             if tap.location.y > bubbleSize.height + below - ModemDeckLayout.controlHitSize { retry?() }
-                        }, isEnabled: retry != nil)
+                        }, isEnabled: retry != nil && entry.links.isEmpty)
                         // Only the bubble opens the menu: a full-width long-press target
                         // claimed any back swipe that started with a brief pause.
                         .modemDeckCopyMenu([
@@ -3036,7 +3038,24 @@ private struct ModemDeckMessageBubble: View {
             status
         ].compactMap { $0 }.joined(separator: ", "))
         .accessibilityActions {
+            ForEach(entry.links, id: \.self) { link in
+                Button(controller.text("打开 \(link.host)", "Open \(link.host)")) { askedLink = link }
+            }
             ForEach(actions) { action in Button(action.title, action: action.perform) }
+        }
+    }
+
+    @ViewBuilder private var text: some View {
+        if entry.links.isEmpty {
+            Text(controller.messageText(entry.content))
+        } else {
+            Text(entry.linkedContent.modemDeckUnderlinedLinks())
+                .tint(entry.incoming ? .mdAccent : .mdOnAccent)
+                .environment(\.openURL, OpenURLAction { url in
+                    askedLink = entry.links.first { URL(string: $0.url) == url }
+                    return .handled
+                })
+                .modifier(ModemDeckLinkPrompt(link: $askedLink, controller: controller))
         }
     }
 
@@ -3069,6 +3088,36 @@ private struct ModemDeckMessageBubble: View {
             edit.map { ModemDeckContextAction(title: controller.text("编辑", "Edit"), icon: "pencil", perform: $0) },
             discard.map { ModemDeckContextAction(title: controller.text("删除", "Delete"), icon: "trash", destructive: true, perform: $0) }
         ].compactMap { $0 }
+    }
+}
+
+private extension AttributedString {
+    /// On a bubble of a message that was sent, a link has the color of the text around it.
+    func modemDeckUnderlinedLinks() -> AttributedString {
+        var text = self
+        for (link, range) in runs[\.link] where link != nil { text[range].underlineStyle = .single }
+        return text
+    }
+}
+
+/// Before a web address is opened, this says to which domain it really leads. What is written in the message may look
+/// like another one.
+private struct ModemDeckLinkPrompt: ViewModifier {
+    @Binding var link: ModemDeckMessageLink?
+    @ObservedObject var controller: ModemDeckSessionController
+
+    func body(content: Content) -> some View {
+        content.alert(
+            link?.host ?? "", isPresented: Binding(get: { link != nil }, set: { if !$0 { link = nil } }), presenting: link
+        ) { link in
+            Button(controller.text("打开", "Open")) {
+                if let url = URL(string: link.url) { UIApplication.shared.open(url) }
+            }
+            Button(controller.text("复制链接", "Copy Link")) { UIPasteboard.general.string = link.url }
+            Button(controller.text("取消", "Cancel"), role: .cancel) {}
+        } message: { link in
+            Text(link.url)
+        }
     }
 }
 

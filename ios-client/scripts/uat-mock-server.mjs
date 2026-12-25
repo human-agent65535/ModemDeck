@@ -731,6 +731,17 @@ async function fixtureWrite(request, response, pathname) {
       today[2].code = '482913'
       Object.assign(thread, { last_timestamp: today[2].timestamp, last_content: today[2].content })
     }
+    if (body.webAddress) {
+      const [thread] = threads
+      const [received, sent] = messages.filter(message => message.peer === thread.peer).slice(-2)
+      Object.assign(received, { content: '详情见 example.com/notice，或看 https://example.net/map 上的地图。', links: [
+        { text: 'example.com/notice', url: 'http://example.com/notice', host: 'example.com' },
+        { text: 'https://example.net/map', url: 'https://example.net/map', host: 'example.net' }
+      ] })
+      Object.assign(sent, { type: 2, direction: 'outgoing', delivery_status: 'delivered', content: '我发你 www.example.org',
+        links: [{ text: 'www.example.org', url: 'http://www.example.org', host: 'www.example.org' }] })
+      Object.assign(thread, { last_content: sent.content, unread_count: 0, first_unread_message_id: null })
+    }
     if (body.longConversation) {
       // What is looked for was said long ago, and the last two messages are new.
       const count = Math.min(5000, Number(body.longConversation)), peer = '+12025550150', from = 1001
