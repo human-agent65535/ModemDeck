@@ -1488,8 +1488,30 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["发送线路"].waitForExistence(timeout: 5), "A new peer shows the sending line")
         capture("direct-message-new-peer", app: app)
 
+        // Until its first message is sent, only this app has the conversation. It is listed all the same.
+        let composer = app.textFields["短信内容"], unsent = app.staticTexts["first #fail"].firstMatch
+        composer.tap()
+        composer.typeText("first #fail")
+        app.buttons["发送"].tap()
+        XCTAssertTrue(unsent.waitForExistence(timeout: 5))
+        backButton(app).tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        section(app, "messages").tap()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'message-' AND label CONTAINS %@", "未送达, first #fail")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        capture("direct-message-listed", app: app)
+        row.tap()
+        XCTAssertTrue(unsent.waitForExistence(timeout: 5))
+        unsent.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["删除"].waitForExistence(timeout: 3))
+        app.buttons["删除"].tap()
+        XCTAssertTrue(unsent.waitForNonExistence(timeout: 5))
+        if !sideBySide(app) { backButton(app).tap() }
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+
         // Once a message is sent, the page becomes the conversation, and the next one is typed without a tap.
-        let composer = app.textFields["短信内容"]
+        section(app, "calls").tap()
+        message.tap()
         composer.tap()
         composer.typeText("first")
         app.buttons["发送"].tap()

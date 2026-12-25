@@ -1867,6 +1867,8 @@ struct ModemDeckMessagesView: View {
                 onChanged: reloadThreads,
                 onDeleted: handleDeletedThread
             )
+        } else if let selectedRoute {
+            ModemDeckRouteContent(route: selectedRoute, controller: controller, showsBackButton: false)
         } else {
             ModemDeckStateView(
                 icon: "tray",
@@ -1955,14 +1957,14 @@ struct ModemDeckMessagesView: View {
         let unread = thread.unreadCount > 0 || thread.markedUnread
         return ModemDeckListRow(
             controller: controller, selecting: selecting,
-            selected: selecting ? selectedIDs.contains(thread.id) : selectedRoute == .message(thread.id),
-            enabled: !batchBusy, unread: unread, favorite: thread.favorite,
+            selected: selecting ? selectedIDs.contains(thread.id) : thread.isOpen(in: selectedRoute),
+            enabled: !batchBusy, listed: thread.listed, unread: unread, favorite: thread.favorite,
             accessibilityID: "message-\(thread.id)",
             deleteMessage: controller.text("该对话中的全部短信将被永久删除。", "All messages in this conversation will be permanently deleted."),
             open: {
                 if selecting {
                     if !selectedIDs.insert(thread.id).inserted { selectedIDs.remove(thread.id) }
-                } else { navigation?.open(.message(thread.id)) }
+                } else { navigation?.open(thread.route) }
             },
             beginSelection: { modemDeckAnimated(ModemDeckMotion.selection) { selecting = true; selectedIDs = [thread.id] } },
             toggleRead: { try await store.mutate(unread ? .read : .unread, threads: [thread]) },
@@ -2023,7 +2025,7 @@ struct ModemDeckMessagesView: View {
     }
 
     private func toggleAllThreads() {
-        selectedIDs.modemDeckToggleAll(filteredThreads.map(\.id))
+        selectedIDs.modemDeckToggleAll(filteredThreads.filter(\.listed).map(\.id))
     }
 
     private func endMessageSelection() {
