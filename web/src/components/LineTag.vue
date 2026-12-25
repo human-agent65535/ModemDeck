@@ -10,10 +10,7 @@ const props = withDefaults(
   defineProps<{
     line: Pick<LineSummary, 'id' | 'line_label' | 'line_color'>
     fallback?: string
-    /**
-     * `dot` is the quiet list-row form: a color dot and the line name. It leaves out the name of
-     * the only line in use; what came over a line that is gone still says so.
-     */
+    /** `dot` is the quiet list-row form: a color dot and the line name, while another line is in use. */
     variant?: 'tag' | 'dot'
   }>(),
   {
@@ -22,10 +19,9 @@ const props = withDefaults(
   }
 )
 
-const shown = computed(() => {
-  const inUse = bootstrapResource.data?.lines
-  return props.variant === 'tag' || inUse?.length !== 1 || inUse[0]?.id !== props.line.id
-})
+const shown = computed(() =>
+  props.variant === 'tag' || bootstrapResource.data?.lines.some(line => line.id !== props.line.id)
+)
 const label = computed(() => props.line.line_label.trim() || props.fallback.trim() || t('lines.line'))
 const tone = computed(() => lineTone(props.line))
 const toneStyle = computed(() =>

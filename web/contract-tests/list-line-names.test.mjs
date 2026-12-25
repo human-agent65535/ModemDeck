@@ -18,6 +18,12 @@ for (const page of ['messages', 'calls', 'recordings', 'dashboard']) {
     }
   })
 
+  test(`${page}: no row names its line while the only modem restarts`, async t => {
+    const rows = (await mountListPage(t, page, { getBootstrap: async () => ({ ...demo, lines: [] }) })).rows()
+    assert.ok(rows.length > 1)
+    for (const row of rows) assert.doesNotMatch(row, /Line/)
+  })
+
   test(`${page}: every row names its line while several are in use`, async t => {
     const rows = (await mountListPage(t, page)).rows()
     assert.ok(rows.length > 1)
