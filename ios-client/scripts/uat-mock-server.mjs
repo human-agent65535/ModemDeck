@@ -192,6 +192,14 @@ const calls = [
 // Incoming-call policy: the account-wide mode and each line's own choice.
 const callSettings = { receive_calls: true, revision: 1 }
 let role = 'admin'
+// What another client changes is announced to every open app.
+const runtimeStreams = new Set()
+let dataRevision = 0
+function announceChange() {
+  dataRevision += 1
+  const event = { epoch: 'uat', revision: dataRevision, data_revision: dataRevision }
+  for (const stream of runtimeStreams) stream.write(`event: state\ndata: ${JSON.stringify(event)}\n\n`)
+}
 const linePolicies = new Map()
 function lineIncomingCalls(lineID) {
   if (!linePolicies.has(lineID)) linePolicies.set(lineID, { policy: 'follow_global', revision: 1 })
@@ -653,7 +661,10 @@ async function fixtureWrite(request, response, pathname) {
     }
     if (body.messagesRead) applyState(threads, () => true, 'read')
     if (body.role) role = body.role
-    if (typeof body.doNotDisturb === 'boolean') Object.assign(callSettings, { receive_calls: !body.doNotDisturb, revision: callSettings.revision + 1 })
+    if (typeof body.doNotDisturb === 'boolean') {
+      Object.assign(callSettings, { receive_calls: !body.doNotDisturb, revision: callSettings.revision + 1 })
+      announceChange()
+    }
     if (body.shortUnreadThread) Object.assign(threads[1], { unread_count: 1, first_unread_message_id: 31 })
     if (body.hiddenCall) {
       for (const call of [calls[0], recordings[0].call]) {
@@ -866,9 +877,11 @@ const server = https.createServer(
       response.write(': ios-uat-connected\n\n')
       const timer = setInterval(() => response.write(': keepalive\n\n'), 10_000)
       activeStreams.add(timer)
+      if (url.pathname === '/api/v1/runtime/events') runtimeStreams.add(response)
       request.on('close', () => {
         clearInterval(timer)
         activeStreams.delete(timer)
+        runtimeStreams.delete(response)
       })
     } else if (request.method === 'GET') {
       if (['/api/v1/calls', '/api/v1/recordings'].includes(url.pathname)) {
