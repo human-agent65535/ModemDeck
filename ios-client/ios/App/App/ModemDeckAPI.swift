@@ -2111,10 +2111,12 @@ final class ModemDeckAPIClient: Sendable {
             throw ModemDeckAPIError.invalidResponse
         }
         guard (200..<300).contains(response.statusCode) else {
-            if [502, 503, 504].contains(response.statusCode) {
-                await reportConnectivity(false, credential: credential, verifying: pairingVerification)
-            }
             let serverError = ModemDeckServerError.decode(payload)
+            // ModemDeck names its own failures. A gateway error without a name comes from a proxy that did not reach it.
+            let answered = serverError?.code != nil
+            if answered || [502, 503, 504].contains(response.statusCode) {
+                await reportConnectivity(answered, credential: credential, verifying: pairingVerification)
+            }
             if response.statusCode == 401, !pairingVerification {
                 await MainActor.run {
                     guard self.isCurrentCredential(credential) else { return }

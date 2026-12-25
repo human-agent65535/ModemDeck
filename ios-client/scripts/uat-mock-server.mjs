@@ -816,12 +816,10 @@ const server = https.createServer(
       send(response, 200, { online, contacts, threads, calls, recordings, operations, messageReadsStarted, messageReadsCompleted, historyReadsStarted, historyReadsCompleted, diagnosticBatches })
     } else if (mutable && url.pathname.startsWith('/__uat/') && request.method === 'POST') {
       try { await fixtureWrite(request, response, url.pathname) } catch { send(response, 400, { code: 'invalid_fixture_request' }) }
-    } else if (!online) {
-      status = 503
-      send(response, status, { code: 'uat_offline', message: 'The local fixture server is temporarily unavailable' })
-    } else if (url.pathname.startsWith('/api/v1/updates/') && updateRestarting()) {
-      status = 503
-      send(response, status, { code: 'uat_restarting', message: 'The simulated API is restarting' })
+    } else if (!online || (url.pathname.startsWith('/api/v1/updates/') && updateRestarting())) {
+      // What a proxy says when it does not reach the server: no ModemDeck error code.
+      status = 502
+      send(response, status, '<html><title>502 Bad Gateway</title></html>', 'text/html')
     } else if (url.pathname === '/api/v1/updates/check' && request.method === 'GET') {
       send(response, 200, updateCheck())
     } else if (url.pathname === '/api/v1/updates/status' && request.method === 'GET') {
