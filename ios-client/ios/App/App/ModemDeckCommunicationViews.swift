@@ -2114,7 +2114,7 @@ struct ModemDeckMessagesView: View {
             groupTitle(controller.text("短信", "Messages"), busy: search.searching)
             ForEach(found) { foundRow($0) }
             if search.moreFailed {
-                searchFailed { await search.more() }
+                searchFailed(controller.text("没能载入更多短信", "Couldn’t load more messages")) { await search.more() }
             } else if search.hasMore {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.listRowMinHeight)
@@ -2123,7 +2123,7 @@ struct ModemDeckMessagesView: View {
             }
         } else if search.failed {
             groupTitle(controller.text("短信", "Messages"))
-            searchFailed { await search.again() }
+            searchFailed(controller.text("没能查找短信", "Couldn’t search the messages")) { await search.again() }
         } else if search.searching {
             groupTitle(controller.text("短信", "Messages"))
             ProgressView(controller.text("正在查找短信…", "Searching messages…"))
@@ -2143,9 +2143,9 @@ struct ModemDeckMessagesView: View {
         }
     }
 
-    private func searchFailed(retry: @escaping () async -> Void) -> some View {
+    private func searchFailed(_ title: String, retry: @escaping () async -> Void) -> some View {
         HStack(spacing: ModemDeckSpacing.sm) {
-            Label(controller.text("没能查找短信", "Couldn’t search the messages"), systemImage: "wifi.exclamationmark")
+            Label(title, systemImage: "wifi.exclamationmark")
                 .font(.footnote).foregroundColor(.mdMuted)
             Spacer(minLength: 0)
             Button(controller.text("重试", "Try Again")) { Task { await retry() } }
