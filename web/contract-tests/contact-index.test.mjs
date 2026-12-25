@@ -188,24 +188,14 @@ test('global search finds and opens a contact beyond the first page, by name or 
   const router = await contactRouter()
   const view = mountComponent(await component('GlobalSearch', {
     globals: browser,
-    components: {
-      './SearchField.vue': {
-        emits: ['update:modelValue', 'focus'],
-        setup: (_props, { emit }) => () => h('input', {
-          onFocus: () => emit('focus'),
-          onInput: event => emit('update:modelValue', event.target.value)
-        })
-      }
-    }
+    components: { './SearchField.vue': await component('SearchField') }
   }), { plugins: [i18n, router] })
   t.after(view.unmount)
   const [field] = visibleNodes(view, node => node.tag === 'input')
   const results = () => visibleNodes(view, node => hasClass(node, 'global-search__result'))
-  field.props.onFocus()
-  await flush()
   for (const value of [target.display_name, '90-1234', '+81 90 1234 5678']) {
     field.props.onInput({ target: { value } })
-    await nextTick()
+    await flush()
     assert.equal(results().length, 1, value)
     assert.deepEqual(
       visibleNodes({ container: results()[0] }, node => node.text).map(node => node.text),

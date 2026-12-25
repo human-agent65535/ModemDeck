@@ -137,7 +137,7 @@ test('mobile shell removes duplicate global search and compacts page toolbars', 
   )
 
   assert.match(
-    styles,
+    await source('../src/components/GlobalSearch.vue'),
     /@media \(max-width: 640px\)[\s\S]*\.global-search \{\s*display: none;/
   )
   assert.match(

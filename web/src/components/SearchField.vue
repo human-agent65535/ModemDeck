@@ -3,21 +3,22 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search, X } from '@lucide/vue'
 
+// What a caller adds, such as listeners and roles, belongs to the field itself.
+defineOptions({ inheritAttrs: false })
+
 const { t } = useI18n()
 const props = withDefaults(
   defineProps<{
     modelValue: string
     placeholder?: string
     label?: string
-    /** Keyboard shortcut shown while empty and announced through aria-keyshortcuts. */
+    /** Keyboard shortcut shown while empty. */
     shortcut?: string
-    keyshortcuts?: string
   }>(),
   {
     placeholder: '',
     label: '',
-    shortcut: '',
-    keyshortcuts: ''
+    shortcut: ''
   }
 )
 const resolvedPlaceholder = computed(() => props.placeholder || t('common.search'))
@@ -25,21 +26,19 @@ const resolvedLabel = computed(() => props.label || t('common.search'))
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
-  focus: []
 }>()
 </script>
 
 <template>
   <label class="search-field">
     <Search :size="18" aria-hidden="true" />
-    <span class="sr-only">{{ resolvedLabel }}</span>
     <input
       :value="modelValue"
       type="search"
       :placeholder="resolvedPlaceholder"
-      :aria-keyshortcuts="keyshortcuts || undefined"
+      :aria-label="resolvedLabel"
+      v-bind="$attrs"
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
-      @focus="emit('focus')"
     />
     <kbd v-if="shortcut && !modelValue" class="search-field__shortcut" aria-hidden="true">
       {{ shortcut }}

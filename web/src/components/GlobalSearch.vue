@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
-import { History, MessageSquareText, Phone, UsersRound } from '@lucide/vue'
+import { History, MessageSquareText, UsersRound } from '@lucide/vue'
 import {
   callsResource,
   communicationPeerName,
@@ -18,78 +18,149 @@ import { communicationQuery, matchesCommunicationQuery } from '../utils/communic
 import { messageThreadRoute } from '../router/messageRoute'
 import SearchField from './SearchField.vue'
 
+type Result = { name: string; detail: string; to: RouteLocationRaw }
+
+const emit = defineEmits<{
+  opened: []
+}>()
+
 const router = useRouter()
 const { t } = useI18n()
 const root = ref<HTMLElement | null>(null)
 const query = ref('')
 const open = ref(false)
+const activeIndex = ref(0)
+const listID = `global-search-${useId()}`
 
 const normalized = computed(() => communicationQuery(query.value))
 
+function matching<Record>(
+  records: readonly Record[],
+  fields: (record: Record) => Parameters<typeof matchesCommunicationQuery>[1],
+  result: (record: Record) => Result
+): Result[] {
+  if (!normalized.value.text) return []
+  return records
+    .filter(record => matchesCommunicationQuery(normalized.value, fields(record)))
+    .slice(0, 4)
+    .map(result)
+}
+
 // Matches only names carried on each record; it does not look up contact names.
-const contactResults = computed(() =>
-  searchableContactIndex.value
-    .filter(contact => {
-      if (!normalized.value.text) return false
-      return matchesCommunicationQuery(normalized.value, {
-        text: [contact.display_name],
-        numbers: contact.phones.flatMap(phone => [phone.number, phone.normalized_number])
-      })
-    })
-    .slice(0, 4)
+const groups = computed(() =>
+  [
+    {
+      label: t('shell.contacts'),
+      icon: UsersRound,
+      results: matching(
+        searchableContactIndex.value,
+        contact => ({
+          text: [contact.display_name],
+          numbers: contact.phones.flatMap(phone => [phone.number, phone.normalized_number])
+        }),
+        contact => ({
+          name: contact.display_name,
+          detail: contact.phones[0]?.number || '',
+          to: { name: 'contacts', params: { contactId: contact.id } }
+        })
+      )
+    },
+    {
+      label: t('shell.messages'),
+      icon: MessageSquareText,
+      results: matching(
+        threadsResource.data,
+        thread => ({ text: [thread.contact_name, thread.last_content], numbers: [thread.peer] }),
+        thread => ({
+          name: communicationPeerName(
+            { number: thread.peer, lineID: thread.line_id, recordName: thread.contact_name },
+            RECORD_NAME_ONLY
+          ),
+          detail: thread.last_content || t('messages.noText'),
+          to: messageThreadRoute(thread.key)
+        })
+      )
+    },
+    {
+      label: t('shell.calls'),
+      icon: History,
+      results: matching(
+        callsResource.data,
+        call => ({ text: [call.display_name], numbers: [call.remote_number] }),
+        call => ({
+          name: communicationPeerName(
+            { number: call.remote_number, lineID: call.line_id, recordName: call.display_name },
+            RECORD_NAME_ONLY
+          ),
+          detail: formatRelativeDate(call.started_at),
+          to: { name: 'calls', query: { selected: call.id } }
+        })
+      )
+    }
+  ].filter(group => group.results.length > 0)
 )
+const results = computed(() => groups.value.flatMap(group => group.results))
+const loading = computed(() =>
+  [contactIndexResource, threadsResource, callsResource].some(resource => resource.status === 'loading')
+)
+const panelOpen = computed(() => open.value && Boolean(normalized.value.text))
 
-const threadResults = computed(() =>
-  threadsResource.data
-    .filter(thread => {
-      if (!normalized.value.text) return false
-      return matchesCommunicationQuery(normalized.value, {
-        text: [thread.contact_name, thread.last_content],
-        numbers: [thread.peer]
-      })
-    })
-    .slice(0, 4)
-)
+function indexOf(result: Result): number {
+  return results.value.indexOf(result)
+}
 
-const callResults = computed(() =>
-  callsResource.data
-    .filter(call => {
-      if (!normalized.value.text) return false
-      return matchesCommunicationQuery(normalized.value, {
-        text: [call.display_name],
-        numbers: [call.remote_number]
-      })
-    })
-    .slice(0, 4)
-)
+function optionID(index: number): string {
+  return `${listID}-option-${index}`
+}
 
-const loading = computed(
-  () =>
-    contactIndexResource.status === 'loading' ||
-    threadsResource.status === 'loading' ||
-    callsResource.status === 'loading'
-)
-const hasResults = computed(
-  () => contactResults.value.length + threadResults.value.length + callResults.value.length > 0
-)
-
-function activate(): void {
+function show(): void {
   open.value = true
   void ensureSearchData()
 }
 
-function close(): void {
-  open.value = false
+function type(value: string): void {
+  query.value = value
+  activeIndex.value = 0
+  show()
 }
 
-async function go(to: RouteLocationRaw): Promise<void> {
+// The results are there for whoever is in the search, and go with the focus.
+function onFocusout(event: FocusEvent): void {
+  if (!root.value?.contains(event.relatedTarget as Node | null)) open.value = false
+}
+
+async function go(result: Result): Promise<void> {
   query.value = ''
-  close()
-  await router.push(to)
+  open.value = false
+  await router.push(result.to)
+  emit('opened')
 }
 
-function onDocumentPointerDown(event: PointerEvent): void {
-  if (root.value && !root.value.contains(event.target as Node)) close()
+function onKeydown(event: KeyboardEvent): void {
+  if (event.isComposing) return
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (!results.value.length) return
+    event.preventDefault()
+    if (!panelOpen.value) {
+      show()
+      return
+    }
+    const count = results.value.length
+    activeIndex.value = (activeIndex.value + (event.key === 'ArrowDown' ? 1 : count - 1)) % count
+    void nextTick(() => {
+      root.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+    })
+    return
+  }
+  if (!panelOpen.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    open.value = false
+  } else if (event.key === 'Enter') {
+    event.preventDefault()
+    const result = results.value[activeIndex.value]
+    if (result) void go(result)
+  }
 }
 
 const applePlatform = /mac|iphone|ipad/i.test(globalThis.navigator?.platform || '')
@@ -126,98 +197,154 @@ function onDocumentKeydown(event: KeyboardEvent): void {
   input.select()
 }
 
-onMounted(() => {
-  document.addEventListener('pointerdown', onDocumentPointerDown)
-  document.addEventListener('keydown', onDocumentKeydown)
-})
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onDocumentPointerDown)
-  document.removeEventListener('keydown', onDocumentKeydown)
-})
+onMounted(() => document.addEventListener('keydown', onDocumentKeydown))
+onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown))
 </script>
 
 <template>
-  <div ref="root" class="global-search" @keydown.esc="close">
+  <div ref="root" class="global-search" @focusin="show" @focusout="onFocusout">
     <SearchField
-      v-model="query"
+      :model-value="query"
+      type="text"
+      role="combobox"
+      autocomplete="off"
+      spellcheck="false"
       :placeholder="t('shell.globalSearchPlaceholder')"
       :label="t('shell.globalSearch')"
       :shortcut="shortcutHint"
-      keyshortcuts="Meta+K Control+K /"
-      @focus="activate"
+      aria-keyshortcuts="Meta+K Control+K /"
+      aria-autocomplete="list"
+      aria-haspopup="listbox"
+      :aria-expanded="panelOpen"
+      :aria-controls="listID"
+      :aria-activedescendant="panelOpen && results.length ? optionID(activeIndex) : undefined"
+      @update:model-value="type"
+      @click="show"
+      @keydown="onKeydown"
     />
-    <div v-if="open && normalized" class="global-search__panel">
-      <div v-if="loading && !hasResults" class="global-search__status">
-        {{ t('shell.searching') }}
+    <!-- Pressing on a result leaves the focus in the field; otherwise the panel would be gone first. -->
+    <div v-if="panelOpen" class="global-search__panel" @mousedown.prevent>
+      <div v-if="results.length" :id="listID" role="listbox" :aria-label="t('shell.globalSearch')">
+        <div v-for="group in groups" :key="group.label" role="group" :aria-label="group.label">
+          <div class="global-search__group" aria-hidden="true">
+            <component :is="group.icon" :size="15" />{{ group.label }}
+          </div>
+          <button
+            v-for="result in group.results"
+            :id="optionID(indexOf(result))"
+            :key="indexOf(result)"
+            class="global-search__result"
+            :class="{ 'is-active': indexOf(result) === activeIndex }"
+            type="button"
+            role="option"
+            tabindex="-1"
+            :aria-selected="indexOf(result) === activeIndex"
+            @pointermove="activeIndex = indexOf(result)"
+            @click="go(result)"
+          >
+            <span>{{ result.name }}</span>
+            <small>{{ result.detail }}</small>
+          </button>
+        </div>
       </div>
-
-      <template v-if="contactResults.length">
-        <div class="search-group-label">
-          <UsersRound :size="15" />{{ t('shell.contacts') }}
-        </div>
-        <button
-          v-for="contact in contactResults"
-          :key="contact.id"
-          class="global-search__result"
-          type="button"
-          @click="go({ name: 'contacts', params: { contactId: contact.id } })"
-        >
-          <span>{{ contact.display_name }}</span>
-          <small>{{ contact.phones[0]?.number }}</small>
-        </button>
-      </template>
-
-      <template v-if="threadResults.length">
-        <div class="search-group-label">
-          <MessageSquareText :size="15" />{{ t('shell.messages') }}
-        </div>
-        <button
-          v-for="thread in threadResults"
-          :key="thread.key"
-          class="global-search__result"
-          type="button"
-          @click="go(messageThreadRoute(thread.key))"
-        >
-          <span>{{
-            communicationPeerName(
-              { number: thread.peer, lineID: thread.line_id, recordName: thread.contact_name },
-              RECORD_NAME_ONLY
-            )
-          }}</span>
-          <small>{{ thread.last_content || t('messages.noText') }}</small>
-        </button>
-      </template>
-
-      <template v-if="callResults.length">
-        <div class="search-group-label">
-          <History :size="15" />{{ t('shell.calls') }}
-        </div>
-        <button
-          v-for="call in callResults"
-          :key="call.id"
-          class="global-search__result"
-          type="button"
-          @click="go({ name: 'calls', query: { selected: call.id } })"
-        >
-          <span>
-            <Phone :size="14" />{{
-              communicationPeerName(
-                {
-                  number: call.remote_number,
-                  lineID: call.line_id,
-                  recordName: call.display_name
-                },
-                RECORD_NAME_ONLY
-              )
-            }}
-          </span>
-          <small>{{ formatRelativeDate(call.started_at) }}</small>
-        </button>
-      </template>
-
-      <div v-if="!loading && !hasResults" class="global-search__status">
-        {{ t('shell.noSearchResults') }}
-      </div>
+      <p v-else class="global-search__status" role="status">
+        {{ loading ? t('shell.searching') : t('shell.noSearchResults') }}
+      </p>
     </div>
   </div>
 </template>
+
+<style scoped>
+.global-search {
+  position: relative;
+  width: min(680px, 66vw);
+  /* Gives way to the header controls (call pill, receive-calls menu) before they wrap. */
+  min-width: 200px;
+}
+
+.global-search :deep(.search-field) {
+  background: var(--background);
+}
+
+.global-search__panel {
+  position: absolute;
+  top: calc(100% + 9px);
+  right: 0;
+  left: 0;
+  max-height: min(560px, calc(100vh - 100px));
+  padding: 7px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+
+.global-search__group {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px 4px;
+  color: var(--faint);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+  text-transform: uppercase;
+}
+
+.global-search__result {
+  display: flex;
+  width: 100%;
+  min-height: 46px;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 8px 10px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+}
+
+.global-search__result.is-active {
+  background: var(--surface-selected);
+}
+
+.global-search__result > span,
+.global-search__result > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-search__result > span {
+  min-width: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+}
+
+.global-search__result > small {
+  max-width: 46%;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.global-search__status {
+  padding: 24px 14px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+@media (max-width: 1100px) {
+  .global-search {
+    width: auto;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .global-search {
+    display: none;
+  }
+}
+</style>

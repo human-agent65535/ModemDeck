@@ -551,7 +551,7 @@ onBeforeUnmount(() => {
           <ArrowLeft :size="20" />
         </button>
         <div class="mobile-brand">{{ mobilePageTitle }}</div>
-        <GlobalSearch />
+        <GlobalSearch @opened="skipToContent" />
         <div
           v-if="fixtureMode"
           class="fixture-badge"
