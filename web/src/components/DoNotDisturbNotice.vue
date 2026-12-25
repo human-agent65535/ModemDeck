@@ -7,7 +7,6 @@ import {
   deviceConfigurationState,
   globalIncomingCallState,
   loadDeviceConfiguration,
-  loadGlobalIncomingCallSettings,
   updateGlobalIncomingCallSettings
 } from '../state/deviceConfiguration'
 import { showError } from '../state/feedback'
@@ -18,7 +17,8 @@ import { bootstrapResource, lineKey } from '../state/workspace'
 // the header either, so for them this is the only sign.
 const { t } = useI18n()
 
-// Only administrators may read the setting itself, but each line carries it.
+// Only administrators may read the setting itself, which the control in the header keeps up to
+// date. For everybody else each line carries it.
 const lineID = computed(() => {
   const [line] = bootstrapResource.data?.lines || []
   return line && !isAdministrator.value ? lineKey(line) : ''
@@ -29,14 +29,8 @@ const receiving = computed(() =>
     : deviceConfigurationState.resources[lineID.value]?.data?.incoming_calls?.global_receive_calls
 )
 
-function load(force = false): Promise<unknown> {
-  return isAdministrator.value
-    ? loadGlobalIncomingCallSettings(force)
-    : loadDeviceConfiguration(lineID.value, force)
-}
-
-watch(lineID, () => void load(), { immediate: true })
-useDurablePageRefresh(() => load(true), { refreshOnForeground: true })
+watch(lineID, id => void loadDeviceConfiguration(id), { immediate: true })
+useDurablePageRefresh(() => loadDeviceConfiguration(lineID.value, true), { refreshOnForeground: true })
 
 async function turnOff(): Promise<void> {
   if (!(await updateGlobalIncomingCallSettings(true))) showError(globalIncomingCallState.error)
