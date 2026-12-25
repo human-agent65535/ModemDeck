@@ -242,7 +242,7 @@ struct ModemDeckListRow<Content: View>: View {
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if offersActions, let toggleRead {
                 Button { perform(toggleRead) } label: { Label(readTitle, systemImage: readIcon) }
-                    .tint(.mdAccent)
+                    .tint(.mdAccentFill)
                     .disabled(unavailable)
             }
         }
@@ -253,7 +253,7 @@ struct ModemDeckListRow<Content: View>: View {
                 Button { confirmingDelete = true } label: {
                     Label(controller.text("删除", "Delete"), systemImage: "trash")
                 }
-                .tint(.mdDanger)
+                .tint(.mdDangerFill)
                 .disabled(unavailable)
             }
         }

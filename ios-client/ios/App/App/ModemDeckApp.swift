@@ -30,10 +30,12 @@ extension Color {
     static let mdWarning = adaptive(0x946200, 0xF0C35C)
     static let mdWarningSoft = adaptive(0xFFF5D8, 0x3A2F14)
     static let mdFavorite = adaptive(0xA86400, 0xF2B544)
-    // Filled call controls carry a white glyph: >= 4.5:1 against it in both
-    // appearances and >= 3:1 against mdBackground.
+    // Filled call controls and the buttons behind a row carry a white glyph: >= 4.5:1
+    // against it in both appearances and >= 3:1 against mdBackground.
     static let mdCallEnd = adaptive(0xC72E3D, 0xD03A47)
     static let mdCallAnswer = adaptive(0x1B8449, 0x1C874B)
+    static let mdDangerFill = adaptive(0xB93643, 0xD03A47)
+    static let mdAccentFill = adaptive(0x117864, 0x1D8068)
     /// Glyphs on filled call controls and settings tiles stay white in both appearances.
     static let mdOnSolid = Color.white
     static let modemDeckTint = mdAccent

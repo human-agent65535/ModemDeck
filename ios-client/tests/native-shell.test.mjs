@@ -593,6 +593,27 @@ test('native communication rows support selection, copy menus, and Web-equivalen
   for (const rows of [communication, calls]) assert.match(rows, /actions: contextActions/)
 })
 
+test('the white icon of every button behind a row can be seen in both appearances', async () => {
+  const [app, interaction] = await Promise.all([
+    source('ios/App/App/ModemDeckApp.swift'), source('ios/App/App/ModemDeckListInteraction.swift')
+  ])
+  // WCAG 2 contrast with white.
+  const contrast = color => {
+    const [red, green, blue] = [16, 8, 0].map(shift => ((color >> shift) & 255) / 255)
+      .map(value => value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+    return 1.05 / (0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05)
+  }
+  const buttons = interaction.slice(interaction.indexOf('.swipeActions('), interaction.indexOf('.alert('))
+  const colors = [...buttons.matchAll(/\.tint\(\.(\w+)\)/g)].map(match => match[1])
+  assert.equal(colors.length, 2)
+  for (const name of colors) {
+    const [light, dark] = app.match(new RegExp(`static let ${name} = adaptive\\((0x\\w+), (0x\\w+)\\)`)).slice(1).map(Number)
+    for (const [appearance, color] of Object.entries({ light, dark })) {
+      assert.ok(contrast(color) >= 4.5, `${name} in ${appearance}: ${contrast(color).toFixed(2)}`)
+    }
+  }
+})
+
 test('native communication avatars and phone copying follow the Web identity rules', async () => {
   const [api, session, communication, calls] = await Promise.all([
     source('ios/App/App/ModemDeckAPI.swift'),
