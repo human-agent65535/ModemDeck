@@ -111,7 +111,7 @@ func TestSearchFindsMessagesInsideConversations(t *testing.T) {
 
 	page := home.search(t, "停水")
 	want := []string{
-		"…六上午 9 点到 12 点[停水]，请提前储水。",
+		"…9 点到 12 点[停水]，请提前储水。",
 		"几点[停水]？",
 		"明天[停水]，记得接一桶",
 	}
@@ -143,9 +143,9 @@ func TestSearchIgnoresCaseAndAccents(t *testing.T) {
 		"file_name",
 		"file-name")
 	for query, want := range map[string][]string{
-		"đồng":        {"[DONG] GIA 9K hom nay", "…vua nhan 500.000 [ĐỒNG]"},
-		"dong":        {"[DONG] GIA 9K hom nay", "…vua nhan 500.000 [ĐỒNG]"},
-		"ĐỒNG":        {"[DONG] GIA 9K hom nay", "…vua nhan 500.000 [ĐỒNG]"},
+		"đồng":        {"[DONG] GIA 9K hom nay", "…nhan 500.000 [ĐỒNG]"},
+		"dong":        {"[DONG] GIA 9K hom nay", "…nhan 500.000 [ĐỒNG]"},
+		"ĐỒNG":        {"[DONG] GIA 9K hom nay", "…nhan 500.000 [ĐỒNG]"},
 		"überweisung": {"Ihre [ÜBERWEISUNG] wurde ausgeführt"},
 		"uberw":       {"Ihre [ÜBERW]EISUNG wurde ausgeführt"},
 		" 100% ":      {"[100%] Baumwolle"},

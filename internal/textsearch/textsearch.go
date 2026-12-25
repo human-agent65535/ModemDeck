@@ -79,7 +79,7 @@ type Excerpt struct {
 // The widths count a Chinese, Japanese or Korean character as two. What was
 // found must be in sight at the width of a phone or of a narrow column.
 const (
-	excerptWidthBefore = 20
+	excerptWidthBefore = 14
 	excerptWidthAfter  = 200
 )
 

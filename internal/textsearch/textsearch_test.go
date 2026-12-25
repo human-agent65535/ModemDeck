@@ -10,9 +10,9 @@ func TestExcerptShowsWhatWasFoundInOneLine(t *testing.T) {
 	for _, test := range []struct{ name, text, query, want string }{
 		{"short message", "明天停水", "停水", "明天[停水]"},
 		{"first of several places", "停水通知：今天停水", "停水", "[停水]通知：今天停水"},
-		{"far into a long message", "【供水公司】各位住户：因管道检修，本周六上午停水", "停水", "…管道检修，本周六上午[停水]"},
-		{"words stay whole", "Your parcel could not be delivered today, the driver left it at the kiosk", "kiosk", "…left it at the [kiosk]"},
-		{"one long word", "https://example.com/tracking/AB12CD34EF56GH78/kiosk", "kiosk", "…ng/AB12CD34EF56GH78/[kiosk]"},
+		{"far into a long message", "【供水公司】各位住户：因管道检修，本周六上午停水", "停水", "…修，本周六上午[停水]"},
+		{"words stay whole", "Your parcel could not be delivered today, the driver left it at the kiosk", "kiosk", "…it at the [kiosk]"},
+		{"one long word", "https://example.com/tracking/AB12CD34EF56GH78/kiosk", "kiosk", "…2CD34EF56GH78/[kiosk]"},
 		{"line breaks", "Hi\n\n  the code  is\r\n4711\n", "is 47", "Hi the code [is 47]11"},
 		{"case", "Ihre ÜBERWEISUNG", "überweisung", "Ihre [ÜBERWEISUNG]"},
 		{"no accents typed", "Mã xác thực của bạn", "xac thuc", "Mã [xác thực] của bạn"},
