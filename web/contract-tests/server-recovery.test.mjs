@@ -315,9 +315,9 @@ const settings = {
     { components: { '../StatePanel.vue': await component('StatePanel') } }
   )
 }
-const [About, Diagnostics, Dialer, Users] = await Promise.all([
+const [About, Diagnostics, Dialer, Users, Tunnel] = await Promise.all([
   component('AboutSettingsPanel', parts), component('DiagnosticsPanel', parts), component('DialerPanel', parts),
-  component('UserSettingsPanel', settings)
+  component('UserSettingsPanel', settings), component('ExternalAccessSettingsPanel', settings)
 ])
 for (const [what, route, page, content] of [
   ['the version and the check for updates come', 'settings', About, /Current version ?v\d/],
@@ -394,6 +394,32 @@ test('the shell says steadily that two parts of a page get no answer, also where
   }
   assert.deepEqual([...said], [`${disconnected} Retry`])
 })
+
+for (const [what, panel, every, request, content] of [
+  ['the state of the system', Diagnostics, 10_000, 'getDiagnostics', /Database/],
+  ['the state of the tunnel', Tunnel, 15_000, 'getExternalAccessStatus', /mobile\.modemdeck/]
+]) {
+  test(`${what} that is just being loaded by itself is waited for as well`, async t => {
+    const { setInterval } = window
+    let poll
+    window.setInterval = (callback, pause) => { if (pause === every) poll = callback; return 0 }
+    t.after(() => { window.setInterval = setInterval })
+    const page = await open(t, '/settings', { settings: panel }, { missing: everything })
+    page.back()
+    let answer
+    const slowly = new Promise(resolve => { answer = resolve })
+    page.state.slow = name => name === request ? slowly : undefined
+    poll()
+    await page.seconds(3)
+    assert.equal(page.shell.notice, `${unreachable} Retry`)
+    assert.deepEqual(page.failures(), [])
+    assert.equal(page.state.asked.filter(name => name === request).length, 2, 'once before, and once now')
+    answer()
+    await page.seconds(0)
+    assert.equal(page.shell.notice, undefined)
+    assert.match(textOf(page.shell.byClass('route-stage')[0]), content)
+  })
+}
 
 // While the server was gone the history could not be loaded, so the stream brings all of it, thousands of lines.
 test('lines of the log that come together are drawn together', async t => {

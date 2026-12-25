@@ -77,7 +77,7 @@ const qrCredentialID = ref('')
 const revokingCredentialID = ref('')
 const testingCredentialID = ref('')
 let statusRefreshTimer: number | undefined
-let statusLoadPending = false
+let statusLoad: Promise<void> | undefined
 let pairingConfirmationTimer: number | undefined
 let pairingConfirmationLoadPending = false
 
@@ -308,7 +308,7 @@ async function refreshPairingConfirmation(): Promise<void> {
   if (
     !showPairing.value ||
     pairingConfirmationLoadPending ||
-    statusLoadPending ||
+    statusLoad ||
     !pairing.value?.pending
   ) {
     return
@@ -324,9 +324,12 @@ async function refreshPairingConfirmation(): Promise<void> {
   }
 }
 
-async function refreshStatus(background: boolean): Promise<void> {
-  if (statusLoadPending) return
-  statusLoadPending = true
+function refreshStatus(background: boolean): Promise<void> {
+  statusLoad ??= readStatus(background).finally(() => { statusLoad = undefined })
+  return statusLoad
+}
+
+async function readStatus(background: boolean): Promise<void> {
   if (!background) {
     loading.value = true
     loadError.value = ''
@@ -346,7 +349,6 @@ async function refreshStatus(background: boolean): Promise<void> {
       loadError.value = errorMessage(cause, t('iosPairing.loadFailed'))
     }
   } finally {
-    statusLoadPending = false
     if (!background) loading.value = false
   }
 }

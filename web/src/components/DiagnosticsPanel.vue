@@ -83,6 +83,7 @@ const LOG_FILTER_DEBOUNCE_MS = 300
 const snapshot = ref<DiagnosticsSnapshot | null>(null)
 const snapshotState = ref<SnapshotState>('idle')
 const snapshotError = ref('')
+let snapshotLoad: Promise<void> | undefined
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
 const logs = ref<DiagnosticLogEntry[]>([])
 const logsLoading = ref(false)
@@ -666,8 +667,12 @@ function connectLogStream(generation = streamGeneration): void {
   })
 }
 
-async function loadSnapshot(): Promise<void> {
-  if (snapshotState.value === 'loading') return
+function loadSnapshot(): Promise<void> {
+  snapshotLoad ??= readSnapshot().finally(() => { snapshotLoad = undefined })
+  return snapshotLoad
+}
+
+async function readSnapshot(): Promise<void> {
   if (!snapshot.value) snapshotState.value = 'loading'
   try {
     const current = await gateway.getDiagnostics()
