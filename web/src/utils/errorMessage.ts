@@ -5,6 +5,7 @@ import { i18n, translate } from '../i18n'
 const NOT_FOUND_CODES = new Set([
   'not_found',
   'contact_not_found',
+  'message_not_found',
   'message_thread_not_found',
   'call_not_found',
   'recording_not_found',

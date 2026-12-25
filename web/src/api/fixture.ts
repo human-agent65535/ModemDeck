@@ -432,8 +432,9 @@ function fixtureMessagePage(values: Message[], query: MessageQuery): Page<Messag
   const loaded = fixturePageOffset(query)
   const limit = fixturePageLimit(query)
   const end = Math.max(0, values.length - loaded)
-  const through = query.cursor ? -1 : values.findIndex(message => message.id === query.through)
-  const start = Math.max(0, (through < 0 ? end : through) - limit)
+  const place = query.through && !query.cursor ? values.findIndex(message => message.id === query.through) : end
+  if (place < 0) throw new ApiError('Message is no longer in this conversation', 404, 'message_not_found')
+  const start = Math.max(0, place - limit)
   const items = values.slice(start, end)
   const nextLoaded = loaded + items.length
   const hasMore = start > 0

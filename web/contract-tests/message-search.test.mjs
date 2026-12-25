@@ -395,6 +395,14 @@ test('the very first message stays as well, and a conversation that began again 
   assert.deepEqual(page.alerts(), [])
 })
 
+test('a message that is gone by now says so', async t => {
+  const page = await mountSearch(t)
+  await page.router.push(messageThreadRoute('A', { at: '999' }))
+  await flushView()
+  assert.match(page.alerts().join(), /This item no longer exists\./)
+  assert.deepEqual(page.reads, [])
+})
+
 for (const latency of [50, 150, 600]) {
   test(`a result is gone to also when the conversation takes ${latency} ms to come`, async t => {
     const page = await mountSearch(t)
