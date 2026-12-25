@@ -695,7 +695,7 @@ struct ModemDeckDialerView: View {
 
     /// Fills in a suggested phone and returns to the keypad so the call key is in reach.
     private func choose(_ suggestion: ModemDeckDialSuggestion) {
-        draft.number = suggestion.phone.displayNumber
+        draft.number = suggestion.phone.destination
         if !draft.lineSelectionOverridden {
             draft.selectedLineID = controller.voiceDialLine(
                 preferredID: suggestion.contact.preferredLineId
@@ -835,7 +835,7 @@ struct ModemDeckDialerView: View {
                     Section(contact.displayName) {
                         ForEach(Array(contact.phones.enumerated()), id: \.offset) { _, phone in
                             Button {
-                                draft.number = phone.displayNumber
+                                draft.number = phone.destination
                                 if !draft.lineSelectionOverridden {
                                     draft.selectedLineID = controller.voiceDialLine(preferredID: contact.preferredLineId)?.id ?? ""
                                 }

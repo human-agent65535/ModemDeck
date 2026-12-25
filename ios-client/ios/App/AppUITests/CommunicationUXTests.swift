@@ -1726,6 +1726,34 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Neighbour"].waitForExistence(timeout: 5))
         XCTAssertFalse(name.exists)
         capture("contact-saved-without-country-code", app: app)
+
+        // Chosen in the dialer, from the list or by typing the name, the number has its country for any SIM.
+        app.buttons["拨号"].firstMatch.tap()
+        let entry = app.textFields["dial-number"]
+        XCTAssertTrue(app.buttons["选择联系人"].waitForExistence(timeout: 5))
+        app.buttons["选择联系人"].tap()
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "2025550177")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        saved.tap()
+        XCTAssertTrue(app.buttons["dial-delete"].waitForExistence(timeout: 5))
+        XCTAssertEqual(entry.value as? String, "+12025550177")
+        XCTAssertTrue(app.staticTexts["Neighbour"].exists, "It says who will be called")
+        app.buttons["dial-delete"].press(forDuration: 4)
+        app.buttons["dial-keyboard-toggle"].tap()
+        entry.typeText("Neigh")
+        let suggestion = app.buttons["dial-suggestion"].firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+        // The system keyboard pushes the dialer up, and a tap meanwhile lands beside the suggestion.
+        var place = CGRect.zero
+        while place != suggestion.frame {
+            place = suggestion.frame
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+        suggestion.tap()
+        XCTAssertTrue(app.buttons["dial-key-1"].waitForExistence(timeout: 5), "The keypad is back to place the call")
+        let filled = NSPredicate { _, _ in entry.value as? String == "+12025550177" }
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: filled, object: nil)], timeout: 5)
+        capture("dialer-number-with-country", app: app)
     }
 
     /// iPadOS floats a number pad over a phone number field, and the first tap beside the pad only closes it.
