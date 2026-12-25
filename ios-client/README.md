@@ -16,8 +16,8 @@ PushKit, CallKit, and WSS/Opus call audio remain native platform services.
 - Calls shares one list across All, Missed, and Recorded filters. Call details
   retain every recording segment; More → Manage recordings keeps independent
   recording search, favorites, playback and batch deletion available.
-- Collection headers keep quick status filters visible while Search replaces
-  the title row on demand. Line, favorite and call-direction filters share a
+- Collection headers keep the title, the search field and quick status filters
+  in view above the list. Line, favorite and call-direction filters share a
   menu with an active count and Clear Filters; queries survive tab changes.
 - Long-press a contact, message, call or recording to select it and begin batch
   operations. Copy remains available for one selected item, and More provides

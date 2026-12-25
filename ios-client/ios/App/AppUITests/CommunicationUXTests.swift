@@ -256,8 +256,7 @@ final class CommunicationUXTests: XCTestCase {
         section(app, "messages").tap()
         XCTAssertEqual(query.value as? String, "示例")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "Returning to the tab must not reopen the keyboard")
-        // The system search bar's close button follows the device language.
-        app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "关闭", "Cancel", "Close", "清除文本", "Clear text"])).firstMatch.tap()
+        closeSearch(app)
         XCTAssertTrue(app.buttons["未读"].isSelected)
         XCTAssertTrue((filters.value as? String)?.contains("2") == true)
         filters.tap()
@@ -285,6 +284,48 @@ final class CommunicationUXTests: XCTestCase {
             XCUIDevice.shared.orientation = .landscapeLeft
             XCTAssertTrue(row.waitForExistence(timeout: 4))
             capture("compact-messages-ipad-landscape", app: app)
+        }
+    }
+
+    /// The search field's own button, which follows the device language, clears it and ends the search.
+    private func closeSearch(_ app: XCUIApplication) {
+        app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "关闭", "Cancel", "Close", "清除文本", "Clear text"])).firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+    }
+
+    /// Every list opens with its whole title and its search field, and looks the same again after a visit to another page
+    /// or a search. Nobody has to pull it down first.
+    func testEveryListShowsItsTitleAndSearchField() async throws {
+        let app = try await launch(configuration: ["moreContacts": 30])
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let titles = ["messages": "短信", "contacts": "联系人", "calls": "通话", "recordings": "录音管理"]
+        func open(_ name: String) {
+            if name == "recordings" { app.buttons["录音管理"].firstMatch.tap() } else { section(app, name).tap() }
+        }
+        for wide in UIDevice.current.userInterfaceIdiom == .pad ? [false, true] : [false] {
+            if wide { await rotate(app, to: .landscapeLeft) }
+            /// The title in large letters, the field below it.
+            func assertWhole(_ name: String, _ when: String, line: UInt = #line) {
+                let bar = app.navigationBars[titles[name]!], title = bar.staticTexts[titles[name]!], field = bar.searchFields.firstMatch
+                XCTAssertTrue(field.waitForExistence(timeout: 5) && field.isHittable, "\(name) \(when): no search field", line: line)
+                XCTAssertGreaterThan(title.frame.height, 30, "\(name) \(when): the title is folded away", line: line)
+                XCTAssertGreaterThanOrEqual(field.frame.minY, title.frame.maxY, "\(name) \(when)", line: line)
+            }
+            for name in ["messages", "contacts", "calls", "recordings"] {
+                open(name)
+                assertWhole(name, "at first")
+                capture("list-\(name)-\(wide ? "wide" : "tall")", app: app)
+            }
+            backButton(app).tap()
+            for name in ["contacts", "messages", "calls"] {
+                open(name)
+                assertWhole(name, "after another page")
+                let field = app.navigationBars[titles[name]!].searchFields.firstMatch
+                field.tap()
+                field.typeText("2")
+                closeSearch(app)
+                assertWhole(name, "after a search")
+            }
         }
     }
 

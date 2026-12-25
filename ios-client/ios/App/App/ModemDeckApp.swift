@@ -1861,6 +1861,12 @@ struct ModemDeckCollectionPrimaryAction {
     let action: () -> Void
 }
 
+/// Nothing to see, but a UIKit view that does not scroll.
+private struct ModemDeckStillView: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { UIView() }
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
 /// Gives every collection page the same title, search and bar. From leading to trailing the
 /// bar holds: search (short scenes, where the drawer would cost a row), the page's other
 /// buttons (the filters too in short scenes), then its main action or the dialer. Pages have
@@ -1894,7 +1900,7 @@ struct ModemDeckCollectionHeader<Actions: View>: View {
         Group {
             if selecting {
                 // The selection bar's header owns the title and bar buttons while selecting.
-                Color.clear.frame(height: 0).accessibilityHidden(true)
+                top
             } else {
                 page
             }
@@ -1906,10 +1912,14 @@ struct ModemDeckCollectionHeader<Actions: View>: View {
         }
     }
 
+    /// The list scrolls below the bar, which stays as it is. A bar follows the first UIKit view in a page if that
+    /// scrolls, and iOS 27.3 then opens the page scrolled by the height of the search field, with the title folded away.
+    private var top: some View {
+        ModemDeckStillView().frame(height: 1).accessibilityHidden(true)
+    }
+
     private var page: some View {
-        Color.clear
-            .frame(height: 0)
-            .accessibilityHidden(true)
+        top
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(titleDisplayMode)
             .modifier(ModemDeckCollectionSearch(
@@ -1961,9 +1971,9 @@ struct ModemDeckCollectionHeader<Actions: View>: View {
     }
 }
 
-/// The search drawer below the bar, in view as soon as a page opens. A short scene opens it only
-/// while searching, from the header's search button; the system's minimized toolbar search
-/// overflows the list column of a split view.
+/// The search drawer below the bar. A short scene opens the drawer only while searching,
+/// from the header's search button; the system's minimized toolbar search overflows the
+/// list column of a split view.
 private struct ModemDeckCollectionSearch: ViewModifier {
     @Binding var query: String
     let prompt: String
@@ -1979,7 +1989,7 @@ private struct ModemDeckCollectionSearch: ViewModifier {
                 .searchable(
                     text: $query,
                     isPresented: $presented,
-                    placement: .navigationBarDrawer(displayMode: .always),
+                    placement: .navigationBarDrawer(displayMode: minimized ? .always : .automatic),
                     prompt: prompt
                 )
                 .onChange(of: presented) { _, active in
