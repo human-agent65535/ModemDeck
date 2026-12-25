@@ -45,6 +45,7 @@ import { useDiagnosticDevices } from '../state/diagnosticDevices'
 import {
   bootstrapResource,
   lineLabel,
+  lineName,
   loadBootstrap
 } from '../state/workspace'
 import {
@@ -514,7 +515,7 @@ async function applyUSBReset(line: LineSummary): Promise<void> {
 
 function callLineLabel(call: DiagnosticActiveCall): string {
   const line = snapshot.value?.lines.find(candidate => candidate.id === call.line_id)
-  return line ? lineLabel(line) : call.line_id
+  return line ? lineLabel(line) : lineName(call.line_id)
 }
 
 function callPhaseLabel(phase: string): string {

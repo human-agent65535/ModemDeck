@@ -287,9 +287,10 @@ export function lineLabel(line: LineSummary): string {
     : translate('runtime.unnamedLine')
 }
 
+/** Names a line by its ID, which itself means nothing to a person. */
 export function lineName(key: string): string {
   const line = lineForKey(key)
-  return line ? lineLabel(line) : key
+  return line ? lineLabel(line) : lineFallbackFor(key)
 }
 
 export function lineForKey(key: string): LineSummary | undefined {
