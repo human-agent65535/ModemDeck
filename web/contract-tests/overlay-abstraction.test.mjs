@@ -22,12 +22,13 @@ test('modal surfaces share one focus, layering, and motion primitive', async () 
   assert.match(overlay, /<Transition name="overlay">/)
   assert.match(overlay, /:role="role"/)
   assert.match(overlay, /role\?: 'dialog' \| 'alertdialog'/)
-  assert.match(overlay, /aria-modal="true"/)
-  assert.match(overlay, /event\.key === 'Escape'/)
-  assert.match(overlay, /event\.key !== 'Tab'/)
+  assert.match(overlay, /@keydown\.esc="onEscape"/)
+  // `inert` keeps everything below out of reach, but not a call, which `aria-modal` would hide too.
+  assert.match(overlay, /:inert="!overlayIsTopmost\(overlayID\)"/)
+  assert.doesNotMatch(overlay, /aria-modal/)
   assert.match(overlay, /previousFocus\?\.isConnected/)
   assert.match(overlay, /overlayIsTopmost\(overlayID\)/)
-  assert.match(state, /application\.inert = overlayStack\.length > 0/)
+  assert.match(state, /application\.inert = overlayOpen\.value/)
 
   for (const consumer of consumers) {
     assert.match(consumer, /import OverlayDialog from/)

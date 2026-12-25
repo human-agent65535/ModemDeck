@@ -144,7 +144,6 @@ function submit(): void {
   <OverlayDialog
     :open="open"
     size="large"
-    surface-class="editor-dialog"
     :label="contact ? t('contacts.edit') : t('contacts.new')"
     initial-focus='input[autocomplete="name"]'
     :guard-close="dirty"

@@ -119,7 +119,7 @@ const message = computed(() =>
 
 @media (max-width: 640px) {
   .application-update-bar {
-    top: calc(var(--header-height) + var(--space-2));
+    top: calc(var(--header-height) + var(--space-2) + var(--call-pill-room));
     bottom: auto;
     left: 50%;
     width: calc(100vw - 24px);

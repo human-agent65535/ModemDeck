@@ -38,7 +38,7 @@ test('lists move with the arrow keys and the shell offers single-key shortcuts',
   assert.match(shell, /const row = \(event\.target as HTMLElement \| null\)\?\.closest\?\.<HTMLElement>\('\.list-item'\)/)
   assert.match(shell, /if \(event\.key === 'ArrowDown'\) next = Math\.min\(rows\.length - 1, index \+ 1\)/)
   // Single-key shortcuts never fire while typing or behind a modal.
-  assert.match(shell, /if \(editableTarget\(event\.target\) \|\| document\.querySelector\('\[aria-modal="true"\]'\)\) return/)
+  assert.match(shell, /if \(editableTarget\(event\.target\) \|\| overlayOpen\.value \|\| document\.querySelector\('\[aria-modal="true"\]'\)\) return/)
   assert.match(shell, /event\.key\.toLowerCase\(\) === 'c'[\s\S]*messageComposeRoute/)
   assert.match(shell, /event\.key\.toLowerCase\(\) === 'd'[\s\S]*openDialer\(\)/)
   assert.match(shell, /<KeyboardShortcutsDialog :open="shortcutsOpen" @close="shortcutsOpen = false" \/>/)

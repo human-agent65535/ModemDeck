@@ -13,9 +13,9 @@ test('mobile shell uses page context and a dedicated central dial action', async
   assert.match(shell, /<div class="mobile-brand">\{\{ mobilePageTitle \}\}<\/div>/)
   assert.match(shell, /class="mobile-nav__dial"/)
   assert.match(shell, /:aria-pressed="uiState\.dialerOpen \|\| activeCallPresent"/)
-  assert.match(shell, /const occupiedLineCount = computed\(\(\) => occupiedLineIDs\(\)\.size\)/)
   assert.match(shell, /Boolean\(callTestSession\.value \|\| callState\.session\)/)
-  assert.match(shell, /v-if="occupiedLineCount > 0"[\s\S]*mobile-nav__call-count/)
+  // A number on the dial button read like unread calls.
+  assert.doesNotMatch(shell, /mobile-nav__call-count|occupiedLineCount/)
   assert.match(
     shell,
     /function openMobileCall\(\)[\s\S]*if \(activeCallPresent\.value\) showCallSurface\(\)[\s\S]*else openDialer\(\)/

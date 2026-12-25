@@ -45,6 +45,7 @@ import {
   searchableContactIndex
 } from '../state/workspace'
 import { playDTMFTone } from '../state/dtmfAudio'
+import { overlayOpen } from '../state/overlay'
 import { normalizeDialTarget } from '../utils/dialTarget'
 import { formatDialInput, isDialEntry, phoneDestination, stripDialFormatting } from '../utils/format'
 import { phoneKeypad } from '../utils/phoneKeypad'
@@ -537,6 +538,9 @@ function restoreDialogFocus(): void {
         : Array.from(document.querySelectorAll<HTMLElement>('[data-dialer-return-focus]')).find(element => element.getClientRects().length > 0)
   callReturnFocus = null
   dialerReturnFocus = null
+  const focused = document.activeElement
+  // Somebody may be writing beside the panel.
+  if (focused && focused !== document.body && !panelRef.value?.contains(focused)) return
   target?.focus()
 }
 
@@ -591,7 +595,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport to="body" :disabled="permanent">
+  <Teleport to="body" :disabled="permanent && !showingCall">
     <Transition name="dialer-surface">
       <div
         v-if="permanent || uiState.dialerOpen || callSurfaceVisible"
@@ -599,9 +603,11 @@ onBeforeUnmount(() => {
           permanent ? 'dialer-host dialer-host--permanent' : 'drawer-backdrop',
           {
             'drawer-backdrop--call': !permanent && callSurfaceVisible,
-            'drawer-backdrop--nonmodal': !permanent && nonModal
+            'drawer-backdrop--nonmodal': !permanent && nonModal,
+            'is-above-dialogs': showingCall && overlayOpen
           }
         ]"
+        :inert="overlayOpen && !showingCall"
         @mousedown.self="
           !permanent && !nonModal && !showingCall && closeDialer()
         "
@@ -902,7 +908,7 @@ onBeforeUnmount(() => {
 .dialer-panel--permanent {
   display: flex;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
   max-height: none;
   flex-direction: column;
   border: 0;
@@ -934,8 +940,13 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 
+/* The sheet takes the focus for its buttons, it is not one itself. */
+.dialer-panel:focus-visible {
+  outline: none;
+}
+
 .drawer-backdrop--call {
-  z-index: var(--layer-call-drawer);
+  z-index: var(--layer-call);
   align-items: center;
   justify-content: center;
 }
@@ -1438,6 +1449,11 @@ onBeforeUnmount(() => {
     height: min(720px, calc(100dvh - 40px));
     max-height: none;
   }
+}
+
+/* Beside the page a call stays below the menus that open there. */
+.is-above-dialogs {
+  z-index: var(--layer-call);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -350,7 +350,6 @@ async function addToContact(): Promise<void> {
 
 .quick-contact-form {
   display: flex;
-  max-height: calc(100dvh - 94px);
   flex-direction: column;
   gap: var(--space-4);
   padding: 18px;
@@ -379,7 +378,13 @@ async function addToContact(): Promise<void> {
   font-size: var(--text-base);
 }
 
+/* Where the height is short, the list gives way to the rest. */
+.quick-contact-form > :not(.quick-contact-list) {
+  flex-shrink: 0;
+}
+
 .quick-contact-list {
+  min-height: 124px;
   max-height: min(360px, 44dvh);
   overflow-y: auto;
   border: 1px solid var(--border);
@@ -420,7 +425,7 @@ async function addToContact(): Promise<void> {
   box-shadow: inset 3px 0 var(--accent);
 }
 
-.quick-contact-option > span {
+.quick-contact-option > span:last-child {
   display: flex;
   min-width: 0;
   flex-direction: column;

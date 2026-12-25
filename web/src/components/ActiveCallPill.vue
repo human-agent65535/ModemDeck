@@ -8,35 +8,34 @@ import { showCallSurface } from '../state/ui'
 import { communicationPeerName, CONTACT_NAME_FIRST } from '../state/workspace'
 import { formatCallElapsed } from '../utils/format'
 
-// A minimized call stays visible in the header, like Meet's or Slack's call pill,
-// so returning to it is one click instead of reopening the dialer.
+// A minimized call stays in sight on every page, like Meet's or Slack's call pill.
 const props = defineProps<{ ringing: boolean }>()
 const { t } = useI18n()
 const now = ref(Date.now())
 let timer: number | undefined
 
-const session = computed(() => presentedCallSession.value)
 const peer = computed(() => {
-  const call = session.value
+  const call = presentedCallSession.value
   if (!call) return ''
   return communicationPeerName(
     { number: call.remote_number, lineID: call.line_id, recordName: call.display_name },
     CONTACT_NAME_FIRST
-  )
-})
-const clock = computed(() => {
-  const start = session.value?.active_at
-  if (!start) return ''
-  return formatCallElapsed(start, now.value)
+  ) || t('calls.unknownNumber')
 })
 const status = computed(() => {
   if (props.ringing) return t('calls.incoming')
-  return clock.value || t('calls.connectingCall')
+  const call = presentedCallSession.value
+  if (call?.active_at) return formatCallElapsed(call.active_at, now.value)
+  switch (call?.phase) {
+    case 'dialing': return t('calls.dialing')
+    case 'ringing-out': return t('calls.waitingAnswer')
+    case 'ended': return t('calls.ended')
+    case 'failed': return t('calls.failed')
+    default: return t('calls.connectingCall')
+  }
 })
 const label = computed(() =>
-  [props.ringing ? t('shell.openIncomingCall') : t('shell.returnToCall'), peer.value, status.value]
-    .filter(Boolean)
-    .join(' · ')
+  [t(props.ringing ? 'shell.openIncomingCall' : 'shell.returnToCall'), peer.value, status.value].join(' · ')
 )
 
 onMounted(() => {
@@ -48,33 +47,49 @@ onBeforeUnmount(() => window.clearInterval(timer))
 </script>
 
 <template>
-  <button
-    class="active-call-pill"
-    :class="{ 'is-ringing': ringing }"
-    type="button"
-    :title="label"
-    :aria-label="label"
-    @click="showCallSurface()"
-  >
-    <PhoneIncoming v-if="ringing" :size="16" aria-hidden="true" />
-    <span v-else class="active-call-pill__dot" aria-hidden="true" />
-    <span class="active-call-pill__peer">{{ peer }}</span>
-    <span class="active-call-pill__status">{{ status }}</span>
-    <MicOff
-      v-if="!ringing && callMediaState.muted"
-      class="active-call-pill__muted"
-      :size="15"
-      aria-hidden="true"
-    />
-  </button>
+  <Teleport to="body">
+    <button
+      class="active-call-pill"
+      :class="{ 'is-ringing': ringing }"
+      type="button"
+      :title="label"
+      :aria-label="label"
+      @mousedown.prevent
+      @click="showCallSurface()"
+    >
+      <template v-if="ringing">
+        <PhoneIncoming :size="16" aria-hidden="true" />
+        <span class="active-call-pill__status">{{ status }}</span>
+        <span aria-hidden="true">·</span>
+        <span class="active-call-pill__peer">{{ peer }}</span>
+      </template>
+      <template v-else>
+        <span class="active-call-pill__dot" aria-hidden="true" />
+        <span class="active-call-pill__peer">{{ peer }}</span>
+        <span class="active-call-pill__status">{{ status }}</span>
+        <MicOff
+          v-if="callMediaState.muted"
+          class="active-call-pill__muted"
+          :size="15"
+          aria-hidden="true"
+        />
+      </template>
+    </button>
+  </Teleport>
 </template>
 
 <style scoped>
+/* It lies over the header, which leaves its place free (see --call-pill-room). */
 .active-call-pill {
-  /* Display comes from the shell header, which shows the pill only where the dialer is not docked. */
-  max-width: 260px;
-  height: 36px;
+  position: fixed;
+  z-index: var(--layer-call);
+  top: calc((var(--header-height) - var(--call-pill-height)) / 2);
+  right: var(--shell-header-inset);
+  display: flex;
+  width: var(--call-pill-width);
+  height: var(--call-pill-height);
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
   padding: 0 var(--space-3);
   color: var(--success);
@@ -96,8 +111,12 @@ onBeforeUnmount(() => window.clearInterval(timer))
   border-color: var(--accent-border-strong);
 }
 
+.active-call-pill > svg,
 .active-call-pill__dot {
   flex: 0 0 auto;
+}
+
+.active-call-pill__dot {
   width: 8px;
   height: 8px;
   background: currentColor;
@@ -105,23 +124,39 @@ onBeforeUnmount(() => window.clearInterval(timer))
   animation: active-call-pulse 1.6s var(--ease-standard) infinite;
 }
 
-.active-call-pill__peer {
+.active-call-pill__peer,
+.active-call-pill__status {
   min-width: 0;
   overflow: hidden;
-  color: var(--text);
-  font-weight: var(--weight-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.active-call-pill__peer {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
 .active-call-pill__status {
-  flex: 0 0 auto;
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
 
+/* Who is calling says more than the words before it. */
+.is-ringing .active-call-pill__status {
+  flex-shrink: 100;
+}
+
 .active-call-pill__muted {
-  flex: 0 0 auto;
   color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .active-call-pill {
+    top: calc(6px + env(safe-area-inset-top));
+    left: var(--shell-header-inset);
+    width: auto;
+  }
 }
 
 @keyframes active-call-pulse {

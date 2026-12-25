@@ -371,11 +371,11 @@ onBeforeUnmount(() => {
 @media (max-width: 560px) {
   .incoming-call-mode__menu {
     position: fixed;
-    top: 58px;
+    top: calc(var(--shell-header-top) + 50px);
     right: 10px;
     left: 10px;
     width: auto;
-    max-height: calc(100dvh - 70px);
+    max-height: calc(100dvh - var(--shell-header-top) - 62px);
     overflow-y: auto;
   }
 
