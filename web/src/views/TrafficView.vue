@@ -8,6 +8,7 @@ import type {
   ProxyInstance
 } from '../api/types'
 import LineTag from '../components/LineTag.vue'
+import NoModem from '../components/NoModem.vue'
 import PageContentFrame from '../components/PageContentFrame.vue'
 import ProxyCard from '../components/ProxyCard.vue'
 import ProxyEditorModal from '../components/ProxyEditorModal.vue'
@@ -33,9 +34,12 @@ import {
   attachedLineForKey,
   bootstrapResource,
   defaultLineID,
+  devicesResource,
+  displayModuleLines,
   lineKey,
   lineLabel,
-  loadBootstrap
+  loadBootstrap,
+  loadDevices
 } from '../state/workspace'
 import { lineTone } from '../utils/lineTone'
 
@@ -46,6 +50,7 @@ const editorProxy = ref<ProxyInstance>()
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
 
 const lines = computed(() => bootstrapResource.data?.lines || [])
+const modules = computed(() => displayModuleLines(lines.value, devicesResource.data))
 const snapshot = computed(() => networkState.snapshot)
 const editorInitialLineID = computed(() =>
   selectedLineID.value === 'all' ? defaultLineID.value : selectedLineID.value
@@ -231,6 +236,7 @@ watch(lines, current => {
 onMounted(() => {
   void waitForInitialLoad([
     () => loadBootstrap(true),
+    () => loadDevices(),
     () => loadNetwork(true)
   ])
 })
@@ -345,10 +351,11 @@ onMounted(() => {
               :month="usageFor('month', 'line', lineKey(line))"
             />
           </div>
+          <NoModem v-else-if="modules.length === 0" />
           <StatePanel v-else state="empty" :title="t('traffic.noLines')" />
         </section>
 
-        <section class="traffic-section">
+        <section v-if="lines.length || visibleProxies.length" class="traffic-section">
           <header>
             <div>
               <h2>{{ t('traffic.proxies') }}</h2>
@@ -370,7 +377,7 @@ onMounted(() => {
               v-if="visibleProxies.length === 0"
               class="proxy-add-card"
               type="button"
-              :disabled="lines.length === 0 || Boolean(networkState.busyID)"
+              :disabled="Boolean(networkState.busyID)"
               @click="openCreate"
             >
               <span><Plus :size="22" /></span>
@@ -392,7 +399,7 @@ onMounted(() => {
               @remove="deleteProxy"
             />
           </div>
-          <div v-if="visibleProxies.length === 0" class="proxy-empty">
+          <div v-if="visibleProxies.length === 0 && selectedLineID !== 'all'" class="proxy-empty">
             <Waypoints :size="18" />
             {{ t('traffic.noProxies') }}
           </div>

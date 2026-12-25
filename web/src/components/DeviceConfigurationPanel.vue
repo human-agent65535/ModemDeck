@@ -104,6 +104,7 @@ import ModuleCard from './ModuleCard.vue'
 import SensitiveValue from './SensitiveValue.vue'
 import SelectControl from './SelectControl.vue'
 import SignalBars from './SignalBars.vue'
+import NoModem from './NoModem.vue'
 import StatePanel from './StatePanel.vue'
 import LoadingSkeletonBoundary from './skeletons/LoadingSkeletonBoundary.vue'
 import SectionSkeleton from './skeletons/SectionSkeleton.vue'
@@ -1489,11 +1490,7 @@ onMounted(() => {
             retryable
             @retry="loadBootstrap(true)"
           />
-          <StatePanel
-            v-else-if="moduleLines.length === 0"
-            state="empty"
-            :title="t('device.noModules')"
-          />
+          <NoModem v-else-if="moduleLines.length === 0" />
           <div v-else class="module-grid">
           <ModuleCard
             v-for="line in moduleLines"
@@ -1531,8 +1528,7 @@ onMounted(() => {
       </div>
     </template>
 
-    <div class="device-detail">
-      <template v-if="selectedLineID">
+    <div v-if="selectedLineID" class="device-detail">
       <header class="selected-module-context">
         <div class="selected-module-context__identity">
           <span>{{ t('device.currentModule') }}</span>
@@ -2668,12 +2664,6 @@ onMounted(() => {
         </template>
         </div>
       </LoadingSkeletonBoundary>
-      </template>
-      <StatePanel
-        v-else
-        state="empty"
-        :title="t('device.noModules')"
-      />
     </div>
   </DeviceWorkspace>
   </SettingsLoadBoundary>

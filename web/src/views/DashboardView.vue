@@ -8,7 +8,6 @@ import {
   ChartNoAxesCombined,
   ChevronRight,
   House,
-  Inbox,
   Mail,
   MailOpen,
   MessageSquareText,
@@ -33,6 +32,7 @@ import CallHistoryListItem from '../components/CallHistoryListItem.vue'
 import ContactEditor from '../components/ContactEditor.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
 import ModuleCard from '../components/ModuleCard.vue'
+import NoModem from '../components/NoModem.vue'
 import DoNotDisturbNotice from '../components/DoNotDisturbNotice.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
 import LoadFailure from '../components/LoadFailure.vue'
@@ -178,6 +178,7 @@ const callsToday = computed(() => {
 })
 const linesKnown = computed(() => Boolean(bootstrapResource.data))
 const linesAwaited = computed(() => !linesKnown.value && awaited(bootstrapResource))
+const noModem = computed(() => linesKnown.value && moduleLines.value.length === 0)
 const onlineModules = computed(
   () => presentModules.value.filter(line => isRegisteredNetwork(line)).length
 )
@@ -698,6 +699,7 @@ onMounted(() => {
           :retryable="activityRetryable"
           @retry="retryActivities"
         />
+        <NoModem v-else-if="activities.length === 0 && noModem" />
         <StatePanel
           v-else-if="activities.length === 0"
           state="empty"
@@ -1074,7 +1076,12 @@ onMounted(() => {
           />
         </section>
 
-        <section class="dashboard-detail-section" aria-labelledby="dashboard-lines-title">
+        <!-- On a phone the list comes first, so while it is empty that is where it says what to do. -->
+        <section
+          v-if="!noModem || activities.length > 0"
+          class="dashboard-detail-section"
+          aria-labelledby="dashboard-lines-title"
+        >
           <header>
             <div>
               <h3 id="dashboard-lines-title">{{ t('dashboard.moduleStatus') }}</h3>
@@ -1099,10 +1106,7 @@ onMounted(() => {
             </template>
             <!-- Without the lines the shell says that the server fails. -->
             <template v-if="linesKnown">
-            <div v-if="moduleLines.length === 0" class="dashboard-section-state">
-              <Inbox :size="17" />
-              {{ t('dashboard.noLines') }}
-            </div>
+            <div v-if="noModem" class="dashboard-section-state"><NoModem /></div>
             <div v-else class="dashboard-module-grid">
             <ModuleCard
               v-for="line in moduleLines"

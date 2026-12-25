@@ -1366,6 +1366,7 @@ textarea::placeholder {
   color: var(--muted);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
+  text-wrap: balance;
 }
 
 .state-panel > .secondary-button,
