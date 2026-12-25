@@ -236,8 +236,9 @@ MODEMDECK_UAT_TOKEN=md_ios_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \
 
 `--mutable` only changes synthetic in-memory fixtures on loopback. It allows
 read/favorite/delete tests, simulated service outages, synthetic SMS sends
-(appended to the fixture conversation; text containing `#fail` returns a
-delivery failure), contact create/edit and the language preference. It never
+(appended to the fixture conversation; text containing `#fail` is refused as
+not sent, and text containing `#lost` goes out without an answer), contact
+create/edit and the language preference. It never
 reaches a modem, places a call, or proxies requests to a real server. Without
 this flag the fixture server remains read-only. Each UI test resets the fixture; run devices
 sequentially to avoid resetting another test's state.
@@ -314,11 +315,11 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App-UAT \
   test
 ```
 
-On an iPhone, `testRotationPreservesConversationAndDraft` and
-`testSplitConversationSurvivesCompactRotation` are skipped because they are
-iPad-only; run an iPad Pro simulator separately to cover them. The call
-surface tests use the DEBUG UAT call fixture, which starts no CallKit, audio,
-or WSS session. When finished, delete the simulator with
+Tests that turn the device are skipped on an iPhone, and the one for swiping
+back is skipped on an iPad, so run both. An 11-inch iPad covers both layouts:
+one column in portrait and two in landscape. The call surface tests use the
+DEBUG UAT call fixture, which starts no CallKit, audio, or WSS session. When
+finished, delete the simulator with
 `xcrun simctl delete "$UAT_SIMULATOR_ID"`.
 
 Inspect the retained screenshot attachments, including iPad portrait and
