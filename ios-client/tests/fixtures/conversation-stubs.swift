@@ -73,16 +73,8 @@ enum ModemDeckDateText {
   await store.load()
   precondition(store.messages.map(\.id) == [4] && api.cache.map(\.id) == [4], "remote deletion not reconciled")
   let draft = ModemDeckMessageDraft()
-  draft.text = "message A"
-  let sentRevision = draft.revision
-  draft.text = "message B"
-  draft.clear(ifRevision: sentRevision)
-  precondition(draft.text == "message B")
-  draft.text = "message A"
-  draft.clear(ifRevision: sentRevision)
-  precondition(draft.text == "message A", "a retyped draft must survive an earlier send")
-  draft.clear(ifRevision: draft.revision)
-  precondition(draft.text.isEmpty)
+  var field = ""
+  let shown = draft.written.sink { field = $0 }
   draft.text = "ok"
   let firstAttempt = draft.sendAttempt
   draft.text = "ok"
@@ -128,7 +120,10 @@ enum ModemDeckDateText {
   // A message that did not go out is written again, and what was typed since stays.
   draft.text = "typed since"
   draft.takeBack("did not go out")
-  precondition(draft.text == "did not go out\ntyped since", draft.text)
-  print("authoritative cache reconciliation and draft revisions passed")
+  precondition(draft.text == "did not go out\ntyped since" && field == draft.text, "the field must show what is sent next")
+  draft.write("")
+  precondition(draft.text.isEmpty && field.isEmpty, "what was sent must leave the field")
+  _ = shown
+  print("authoritative cache reconciliation and drafts passed")
  }
 }
