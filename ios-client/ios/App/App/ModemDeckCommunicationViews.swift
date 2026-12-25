@@ -166,10 +166,7 @@ struct ModemDeckContactsView: View {
                 controller: controller,
                 showsBackButton: false,
                 onChanged: store.upsert,
-                onDeleted: { id in
-                    store.remove(ids: [id])
-                    navigation?.closeSelection()
-                }
+                onDeleted: { store.remove(ids: [$0]) }
             )
         } else {
             ModemDeckStateView(
@@ -264,7 +261,6 @@ struct ModemDeckContactsView: View {
             do {
                 try await controller.api.deleteContacts(contacts)
                 store.remove(ids: deletedIDs)
-                if let selectedContact, deletedIDs.contains(selectedContact.id) { navigation?.closeSelection() }
                 endContactSelection()
                 store.errorMessage = ""
             } catch {
@@ -2073,10 +2069,7 @@ struct ModemDeckMessagesView: View {
         Task {
             do {
                 try await store.mutate(action, threads: threads)
-                if action == .delete {
-                    if let selectedThread, selectedIDs.contains(selectedThread.id) { navigation?.closeSelection() }
-                    endMessageSelection()
-                }
+                if action == .delete { endMessageSelection() }
                 await store.load()
                 store.errorMessage = ""
             } catch {
@@ -2122,7 +2115,6 @@ struct ModemDeckMessagesView: View {
     }
 
     private func handleDeletedThread(_ id: String) {
-        if selectedRoute == .message(id) { navigation?.closeSelection() }
         selectedIDs.remove(id)
         reloadThreads()
     }

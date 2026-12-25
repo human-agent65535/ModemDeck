@@ -48,7 +48,6 @@ private struct ModemDeckActivityDay: Identifiable {
 
 private struct ModemDeckActivitySnapshot {
     var days: [ModemDeckActivityDay] = []
-    var routes: Set<ModemDeckRoute> = []
 
     static func build(_ source: ModemDeckActivitySource) -> Self {
         let parser = ModemDeckISO8601Parser()
@@ -66,7 +65,6 @@ private struct ModemDeckActivitySnapshot {
             let day = calendar.startOfDay(for: entry.date)
             if snapshot.days.last?.id != day { snapshot.days.append(.init(id: day, items: [])) }
             snapshot.days[snapshot.days.count - 1].items.append(entry.item)
-            snapshot.routes.insert(entry.item.route)
         }
         return snapshot
     }
@@ -219,9 +217,6 @@ struct ModemDeckHomeView: View {
             guard !Task.isCancelled else { return }
             activity = snapshot
             preparingActivity = false
-            if usesSplitWorkspace, let selected = navigation?.selection, !snapshot.routes.contains(selected) {
-                navigation?.closeSelection()
-            }
         }
     }
 

@@ -801,6 +801,62 @@ final class CommunicationUXTests: XCTestCase {
         capture("rotation-keeps-contact-form", app: app)
     }
 
+    /// Side by side, deleting what is open closes it, with every page opened from it. A filter only hides it.
+    func testDeletingWhatIsOpenClosesItBesideTheList() async throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        let app = try await launch()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        await rotate(app, to: .landscapeLeft)
+        func delete(_ row: XCUIElement) {
+            row.swipeLeft()
+            app.buttons["删除"].firstMatch.tap()
+            app.alerts.buttons["删除"].tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        }
+
+        // Read, it leaves the unread conversations, but the user is still reading it.
+        section(app, "messages").tap()
+        app.buttons["未读"].firstMatch.tap()
+        let conversation = app.buttons["message-\(threadID)"], composer = app.textFields["短信内容"]
+        XCTAssertTrue(conversation.waitForExistence(timeout: 5))
+        conversation.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        XCTAssertTrue(conversation.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(composer.exists, "Hidden by the filter, not gone")
+        app.buttons["全部"].firstMatch.tap()
+        delete(conversation)
+        XCTAssertTrue(app.staticTexts["选择对话"].waitForExistence(timeout: 3))
+        capture("deleted-conversation", app: app)
+
+        section(app, "contacts").tap()
+        let contact = app.buttons["contact-uat-contact-example"]
+        XCTAssertTrue(contact.waitForExistence(timeout: 5))
+        contact.tap()
+        contentButton(app, "短信").tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        delete(contact)
+        XCTAssertTrue(app.staticTexts["选择联系人"].waitForExistence(timeout: 3), "Nobody is left to write to")
+        XCTAssertFalse(composer.exists)
+        capture("deleted-contact", app: app)
+
+        section(app, "calls").tap()
+        app.buttons["录音管理"].firstMatch.tap()
+        let recording = app.buttons["recording-uat-recording-example"]
+        XCTAssertTrue(recording.waitForExistence(timeout: 5))
+        recording.tap()
+        app.buttons["播放录音"].tap()
+        XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 5))
+        delete(recording)
+        XCTAssertTrue(app.staticTexts["选择录音"].waitForExistence(timeout: 3))
+
+        // In one column nothing that was deleted is left open either.
+        await rotate(app, to: .portrait)
+        for name in ["calls", "contacts", "messages"] {
+            section(app, name).tap()
+            XCTAssertFalse(app.staticTexts["条目已不可用"].waitForExistence(timeout: 1), name)
+        }
+    }
+
     /// The offline notice and a collapsed call, together, on a list and on the pages opened from it.
     func testNoticesCoverNothing() async throws {
         let app = try await launch(configuration: ["moreContacts": 30], callSurface: true)

@@ -994,6 +994,39 @@ private final class ModemDeckShellNavigation: ObservableObject {
     }
 }
 
+/// Side by side, what is open is closed once it is gone: deleted here or elsewhere. What a filter of the
+/// list hides is still there and stays open.
+private struct ModemDeckClosesWhatIsGone: ViewModifier {
+    @ObservedObject var navigation: ModemDeckSectionNavigation
+    @ObservedObject private var contacts: ModemDeckContactsStore
+    @ObservedObject private var messages: ModemDeckMessagesStore
+    @ObservedObject private var calls: ModemDeckCallsStore
+    @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
+
+    init(navigation: ModemDeckSectionNavigation, controller: ModemDeckSessionController) {
+        self.navigation = navigation
+        contacts = controller.contactsStore
+        messages = controller.messagesStore
+        calls = controller.callsStore
+    }
+
+    private var gone: Bool {
+        switch navigation.selection {
+        case .contact(let id): return !contacts.contacts.contains { $0.id == id }
+        case .message(let id): return !messages.threads.contains { $0.id == id }
+        case .call(let id): return !calls.calls.contains { $0.id == id }
+        case .recording(let id): return !calls.recordings.contains { $0.id == id }
+        case .recordings, .writeTo, nil: return false
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content.onChange(of: gone && usesSplitWorkspace) { _, closes in
+            if closes { navigation.closeSelection() }
+        }
+    }
+}
+
 private struct ModemDeckSectionRoot: View {
     let section: ModemDeckSection
     @ObservedObject var controller: ModemDeckSessionController
@@ -1020,6 +1053,7 @@ private struct ModemDeckSectionRoot: View {
                 }
             }
         }
+        .modifier(ModemDeckClosesWhatIsGone(navigation: navigation, controller: controller))
         .environment(\.modemDeckNavigation, navigation)
         .environment(\.modemDeckSelection, usesSplitWorkspace ? navigation.selection : nil)
         .environment(\.modemDeckSwipeResetRevision, navigation.swipeResetRevision)
