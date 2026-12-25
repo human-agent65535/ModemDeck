@@ -237,17 +237,8 @@ struct ModemDeckDialSuggestion: Identifiable {
     var id: String { "\(contact.id)|\(phone.displayNumber)" }
 }
 
-/// Forms of a contact name the dialer searches: Chinese characters as pinyin syllables, so
-/// letters match full pinyin from any syllable or the initials, and keypad digits match the
-/// same forms through the letters printed on the keys. The Web dialer applies the same rules.
-struct ModemDeckNameSearchKeys {
-    /// Each word or pinyin syllable joined from that point to the end of the name.
-    let suffixes: [String]
-    let initials: String
-    let keypadSuffixes: [String]
-    let keypadInitials: String
-
-    private static let keypad: [Character: Character] = {
+private extension ModemDeckNameForms {
+    static let digitOfLetter: [Character: Character] = {
         var map: [Character: Character] = [:]
         for (digit, letters) in ModemDeckDialKey.all {
             for letter in letters.lowercased() { map[letter] = Character(digit) }
@@ -255,76 +246,40 @@ struct ModemDeckNameSearchKeys {
         return map
     }()
 
-    init(name: String) {
-        let latin = name.applyingTransform(.mandarinToLatin, reverse: false) ?? name
-        let plain = (latin.applyingTransform(.stripDiacritics, reverse: false) ?? latin).lowercased()
-        let words = plain.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init)
-        suffixes = words.indices.map { words[$0...].joined() }
-        initials = String(words.compactMap(\.first))
-        keypadSuffixes = suffixes.map(Self.keypadDigits)
-        keypadInitials = Self.keypadDigits(initials)
-    }
-
-    private static func keypadDigits(_ value: String) -> String {
-        String(value.map { keypad[$0] ?? $0 })
-    }
-
-    /// Typed letters, without spaces or tone marks, as full pinyin from a syllable or initials.
-    func matches(letters query: String) -> Bool {
-        !query.isEmpty && (suffixes.contains { $0.hasPrefix(query) } || initials.contains(query))
-    }
-
-    /// Keypad digits spelling the name the same way.
-    func matches(keypad digits: String) -> Bool {
-        !digits.isEmpty && (keypadSuffixes.contains { $0.hasPrefix(digits) } || keypadInitials.contains(digits))
-    }
-
-    @MainActor private static var cache: [String: ModemDeckNameSearchKeys] = [:]
-
-    /// Converting names to pinyin is slow enough to cache across keystrokes.
-    @MainActor static func cached(for name: String) -> ModemDeckNameSearchKeys {
-        if let keys = cache[name] { return keys }
-        if cache.count > 5_000 { cache.removeAll() }
-        let keys = ModemDeckNameSearchKeys(name: name)
-        cache[name] = keys
-        return keys
+    /// Whether digits spell the name with the letters on the keys, in pinyin from any syllable or as initials.
+    func spelled(by digits: String) -> Bool {
+        func begins(_ letters: some StringProtocol) -> Bool {
+            letters.count >= digits.count && zip(letters, digits).allSatisfy { (Self.digitOfLetter[$0] ?? $0) == $1 }
+        }
+        return suffixes.contains(where: begins) || initials.indices.contains { begins(initials[$0...]) }
     }
 }
 
 extension Array where Element == ModemDeckContact {
-    /// Phones of contacts matching the entry, best first. Letters search the name as written,
-    /// as pinyin or as initials. Digits search phone numbers (from three digits) and, from two
-    /// keypad digits, the name spelled with the letters on the keys.
+    /// Phones of the contacts that the entry finds, best first: by name before by number. On the keys of the dialer,
+    /// digits also spell names, from two on, and stand for a number from three on.
     @MainActor
-    func modemDeckDialSuggestions(for value: String, limit: Int) -> [ModemDeckDialSuggestion] {
-        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, limit > 0 else { return [] }
-        let searchesName = text.contains { $0.isLetter }
-        let digits = text.filter { $0.isASCII && $0.isNumber }
-        let isKeypadEntry = !searchesName && !text.contains { "+*#".contains($0) }
-        let letters = (text.applyingTransform(.stripDiacritics, reverse: false) ?? text)
-            .lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
-        guard searchesName || digits.count >= 2 else { return [] }
+    func modemDeckDialSuggestions(for value: String, onKeypad: Bool, limit: Int) -> [ModemDeckDialSuggestion] {
+        let search = ModemDeckPeopleSearch(value)
+        guard limit > 0, search.isName || search.digits.count >= (onKeypad ? 2 : 1) else { return [] }
+        // A service code is dialed, not spelled.
+        let spells = onKeypad && !search.isName && !value.contains { "+*#".contains($0) }
 
-        var nameMatches: [ModemDeckDialSuggestion] = []
-        var numberMatches: [ModemDeckDialSuggestion] = []
+        var byName: [ModemDeckDialSuggestion] = [], byNumber: [ModemDeckDialSuggestion] = []
         for contact in self {
-            let keys = ModemDeckNameSearchKeys.cached(for: contact.displayName)
-            let nameMatched = searchesName
-                ? contact.displayName.localizedStandardContains(text) || keys.matches(letters: letters)
-                : isKeypadEntry && keys.matches(keypad: digits)
+            let named = search.finds(name: contact.displayName) ||
+                (spells && ModemDeckNameForms.of(contact.displayName).spelled(by: search.digits))
             for phone in contact.phones {
                 let suggestion = ModemDeckDialSuggestion(contact: contact, phone: phone)
-                if nameMatched {
-                    nameMatches.append(suggestion)
-                } else if !searchesName, digits.count >= 3,
-                          phone.displayNumber.filter({ $0.isASCII && $0.isNumber }).contains(digits) {
-                    numberMatches.append(suggestion)
+                if named {
+                    byName.append(suggestion)
+                } else if search.digits.count >= (onKeypad ? 3 : 1), search.finds(phone) {
+                    byNumber.append(suggestion)
                 }
             }
-            if nameMatches.count >= limit { break }
+            if byName.count >= limit { break }
         }
-        return [ModemDeckDialSuggestion]((nameMatches + numberMatches).prefix(limit))
+        return [ModemDeckDialSuggestion]((byName + byNumber).prefix(limit))
     }
 }
 
@@ -517,7 +472,7 @@ struct ModemDeckDialerView: View {
     /// Contacts matching the typed name or number, offered before the number is complete.
     private var contactSuggestions: [ModemDeckDialSuggestion] {
         guard matchedContact == nil else { return [] }
-        return contactsStore.contacts.modemDeckDialSuggestions(for: draft.number, limit: 20)
+        return contactsStore.contacts.modemDeckDialSuggestions(for: draft.number, onKeypad: !systemKeyboard, limit: 20)
     }
 
     /// The keypad has room for one suggestion under the number.
@@ -875,10 +830,7 @@ struct ModemDeckDialerView: View {
     private var contactPicker: some View {
         NavigationStack {
             List {
-                ForEach(contactsStore.contacts.filter { contact in
-                    contactQuery.isEmpty || contact.displayName.localizedCaseInsensitiveContains(contactQuery) ||
-                    contact.phones.contains { $0.displayNumber.localizedCaseInsensitiveContains(contactQuery) }
-                }) { contact in
+                ForEach(contactsStore.contacts.modemDeckFound(by: contactQuery)) { contact in
                     Section(contact.displayName) {
                         ForEach(Array(contact.phones.enumerated()), id: \.offset) { _, phone in
                             Button {

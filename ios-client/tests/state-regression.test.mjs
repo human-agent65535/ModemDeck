@@ -616,3 +616,22 @@ test('a section keeps one path of open pages in both layouts', { skip: process.p
     declaration(routes, 'enum ModemDeckRoute'), '@MainActor\n' + declaration(app, 'final class ModemDeckSectionNavigation')
   ])
 })
+
+test('people are found by name, pinyin, initials or number, as on the Web', { skip: process.platform !== 'darwin' }, async () => {
+  const [api, people, calls, communication] = await Promise.all(['ModemDeckAPI', 'ModemDeckPeopleSearch', 'ModemDeckCallViews', 'ModemDeckCommunicationViews']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  const methods = (view, markers) => {
+    const source = communication.slice(communication.indexOf(`struct ${view}:`))
+    return markers.map(marker => declaration(source, marker).replace('private ', '')).join('\n')
+  }
+  await verify('people-search-stubs.swift', [
+    ...['enum ModemDeckPhoneIdentity', 'enum ModemDeckDelivery:', 'struct ModemDeckContactPhone:', 'struct ModemDeckContact:',
+      'extension Collection where Element == ModemDeckContact', 'struct ModemDeckMessageThread:'].map(marker => declaration(api, marker)),
+    people.replace('import Foundation', ''),
+    ...['private enum ModemDeckDialKey', 'struct ModemDeckDialSuggestion:', 'private extension ModemDeckNameForms',
+      'extension Array where Element == ModemDeckContact'].map(marker => declaration(calls, marker))
+  ], {
+    '// INSERT_CONTACTS_METHODS': methods('ModemDeckContactsView', ['private var filteredContacts:']),
+    '// INSERT_MESSAGES_METHODS': methods('ModemDeckMessagesView', ['private var filteredThreads:', 'private func contact(for', 'private func displayName(for'])
+  })
+})

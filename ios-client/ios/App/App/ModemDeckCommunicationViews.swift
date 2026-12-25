@@ -19,14 +19,7 @@ struct ModemDeckContactsView: View {
         _store = StateObject(wrappedValue: controller.contactsStore)
     }
 
-    private var filteredContacts: [ModemDeckContact] {
-        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty else { return store.contacts }
-        return store.contacts.filter { contact in
-            contact.displayName.localizedCaseInsensitiveContains(normalized) ||
-                contact.phones.contains { $0.displayNumber.localizedCaseInsensitiveContains(normalized) }
-        }
-    }
+    private var filteredContacts: [ModemDeckContact] { store.contacts.modemDeckFound(by: query) }
 
     private var selectedContact: ModemDeckContact? {
         store.contacts.first { .contact($0.id) == selectedRoute }
@@ -1755,13 +1748,11 @@ struct ModemDeckMessagesView: View {
     }
 
     private var filteredThreads: [ModemDeckMessageThread] {
-        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let search = ModemDeckPeopleSearch(query)
         return store.conversations.filter { thread in
             let unread = thread.unreadCount > 0 || thread.markedUnread
-            let matchesQuery = normalized.isEmpty ||
-                displayName(for: thread).localizedCaseInsensitiveContains(normalized) ||
-                thread.peer.localizedCaseInsensitiveContains(normalized) ||
-                (thread.lastContent?.localizedCaseInsensitiveContains(normalized) == true)
+            let matchesQuery = search.isEmpty || search.finds(name: displayName(for: thread), number: thread.peer) ||
+                (thread.lastContent?.localizedCaseInsensitiveContains(query.trimmingCharacters(in: .whitespacesAndNewlines)) == true)
             let matchesStatus = statusFilter == "all" ||
                 (statusFilter == "unread" && unread) ||
                 (statusFilter == "read" && !unread)

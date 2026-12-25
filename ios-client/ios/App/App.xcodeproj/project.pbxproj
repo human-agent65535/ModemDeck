@@ -30,6 +30,7 @@
 		96A0000C310000000000000C /* ModemDeckDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96A0001C310000000000001C /* ModemDeckDiagnostics.swift */; };
 		96A0000D310000000000000D /* ModemDeckMediaRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96A0001D310000000000001D /* ModemDeckMediaRequest.swift */; };
 		96A0000E310000000000000E /* ModemDeckAudioRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96A0001E310000000000001E /* ModemDeckAudioRoute.swift */; };
+		96A0000F310000000000000F /* ModemDeckPeopleSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96A0001F310000000000001F /* ModemDeckPeopleSearch.swift */; };
 		96E000013500000000000001 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 96E000023500000000000002 /* InfoPlist.strings */; };
 		96F000013600000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 96F000023600000000000002 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -64,6 +65,7 @@
 		96A0001C310000000000001C /* ModemDeckDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModemDeckDiagnostics.swift; sourceTree = "<group>"; };
 		96A0001D310000000000001D /* ModemDeckMediaRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModemDeckMediaRequest.swift; sourceTree = "<group>"; };
 		96A0001E310000000000001E /* ModemDeckAudioRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModemDeckAudioRoute.swift; sourceTree = "<group>"; };
+		96A0001F310000000000001F /* ModemDeckPeopleSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModemDeckPeopleSearch.swift; sourceTree = "<group>"; };
 		96F000023600000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		96E000033500000000000003 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -111,6 +113,7 @@
 				96A000123100000000000012 /* ModemDeckSession.swift */,
 				96A000193100000000000019 /* ModemDeckConnectionRecovery.swift */,
 				96A0001A310000000000001A /* ModemDeckListInteraction.swift */,
+				96A0001F310000000000001F /* ModemDeckPeopleSearch.swift */,
 				96A0001B310000000000001B /* ModemDeckHomeView.swift */,
 				96A0001C310000000000001C /* ModemDeckDiagnostics.swift */,
 				96A0001E310000000000001E /* ModemDeckAudioRoute.swift */,
@@ -232,6 +235,7 @@
 				96A000023100000000000002 /* ModemDeckSession.swift in Sources */,
 				96A000093100000000000009 /* ModemDeckConnectionRecovery.swift in Sources */,
 				96A0000A310000000000000A /* ModemDeckListInteraction.swift in Sources */,
+				96A0000F310000000000000F /* ModemDeckPeopleSearch.swift in Sources */,
 				96A0000B310000000000000B /* ModemDeckHomeView.swift in Sources */,
 				96A0000C310000000000000C /* ModemDeckDiagnostics.swift in Sources */,
 				96A0000E310000000000000E /* ModemDeckAudioRoute.swift in Sources */,
