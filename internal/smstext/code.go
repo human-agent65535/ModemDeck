@@ -47,11 +47,9 @@ type labelKind int
 
 const (
 	// anotherNumber is an order number, a coupon, a hotline: never a code.
-	anotherNumber labelKind = iota + 1
+	anotherNumber labelKind = iota
 	// pickupCode gets a parcel or a meal. It may have parts, as in 8-2-1024.
 	pickupCode
-	// pickupWith is the "with" of "collect it with 8-2-1024".
-	pickupWith
 	oneTimeCode
 	// someCode is just called a code, as coupons are too. Only digits count.
 	someCode
@@ -59,8 +57,12 @@ const (
 
 type span struct{ start, end int }
 
-// labelPattern has one group for each labelKind. It reads folded text: lower
-// case, no accents.
+// labelGroups says what kind of label each group of labelPattern finds.
+var labelGroups = [...]labelKind{anotherNumber, pickupCode, pickupCode, oneTimeCode, oneTimeCode, someCode}
+
+// labelPattern reads folded text: lower case, no accents. Two labels are only
+// labels because of what comes next: 凭 in "collect it with 8-2-1024" and "ma" in
+// "use ma 482913 to log in".
 var labelPattern = regexp.MustCompile(
 	`(` + words(
 		`(?:promo(?:tion(?:al)?)?|coupon|discount|voucher|gift(?: card)?|referral|invit(?:e|ation)|offer|reward|zip|post(?:al)?|area|country|error|order|booking|reservation|reference|tracking|product|item|model|stock|sort|swift|branch|store|agent|course|class|student|staff|customer|client|member|tax|qr|bar|source|dress|gutschein|rabatt|aktions|fehler)[ -]codes?`,
@@ -76,7 +78,7 @@ var labelPattern = regexp.MustCompile(
 	) + `|(?:取件|取货|提货|取餐|取票|取貨|提貨|領貨)(?:验证|驗證)?[码碼]|(?:自提|收货|签收|开箱|开柜|核销|提取)码|柜门密码|(?:受取|受け取り)用?(?:パスワード|コード|番号))` +
 		`|(?:([凭憑]) ?["“「『【]?[a-z0-9]{1,3}-[a-z0-9])` +
 		`|(` + words(
-		`(?:verification|verify|security|authentication|authori[sz]ation|auth|activation|log-? ?in|sign-? ?in|sign-? ?on|access|one-? ?time|single-? ?use|temporary|sms|2fa|mfa|two-factor|safety|unlock|reset|recovery|registration) (?:pass)?code|verification (?:number|pin)|passcode|one-? ?time (?:password|pin)|single-? ?use password|otp`,
+		`(?:verification|verify|security|authentication|authori[sz]ation|auth|activation|log-? ?in|sign-? ?in|sign-? ?on|access|one-? ?time|single-? ?use|temporary|sms|2fa|mfa|two-factor|safety|unlock|reset|recovery|registration|guard) (?:pass)?code|verification (?:number|pin)|passcode|one-? ?time (?:password|pin)|single-? ?use password|otp`,
 		`(?:bestatigungs|verifizierungs|verifikations|sicherheits|pruf|freischalt|aktivierungs|zugangs|anmelde|login|einmal|sms|authentifizierungs|registrierungs|entsperr)-?code|einmal-?(?:pass|kenn)wort|(?:m|i|sms-?|push-?|photo-?|mobile-?)?tan`,
 		`code (?:de |d['’])?(?:verification|securite|validation|activation|connexion|acces|authentification|sms|secret|temporaire|unique|a usage unique)|mot de passe (?:a usage unique|temporaire|unique)`,
 		`codigo (?:de )?(?:verificacion|seguridad|validacion|acceso|activacion|autenticacion|autorizacion|un solo uso|temporal|unico|verificacao|seguranca|validacao|acesso|ativacao|autenticacao|autorizacao|uso unico|temporario|sms)`,
@@ -85,6 +87,7 @@ var labelPattern = regexp.MustCompile(
 	) + `|(?:验证|校验|检验|动态|确认|认证|安全|随机|激活|通行|登[录陆])码|(?:动态|随机|短信|一次性?|临时|开门|门锁|入住)密码|动态口令|(?:验证|安全|登录|确认|访问|账户|帐户|apple id ?)代码` +
 		`|(?:驗證|校驗|動態|確認|認證|安全|啟用|啟動|登入)碼|(?:動態|簡訊|一次性?|臨時)密碼|(?:驗證|安全|登入|確認|存取|帳號|帳戶|apple id ?)代碼` +
 		`|認証(?:コード|番号|キー)|ワンタイム(?:パス(?:ワード)?|キー)|パスコード|暗証番号)` +
+		`|(?:\b(ma) \d{4,8} de (?:xac (?:thuc|nhan|minh)|dang (?:nhap|ky)|kich hoat|hoan tat)\b)` +
 		`|(` + words(`(?:[a-z0-9]+-)?codes?`, `codigos?`, `claves?`) + `|コード)`)
 
 func words(alternatives ...string) string {
@@ -173,8 +176,8 @@ func readMessage(text string) message {
 		return m
 	}
 	for _, match := range labelPattern.FindAllSubmatchIndex(m.folded, -1) {
-		for kind := anotherNumber; kind <= someCode; kind++ {
-			if start, end := match[2*kind], match[2*kind+1]; start >= 0 {
+		for group, kind := range labelGroups {
+			if start, end := match[2*group+2], match[2*group+3]; start >= 0 {
 				m.labels = append(m.labels, label{kind: kind, start: start, end: end})
 			}
 		}
@@ -240,7 +243,7 @@ func codeFrom(written string, kind labelKind) string {
 	}
 	length := len(strings.ReplaceAll(written, "-", ""))
 	switch kind {
-	case pickupCode, pickupWith:
+	case pickupCode:
 		if inParts.MatchString(written) && 4 <= length && length <= 9 {
 			return written
 		}
