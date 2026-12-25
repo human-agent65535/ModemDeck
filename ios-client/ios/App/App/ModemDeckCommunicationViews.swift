@@ -1397,7 +1397,8 @@ struct ModemDeckDirectMessageView: View {
     }
 
     private var composeView: some View {
-        VStack(spacing: 0) {
+        let entries = ModemDeckConversationEntry.conversation(sentMessages, outbox: unconfirmed)
+        return VStack(spacing: 0) {
             ModemDeckIdentityHeader(
                 title: displayName,
                 subtitle: number,
@@ -1419,8 +1420,11 @@ struct ModemDeckDirectMessageView: View {
             )
             ScrollView {
                 VStack(spacing: ModemDeckMessageBubble.gap) {
-                    ForEach(ModemDeckConversationEntry.conversation(sentMessages, outbox: unconfirmed)) { entry in
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         let outgoing = entry.outgoing(in: unconfirmed)
+                        if let heading = entries.heading(at: index) {
+                            ModemDeckMessageHeading(text: controller.messageHeadingText(heading, entry.timestamp))
+                        }
                         ModemDeckMessageBubble(
                             entry: entry,
                             controller: controller,
@@ -2289,7 +2293,7 @@ private struct ModemDeckTimestampPan: UIGestureRecognizerRepresentable {
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         switch recognizer.state {
         case .began, .changed:
-            offset = max(-72, min(0, recognizer.translation(in: recognizer.view).x))
+            offset = max(-ModemDeckLayout.messageTimeRoom, min(0, recognizer.translation(in: recognizer.view).x))
         default:
             offset = 0
         }
@@ -2507,8 +2511,8 @@ struct ModemDeckConversationView: View {
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         let joined = joinsPrevious(at: index, in: entries, lastListedOutgoing)
                         VStack(spacing: 8) {
-                            if showsDateDivider(at: index, in: entries) {
-                                dateDivider(for: entry.timestamp)
+                            if let heading = entries.heading(at: index) {
+                                ModemDeckMessageHeading(text: controller.messageHeadingText(heading, entry.timestamp))
                             }
                             if entry.id == initialUnread {
                                 unreadDivider
@@ -2638,7 +2642,7 @@ struct ModemDeckConversationView: View {
         )
     }
 
-    /// True when the message at `index` continues the previous one: same side, same day, no unread break,
+    /// True when the message at `index` continues the previous one: same side, nothing written between them,
     /// and nothing to say below the previous one.
     private func joinsPrevious(
         at index: Int, in entries: [ModemDeckConversationEntry], _ lastListedOutgoing: ModemDeckConversationEntry.ID?
@@ -2646,23 +2650,8 @@ struct ModemDeckConversationView: View {
         guard index > 0, index < entries.count else { return false }
         return entries[index].incoming == entries[index - 1].incoming &&
             entries[index - 1].delivery?.unsettled != true && entries[index - 1].id != lastListedOutgoing &&
-            !showsDateDivider(at: index, in: entries) &&
+            entries.heading(at: index) == nil &&
             entries[index].id != initialUnread
-    }
-
-    private func showsDateDivider(at index: Int, in entries: [ModemDeckConversationEntry]) -> Bool {
-        index == 0 || !ModemDeckDateText.sameDay(entries[index - 1].timestamp, entries[index].timestamp)
-    }
-
-    private func dateDivider(for timestamp: String) -> some View {
-        Text(controller.messageDayText(timestamp))
-            .font(.caption.weight(.semibold))
-            .foregroundColor(.mdMuted)
-            .padding(.horizontal, 10)
-            .frame(minHeight: ModemDeckLayout.dateChipMinHeight)
-            .background(Color.mdDateChip)
-            .clipShape(Capsule())
-            .padding(.vertical, 7)
     }
 
     private var unreadDivider: some View {
@@ -2911,6 +2900,30 @@ private struct ModemDeckMessageComposer: View {
     }
 }
 
+private extension [ModemDeckConversationEntry] {
+    func heading(at index: Int) -> ModemDeckDateText.Heading? {
+        ModemDeckDateText.heading(above: self[index].timestamp, after: index > 0 ? self[index - 1].timestamp : nil)
+    }
+}
+
+/// When the messages below it came.
+private struct ModemDeckMessageHeading: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundColor(.mdMuted)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 10)
+            .padding(.vertical, ModemDeckSpacing.xxs)
+            .frame(minHeight: ModemDeckLayout.dateChipMinHeight)
+            .background(Color.mdDateChip)
+            .clipShape(RoundedRectangle.modemDeck(ModemDeckLayout.dateChipMinHeight / 2))
+            .padding(.vertical, 7)
+    }
+}
+
 /// A message, the same whether the server lists it or only this app has it. One that is not known to
 /// have gone out says so in red below its bubble; a tap tries again, a long press offers the rest.
 private struct ModemDeckMessageBubble: View {
@@ -2963,15 +2976,19 @@ private struct ModemDeckMessageBubble: View {
 
     var body: some View {
         ZStack(alignment: .trailing) {
-            Text(controller.messageTimeText(entry.timestamp))
+            Text(controller.timeOfDayText(entry.timestamp))
                 .font(.caption2.monospacedDigit())
                 .foregroundColor(.mdFaint)
-                .frame(width: ModemDeckLayout.messageTimestampWidth, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: ModemDeckLayout.messageTimeRoom, alignment: .leading)
+                .padding(.trailing, -ModemDeckSpacing.xs)
                 .opacity(min(timestampReveal / 24, 1))
                 .accessibilityHidden(true)
 
-            HStack {
-                if !entry.incoming { Spacer(minLength: 48) }
+            HStack(spacing: 0) {
+                if !entry.incoming { Spacer(minLength: ModemDeckLayout.messageTimeRoom) }
                 VStack(alignment: entry.incoming ? .leading : .trailing, spacing: Self.spacing) {
                     Text(controller.messageText(entry.content))
                         .font(.body)
@@ -3000,14 +3017,12 @@ private struct ModemDeckMessageBubble: View {
                         .onGeometryChange(for: CGSize.self) { $0.size } action: { bubbleSize = $0 }
                     if let status { statusLine(status) }
                 }
-                if entry.incoming { Spacer(minLength: 48) }
+                if entry.incoming { Spacer(minLength: ModemDeckLayout.messageTimeRoom) }
             }
             .frame(maxWidth: .infinity)
-            .background(Color.mdBackground)
-            .offset(x: -timestampReveal)
+            .offset(x: entry.incoming ? 0 : -timestampReveal)
         }
         .frame(maxWidth: .infinity)
-        .clipped()
         .accessibilityElement(children: .combine)
         .accessibilityLabel([
             entry.incoming

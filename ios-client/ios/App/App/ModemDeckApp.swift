@@ -257,7 +257,7 @@ extension ModemDeckSessionController {
         ModemDeckDateText.short(value, locale: dateLocale)
     }
 
-    /// Time of day only, for rows that already sit under a day heading.
+    /// Time of day only, for a message or a row that already sits under a day heading.
     func timeOfDayText(_ value: String) -> String {
         ModemDeckDateText.time(value, locale: dateLocale)
     }
@@ -266,17 +266,14 @@ extension ModemDeckSessionController {
         ModemDeckDateText.compact(value, locale: dateLocale)
     }
 
-    func messageDayText(_ value: String) -> String {
-        ModemDeckDateText.day(
+    func messageHeadingText(_ heading: ModemDeckDateText.Heading, _ value: String) -> String {
+        ModemDeckDateText.text(
+            heading,
             value,
             locale: dateLocale,
             today: text("今天", "Today"),
             yesterday: text("昨天", "Yesterday")
         )
-    }
-
-    func messageTimeText(_ value: String) -> String {
-        ModemDeckDateText.time(value, locale: dateLocale)
     }
 
     func deliveryText(_ delivery: ModemDeckDelivery) -> String {
@@ -365,29 +362,41 @@ enum ModemDeckDateText {
         return formatter(template, locale: locale).string(from: date)
     }
 
-    static func day(
-        _ value: String,
-        locale: Locale = .current,
-        today: String,
-        yesterday: String
-    ) -> String {
-        guard !value.isEmpty, let date = date(value) else { return value }
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return today }
-        if calendar.isDateInYesterday(date) { return yesterday }
-        let template = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
-            ? "EEEEMMMMd" : "yMMMEd"
-        return formatter(template, locale: locale).string(from: date)
-    }
-
     static func time(_ value: String, locale: Locale = .current) -> String {
         guard !value.isEmpty, let date = date(value) else { return value }
         return formatter("j:mm", locale: locale).string(from: date)
     }
 
-    static func sameDay(_ left: String, _ right: String) -> Bool {
-        guard let leftDate = date(left), let rightDate = date(right) else { return left == right }
-        return Calendar.current.isDate(leftDate, inSameDayAs: rightDate)
+    /// What stands above a message, so that one sees when it came.
+    enum Heading {
+        /// The first of a day.
+        case dayAndTime
+        /// One that came an hour or more after the one before it.
+        case time
+    }
+
+    static func heading(above value: String, after previous: String?) -> Heading? {
+        guard let sent = date(value) else { return nil }
+        guard let before = previous.flatMap({ date($0) }), Calendar.current.isDate(before, inSameDayAs: sent) else {
+            return .dayAndTime
+        }
+        return sent.timeIntervalSince(before) >= 3_600 ? .time : nil
+    }
+
+    static func text(
+        _ heading: Heading,
+        _ value: String,
+        locale: Locale = .current,
+        today: String,
+        yesterday: String
+    ) -> String {
+        guard heading == .dayAndTime, let date = date(value) else { return time(value, locale: locale) }
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "\(today) \(time(value, locale: locale))" }
+        if calendar.isDateInYesterday(date) { return "\(yesterday) \(time(value, locale: locale))" }
+        let template = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
+            ? "EEEEMMMMdjmm" : "yMMMEdjmm"
+        return formatter(template, locale: locale).string(from: date)
     }
 
     /// How a length of time is written. The screens differ, and each keeps its own form.
@@ -488,7 +497,9 @@ enum ModemDeckLayout {
     static let dialerSideButtonHeight: CGFloat = 56
     static let settingsStatusRowMinHeight: CGFloat = 62
     static let linePickerMinWidth: CGFloat = 64
-    static let messageTimestampWidth: CGFloat = 66
+    /// Kept free beside every message. The time that a swipe brings in fits there, with a little of the page's
+    /// margin: beside what was received, which stays, and in the place of what was sent, which moves over by as much.
+    static let messageTimeRoom: CGFloat = 48
     static let accountSessionRowMinHeight: CGFloat = 68
     static let settingsLoadStateMinHeight: CGFloat = 70
     static let homeLineCardMinHeight: CGFloat = 76

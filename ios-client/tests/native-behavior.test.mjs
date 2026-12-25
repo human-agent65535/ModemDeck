@@ -214,6 +214,49 @@ test('shared date text accepts both timestamp forms and keeps each screen\'s dur
   assert.match(stdout, /date text cases passed/)
 })
 
+test('a conversation says when its messages came without a swipe', {
+  skip: process.platform !== 'darwin', timeout: 60_000
+}, async () => {
+  const app = await productSource('ModemDeckApp.swift')
+  const stdout = await runSwiftHelper('message-headings', [
+    swiftDeclaration(app, 'struct ModemDeckISO8601Parser'), swiftDeclaration(app, 'enum ModemDeckDateText')
+  ], `@main struct Main { static func main() {
+  let calendar = Calendar.current
+  func moment(_ day: Date, _ hour: Int, _ minute: Int) -> String {
+    ModemDeckDateText.timestamp(calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)!, fractionalSeconds: false)
+  }
+  let today = Date(), yesterday = calendar.date(byAdding: .day, value: -1, to: today)!
+  /// What stands above each message, from the first to the last.
+  func above(_ messages: [String], chinese: Bool = true) -> [String?] {
+    messages.indices.map { index in
+      ModemDeckDateText.heading(above: messages[index], after: index == 0 ? nil : messages[index - 1]).map { heading in
+        ModemDeckDateText.text(heading, messages[index], locale: Locale(identifier: chinese ? "zh_CN" : "en_US"),
+          today: chinese ? "今天" : "Today", yesterday: chinese ? "昨天" : "Yesterday")
+          .replacingOccurrences(of: "\\u{202F}", with: " ")
+      }
+    }
+  }
+  func check(_ actual: [String?], _ expected: [String?]) { precondition(actual == expected, "\\(actual) != \\(expected)") }
+
+  // The first of a day, then again after an hour without any. A lively exchange stays uncluttered however long it is.
+  let day = [moment(today, 9, 5), moment(today, 9, 50), moment(today, 10, 49), moment(today, 11, 49), moment(today, 11, 49)]
+  check(above(day), ["今天 09:05", nil, nil, "11:49", nil])
+  check(above(day, chinese: false), ["Today 9:05 AM", nil, nil, "11:49 AM", nil])
+  // A new day is named even when little time has passed.
+  check(above([moment(yesterday, 23, 50), moment(today, 0, 5)]), ["昨天 23:50", "今天 00:05"])
+  // How a date is put together is the system's business; it has to say which day and when.
+  let past = [2025, calendar.component(.year, from: today)].map { calendar.date(from: DateComponents(year: $0, month: 1, day: 2))! }
+  for (day, starts) in zip(past, ["2025年1月2日", "1月2日"]) where !calendar.isDateInToday(day) && !calendar.isDateInYesterday(day) {
+    let heading = above([moment(day, 12, 33), moment(day, 15, 0)])
+    precondition(heading[0]!.hasPrefix(starts) && heading[0]!.hasSuffix("12:33") && heading[1] == "15:00", "\\(heading)")
+  }
+  let english = above([moment(past[0], 12, 33)], chinese: false)[0]!
+  precondition(english.contains("Jan 2, 2025") && english.hasSuffix("12:33 PM"), english)
+  print("message heading cases passed")
+} }`)
+  assert.match(stdout, /message heading cases passed/)
+})
+
 test('phone identity keeps the contact, conversation, avatar and import rules apart', {
   skip: process.platform !== 'darwin', timeout: 60_000
 }, async () => {
