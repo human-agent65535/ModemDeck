@@ -900,6 +900,40 @@ final class CommunicationUXTests: XCTestCase {
         capture("short-conversation-during-call", app: app)
     }
 
+    /// A caller can hide the number. Such a call is listed like any other, but nothing offers to reach it.
+    func testCallFromAHiddenNumberCannotBeReached() async throws {
+        let app = try await launch(configuration: ["hiddenCall": true])
+        let call = app.buttons["activity-call-uat-call-example"], other = app.buttons["activity-call-uat-call-missed"]
+        func reach() -> [XCUIElement] { ["呼叫", "短信"].map { contentButton(app, $0) } }
+        XCTAssertTrue(call.waitForExistence(timeout: 5))
+        XCTAssertTrue(call.label.hasPrefix("未知号码"), call.label)
+        call.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["收藏"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["复制号码"].exists || app.buttons["复制联系人"].exists)
+        capture("hidden-number-menu", app: app)
+        app.buttons["收藏"].tap()
+
+        other.tap()
+        XCTAssertTrue(reach().allSatisfy { $0.waitForExistence(timeout: 5) }, "A number that is known can be reached")
+        backButton(app).tap()
+        call.tap()
+        XCTAssertTrue(app.staticTexts["通话失败"].waitForExistence(timeout: 5), "The reason is told in words")
+        XCTAssertFalse(app.staticTexts["busy"].exists)
+        XCTAssertTrue(app.staticTexts["未知号码"].firstMatch.exists)
+        XCTAssertFalse(reach().contains { $0.exists })
+        capture("hidden-number-call", app: app)
+
+        section(app, "calls").tap()
+        app.buttons["录音管理"].firstMatch.tap()
+        let recording = app.buttons["recording-uat-recording-example"]
+        XCTAssertTrue(recording.waitForExistence(timeout: 5))
+        XCTAssertTrue(recording.label.hasPrefix("未知号码"), recording.label)
+        recording.tap()
+        XCTAssertTrue(app.staticTexts["可播放"].waitForExistence(timeout: 5))
+        XCTAssertFalse(reach().contains { $0.exists })
+        capture("hidden-number-recording", app: app)
+    }
+
     /// A new message that is not sent yet is still there when the form is opened again.
     func testNewMessageIsKeptWhileItsFormIsClosed() async throws {
         let app = try await launch()
