@@ -276,7 +276,7 @@ function removeAvatar(): void {
   margin-top: 2px;
 }
 
-@media (max-width: 560px) {
+@container (max-width: 560px) {
   .contact-avatar-picker {
     align-items: flex-start;
   }

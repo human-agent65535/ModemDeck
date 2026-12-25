@@ -254,8 +254,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
   top: calc(100% + 6px);
   left: 0;
   width: max-content;
-  min-width: 290px;
-  max-width: min(340px, 84vw);
+  min-width: min(290px, 84cqi);
+  max-width: min(340px, 84cqi);
   padding: 5px;
   background: var(--surface);
   border: 1px solid var(--border);

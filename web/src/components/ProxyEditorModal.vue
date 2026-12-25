@@ -363,7 +363,7 @@ watch(
   padding-top: var(--space-1);
 }
 
-@media (max-width: 560px) {
+@container (max-width: 560px) {
   .proxy-fields-row,
   .proxy-fields-row.is-even {
     grid-template-columns: minmax(0, 1fr);

@@ -64,7 +64,7 @@ test('call controls keep one layout and audio problems are a banner with the fix
   assert.match(surface, /<div v-if="audioNotice" class="call-surface__audio-notice" role="alert">/)
   assert.match(surface, /if \(callMediaState\.playbackBlocked\) return \{ message: t\('calls\.audioBlockedNotice'\), action: 'resume' \}/)
   assert.match(surface, /if \(callMediaState\.status === 'error'\) return \{ message: t\('calls\.audioFailedNotice'\), action: 'retry' \}/)
-  assert.match(surface, /grid-template-columns: repeat\(auto-fit, minmax\(62px, 1fr\)\);/)
+  assert.match(surface, /grid-template-columns: repeat\(auto-fit, minmax\(60px, 1fr\)\);/)
 })
 
 test('destructive confirmations name their target and announce as alert dialogs', async () => {

@@ -127,7 +127,7 @@ const messageID = `confirmation-message-${useId()}`
   background: var(--danger);
 }
 
-@media (max-width: 560px) {
+@container (max-width: 560px) {
   .confirmation-dialog {
     padding: var(--space-5);
   }

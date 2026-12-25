@@ -6,7 +6,7 @@ import { i18n } from '../src/i18n/index.ts'
 import { callState } from '../src/state/call.ts'
 import { minimizeCallSurface, resetUIState, showCallSurface, uiState } from '../src/state/ui.ts'
 import { createTestRenderer, findNodes, hasClass, loadComponent, textOf } from './helpers/component-harness.mjs'
-import { declaration, rulesFor, styleBlocks } from './helpers/css-rules.mjs'
+import { declaration, rulesFor, splitTopLevel, styleBlocks } from './helpers/css-rules.mjs'
 
 const source = path => new URL(`../src/${path}`, import.meta.url)
 const text = path => readFile(source(path), 'utf8')
@@ -105,7 +105,7 @@ for (const [where, layout] of Object.entries(layouts)) {
   })
 }
 
-test('a call lies beside the page in every window but that of a phone, and the page makes room for it', async t => {
+test('a call lies beside the page in every window but that of a phone, and page and dialogs leave it all of its width', async t => {
   const beside = {}
   for (const [where, layout] of Object.entries(layouts)) {
     const shell = await mountShell(t, layout)
@@ -113,13 +113,18 @@ test('a call lies beside the page in every window but that of a phone, and the p
   }
   assert.deepEqual(beside, { 'docked beside the page': true, 'floating over the page': true, 'on a phone': false })
 
-  const [styles, dialer] = await Promise.all([text('style.css'), text('components/DialerPanel.vue')])
-  const width = declaration(rulesFor(styleBlocks(dialer).join(), '.dialer-host')[0], 'width')
-  const [page] = rulesFor(styles, '.route-stage')
-  const room = declaration(page, 'margin-right').match(/^var\((--[\w-]+)\)$/)[1]
-  const [withCall] = rulesFor(styles, ':root:has(.dialer-panel--call)').filter(rule => declaration(rule, room))
+  const [styles, dialer, dialog] = await Promise.all([
+    text('style.css'), text('components/DialerPanel.vue'), text('components/OverlayDialog.vue')
+  ])
+  const only = (source, selector, name) => rulesFor(source, selector).find(rule => declaration(rule, name))
+  const width = declaration(only(styleBlocks(dialer).join(), '.dialer-host', 'width'), 'width')
+  const withCall = only(styles, ':root:has(.dialer-panel--call)', '--call-panel-room')
   assert.deepEqual(withCall.conditions, ['@media (min-width: 641px)'])
-  assert.equal(declaration(withCall, room), width)
+  assert.equal(declaration(withCall, '--call-panel-room'), width)
+  assert.equal(declaration(only(styles, ':root', '--page-side-room'), '--page-side-room'), 'var(--call-panel-room)')
+  assert.equal(declaration(only(styles, '.route-stage', 'margin-right'), 'margin-right'), 'var(--page-side-room)')
+  const [, right] = splitTopLevel(declaration(only(styleBlocks(dialog).join(), '.overlay-backdrop', 'padding'), 'padding'), ' ')
+  assert.equal(right, 'calc(var(--space-5) + var(--call-panel-room))')
 })
 
 for (const where of ['docked beside the page', 'floating over the page']) {
@@ -135,7 +140,7 @@ for (const where of ['docked beside the page', 'floating over the page']) {
   })
 }
 
-test('a call lies above every dialog, as a panel and as a pill, and dialogs leave it room', async () => {
+test('a call lies above every dialog, as a panel and as a pill, and dialogs open below the pill', async () => {
   const [styles, dialer, pill, dialog] = await Promise.all([
     text('style.css'), text('components/DialerPanel.vue'), text('components/ActiveCallPill.vue'),
     text('components/OverlayDialog.vue')
@@ -145,7 +150,7 @@ test('a call lies above every dialog, as a panel and as a pill, and dialogs leav
   assert.match(dialer, /z-index: var\(--layer-dialer-nonmodal\);[\s\S]*\.is-above-dialogs \{\s*z-index: var\(--layer-call\);/)
   assert.match(pill, /\.active-call-pill \{[^}]*z-index: var\(--layer-call\);/)
   assert.match(dialog, /--overlay-top: max\(var\(--space-5\), var\(--call-pill-room\)\);/)
-  assert.match(dialog, /padding:\s*var\(--overlay-top\)\s*calc\(var\(--space-5\) \+ var\(--call-panel-room\)\)/)
+  assert.match(dialog, /padding:\s*var\(--overlay-top\)/)
 })
 
 // A dialog takes the focus once it is on the page.

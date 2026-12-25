@@ -1004,7 +1004,7 @@ onBeforeUnmount(() => {
 .call-surface__controls {
   display: grid;
   width: min(100%, 368px);
-  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
   justify-items: center;
   gap: var(--space-4) var(--space-1);
   margin-top: auto;

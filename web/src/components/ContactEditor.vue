@@ -272,6 +272,69 @@ function submit(): void {
 </template>
 
 <style scoped>
+.editor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px;
+  overflow-y: auto;
+}
+
+.phone-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+}
+
+.phone-fields legend {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.phone-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 86px minmax(220px, 1fr) auto 38px;
+  gap: var(--space-2);
+}
+
+.phone-row > input {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.phone-row__number {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.phone-row__number > input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.primary-radio {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
 .contact-favorite-toggle {
   display: flex;
   min-height: 48px;
@@ -287,4 +350,29 @@ function submit(): void {
   gap: 9px;
 }
 
+@container (max-width: 560px) {
+  .phone-row {
+    grid-template-columns: minmax(0, 1fr) auto 34px;
+  }
+
+  .phone-row__label {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .phone-row__number {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .phone-row .primary-radio {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .phone-row .icon-button {
+    grid-row: 1;
+    grid-column: 3;
+  }
+}
 </style>

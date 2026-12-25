@@ -193,6 +193,8 @@ onBeforeUnmount(() => {
     var(--space-5);
   overflow: hidden;
   place-items: center;
+  /* What is in a dialog goes by the room that is left for it, which a call beside it narrows. */
+  container-type: inline-size;
   background: var(--scrim);
   backdrop-filter: blur(1.5px);
   transition: padding var(--motion-slow) var(--ease-emphasized);
