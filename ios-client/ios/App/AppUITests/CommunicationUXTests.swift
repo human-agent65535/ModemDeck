@@ -1623,6 +1623,23 @@ final class CommunicationUXTests: XCTestCase {
         capture("calls-declined-member", app: app)
     }
 
+    /// Settings does not promise that calls ring while do-not-disturb is on, to the administrator or to a member.
+    func testSettingsSayThatCallsDoNotRingInDoNotDisturb() async throws {
+        for (role, on) in [("admin", false), ("admin", true), ("member", true)] {
+            let app = try await launch(configuration: ["role": role, "doNotDisturb": on])
+            if on { XCTAssertTrue(app.staticTexts["免打扰已开，来电会自动拒接"].waitForExistence(timeout: 10)) }
+            section(app, "settings").tap()
+            for page in ["通知", "来电与音频"] {
+                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch.tap()
+                func says(_ text: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch }
+                XCTAssertTrue(says(on ? "免打扰开着，来电不响铃" : "响铃").waitForExistence(timeout: 5), "\(role), \(page)")
+                XCTAssertEqual(says("照样响铃").exists || says("一样响铃").exists, !on, "\(role), \(page)")
+                if on { capture("do-not-disturb-\(role)-\(page == "通知" ? "notifications" : "calls")", app: app) }
+                backButton(app).tap()
+            }
+        }
+    }
+
     /// A message that did not go out looks and works the same, whether the server remembers it or only this app.
     func testMessageThatDidNotGoOutIsMarkedAndSentAgain() async throws {
         let app = try await launch(configuration: ["messagesRead": true, "bouncedReply": true])

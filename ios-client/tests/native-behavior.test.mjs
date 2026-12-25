@@ -371,9 +371,10 @@ test('the state of a line is said in words, with what helps while it has no serv
     ...['struct ModemDeckLineCapabilities:', 'struct ModemDeckLine:', 'extension ModemDeckLine {'].map(marker => swiftDeclaration(api, marker)),
     swiftDeclaration(settings, 'extension ModemDeckLine {')
   ], `@main struct Main { static func main() {
-  func said(_ registration: String, state: String = "") -> String {
+  func said(_ registration: String, state: String = "", radio: Bool? = nil) -> String {
     ModemDeckLine(id: "line", phoneNumber: "", operatorName: "", homeCountryIso: nil, servingOperatorName: "", registrationState: registration,
-                  roaming: false, deviceName: "", lineLabel: "", lineColor: nil, state: state, signalQuality: nil, capabilities: nil)
+                  roaming: false, deviceName: "", lineLabel: "", lineColor: nil, state: state, signalQuality: nil, capabilities: nil,
+                  radioDesiredEnabled: radio ?? false, radioDesiredEnabledKnown: radio != nil)
       .serviceText { chinese, _ in chinese }
   }
   // Every state the modem service reports (agent/internal/modemmanager/parse.go).
@@ -382,6 +383,11 @@ test('the state of a line is said in words, with what helps while it has no serv
   for (registration, helps) in [("searching", "信号好的地方"), ("denied", "欠费或停用"), ("emergency-only", "欠费或停用"), ("idle", "重新插拔"), ("unknown", "重新插拔"),
                                 ("attached-rlos", "重新插拔"), ("", "重新插拔")] { precondition(said(registration).contains(helps), registration) }
   precondition(said("", state: "registered") == "已连上网络")
+  // Airplane mode, which somebody turned on for the modem, is no fault of the SIM card.
+  for registration in ["idle", "unknown", ""] {
+    precondition(said(registration, radio: false).contains("飞行模式") && said(registration, radio: false).contains("设置 → 设备"), said(registration, radio: false))
+    precondition(said(registration, radio: true).contains("重新插拔"), registration)
+  }
   print("line states passed")
 } }`)
   assert.match(stdout, /line states passed/)

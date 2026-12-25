@@ -347,6 +347,9 @@ struct ModemDeckLine: Codable, Identifiable, Hashable {
     let state: String?
     let signalQuality: Int?
     let capabilities: ModemDeckLineCapabilities?
+    /// Off in airplane mode, if the server knows; nil in lines cached before the app read it.
+    var radioDesiredEnabled: Bool?
+    var radioDesiredEnabledKnown: Bool?
 
     var displayName: String {
         let label = lineLabel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -379,6 +382,8 @@ struct ModemDeckLine: Codable, Identifiable, Hashable {
         case state
         case signalQuality
         case capabilities
+        case radioDesiredEnabled
+        case radioDesiredEnabledKnown
     }
 }
 

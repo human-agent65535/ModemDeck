@@ -1098,8 +1098,14 @@ private struct ModemDeckPasswordChangeSheet: View {
 
 private struct ModemDeckNotificationSettingsView: View {
     @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject private var incomingCallMode: ModemDeckIncomingCallModeStore
     @State private var statusMessage = ""
     @State private var statusIsError = false
+
+    init(controller: ModemDeckSessionController) {
+        self.controller = controller
+        incomingCallMode = controller.incomingCallMode
+    }
 
     var body: some View {
         ModemDeckSettingsDetailScaffold(
@@ -1184,7 +1190,8 @@ private struct ModemDeckNotificationSettingsView: View {
                 "The system has not said yet whether notifications are allowed. If nothing tells you of a new message, check in Open Notification Settings."
             )
         }
-        return messages + controller.text("来电不受影响，照样响铃。", " Incoming calls ring either way.")
+        let calls = controller.silentCallsText ?? controller.text("来电不受影响，照样响铃。", "Incoming calls ring either way.")
+        return messages + controller.text("", " ") + calls
     }
 
     private var notificationStatusColor: Color {
@@ -1219,7 +1226,7 @@ private struct ModemDeckCallSettingsView: View {
             "免打扰对所有线路生效：来电不响铃，并自动拒接；线路不支持拒接时只静默。也可在首页切换。",
             "Do Not Disturb covers every line: a call rings nobody and is rejected; a line that cannot reject only stays silent. Also on Recents."
         )
-        let ringing = controller.text(
+        let ringing = controller.silentCallsText ?? controller.text(
             "来电和普通电话一样响铃，锁屏时也能接听。",
             "Calls ring like any phone call and can be answered on the Lock Screen."
         )
@@ -2679,6 +2686,9 @@ enum ModemDeckDeviceInfo {
 extension ModemDeckLine {
     /// Whether the line has service, in words, with what helps when it has none.
     func serviceText(_ text: (String, String) -> String) -> String {
+        if radioDesiredEnabledKnown == true, radioDesiredEnabled == false {
+            return text("飞行模式开着，请到网页的“设置 → 设备”里关掉", "Airplane mode is on. Turn it off on the Web under Settings → Devices")
+        }
         switch registrationState.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "home-sms-only", "roaming-sms-only": return text("只能收发短信", "Messages only")
         case "roaming", "roaming-csfb-not-preferred": return text("漫游中", "Roaming")
@@ -2695,6 +2705,11 @@ extension ModemDeckLine {
 
 extension ModemDeckSessionController {
     var modemServiceOnline: Bool { bootstrap?.capabilities.agentConnected == true }
+
+    /// In place of what a page says about ringing, while do-not-disturb is on.
+    var silentCallsText: String? {
+        incomingCallMode.doNotDisturb == true ? text("免打扰开着，来电不响铃。", "Do Not Disturb is on, so calls do not ring.") : nil
+    }
 
     /// What it means for the user while the server has no connection to its modems, or nothing.
     var modemServiceAdvice: String {
