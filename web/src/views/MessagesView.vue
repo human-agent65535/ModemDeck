@@ -206,6 +206,7 @@ const deletingThreadKey = ref('')
 const messagesViewport = ref<HTMLElement | null>(null)
 const messagesEnd = ref<HTMLElement | null>(null)
 const messageStack = ref<HTMLElement | null>(null)
+const threadList = ref<HTMLElement | null>(null)
 const composerInput = ref<HTMLTextAreaElement | null>(null)
 const viewportAtBottom = ref(false)
 const retainedUnreadThreadKeys = ref(new Set<string>())
@@ -557,7 +558,10 @@ watch([messageFilter, favoriteOnly], () => {
   selection.clear()
 })
 
-watch([search, lineFilterKey], () => selection.clear())
+watch([search, lineFilterKey], () => {
+  selection.clear()
+  if (threadList.value) threadList.value.scrollTop = 0
+})
 
 watch(filteredThreads, threads => selection.reconcile(threads))
 
@@ -1224,7 +1228,7 @@ onBeforeUnmount(() => {
           retryable
           @retry="loadThreads(true)"
         />
-        <div v-else class="item-list">
+        <div v-else ref="threadList" class="item-list">
         <div v-if="nothingListed" class="message-list-empty">
           <StatePanel
             state="empty"

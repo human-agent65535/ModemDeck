@@ -192,6 +192,46 @@ test('nothing is asked between two letters or while a word is composed, and what
   assert.deepEqual(page.asked.at(-1), { q: 'water is off' })
 })
 
+test('what was found before gives way when the next answer takes its time', async t => {
+  const page = await mountSearch(t)
+  const wait = async ms => {
+    t.mock.timers.tick(ms)
+    await flushView()
+  }
+  await page.search('water')
+  await page.search('water is')
+  await wait(1000)
+  assert.equal(page.matches().length, 8, 'a quick answer stays')
+
+  let answer
+  page.server.answer = new Promise(resolve => { answer = resolve })
+  await page.search('fire')
+  assert.equal(page.matches().length, 8, 'nothing flickers while a quick answer may still come')
+  await wait(400)
+  assert.deepEqual([page.matches().length, page.status()], [0, ['Searching…']])
+  answer()
+  await flushView()
+  assert.match(page.status().join(), /^No matching results/)
+
+  // The same goes for having found nothing.
+  page.server.answer = new Promise(resolve => { answer = resolve })
+  await page.search('text 12')
+  assert.match(page.status().join(), /^No matching results/)
+  await wait(400)
+  assert.deepEqual(page.status(), ['Searching…'])
+  answer()
+  await flushView()
+  assert.match(texts(page)[0], /text 12$/)
+})
+
+test('other words show what they find from the top', async t => {
+  const page = await mountSearch(t)
+  await page.search('water')
+  page.list.scrollTop = 500
+  await page.search('water is off')
+  assert.equal(page.list.scrollTop, 0)
+})
+
 test('a result opens its conversation at that message, marks it for a moment and reads nothing below it', async t => {
   const page = await mountSearch(t)
   await page.search('water')

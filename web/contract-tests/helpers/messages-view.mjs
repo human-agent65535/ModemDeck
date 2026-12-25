@@ -238,6 +238,7 @@ export async function mountMessagesView(t, initialProps = {}) {
     remembers: text => [...tab.values()].some(value => value.includes(text)),
     async open(key) { await router.push(messageThreadRoute(key)); await flushView() },
     get root() { return container },
+    get list() { return nodes(node => hasClass(node, 'item-list'))[0] },
     get viewport() { return nodes(node => hasClass(node, 'messages-scroll'))[0] },
     readOlder() { view.viewport.scrollTop = 100; view.state.onMessagesScroll() },
     /** The room for the messages changes, as when the field below them grows. What was scrolled

@@ -175,7 +175,8 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Enter' && panelOpen.value) {
     event.preventDefault()
     const result = results.value[activeIndex.value]
-    if (result) void go(result)
+    // Whoever types and presses Enter at once does not mean what was found before.
+    if (result && !(result.match && messageSearch.outdated.value)) void go(result)
   }
 }
 
@@ -282,7 +283,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
           <button type="button" @click="messageSearch.retry">{{ t('common.retry') }}</button>
         </p>
       </LoadFailure>
-      <p v-else-if="!results.length" class="global-search__status" role="status">
+      <p v-else-if="messages.status === 'loading' || !results.length" class="global-search__status" role="status">
         {{ loading ? t('shell.searching') : t('shell.noSearchResults') }}
       </p>
     </div>

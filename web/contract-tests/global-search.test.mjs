@@ -33,7 +33,7 @@ const server = {
 }
 
 /** Messages with "lee" or "tea" in them, but for the names of who sent them. */
-const texts = { lee: ['Ask Lee about it', 'lee side'], tea: ['Tea at five?'] }
+const texts = { lee: ['Ask Lee about it', 'lee side'], 'lee side': ['lee side'], tea: ['Tea at five?'] }
 let asked = []
 let fails = false
 server.searchMessages = async ({ q, limit }) => {
@@ -273,6 +273,29 @@ test('messages are found by their text, after everything else, and open where th
   const { name, query, params } = search.router.currentRoute.value
   assert.deepEqual([name, query.at], ['messages', '20'])
   assert.equal(messageThreadKeyFromReference(params.threadRef), 'thread-bea')
+})
+
+test('Enter opens no message that was found for what stood there before', async t => {
+  const search = await openSearch(t)
+  await search.type('tea')
+  await search.pause()
+  assert.deepEqual(search.groups(), ['Messages'])
+  await search.type('lee side')
+  await search.press('Enter')
+  assert.equal(search.router.currentRoute.value.name, 'home')
+  assert.equal(search.opened.length, 0)
+  await search.pause()
+  assert.match(search.chosen()[0], /lee side/)
+  await search.press('Enter')
+  assert.equal(search.router.currentRoute.value.query.at, '20')
+})
+
+test('while messages are looked for, the search says so below what it has', async t => {
+  const search = await openSearch(t)
+  await search.type('lee')
+  assert.match(search.panel(), /Ann Lee.*Searching…\s*$/s)
+  await search.pause()
+  assert.doesNotMatch(search.panel(), /Searching…/)
 })
 
 test('a conversation is found by whom it is with, not by its last message', async t => {
