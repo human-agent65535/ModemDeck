@@ -817,6 +817,8 @@ struct ModemDeckDialerView: View {
                 Image(systemName: "delete.left")
                     .font(.title3).frame(width: ModemDeckLayout.controlHitSize, height: ModemDeckLayout.dialerSideButtonHeight)
             }
+            // Held down, it goes on deleting, as in Phone.
+            .buttonRepeatBehavior(.enabled)
             // Present only once there is something to delete, as in Phone.
             .opacity(draft.number.isEmpty ? 0 : 1)
             .disabled(draft.number.isEmpty)

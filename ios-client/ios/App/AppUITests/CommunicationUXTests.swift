@@ -383,6 +383,9 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertEqual(number.value as? String, "12025550101")
         app.buttons["dial-delete"].tap()
         XCTAssertEqual(number.value as? String, "1202555010")
+        // Held down, it goes on until nothing is left, as in Phone.
+        app.buttons["dial-delete"].press(forDuration: 4)
+        XCTAssertEqual(number.value as? String, "输入号码")
         app.buttons["dialer-collapse"].tap()
         section(app, "settings").tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "偏好设置")).firstMatch.tap()
