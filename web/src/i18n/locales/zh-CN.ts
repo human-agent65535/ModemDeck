@@ -181,6 +181,8 @@ export default {
     receiveDescription: '未设为免打扰的线路正常响铃',
     doNotDisturb: '免打扰',
     doNotDisturbDescription: '对所有线路生效；关闭后恢复各线路自己的设置',
+    doNotDisturbOn: '免打扰已开，来电会自动拒接',
+    turnOff: '关闭',
     deviceCapabilityNotice: '线路实际执行能力见设备设置。',
     reload: '重新读取'
   },

@@ -181,6 +181,8 @@ export default {
     "receiveDescription": "Les lignes qui ne sont pas en Ne pas déranger sonnent normalement",
     "doNotDisturb": "Ne pas déranger",
     "doNotDisturbDescription": "S'applique à toutes les lignes ; une fois désactivé, chaque ligne retrouve son propre paramètre",
+    "doNotDisturbOn": "Ne pas déranger est activé. Les appels sont refusés automatiquement.",
+    "turnOff": "Désactiver",
     "deviceCapabilityNotice": "Les capacités réelles de la ligne dépendent des paramètres de l'appareil.",
     "reload": "Recharger"
   },

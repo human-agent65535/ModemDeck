@@ -22,7 +22,10 @@ const listeners = () => {
   }
 }
 const page = Object.assign(globalThis, {
-  document: { ...listeners(), title: '', visibilityState: 'visible', hasFocus: () => true, querySelector: () => null, body: {} },
+  document: {
+    ...listeners(), title: '', visibilityState: 'visible', hasFocus: () => true, querySelector: () => null,
+    body: {}, documentElement: {}
+  },
   window: {
     ...listeners(), setInterval, clearInterval, setTimeout, clearTimeout, isSecureContext: false,
     location: { search: '', pathname: '/' },

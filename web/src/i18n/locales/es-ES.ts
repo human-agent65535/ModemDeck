@@ -181,6 +181,8 @@ export default {
     "receiveDescription": "Las líneas que no están en no molestar suenan normalmente",
     "doNotDisturb": "no molestar",
     "doNotDisturbDescription": "Se aplica a todas las líneas; al desactivarlo, cada línea recupera su propia configuración",
+    "doNotDisturbOn": "No molestar está activado. Las llamadas se rechazan automáticamente.",
+    "turnOff": "Desactivar",
     "deviceCapabilityNotice": "Las capacidades reales de la línea dependen de la configuración del dispositivo.",
     "reload": "recargar"
   },

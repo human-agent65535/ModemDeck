@@ -181,6 +181,8 @@ export default {
     "receiveDescription": "Linhas que não estão em Não perturbe tocam normalmente",
     "doNotDisturb": "Não perturbe",
     "doNotDisturbDescription": "Vale para todas as linhas; ao desativar, cada linha volta à própria configuração",
+    "doNotDisturbOn": "Não perturbe está ativado. As chamadas são recusadas automaticamente.",
+    "turnOff": "Desativar",
     "deviceCapabilityNotice": "As capacidades reais da linha dependem das configurações do dispositivo.",
     "reload": "Recarregar"
   },

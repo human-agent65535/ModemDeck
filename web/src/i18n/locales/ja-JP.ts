@@ -181,6 +181,8 @@ export default {
     "receiveDescription": "「邪魔しないでください」に設定されていない回線は通常どおり鳴ります",
     "doNotDisturb": "邪魔しないでください",
     "doNotDisturbDescription": "すべての回線に適用されます。オフにすると各回線の設定に戻ります",
+    "doNotDisturbOn": "「邪魔しないでください」がオンです。着信は自動的に拒否されます。",
+    "turnOff": "オフにする",
     "deviceCapabilityNotice": "実際の回線能力はデバイスの設定によって異なります。",
     "reload": "リロード"
   },

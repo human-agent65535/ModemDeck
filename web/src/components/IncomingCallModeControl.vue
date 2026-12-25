@@ -9,6 +9,7 @@ import {
   Moon,
   PhoneIncoming
 } from '@lucide/vue'
+import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import {
   globalIncomingCallState,
   loadGlobalIncomingCallSettings,
@@ -125,6 +126,9 @@ function onDocumentPointerDown(event: PointerEvent): void {
   if (root.value && !root.value.contains(event.target as Node)) close()
 }
 
+// Somebody may have changed it in the app or on another page.
+useDurablePageRefresh(() => loadGlobalIncomingCallSettings(true), { refreshOnForeground: true })
+
 onMounted(() => {
   void loadGlobalIncomingCallSettings()
   document.addEventListener('pointerdown', onDocumentPointerDown)
@@ -140,6 +144,7 @@ onBeforeUnmount(() => {
     <button
       ref="trigger"
       class="incoming-call-mode__trigger"
+      :class="{ 'is-quiet': receiveCalls === false }"
       type="button"
       aria-haspopup="menu"
       :aria-label="label"
@@ -254,6 +259,12 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+
+.incoming-call-mode__trigger.is-quiet {
+  color: var(--warning-strong);
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
 }
 
 .incoming-call-mode__trigger:disabled {
