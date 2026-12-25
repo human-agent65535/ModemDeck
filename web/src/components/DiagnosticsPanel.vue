@@ -57,6 +57,7 @@ import {
   servingBandLabel,
   servingChannelLabel
 } from '../utils/radioAccess'
+import { useLoadFailure } from '../composables/useLoadFailure'
 import LoadFailure from './LoadFailure.vue'
 import SettingsLoadBoundary from './settings/SettingsLoadBoundary.vue'
 import SelectControl from './SelectControl.vue'
@@ -675,6 +676,8 @@ async function loadSnapshot(): Promise<void> {
   }
 }
 
+const snapshotFailureQuiet = useLoadFailure(() => snapshotState.value === 'error', loadSnapshot)
+
 async function loadLogs(): Promise<void> {
   const generation = ++streamGeneration
   closeStream()
@@ -837,8 +840,8 @@ onBeforeUnmount(() => {
           </span>
         </header>
 
-        <div v-if="!snapshot" class="runtime-errors" role="alert">
-          <p>
+        <div v-if="!snapshot && !snapshotFailureQuiet" class="runtime-errors" role="alert">
+          <p v-if="snapshotState !== 'loading'">
             <AlertTriangle :size="15" />
             <strong>
               {{
@@ -869,10 +872,12 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <p v-if="snapshot && snapshotError" class="inline-error" role="alert">
-          <AlertTriangle :size="15" />
-          {{ snapshotError }}
-        </p>
+        <LoadFailure v-if="snapshot && snapshotError" @retry="loadSnapshot">
+          <p class="inline-error" role="alert">
+            <AlertTriangle :size="15" />
+            {{ snapshotError }}
+          </p>
+        </LoadFailure>
 
         <div v-if="runtimeErrors.length" class="runtime-errors">
           <p v-for="error in runtimeErrors" :key="error.scope">
@@ -1397,10 +1402,12 @@ onBeforeUnmount(() => {
         </label>
       </div>
 
-      <p v-if="logError" class="inline-error" role="alert">
-        <AlertTriangle :size="15" />
-        {{ logError }}
-      </p>
+      <LoadFailure v-if="logError" @retry="loadLogs">
+        <p class="inline-error" role="alert">
+          <AlertTriangle :size="15" />
+          {{ logError }}
+        </p>
+      </LoadFailure>
       <p v-if="logsTruncated" class="log-notice">{{ t('diagnostics.truncatedLogs') }}</p>
 
       <div

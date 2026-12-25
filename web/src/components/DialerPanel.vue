@@ -55,6 +55,7 @@ import ContactSuggestInput from './ContactSuggestInput.vue'
 import CallSurface from './CallSurface.vue'
 import { callTestInProgress, callTestSession, presentedCallSession } from '../state/callTestRuntime'
 import LineSelector from './LineSelector.vue'
+import LoadFailure from './LoadFailure.vue'
 
 const { t } = useI18n()
 const props = withDefaults(
@@ -791,9 +792,11 @@ onBeforeUnmount(() => {
                 {{ t(dialerRecordingState.enabled ? 'dialer.recordingEnabled' : 'dialer.recordingDisabled') }}
               </p>
 
-              <p v-if="dialerRecordingState.error" class="dialer-recording__error" role="alert">
-                {{ dialerRecordingState.error }}
-              </p>
+              <LoadFailure v-if="dialerRecordingState.error" @retry="resetDialerRecording">
+                <p class="dialer-recording__error" role="alert">
+                  {{ dialerRecordingState.error }}
+                </p>
+              </LoadFailure>
 
               <p v-if="dialUnavailable || dialLines.length === 0" class="unavailable-note">
                 {{ dialUnavailable || t('dialer.noLines') }}

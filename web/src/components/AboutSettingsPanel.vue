@@ -37,6 +37,7 @@ import {
 } from '../state/staleAssetRecovery'
 import { userErrorMessage } from '../utils/errorMessage'
 import { releaseNoteRemainder, releaseNoteSummary } from '../utils/releaseNotes'
+import { useLoadFailure } from '../composables/useLoadFailure'
 import LoadFailure from './LoadFailure.vue'
 import SettingsLoadBoundary from './settings/SettingsLoadBoundary.vue'
 import SettingsModuleCard from './settings/SettingsModuleCard.vue'
@@ -211,19 +212,15 @@ async function checkForUpdates(refresh = false): Promise<void> {
       monitorRuntimeUpdateOperation()
     }
   } catch {
-    update.value = {
-      status: 'unavailable',
-      current_version: about.value?.version || '—',
-      checked_at: new Date().toISOString(),
-      apply_available: false,
-      hardware_confirmation_required: false
-    }
+    update.value = null
     applying.value = false
     monitorRuntimeUpdateOperation()
   } finally {
     checking.value = false
   }
 }
+
+const checkFailureQuiet = useLoadFailure(() => !update.value && !checking.value, () => checkForUpdates())
 
 function acceptRuntimeUpdateOperation(operation: UpdateOperation): void {
   const trackedOperationID = update.value?.operation?.id
@@ -386,7 +383,7 @@ onBeforeUnmount(() => {
           @click="selectTunnel(choice)"
         >{{ choice ? 'Cloudflare Tunnel' : 'ModemDeck' }}</button>
       </div>
-      <div class="about-status">
+      <div v-if="!checkFailureQuiet" class="about-status">
         <div class="about-status__summary">
           <span class="about-status__icon">
             <component :is="statusIcon" :size="20" />
