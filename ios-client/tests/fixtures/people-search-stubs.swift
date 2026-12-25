@@ -17,13 +17,20 @@ struct Store { var contacts: [ModemDeckContact], conversations: [ModemDeckMessag
 @main struct Tests {
     /// Whom somebody finds by what is typed, the same as on the Web (web/contract-tests/people-search.test.mjs).
     static let people = [
-        ("林示例", "+1 202 555 0110"), ("Đặng Mẫu", "+1 202 555 0143"), ("示例2", "+1 202 555 0154"), ("98号 样本", "+1 202 555 0165")
+        ("林示例", "+1 202 555 0110"), ("Đặng Mẫu", "+1 202 555 0143"), ("示例2", "+1 202 555 0154"), ("98号 样本", "+1 202 555 0165"),
+        ("测试20", "+1 202 555 0176")
     ]
+    static let everybody = people.map(\.0)
     static let finds: [(String, [String])] = [
         ("示例", ["林示例", "示例2"]), ("林示", ["林示例"]), ("shili", ["林示例", "示例2"]), ("Lin Shi", ["林示例"]), ("lsl", ["林示例"]),
-        ("dang", ["Đặng Mẫu"]), ("ĐẶNG", ["Đặng Mẫu"]), ("đm", ["Đặng Mẫu"]), ("示例2", ["示例2"]), ("98", ["98号 样本"]),
-        ("3", ["Đặng Mẫu"]), ("555-0110", ["林示例"]), ("(202) 555 0154", ["示例2"]), ("+12025550165", ["98号 样本"]),
-        ("202 555", people.map(\.0)), (" ", people.map(\.0)), ("linshixyz", []), ("0199", [])
+        ("dang", ["Đặng Mẫu"]), ("ĐẶNG", ["Đặng Mẫu"]), ("đm", ["Đặng Mẫu"]),
+        // With a letter or a Chinese character in it, only names are compared, and digits with them.
+        ("示例2", ["示例2"]), ("林示2", []), ("林shi", ["林示例"]), ("号 样", ["98号 样本"]),
+        // Digits by themselves go for numbers, and for names as they are written.
+        ("20", everybody), ("4", ["Đặng Mẫu", "示例2"]), ("98", ["98号 样本"]), ("3", ["Đặng Mẫu"]), ("555-0110", ["林示例"]),
+        ("(202) 555 0154", ["示例2"]), ("+12025550165", ["98号 样本"]), ("202 555", everybody), ("linshixyz", []), ("0199", []),
+        // Nothing is typed.
+        (" ", everybody)
     ]
 
     /// The numbers as saved, and with their country code if that is something else.
@@ -57,6 +64,11 @@ struct Store { var contacts: [ModemDeckContact], conversations: [ModemDeckMessag
         let local = contact("本地示例", ("130 0000 0110", "+8613000000110"))
         for typed in ["13000000110", "130-0000", "+86 130 0000 0110"] {
             precondition(ContactsPage(store: Store(contacts: [local], conversations: []), query: typed).filteredContacts.count == 1, typed)
+        }
+
+        // A pinyin syllable begins after a digit as well.
+        for typed in ["hao", "hyb", "98hao"] {
+            precondition(ContactsPage(store: store, query: typed).filteredContacts.map(\.displayName) == ["98号 样本"], typed)
         }
 
         // The dialer, as on the Web (web/contract-tests/dial-search.test.mjs).

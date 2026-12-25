@@ -5,7 +5,7 @@ import Foundation
 struct ModemDeckPeopleSearch {
     /// As typed, trimmed and in lower case.
     private let text: String
-    /// The plain letters and digits typed for a name, to be compared with pinyin and initials.
+    /// With a plain letter in it, all of it in pinyin. Without one, a name is only compared as written.
     private let letters: String
     /// The digits typed for a number.
     let digits: String
@@ -15,7 +15,7 @@ struct ModemDeckPeopleSearch {
     init(_ typed: String) {
         text = typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         isName = text.contains(where: \.isLetter)
-        letters = isName ? ModemDeckNameForms.plain(text).filter { $0.isASCII && ($0.isLetter || $0.isNumber) } : ""
+        letters = ModemDeckNameForms.plain(text).contains { $0.isASCII && $0.isLetter } ? ModemDeckNameForms.words(of: text).joined() : ""
         digits = isName ? "" : text.filter(ModemDeckPhoneIdentity.isASCIIDigit)
     }
 
@@ -62,10 +62,16 @@ struct ModemDeckNameForms {
 
     private init(_ name: String) {
         written = name.lowercased()
-        let words = Self.plain(name.applyingTransform(.mandarinToLatin, reverse: false) ?? name)
-            .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        let words = Self.words(of: name)
         suffixes = words.indices.map { words[$0...].joined() }
         initials = String(words.compactMap(\.first))
+    }
+
+    /// The words of a name in plain letters and digits, and each Chinese character as its pinyin.
+    static func words(of name: String) -> [Substring] {
+        let spaced = name.unicodeScalars.map { $0.properties.isIdeographic ? " \($0) " : String($0) }.joined()
+        return plain(spaced.applyingTransform(.mandarinToLatin, reverse: false) ?? spaced)
+            .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
     }
 
     /// Lower case without accents. Unicode does not take the stroke of the Vietnamese đ for one.
