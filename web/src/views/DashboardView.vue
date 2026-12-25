@@ -642,9 +642,11 @@ async function saveNewContact(input: ContactInput): Promise<void> {
   }
 }
 
-function retryActivities(): void {
-  if (callsResource.status === 'error') void loadCalls(true)
-  if (threadsResource.status === 'error') void loadThreads(true)
+function retryActivities(): Promise<unknown> {
+  return Promise.all([
+    callsResource.status === 'error' && loadCalls(true),
+    threadsResource.status === 'error' && loadThreads(true)
+  ])
 }
 
 function loadDashboard(): void {

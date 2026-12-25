@@ -220,7 +220,8 @@ async function checkForUpdates(refresh = false): Promise<void> {
   }
 }
 
-const checkFailureQuiet = useLoadFailure(() => !update.value && !checking.value, () => checkForUpdates())
+// GitHub may take its time, which nobody has to wait for.
+const checkFailureQuiet = useLoadFailure(() => !update.value && !checking.value, () => { void checkForUpdates() })
 
 function acceptRuntimeUpdateOperation(operation: UpdateOperation): void {
   const trackedOperationID = update.value?.operation?.id

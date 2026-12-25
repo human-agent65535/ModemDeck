@@ -49,9 +49,10 @@ import { shutdownDTMFAudio } from '../state/dtmfAudio'
 import { initializeForegroundCommunicationRefresh } from '../state/foregroundCommunication'
 import {
   initializeRuntimeEvents,
+  reconnectRuntimeEvents,
   shutdownRuntimeEvents
 } from '../state/runtimeEvents'
-import { retryServer, serverNotice } from '../state/serverNotice'
+import { askAgain, serverNotice } from '../state/serverNotice'
 import { sessionState } from '../state/session'
 import {
   initializeApplicationVersionChecks
@@ -373,7 +374,8 @@ const retrying = ref(false)
 
 async function tryAgain(): Promise<void> {
   retrying.value = true
-  await retryServer()
+  reconnectRuntimeEvents()
+  await askAgain()
   retrying.value = false
 }
 

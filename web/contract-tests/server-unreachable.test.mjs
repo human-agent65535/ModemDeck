@@ -77,6 +77,7 @@ test('a request that fails in the background is no news by itself', async t => {
 })
 
 test('what cannot be loaded while the server is gone is said once, at the top and at once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { state, page } = failingPage()
   state.failed = false
   const shell = await mountShell(t, '/calls', {}, { calls: page })
@@ -89,7 +90,8 @@ test('what cannot be loaded while the server is gone is said once, at the top an
   assert.equal(state.retries, 0)
 
   shell.stream().onOpen()
-  await settle()
+  t.mock.timers.tick(3_000)
+  await settle(); await settle()
   assert.equal(shell.notice, undefined)
   assert.equal(state.retries, 1)
 })
@@ -106,12 +108,12 @@ test('what shows only after the server is back that it could not be loaded, stil
   await request(gone())
   shell.stream().onOpen()
   await settle()
-  assert.equal(shell.notice, undefined)
   // A skeleton keeps its place for a moment.
   state.failed = true
   await settle()
   t.mock.timers.tick(3_000)
-  await settle()
+  await settle(); await settle()
+  assert.equal(shell.notice, undefined)
   assert.equal(state.retries, 1)
 })
 

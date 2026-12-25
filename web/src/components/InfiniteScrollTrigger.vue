@@ -9,13 +9,10 @@ const props = defineProps<{
   error?: string
   loadingLabel: string
   retryLabel: string
+  onLoad: () => unknown
 }>()
 
-const emit = defineEmits<{
-  load: []
-}>()
-
-const quiet = useLoadFailure(() => Boolean(props.error), () => emit('load'))
+const quiet = useLoadFailure(() => Boolean(props.error), () => props.onLoad())
 const target = ref<HTMLElement | null>(null)
 const active = computed(
   () => props.hasMore && !props.loading && !props.error
@@ -29,7 +26,7 @@ function reconnect(): void {
   observer = new IntersectionObserver(
     entries => {
       if (entries.some(entry => entry.isIntersecting) && active.value) {
-        emit('load')
+        props.onLoad()
       }
     },
     { rootMargin: '240px 0px' }
@@ -50,7 +47,7 @@ onBeforeUnmount(() => observer?.disconnect())
     </template>
     <template v-else-if="error && !quiet">
       <span>{{ error }}</span>
-      <button type="button" @click="emit('load')">
+      <button type="button" @click="onLoad()">
         {{ retryLabel }}
       </button>
     </template>

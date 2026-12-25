@@ -16,6 +16,7 @@ const props = withDefaults(
     forbiddenTitle?: string
     detail?: string
     retryable?: boolean
+    onRetry?: () => unknown
   }>(),
   {
     loading: false,
@@ -25,11 +26,10 @@ const props = withDefaults(
     errorTitle: '',
     forbiddenTitle: '',
     detail: '',
-    retryable: false
+    retryable: false,
+    onRetry: undefined
   }
 )
-
-const emit = defineEmits<{ retry: [] }>()
 </script>
 
 <template>
@@ -53,7 +53,7 @@ const emit = defineEmits<{ retry: [] }>()
       :title="errorTitle || loadingTitle"
       :detail="detail"
       :retryable="retryable"
-      @retry="emit('retry')"
+      @retry="onRetry?.()"
     />
     <slot v-else />
   </LoadingSkeletonBoundary>

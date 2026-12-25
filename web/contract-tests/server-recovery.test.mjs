@@ -4,21 +4,19 @@ import test from 'node:test'
 import { h } from 'vue'
 import { createFixtureGateway } from '../src/api/fixture.ts'
 import { ApiError } from '../src/api/types.ts'
-import { mountShell, noAnswer, settle } from './helpers/app-shell.mjs'
+import { mountShell, noAnswer, session, settle } from './helpers/app-shell.mjs'
 import { findNodes, hasClass, loadComponent, textOf } from './helpers/component-harness.mjs'
 import { pages } from './helpers/pages.mjs'
 
 const unreachable = "Can't reach ModemDeck. Check your connection and try again."
 const disconnected = 'Disconnected from the server. What you see may be out of date.'
-const all = [
-  'getBootstrap', 'getUnreadSummary', 'listCalls', 'listThreads', 'listContacts', 'listContactIndex',
-  'listDevices', 'listRecordings', 'getNetworkStatus', 'listProxies', 'getRecordingSettings', 'getAbout',
-  'checkForUpdates', 'getDiagnostics'
-]
+const everything = { has: () => true }
+const everythingButTheSession = { has: name => name !== 'getSession' }
+const nothing = new Set()
 const openHome = (t, options) => open(t, '/', { dashboard: pages['/'] }, options)
 
 /** A page in the shell, over a server that leaves some requests without an answer for a while. */
-async function open(t, path, pages, { missing, streamOpen = true, fail = noAnswer }) {
+async function open(t, path, pages, { missing, streamOpen = true, fail = noAnswer, role = 'admin' }) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const demo = createFixtureGateway()
   const [device, ...others] = await demo.listDevices()
@@ -28,13 +26,17 @@ async function open(t, path, pages, { missing, streamOpen = true, fail = noAnswe
     status: 'up_to_date', current_version: 'v1.9.3', latest_version: 'v1.9.3', checked_at: '2026-12-25T00:00:00Z',
     apply_available: false, hardware_confirmation_required: false
   })
-  const state = { missing: new Set(missing), asked: [], slow: undefined, fail }
-  const server = Object.fromEntries(all.map(name => [name, async (...args) => {
+  const state = {
+    missing: Array.isArray(missing) ? new Set(missing) : missing, asked: [], slow: undefined, fail, session: session(role)
+  }
+  demo.getSession = async () => state.session
+  const requests = Object.keys(demo).filter(name => demo[name].constructor?.name === 'AsyncFunction')
+  const server = Object.fromEntries(requests.map(name => [name, async (...args) => {
     state.asked.push(name)
     await state.slow?.(name)
     return state.missing.has(name) ? state.fail() : demo[name](...args)
   }]))
-  const shell = await mountShell(t, path, { streamOpen, ...server }, pages)
+  const shell = await mountShell(t, path, { streamOpen, role, ...server }, pages)
   await settle()
   // Long enough for a whole round of requests, one after the other.
   const seconds = async count => {
@@ -43,7 +45,7 @@ async function open(t, path, pages, { missing, streamOpen = true, fail = noAnswe
   }
   return {
     shell, state, seconds,
-    back: () => state.missing.clear(),
+    back: () => { state.missing = nothing },
     cards: () => shell.byClass('dashboard-summary-card').map(card => textOf(card).match(/^(—|[\d/]+)/)?.[0]),
     failures: () => shell.nodes(node => node.props?.role === 'alert' && !hasClass(node, 'server-notice')).map(textOf),
     rows: () => findNodes(shell.byClass('dashboard-activity-list')[0] || {}, node => hasClass(node, 'item-list')).length
@@ -67,9 +69,13 @@ const orders = {
     await settle()
   }]
 }
-for (const [when, [streamOpen, recover]] of Object.entries(orders)) {
-  test(`what got no answer loads by itself once the server is back, ${when}`, async t => {
-    const page = await openHome(t, { missing: all, streamOpen })
+const outages = {
+  '': everything,
+  ' and had only told who is signed in': everythingButTheSession
+}
+for (const [what, missing] of Object.entries(outages)) for (const [when, [streamOpen, recover]] of Object.entries(orders)) {
+  test(`what got no answer loads by itself once the server is back, ${when}${what}`, async t => {
+    const page = await openHome(t, { missing, streamOpen })
     assert.equal(page.shell.notice, `${unreachable} Retry`)
     assert.deepEqual(page.cards(), ['—', '—', '—', '—'])
     assert.deepEqual(page.failures(), [])
@@ -83,17 +89,49 @@ for (const [when, [streamOpen, recover]] of Object.entries(orders)) {
   })
 }
 
-test('the shell says so until the page has caught up: no failure shows in between', async t => {
-  const page = await openHome(t, { missing: all })
+test('the shell says so until the numbers are there as well', async t => {
+  const page = await openHome(t, { missing: everything })
   page.back()
   let answer
   const slowly = new Promise(resolve => { answer = resolve })
-  page.state.slow = name => ['getBootstrap', 'listContactIndex'].includes(name) ? undefined : slowly
+  page.state.slow = name => name === 'getUnreadSummary' ? slowly : undefined
+  await page.seconds(3)
+  assert.equal(page.rows(), 1)
+  assert.equal(page.shell.notice, `${unreachable} Retry`)
+  answer()
+  await page.seconds(0)
+  assert.equal(page.shell.notice, undefined)
+  assert.ok(page.cards().every(card => /^\d/.test(card)), page.cards().join())
+})
+
+test('trying again while an attempt is under way waits for that one', async t => {
+  const page = await openHome(t, { missing: everything })
+  let answer
+  const slowly = new Promise(resolve => { answer = resolve })
+  page.state.slow = () => slowly
+  page.state.asked.length = 0
+  await page.shell.press('Retry')
+  await page.shell.press('Retry')
+  await page.seconds(3)
+  assert.deepEqual(page.state.asked, ['getSession'])
+  page.back()
+  answer()
+  await page.seconds(0)
+  assert.equal(page.shell.notice, undefined)
+  assert.equal(page.rows(), 1)
+})
+
+test('the shell says so until the page has caught up: no failure shows in between', async t => {
+  const page = await openHome(t, { missing: everything })
+  page.back()
+  let answer
+  const slowly = new Promise(resolve => { answer = resolve })
+  page.state.slow = name => ['getSession', 'getBootstrap', 'listDevices'].includes(name) ? undefined : slowly
   page.state.asked.length = 0
   await page.seconds(3)
   assert.equal(page.shell.notice, `${unreachable} Retry`)
   assert.deepEqual(page.failures(), [])
-  for (const name of ['getUnreadSummary', 'listCalls', 'listThreads', 'listContacts', 'listDevices']) {
+  for (const name of ['getUnreadSummary', 'listCalls', 'listThreads', 'listContacts', 'listContactIndex']) {
     assert.ok(page.state.asked.includes(name), `${name} does not wait for the others`)
   }
   answer()
@@ -103,8 +141,51 @@ test('the shell says so until the page has caught up: no failure shows in betwee
   assert.equal(page.rows(), 1)
 })
 
+for (const [what, atOnce, slowly] of [
+  ['longer than the pause between two attempts', ['listCalls', 'listThreads'], 4_000],
+  // Each part shows its skeleton meanwhile, and that it failed only a moment later.
+  ['half a second', [], 500]
+]) {
+  test(`answers that take ${what} do not take away what the shell says`, async t => {
+    const page = await openHome(t, { missing: ['listCalls', 'listThreads', 'listContacts', 'getNetworkStatus'] })
+    assert.equal(page.shell.notice, `${disconnected} Retry`)
+    page.state.slow = name => atOnce.includes(name) ? undefined : new Promise(resolve => setTimeout(resolve, slowly))
+    const said = new Set()
+    for (let step = 0; step < 300; step += 1) {
+      t.mock.timers.tick(100)
+      await settle()
+      said.add(page.shell.notice)
+    }
+    assert.deepEqual([...said], [`${disconnected} Retry`])
+    page.back()
+    for (let step = 0; step < 300; step += 1) {
+      t.mock.timers.tick(100)
+      await settle()
+    }
+    assert.equal(page.shell.notice, undefined)
+    assert.equal(page.rows(), 1)
+  })
+}
+
+test('whoever is no longer signed in when the server is back gets to the sign-in page, and nothing else is asked for', async t => {
+  const page = await openHome(t, { missing: everything })
+  page.back()
+  page.state.session = { authenticated: false, setup_required: false, setup_code_required: false, language: 'auto' }
+  page.state.asked.length = 0
+  await page.seconds(3)
+  await page.seconds(10)
+  assert.equal(page.shell.router.currentRoute.value.name, 'login')
+  assert.deepEqual(page.state.asked, ['getSession'])
+  assert.equal(page.shell.notice, undefined)
+  // Signing in fails because the server is gone again.
+  page.state.missing = everything
+  await noAnswer().catch(() => {})
+  await page.seconds(10)
+  assert.deepEqual(page.state.asked, ['getSession'])
+})
+
 test('the shell stops saying so also while things keep changing on the server', async t => {
-  const page = await openHome(t, { missing: all })
+  const page = await openHome(t, { missing: everything })
   page.back()
   let revision = 100
   page.state.slow = async () => {
@@ -118,7 +199,7 @@ test('the shell stops saying so also while things keep changing on the server', 
 })
 
 test('one thing that stays without an answer does not keep the others away', async t => {
-  const page = await openHome(t, { missing: all })
+  const page = await openHome(t, { missing: everything })
   page.state.missing = new Set(['listContactIndex'])
   await page.seconds(3)
   await page.seconds(3)
@@ -174,28 +255,6 @@ test('several parts that stay without an answer are asked for every few seconds,
   }
 })
 
-test('a server that is gone is asked for one thing at a time', async t => {
-  const page = await openHome(t, { missing: all, streamOpen: false })
-  for (let round = 0; round < 3; round += 1) {
-    page.state.asked.length = 0
-    await page.seconds(3)
-    assert.deepEqual(page.state.asked, ['getBootstrap'])
-  }
-})
-
-test('a server that went after its first answer is asked for one thing at a time, in turn', async t => {
-  const page = await openHome(t, { missing: all.slice(1), streamOpen: false })
-  const rounds = []
-  for (let round = 0; round < 3; round += 1) {
-    page.state.asked.length = 0
-    await page.seconds(3)
-    rounds.push([...page.state.asked])
-  }
-  assert.deepEqual(rounds, [
-    ['listContactIndex'], ['getUnreadSummary'], ['listCalls', 'listThreads', 'listContacts', 'listRecordings']
-  ])
-})
-
 test('a single number without an answer comes by itself', async t => {
   const page = await openHome(t, { missing: ['getUnreadSummary'] })
   assert.equal(page.shell.notice, undefined)
@@ -241,6 +300,7 @@ test('a single part without an answer says so in its place, and comes by itself'
   assert.deepEqual(page.failures(), [])
 })
 
+const wrong = /Can't reach|Retry|failed|Could not|Unable|No available|voice calls/i
 class HTMLElement {}
 const component = (name, components = {}) => loadComponent(new URL(`../src/components/${name}.vue`, import.meta.url), {
   components, globals: { document, window, HTMLElement, HTMLInputElement: HTMLElement, navigator: {} }
@@ -249,13 +309,21 @@ const parts = {
   './LoadFailure.vue': await component('LoadFailure'),
   './LineSelector.vue': await component('LineSelector', { './LineIdentity.vue': await component('LineIdentity') })
 }
-const [About, Diagnostics, Dialer] = await Promise.all(
-  ['AboutSettingsPanel', 'DiagnosticsPanel', 'DialerPanel'].map(name => component(name, parts))
-)
-for (const [what, route, page] of [
-  ['the version and the check for updates come', 'settings', About],
-  ['the state of the system comes', 'settings', Diagnostics],
-  ['the dialer beside the page comes', 'calls', { render: () => h(Dialer, { permanent: true, nonModal: true }) }]
+const settings = {
+  './settings/SettingsLoadBoundary.vue': await loadComponent(
+    new URL('../src/components/settings/SettingsLoadBoundary.vue', import.meta.url),
+    { components: { '../StatePanel.vue': await component('StatePanel') } }
+  )
+}
+const [About, Diagnostics, Dialer, Users] = await Promise.all([
+  component('AboutSettingsPanel', parts), component('DiagnosticsPanel', parts), component('DialerPanel', parts),
+  component('UserSettingsPanel', settings)
+])
+for (const [what, route, page, content] of [
+  ['the version and the check for updates come', 'settings', About, /Current version ?v\d/],
+  ['the state of the system comes', 'settings', Diagnostics, /Database/],
+  ['the list of users comes', 'settings', Users, /fixture/],
+  ['the dialer beside the page comes', 'calls', { render: () => h(Dialer, { permanent: true, nonModal: true }) }, /recording (on|off|disabled|enabled)/i]
 ]) {
   test(`${what} by itself, as if nothing had happened`, async t => {
     const view = { render: () => h('section', { class: 'page' }, h(page)) }
@@ -264,18 +332,68 @@ for (const [what, route, page] of [
       return { ...shell, text: () => textOf(shell.shell.byClass('page')[0]).replace(/\d+:\d+(:\d+)?/g, 'T') }
     }
     let usual
-    await t.test('usually', async t => { usual = (await show(t, [])).text() })
+    await t.test('usually', async t => {
+      usual = (await show(t, nothing)).text()
+      assert.match(usual, content)
+    })
     await t.test('after the server was gone', async t => {
-      const page = await show(t, all)
+      const page = await show(t, everything)
       assert.equal(page.shell.notice, `${unreachable} Retry`)
-      assert.doesNotMatch(page.text(), /Can't reach|Retry|failed|Could not|No available|voice calls/i)
+      assert.doesNotMatch(page.text(), wrong)
       page.back()
-      await page.seconds(3)
+      // The page's own answers take their time.
+      page.state.slow = async name => {
+        if (['getSession', 'getBootstrap'].includes(name)) return
+        for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setImmediate(resolve))
+      }
+      t.mock.timers.tick(3_000)
+      for (let turn = 0; turn < 120; turn += 1) {
+        await new Promise(resolve => setImmediate(resolve))
+        assert.doesNotMatch(page.text(), wrong)
+        assert.deepEqual(page.failures(), [])
+        if (!page.shell.notice) assert.match(page.text(), content, 'the shell says so until the content is there')
+      }
       assert.equal(page.shell.notice, undefined)
       assert.equal(page.text(), usual)
     })
   })
 }
+
+for (const [where, route, page, role, hidden] of [
+  ['the home page of an administrator', '/', { dashboard: pages['/'] }, 'admin'],
+  ['the home page of a member', '/', { dashboard: pages['/'] }, 'member'],
+  ['a page that keeps nothing up to date by itself', '/settings/about', { settings: About }, 'admin'],
+  ['a tab in the background', '/', { dashboard: pages['/'] }, 'admin', true]
+]) {
+  test(`a server that is gone gets one request every three seconds from ${where}`, async t => {
+    const opened = await open(t, route, page, { missing: nothing, role })
+    opened.state.missing = everything
+    opened.shell.stream().onError()
+    if (hidden) await opened.shell.show('hidden')
+    t.after(() => opened.shell.show('visible'))
+    // Somebody tries to load something meanwhile, or an update comes too late.
+    await noAnswer().catch(() => {})
+    for (let round = 0; round < 6; round += 1) {
+      opened.state.asked.length = 0
+      await opened.seconds(3)
+      assert.deepEqual(opened.state.asked, ['getSession'])
+    }
+  })
+}
+
+test('the shell says steadily that two parts of a page get no answer, also where nothing else is loaded', async t => {
+  const page = await open(t, '/settings/about', { settings: About }, { missing: ['getAbout', 'checkForUpdates'] })
+  page.state.slow = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)))
+  const said = new Set()
+  for (let round = 0; round < 3; round += 1) {
+    t.mock.timers.tick(3_000)
+    for (let turn = 0; turn < 60; turn += 1) {
+      await new Promise(resolve => setImmediate(resolve))
+      said.add(page.shell.notice)
+    }
+  }
+  assert.deepEqual([...said], [`${disconnected} Retry`])
+})
 
 test('the state of the system says in its place that it alone failed, and leaves the rest usable', async t => {
   const page = await open(t, '/settings', { settings: Diagnostics }, {
@@ -289,9 +407,18 @@ test('the state of the system says in its place that it alone failed, and leaves
   assert.doesNotMatch(text(), /Unable to read diagnostics status/)
 })
 
-test('a server that fails altogether is asked again too, until it does not', async t => {
+test('a server that can only tell who is signed in is asked for nothing else than the base', async t => {
+  const page = await openHome(t, { missing: everythingButTheSession })
+  for (let round = 0; round < 3; round += 1) {
+    page.state.asked.length = 0
+    await page.seconds(3)
+    assert.deepEqual(page.state.asked, ['getSession', 'getBootstrap'])
+  }
+})
+
+for (const [what, missing] of [['altogether', everything], ['but for the session', everythingButTheSession]]) test(`a server that fails ${what} is asked again too, until it does not`, async t => {
   const page = await openHome(t, {
-    missing: all, fail: async () => { throw new ApiError('database is locked', 503, 'internal_error') }
+    missing, fail: async () => { throw new ApiError('database is locked', 503, 'internal_error') }
   })
   assert.match(page.shell.notice, /ran into a problem/)
   await page.seconds(3)
