@@ -184,6 +184,12 @@ enum ModemDeckDateText {
         precondition(updated.bubble == .unconfirmed && updated.outbox.messages[0].requestID == "a-kept")
         await updated.tapSend(while: .unplugged, attempt: "a")
         precondition(updated.bubble == .unconfirmed && updated.outbox.messages[0].requestID == "a-kept", "it may have gone out before the update")
+        // The same version, told that the server cannot find out: the next try is a new message, and nothing is known against it.
+        let askedAgain = Phone()
+        askedAgain.api.stored = Data(#"[{"id":"a","requestID":"a-new","lineID":"line","peer":"+8613000000102","content":"hello","state":{"possiblySent":{}}}]"#.utf8)
+        precondition(askedAgain.bubble == .possiblySent)
+        await askedAgain.tapSend(while: .unplugged, attempt: "a")
+        precondition(askedAgain.bubble == .failed, "refused for certain, so it did not go out")
     }
 
     static func outgoing(_ content: String, _ state: ModemDeckOutgoingMessage.State, after: Int64?, at time: String = "2026-12-25T12:00:00Z") -> ModemDeckOutgoingMessage {
