@@ -76,7 +76,7 @@ test('display identity resolution keeps live capabilities and falls back to stab
   )
   assert.match(
     dashboardSource,
-    /lineTagLine\(lineForKey\(activity\.call\.line_id\), activity\.call\.line_id\)/
+    /lineTagLine\(lineForKey\(activity\.calls\[0\]\.line_id\), activity\.calls\[0\]\.line_id\)/
   )
   assert.match(
     dashboardSource,
