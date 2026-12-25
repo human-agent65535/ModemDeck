@@ -726,6 +726,18 @@ async function fixtureWrite(request, response, pathname) {
       extra.phones[0].canonical_e164 = '+12025550102'
       contacts.push(extra)
     }
+    if (body.savedSender) {
+      // A contact gets a country for every number. The conversation keeps the number of a sender the way it came.
+      const extra = structuredClone(initial.contacts[0]), peer = '10690000005'
+      Object.assign(extra, { id: 'uat-contact-sender', display_name: '示例银行', favorite: false, phones: [
+        { ...extra.phones[0], id: 'uat-phone-sender', original_number: peer, canonical_e164: `+86${peer}`, region: 'CN' }
+      ] })
+      contacts.push(extra)
+      const message = { ...structuredClone(messages[0]), id: 50, peer, direction: 'incoming', type: 1, delivery_status: '', content: '【示例银行】您的卡已寄出。' }
+      messages.push(message)
+      threads.push({ ...structuredClone(threads[0]), key: `uat-line-a:${peer}`, peer, contact_id: null, contact_name: null, last_message_id: message.id,
+        last_timestamp: message.timestamp, last_content: message.content, unread_count: 0, first_unread_message_id: null, favorite: false })
+    }
     if (body.contactWithTwoNumbers) {
       const extra = structuredClone(initial.contacts[0])
       Object.assign(extra, { id: 'uat-contact-two-numbers', display_name: '两个号码', favorite: false, phones: [

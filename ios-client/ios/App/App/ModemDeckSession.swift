@@ -1841,10 +1841,13 @@ final class ModemDeckMessageDraft: ObservableObject {
 /// What is being written in New Message.
 @MainActor
 final class ModemDeckNewMessageDraft: ObservableObject {
+    /// One of the numbers of somebody in the contacts, as it is there now: it may change while the form is closed.
+    struct Contact { let id: String, phoneID: String? }
+
     /// The number of the recipient, or a name to choose somebody by.
     @Published var typed: String { didSet { if typed != oldValue { attempt = ModemDeckOutgoingMessage.newAttempt() } } }
     /// Who was chosen from the contacts. What is typed does not count then.
-    @Published var contact: ModemDeckDialSuggestion? { didSet { attempt = ModemDeckOutgoingMessage.newAttempt() } }
+    @Published var contact: Contact? { didSet { attempt = ModemDeckOutgoingMessage.newAttempt() } }
     @Published var lineID = "" { didSet { if lineID != oldValue { attempt = ModemDeckOutgoingMessage.newAttempt() } } }
     /// The line was picked by hand, and does not follow whom the message goes to.
     var linePicked = false
@@ -1852,12 +1855,23 @@ final class ModemDeckNewMessageDraft: ObservableObject {
     /// Another line, recipient or text is another SMS; sending an unchanged form again is a retry.
     private(set) var attempt = ModemDeckOutgoingMessage.newAttempt()
 
-    /// The number to send to. A name has none until somebody is chosen.
-    var recipient: String {
-        contact?.phone.destination ?? (typed.contains(where: \.isLetter) ? "" : typed.trimmingCharacters(in: .whitespacesAndNewlines))
+    init(recipient: String) { typed = recipient }
+
+    /// Who was chosen. If that number is gone by now, nobody is.
+    func chosen(in contacts: [ModemDeckContact]) -> ModemDeckDialSuggestion? {
+        guard let contact, let person = contacts.first(where: { $0.id == contact.id }),
+              let phone = person.phones.first(where: { $0.id == contact.phoneID }) else { return nil }
+        return .init(contact: person, phone: phone)
     }
 
-    init(recipient: String) { typed = recipient }
+    /// The number to send to. A name has none until somebody is chosen.
+    func recipient(in contacts: [ModemDeckContact], threads: [ModemDeckMessageThread]) -> String? {
+        if let phone = chosen(in: contacts)?.phone {
+            return threads.modemDeckThread(lineID: lineID, phone: phone)?.peer ?? phone.destination
+        }
+        let number = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return number.isEmpty || number.contains(where: \.isLetter) ? nil : number
+    }
 }
 
 /// The drafts of New Message. They stay while the form is closed, until their message is sent. The form
@@ -1867,7 +1881,7 @@ final class ModemDeckNewMessageDrafts {
     private var drafts: [String: ModemDeckNewMessageDraft] = [:]
 
     func draft(for recipient: String) -> ModemDeckNewMessageDraft {
-        if let draft = drafts[recipient], recipient.isEmpty || draft.recipient == recipient { return draft }
+        if let draft = drafts[recipient], recipient.isEmpty || draft.contact == nil && draft.typed == recipient { return draft }
         let draft = ModemDeckNewMessageDraft(recipient: recipient)
         drafts[recipient] = draft
         return draft

@@ -1494,6 +1494,77 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertEqual(typed(), ["姓名或号码", ""], "It was sent")
     }
 
+    /// What a test types takes the keyboard of an iPad away for a moment, and a form moves along.
+    private func keyboardIsBack(_ app: XCUIApplication) async throws {
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+    }
+
+    /// A new message goes to its contact, also if that got another number since, and to a sender of notices in the
+    /// conversation that is there already.
+    func testNewMessageFollowsItsContact() async throws {
+        let app = try await launch(configuration: ["contactWithTwoNumbers": true, "savedSender": true])
+        let compose = app.buttons["新建短信"].firstMatch, send = app.buttons["发送短信"], recipient = app.textFields["姓名或号码"]
+        func threads() async throws -> [String: String] {
+            let all = (try await fixture("/__uat/state"))["threads"] as? [[String: Any]] ?? []
+            return Dictionary(uniqueKeysWithValues: all.map { ($0["peer"] as? String ?? "", $0["last_content"] as? String ?? "") })
+        }
+        func write(_ content: String, to name: String, chosen: String) async throws {
+            section(app, "messages").tap()
+            XCTAssertTrue(compose.waitForExistence(timeout: 5))
+            compose.tap()
+            XCTAssertTrue(recipient.waitForExistence(timeout: 5))
+            recipient.tap()
+            // Return takes the first one that is found, and leads on to the message.
+            recipient.typeText(name + "\n")
+            XCTAssertTrue(app.staticTexts[chosen].waitForExistence(timeout: 5))
+            app.typeText(content)
+        }
+        func open(_ contact: String) {
+            section(app, "contacts").tap()
+            let row = app.buttons["contact-\(contact)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.tap()
+        }
+
+        try await write("UAT 改号", to: "haoma", chosen: "两个号码, 手机 · +1 202 555 0107")
+        try await keyboardIsBack(app)
+        app.buttons["关闭"].tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+        open("uat-contact-two-numbers")
+        let edit = app.buttons["编辑联系人"], number = app.textFields["电话号码"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        XCTAssertTrue(number.waitForExistence(timeout: 5))
+        number.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        number.typeText(XCUIKeyboardKey.delete.rawValue + "9")
+        XCTAssertEqual(number.value as? String, "+1 202 555 0109")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(number.waitForNonExistence(timeout: 5))
+        section(app, "messages").tap()
+        compose.tap()
+        XCTAssertTrue(app.staticTexts["两个号码, 手机 · +1 202 555 0109"].waitForExistence(timeout: 5))
+        capture("recipient-number-changed", app: app)
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 8))
+        var sent = try await threads()
+        XCTAssertEqual(sent["+12025550109"], "UAT 改号")
+
+        try await write("UAT 退订", to: "shiliyin", chosen: "示例银行, 手机 · 10690000005")
+        try await keyboardIsBack(app)
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 8))
+        sent = try await threads()
+        XCTAssertEqual(sent["10690000005"], "UAT 退订")
+        XCTAssertNil(sent["+8610690000005"], "It is no second conversation")
+        section(app, "contacts").tap()
+        if !sideBySide(app) { backButton(app).tap() }
+        open("uat-contact-sender")
+        app.scrollViews.buttons.matching(NSPredicate(format: "label == %@", "短信")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "您的卡已寄出")).firstMatch.waitForExistence(timeout: 5))
+        capture("sender-conversation", app: app)
+    }
+
     /// A new message finds people by name, and goes to the number that was chosen.
     func testNewMessageFindsPeople() async throws {
         let app = try await launch(configuration: ["contactWithTwoNumbers": true])
@@ -1501,17 +1572,12 @@ final class CommunicationUXTests: XCTestCase {
         let compose = app.buttons["新建短信"].firstMatch, send = app.buttons["发送短信"]
         let recipient = app.textFields["姓名或号码"], content = app.textViews.firstMatch
         let found = app.buttons.matching(identifier: "recipient-suggestion"), change = app.buttons["换收件人"]
-        /// What a test types takes the keyboard of an iPad away for a moment, and the form moves along.
-        func keyboardIsBack() async throws {
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-            try await Task.sleep(nanoseconds: 1_000_000_000)
-        }
         XCTAssertTrue(compose.waitForExistence(timeout: 5))
         compose.tap()
         XCTAssertTrue(content.waitForExistence(timeout: 5))
         content.tap()
         content.typeText("UAT 见面")
-        try await keyboardIsBack()
+        try await keyboardIsBack(app)
         recipient.tap()
         recipient.typeText("nobody")
         XCTAssertTrue(app.staticTexts["没有匹配的联系人"].waitForExistence(timeout: 3))
@@ -1521,7 +1587,7 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(found.firstMatch.waitForExistence(timeout: 3))
         XCTAssertEqual(found.allElementsBoundByIndex.map(\.label), ["两个号码, 手机 · +1 202 555 0107", "两个号码, 工作 · 202 555 0108"])
         capture("recipient-found", app: app)
-        try await keyboardIsBack()
+        try await keyboardIsBack(app)
         found.element(boundBy: 0).tap()
         XCTAssertTrue(app.staticTexts["两个号码, 手机 · +1 202 555 0107"].waitForExistence(timeout: 3))
         XCTAssertFalse(recipient.exists || found.firstMatch.exists)
@@ -1532,14 +1598,14 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(recipient.waitForExistence(timeout: 3))
         app.typeText("202 555")
         XCTAssertTrue(found.firstMatch.waitForExistence(timeout: 3))
-        try await keyboardIsBack()
+        try await keyboardIsBack(app)
         found.matching(NSPredicate(format: "label ENDSWITH %@", "202 555 0108")).firstMatch.tap()
         let chosen = app.staticTexts["两个号码, 工作 · 202 555 0108"]
         XCTAssertTrue(chosen.waitForExistence(timeout: 3))
         app.typeText("，明天")
         XCTAssertEqual(content.value as? String, "UAT 见面，明天", "Writing goes on right after choosing")
         capture("recipient-chosen", app: app)
-        try await keyboardIsBack()
+        try await keyboardIsBack(app)
         app.buttons["关闭"].tap()
         XCTAssertTrue(chosen.waitForNonExistence(timeout: 5))
         compose.tap()

@@ -1,7 +1,10 @@
 import Foundation
 
-struct ModemDeckContact { let preferredLineId: String? }
-struct ModemDeckDialSuggestion { let contact: ModemDeckContact }
+struct ModemDeckContact { var id = "", preferredLineId: String? }
+struct ModemDeckDialSuggestion {
+    struct Phone { let id: String? }
+    let contact: ModemDeckContact, phone = Phone(id: "phone")
+}
 
 // INSERT_PRODUCT_METHODS
 
@@ -29,12 +32,20 @@ struct ModemDeckDialSuggestion { let contact: ModemDeckContact }
     // INSERT_DIRECT_MESSAGE_METHODS
 }
 @MainActor final class NewMessage {
-    struct Draft { var typed = "", contact: ModemDeckDialSuggestion?, lineID = "", linePicked = false }
+    struct Draft {
+        struct Contact { let id: String, phoneID: String? }
+        var typed = "", contact: Contact?, lineID = "", linePicked = false
+    }
     enum Field { case recipient, content }
     let controller: Controller
-    var draft = Draft(), focus: Field?
+    var draft = Draft(), focus: Field?, contacts: [String: ModemDeckContact] = [:]
+    var chosen: ModemDeckDialSuggestion? { draft.contact.flatMap { contacts[$0.id] }.map { .init(contact: $0) } }
     init(_ controller: Controller) { self.controller = controller }
-    func choose(preferring line: String?) { setRecipient(.init(contact: ModemDeckContact(preferredLineId: line))) }
+    func choose(preferring line: String?) {
+        let contact = ModemDeckContact(id: "prefers \(line ?? "none")", preferredLineId: line)
+        contacts[contact.id] = contact
+        setRecipient(.init(contact: contact))
+    }
     // INSERT_NEW_MESSAGE_METHODS
 }
 
@@ -167,6 +178,18 @@ struct ModemDeckDialSuggestion { let contact: ModemDeckContact }
             app.message.choose(preferring: "B")
             precondition(app.message.draft.lineID == "B" && app.message.selectedLine == nil, "it does not go out from another SIM unasked")
         }
+        // The default line was away when a new message was begun and left. It is back when the form is opened again.
+        let away = App()
+        away.set(["A": .doesNotAnswer, "B": .works])
+        let form = NewMessage(away.controller)
+        form.chooseLine(anew: true)
+        precondition(form.selectedLine?.id == "B")
+        away.set(["A": .works, "B": .works]); form.chooseLine()
+        precondition(form.selectedLine?.id == "B", "not while somebody writes")
+        form.chooseLine(anew: true)
+        precondition(form.selectedLine?.id == "A", "nobody asked for line B")
+        form.draft.lineID = "B"; form.draft.linePicked = true; form.chooseLine(anew: true)
+        precondition(form.selectedLine?.id == "B", "picked by hand")
         print("line choice passed")
     }
 }

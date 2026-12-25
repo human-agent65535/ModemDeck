@@ -89,20 +89,20 @@ enum ModemDeckDateText {
         outbox.onSettled = drafts.settled
         func send(_ draft: ModemDeckNewMessageDraft, while line: ModemDeckAPIClient.Line) async {
             api.line = line
-            _ = try? await outbox.deliver(lineID: draft.lineID, to: draft.recipient, content: draft.content, attempt: draft.attempt)
+            _ = try? await outbox.deliver(lineID: draft.lineID, to: draft.typed, content: draft.content, attempt: draft.attempt)
         }
         let written = drafts.draft(for: "")
         written.typed = "+8613000000102"; written.lineID = "B"; written.content = "half written"
         let reopened = drafts.draft(for: "")
-        precondition([reopened.recipient, reopened.lineID, reopened.content] == ["+8613000000102", "B", "half written"], "it is there when the form opens again")
+        precondition([reopened.typed, reopened.lineID, reopened.content] == ["+8613000000102", "B", "half written"], "it is there when the form opens again")
 
         // Opened for somebody in particular: not with what was meant for someone else, which is still there afterwards.
         let other = drafts.draft(for: "+8613000000188")
-        precondition([other.recipient, other.lineID, other.content] == ["+8613000000188", "", ""])
+        precondition([other.typed, other.lineID, other.content] == ["+8613000000188", "", ""])
         other.content = "for the other one"
         precondition(drafts.draft(for: "").content == "half written" && drafts.draft(for: "+8613000000188").content == "for the other one")
         other.typed = "+8613000000199"
-        precondition(drafts.draft(for: "+8613000000188").recipient == "+8613000000188", "the form shows who it was opened for")
+        precondition(drafts.draft(for: "+8613000000188").typed == "+8613000000188", "the form shows who it was opened for")
 
         // Refused: it stays to be corrected. An unchanged one is the same message, a changed one is another.
         let first = written.attempt
@@ -116,7 +116,7 @@ enum ModemDeckDateText {
         precondition(drafts.draft(for: "").content == "written")
         await send(written, while: .works)
         let next = drafts.draft(for: "")
-        precondition([next.recipient, next.lineID, next.content] == ["", "", ""] && api.sent == ["written"], "sent, so the form is empty")
+        precondition([next.typed, next.lineID, next.content] == ["", "", ""] && api.sent == ["written"], "sent, so the form is empty")
         // Deleted in its conversation, or taken back to be written again there: it is the same message, so the form does not keep it.
         next.typed = "+8613000000102"; next.content = "next"
         await send(next, while: .noNetwork)
@@ -129,27 +129,47 @@ enum ModemDeckDateText {
 
     /// Whom a new message goes to: a number as it is typed, or somebody from the contacts.
     @MainActor static func recipient() {
-        func phone(_ written: String, _ canonical: String?) -> ModemDeckContactPhone {
-            .init(id: written, label: "mobile", originalNumber: written, canonicalE164: canonical, region: nil, primary: false)
+        func phone(_ id: String, _ written: String, _ canonical: String?) -> ModemDeckContactPhone {
+            .init(id: id, label: "mobile", originalNumber: written, canonicalE164: canonical, region: nil, primary: false)
         }
-        let home = phone("130 0000 0101", "+8613000000101"), carrier = phone("10086", nil)
-        let contact = ModemDeckContact(id: "mom", displayName: "妈妈", avatar: nil, phones: [home, carrier], favorite: false, notes: nil,
-                                       preferredLineId: nil, revision: nil, createdAt: nil, updatedAt: nil)
+        func mother(_ phones: ModemDeckContactPhone...) -> [ModemDeckContact] {
+            [ModemDeckContact(id: "mom", displayName: "妈妈", avatar: nil, phones: phones, favorite: false, notes: nil,
+                              preferredLineId: nil, revision: nil, createdAt: nil, updatedAt: nil)]
+        }
+        var contacts = mother(phone("home", "130 0000 0101", "+8613000000101"), phone("carrier", "10086", nil)), threads: [ModemDeckMessageThread] = []
         let draft = ModemDeckNewMessageDraft(recipient: "")
+        draft.lineID = "line"
+        func check(_ number: String?, _ shown: String?, _ why: String = "", _ line: UInt = #line) {
+            let chosen = draft.chosen(in: contacts)
+            precondition(draft.recipient(in: contacts, threads: threads) == number && chosen?.phone.displayNumber == shown, "line \(line) \(why)")
+        }
         draft.typed = " 130 0000 0101 "
-        precondition(draft.recipient == "130 0000 0101")
-        for name in ["mama", "妈", "妈妈2"] {
+        check("130 0000 0101", nil)
+        for name in ["", "mama", "妈", "妈妈2"] {
             draft.typed = name
-            precondition(draft.recipient.isEmpty, "a name is not a number to send to: \(name)")
+            check(nil, nil, "a name is not a number to send to: \(name)")
         }
         let typed = draft.attempt
-        draft.contact = .init(contact: contact, phone: home)
-        precondition(draft.recipient == "+8613000000101", "with the country code: another SIM may send it")
+        draft.contact = .init(id: "mom", phoneID: "home")
+        check("+8613000000101", "130 0000 0101", "with the country code: another SIM may send it")
         precondition(draft.attempt != typed)
-        draft.contact = .init(contact: contact, phone: carrier)
-        precondition(draft.recipient == "10086")
-        draft.contact = nil
-        precondition(draft.recipient.isEmpty)
+        draft.contact = .init(id: "mom", phoneID: "carrier")
+        check("10086", "10086")
+
+        // The form is closed, and the contact gets another number, or loses this one.
+        contacts = mother(phone("home", "130 0000 0102", "+8613000000102"))
+        check(nil, nil, "that number is gone, so somebody has to be chosen again")
+        draft.contact = .init(id: "mom", phoneID: "home")
+        check("+8613000000102", "130 0000 0102")
+        contacts = []
+        check(nil, nil)
+
+        // A sender of notices has no country in its conversation. On another line there is none with it.
+        contacts = mother(phone("home", "10690000005", "+8610690000005"))
+        threads = [thread("10690000005", 7, "【银行】", "", "2026-12-25T10:00:00Z")]
+        check("10690000005", "10690000005")
+        draft.lineID = "other"
+        check("+8610690000005", "10690000005")
     }
 
     @MainActor static func main() async {

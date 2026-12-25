@@ -132,7 +132,8 @@ test('a message is never sent twice without asking, says what is known about it,
     .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
   await verify('outbox-stubs.swift', [
     ...['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:', 'enum ModemDeckDelivery:', 'struct ModemDeckMessageLink:', 'struct ModemDeckMessage:',
-      'struct ModemDeckMessageThread:', 'enum ModemDeckPhoneIdentity', 'struct ModemDeckContactPhone:', 'struct ModemDeckContact:'].map(marker => declaration(api, marker)),
+      'struct ModemDeckMessageThread:', 'enum ModemDeckPhoneIdentity', 'struct ModemDeckContactPhone:', 'struct ModemDeckContact:',
+      'extension Collection where Element == ModemDeckMessageThread'].map(marker => declaration(api, marker)),
     declaration(calls, 'struct ModemDeckDialSuggestion:'),
     ...['struct ModemDeckOutgoingMessage:', 'extension [ModemDeckMessageThread]', 'struct ModemDeckConversationEntry:'].map(marker => declaration(session, marker)),
     ...['final class ModemDeckMessageOutbox:', 'final class ModemDeckNewMessageDraft:', 'final class ModemDeckNewMessageDrafts']
@@ -428,7 +429,7 @@ test('a line that was picked for a call or a message is never replaced by anothe
     '// INSERT_DIRECT_MESSAGE_METHODS': methods(communication.slice(communication.indexOf('struct ModemDeckDirectMessageView:')),
       ['private var lines: [ModemDeckLine]', 'private var line: ModemDeckLine?', 'private var lineReady: Bool']),
     '// INSERT_NEW_MESSAGE_METHODS': methods(communication.slice(communication.indexOf('struct ModemDeckNewMessageView:')),
-      ['private var lines: [ModemDeckLine]', 'private var selectedLine: ModemDeckLine?', 'private func setRecipient(', 'private func chooseLine()'])
+      ['private var lines: [ModemDeckLine]', 'private var selectedLine: ModemDeckLine?', 'private func setRecipient(', 'private func chooseLine('])
   })
 })
 

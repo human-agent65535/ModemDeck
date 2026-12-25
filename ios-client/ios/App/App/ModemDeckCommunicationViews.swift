@@ -1581,17 +1581,22 @@ struct ModemDeckNewMessageView: View {
 
     private var selectedLine: ModemDeckLine? { lines.first { $0.id == draft.lineID } }
 
+    private var chosen: ModemDeckDialSuggestion? { draft.chosen(in: contactsStore.contacts) }
+    private var recipient: String? {
+        draft.recipient(in: contactsStore.contacts, threads: controller.messagesStore.threads)
+    }
+
     private var valid: Bool {
-        selectedLine != nil && !draft.recipient.isEmpty &&
+        selectedLine != nil && recipient != nil &&
             !draft.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// A name is typed, which still stands for nobody.
-    private var choosing: Bool { draft.contact == nil && ModemDeckPeopleSearch(draft.typed).isName }
+    private var choosing: Bool { chosen == nil && ModemDeckPeopleSearch(draft.typed).isName }
 
     /// Whom what is typed finds. A number is good without, so whoever goes on to the message is done with it.
     private var suggestions: [ModemDeckDialSuggestion] {
-        guard draft.contact == nil, choosing || focus != .content else { return [] }
+        guard chosen == nil, choosing || focus != .content else { return [] }
         return contactsStore.contacts.modemDeckDialSuggestions(for: draft.typed, onKeypad: false, limit: 6)
     }
 
@@ -1695,14 +1700,14 @@ struct ModemDeckNewMessageView: View {
                 .overlay(alignment: .top) { Rectangle().fill(Color.mdBorder).frame(height: 1) }
             }
         }
-        .onAppear { chooseLine() }
+        .onAppear { chooseLine(anew: true) }
         .onChange(of: lines.map(\.id)) { chooseLine() }
         .interactiveDismissDisabled(sending)
     }
 
     /// A number or a name is typed here. Whoever was chosen takes the place of what was typed.
     @ViewBuilder private var recipientField: some View {
-        if let chosen = draft.contact {
+        if let chosen {
             HStack(spacing: 0) {
                 recipientRow(chosen)
                 Button { setRecipient(nil) } label: {
@@ -1795,25 +1800,23 @@ struct ModemDeckNewMessageView: View {
 
     /// Somebody from the contacts, or nobody, to type another one.
     private func setRecipient(_ recipient: ModemDeckDialSuggestion?) {
-        draft.contact = recipient
+        draft.contact = recipient.map { .init(id: $0.contact.id, phoneID: $0.phone.id) }
         draft.typed = ""
-        if !draft.linePicked {
-            draft.lineID = ""
-            chooseLine()
-        }
+        chooseLine(anew: true)
         focus = recipient == nil ? .recipient : .content
     }
 
-    /// The message keeps its line, also while that cannot be used: it would go out from another SIM.
-    private func chooseLine() {
-        guard let bootstrap = controller.bootstrap, bootstrap.catalogLine(id: draft.lineID) == nil else { return }
-        draft.lineID = (bootstrap.catalogLine(id: draft.contact?.contact.preferredLineId ?? "") ??
+    /// Unless one was picked, the line is chosen anew when the form opens and for whoever is chosen. In between, the
+    /// message keeps it, also while it cannot be used: it would go out from another SIM.
+    private func chooseLine(anew: Bool = false) {
+        guard let bootstrap = controller.bootstrap,
+              bootstrap.catalogLine(id: draft.lineID) == nil || anew && !draft.linePicked else { return }
+        draft.lineID = (bootstrap.catalogLine(id: chosen?.contact.preferredLineId ?? "") ??
             lines.preferring(bootstrap.lineSettings.defaultLineId))?.id ?? ""
     }
 
     private func send() {
-        guard controller.isOnline, let line = selectedLine, valid, !sending else { return }
-        let number = draft.recipient
+        guard controller.isOnline, let line = selectedLine, let number = recipient, valid, !sending else { return }
         let message = draft.content.trimmingCharacters(in: .whitespacesAndNewlines)
         let attempt = draft.attempt
         sending = true
