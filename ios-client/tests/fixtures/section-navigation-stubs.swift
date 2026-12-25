@@ -9,13 +9,18 @@ struct ModemDeckRecording {
     let id: String, call: Call, segment: Segment
 }
 @MainActor final class ModemDeckRecordingPlayer {
-    static var open: Set<String> = []
+    static var open: Set<String> = [], playing: Set<String> = []
     private let segmentID: String
     init(api: ModemDeckAPIClient, callID: String, segmentID: String) {
         self.segmentID = segmentID
         Self.open.insert(segmentID)
     }
-    isolated deinit { Self.open.remove(segmentID) }
+    func play() { Self.playing.insert(segmentID) }
+    func pause() { Self.playing.remove(segmentID) }
+    isolated deinit {
+        Self.open.remove(segmentID)
+        Self.playing.remove(segmentID)
+    }
 }
 
 // INSERT_PRODUCT_METHODS
@@ -25,7 +30,7 @@ struct ModemDeckRecording {
         let navigation = ModemDeckSectionNavigation()
         let write = ModemDeckRoute.writeTo(number: "+12025550103", contactID: nil, lineID: "line")
         func play(_ id: String) {
-            _ = navigation.player(for: .init(id: id, call: .init(id: "call"), segment: .init(id: id)), api: .init())
+            navigation.player(for: .init(id: id, call: .init(id: "call"), segment: .init(id: id)), api: .init()).play()
         }
 
         navigation.open(.call("a"))
@@ -55,5 +60,23 @@ struct ModemDeckRecording {
 
         navigation.closeSelection()
         precondition(navigation.path.isEmpty)
+
+        // Only the recording in front plays. One with something over it waits where it was stopped.
+        navigation.path = [.call("a"), .recording("a1")]
+        play("a1")
+        navigation.path.append(.recordings)
+        precondition(ModemDeckRecordingPlayer.playing.isEmpty && ModemDeckRecordingPlayer.open == ["a1"], "managing recordings covers it")
+        navigation.open(.recording("r1"))
+        play("r1")
+        precondition(ModemDeckRecordingPlayer.playing == ["r1"], "two recordings at once")
+        navigation.closeRecordings()
+        precondition(ModemDeckRecordingPlayer.playing.isEmpty && ModemDeckRecordingPlayer.open == ["a1"])
+        play("a1")
+        navigation.path.append(write)
+        precondition(ModemDeckRecordingPlayer.playing.isEmpty, "a page over it")
+        navigation.path.removeLast()
+        play("a1")
+        navigation.pausePlayback()
+        precondition(ModemDeckRecordingPlayer.playing.isEmpty && ModemDeckRecordingPlayer.open == ["a1"], "another tab")
     }
 }

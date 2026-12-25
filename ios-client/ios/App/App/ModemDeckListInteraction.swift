@@ -111,7 +111,7 @@ struct ModemDeckRouteContent: View {
                     contact: contacts.contacts.modemDeckContact(id: recording.call.contactId, number: recording.call.remoteNumber),
                     showsBackButton: showsBackButton
                 )
-            } else { missingDetail }
+            } else { missingDetail.onAppear { navigation?.pausePlayback() } }
         case .writeTo(let number, let contactID, let lineID):
             let contact = contacts.contacts.modemDeckContact(id: contactID, number: number)
             ModemDeckDirectMessageView(

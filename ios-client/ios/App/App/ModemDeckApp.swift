@@ -926,10 +926,13 @@ enum ModemDeckSectionForm: Identifiable {
 @MainActor
 final class ModemDeckSectionNavigation: ObservableObject {
     @Published var path: [ModemDeckRoute] = [] {
-        didSet { players = players.filter { path.contains(.recording($0.key)) } }
+        didSet {
+            players = players.filter { path.contains(.recording($0.key)) }
+            pausePlayback(except: path.last)
+        }
     }
     @Published var form: ModemDeckSectionForm?
-    /// Playback goes on while its page is open; a layout change rebuilds the page's view.
+    /// A recording plays on through a layout change, which rebuilds the view of its page.
     private var players: [String: ModemDeckRecordingPlayer] = [:]
     /// Bumped when the user leaves this section, so its open swipe actions close while it is hidden.
     @Published var swipeResetRevision = 0
@@ -967,6 +970,11 @@ final class ModemDeckSectionNavigation: ObservableObject {
         let player = ModemDeckRecordingPlayer(api: api, callID: recording.call.id, segmentID: recording.segment.id)
         players[recording.id] = player
         return player
+    }
+
+    /// Only the recording in front plays; one that is covered, by a page or by another tab, waits where it was.
+    func pausePlayback(except shown: ModemDeckRoute? = nil) {
+        for (id, player) in players where shown != .recording(id) { player.pause() }
     }
 }
 
@@ -1130,7 +1138,7 @@ private struct ModemDeckWorkspaceShell: View {
             UIApplication.shared.sendAction(
                 #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
             )
-            closeSwipesInSectionLeft(for: tabSection(section))
+            settleSectionLeft(for: tabSection(section))
         }
     }
 
@@ -1138,11 +1146,11 @@ private struct ModemDeckWorkspaceShell: View {
         section == .dial || section == .settings ? .home : section
     }
 
-    /// Closes swipe actions left open in the section the user just left, for taps on the tab bar
-    /// and for switches the app makes itself. It waits for the switch to settle, since changing
-    /// the hidden section during the tab change disturbs the arriving section's back gesture,
-    /// and skips the reset if the user has already come back.
-    private func closeSwipesInSectionLeft(for section: ModemDeckSection) {
+    /// Closes swipe actions left open in the section the user just left, and pauses its recording, for
+    /// taps on the tab bar and for switches the app makes itself. It waits for the switch to settle,
+    /// since changing the hidden section during the tab change disturbs the arriving section's back
+    /// gesture, and does nothing if the user has already come back.
+    private func settleSectionLeft(for section: ModemDeckSection) {
         let left = navigation.shownSection
         navigation.shownSection = section
         guard left != section else { return }
@@ -1150,6 +1158,7 @@ private struct ModemDeckWorkspaceShell: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             guard tabSection(controller.selectedSection) != left else { return }
             leftNavigation.swipeResetRevision &+= 1
+            leftNavigation.pausePlayback()
         }
     }
 
