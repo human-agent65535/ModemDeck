@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { gateway } from '../src/api/client.ts'
-import { feedbackState, resetFeedback } from '../src/state/feedback.ts'
 import { refreshMessages } from '../src/state/workspace.ts'
 import { findNodes, textOf } from './helpers/component-harness.mjs'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
 
 async function mountWithCodes(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  resetFeedback(); t.after(resetFeedback)
   const page = await mountMessagesView(t)
   const [thread] = page.threads
   const message = (id, content, code) => ({
@@ -47,7 +45,6 @@ test('a code is copied with one click, by itself and as it is to be typed', asyn
   t.mock.timers.tick(2_100)
   await flushView()
   assert.deepEqual([says(), heard()], [offered, []])
-  assert.deepEqual(feedbackState.items, [])
 })
 
 test('a code that could not be copied is not called copied', async t => {
@@ -55,12 +52,12 @@ test('a code that could not be copied is not called copied', async t => {
   clipboard.refuses = true
   await page.click(buttons()[0])
   assert.equal(says()[0][0], 'Copy 482913')
-  assert.match(feedbackState.items[0].message, /^Unable to copy/)
+  assert.deepEqual(page.alerts(), ['Unable to copy. Select the text and copy it yourself.'])
 
   clipboard.refuses = false
   await page.click(buttons()[0])
   assert.equal(says()[0][0], 'Copied')
-  assert.deepEqual(feedbackState.items, [])
+  assert.deepEqual(page.alerts(), [])
 })
 
 test('the code is taken as the server gives it', async t => {

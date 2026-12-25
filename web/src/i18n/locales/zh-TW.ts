@@ -850,6 +850,8 @@ export default {
     copyCodeLabel: '複製驗證碼 {code}',
     copied: '已複製',
     copyFailed: '無法複製，請選取文字後自行複製。',
+    openLink: '開啟',
+    copyLink: '複製連結',
     viewExistingConversation: '檢視該線路上的已有對話',
     sendingLine: '傳送線路',
     unsupported: '不支援簡訊',

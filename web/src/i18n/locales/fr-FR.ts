@@ -838,6 +838,8 @@ export default {
     "copyCodeLabel": "Copier le code de vérification {code}",
     "copied": "Copié",
     "copyFailed": "Copie impossible. Sélectionnez le texte et copiez-le vous-même.",
+    "openLink": "Ouvrir",
+    "copyLink": "Copier le lien",
     "viewExistingConversation": "Afficher la conversation existante sur cette ligne",
     "sendingLine": "Ligne d'envoi",
     "unsupported": "Messages non pris en charge",

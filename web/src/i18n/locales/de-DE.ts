@@ -838,6 +838,8 @@ export default {
     "copyCodeLabel": "Bestätigungscode {code} kopieren",
     "copied": "Kopiert",
     "copyFailed": "Kopieren nicht möglich. Markieren Sie den Text und kopieren Sie ihn selbst.",
+    "openLink": "Öffnen",
+    "copyLink": "Link kopieren",
     "viewExistingConversation": "Sehen Sie sich die bestehende Unterhaltung auf dieser Leitung an",
     "sendingLine": "Sendeleitung",
     "unsupported": "Nachrichten werden nicht unterstützt",

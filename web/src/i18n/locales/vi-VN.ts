@@ -838,6 +838,8 @@ export default {
     "copyCodeLabel": "Sao chép mã xác thực {code}",
     "copied": "Đã sao chép",
     "copyFailed": "Không thể sao chép. Hãy chọn văn bản rồi tự sao chép.",
+    "openLink": "Mở",
+    "copyLink": "Sao chép liên kết",
     "viewExistingConversation": "Xem cuộc trò chuyện hiện có trên đường dây này",
     "sendingLine": "Đường dây gửi",
     "unsupported": "Tin nhắn không được hỗ trợ",

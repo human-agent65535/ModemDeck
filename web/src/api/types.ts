@@ -666,6 +666,9 @@ export type MessageThread = {
 
 export type MessageDeliveryStatus = '' | 'submitted' | 'delivered' | 'failed'
 
+/** An address in the text of a message: as it stands there, what it opens, and the host that this leads to. */
+export type MessageLink = { text: string; url: string; host: string }
+
 export type Message = {
   id: string
   request_id?: string
@@ -675,6 +678,8 @@ export type Message = {
   content: string
   /** The one-time code in a received message, as it is to be typed. */
   code?: string
+  /** In the order of the text. */
+  links?: MessageLink[]
   timestamp: string
   type: 1 | 2
   status: number

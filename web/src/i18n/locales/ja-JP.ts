@@ -838,6 +838,8 @@ export default {
     "copyCodeLabel": "認証コード {code} をコピー",
     "copied": "コピーしました",
     "copyFailed": "コピーできませんでした。文字を選択してコピーしてください。",
+    "openLink": "開く",
+    "copyLink": "リンクをコピー",
     "viewExistingConversation": "この回線の既存の会話を表示する",
     "sendingLine": "送信回線",
     "unsupported": "メッセージはサポートされていません",

@@ -1,24 +1,22 @@
 import { ref } from 'vue'
-import { translate } from '../i18n'
-import { showError, withdrawFeedback } from '../state/feedback'
 import { useDebouncedCallback } from './useDebouncedCallback'
 
-/** Copies a text, and says so for a moment, or that it could not be done. */
+/** Copies a text, and tells for a moment which one it has, or else which one it could not. */
 export function useCopy() {
-  const copied = ref(false)
-  const forget = useDebouncedCallback(() => { copied.value = false }, 2_000)
+  const copied = ref('')
+  const failed = ref('')
+  const forget = useDebouncedCallback(() => { copied.value = '' }, 2_000)
 
   async function copy(text: string): Promise<void> {
+    failed.value = ''
     try {
       await navigator.clipboard.writeText(text)
+      copied.value = text
+      forget.schedule()
     } catch {
-      showError(translate('messages.copyFailed'), 'copy')
-      return
+      failed.value = text
     }
-    withdrawFeedback('copy')
-    copied.value = true
-    forget.schedule()
   }
 
-  return { copied, copy }
+  return { copied, failed, copy }
 }

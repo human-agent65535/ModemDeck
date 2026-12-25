@@ -850,6 +850,8 @@ export default {
     copyCodeLabel: '复制验证码 {code}',
     copied: '已复制',
     copyFailed: '无法复制，请选中文字后自己复制。',
+    openLink: '打开',
+    copyLink: '复制链接',
     viewExistingConversation: '查看该线路上的已有对话',
     sendingLine: '发送线路',
     unsupported: '不支持短信',

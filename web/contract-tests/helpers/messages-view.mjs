@@ -74,6 +74,14 @@ export const MessagesView = await loadComponent(source('views/MessagesView.vue')
       props: ['hasMore', 'loading', 'error', 'loadingLabel', 'retryLabel', 'onLoad'],
       setup: props => () => props.hasMore && h('button', { title: 'more', onClick: () => props.onLoad() })
     },
+    '../components/MessageLinkDialog.vue': await loadComponent(source('components/MessageLinkDialog.vue'), { components: {
+      './OverlayDialog.vue': {
+        props: ['open'], setup: (props, { slots }) => () => props.open ? h('div', { role: 'dialog' }, slots.default()) : null
+      }
+    } }),
+    '../components/MessageText.vue': await loadComponent(source('components/MessageText.vue'), {
+      globals: { document: { getSelection: () => ({ isCollapsed: true }) } }
+    }),
     '../components/MessageMatchListItem.vue': await loadComponent(source('components/MessageMatchListItem.vue'), {
       components: { './MatchText.vue': await loadComponent(source('components/MatchText.vue')) }
     }),
@@ -228,6 +236,7 @@ export async function mountMessagesView(t, initialProps = {}) {
     /** Whether anything in the tab still says this. */
     remembers: text => [...tab.values()].some(value => value.includes(text)),
     async open(key) { await router.push(messageThreadRoute(key)); await flushView() },
+    get root() { return container },
     get viewport() { return nodes(node => hasClass(node, 'messages-scroll'))[0] },
     readOlder() { view.viewport.scrollTop = 100; view.state.onMessagesScroll() },
     /** The room for the messages changes, as when the field below them grows. What was scrolled

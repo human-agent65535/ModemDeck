@@ -15,7 +15,7 @@ import {
   X
 } from '@lucide/vue'
 import BatchActionBar from '../components/BatchActionBar.vue'
-import type { Contact, ContactIndexEntry, MessageMatch, MessageThread } from '../api/types'
+import type { Contact, ContactIndexEntry, MessageLink, MessageMatch, MessageThread } from '../api/types'
 import ContactHeaderIdentity from '../components/ContactHeaderIdentity.vue'
 import ContactNumberActions from '../components/ContactNumberActions.vue'
 import InfiniteScrollTrigger from '../components/InfiniteScrollTrigger.vue'
@@ -27,7 +27,9 @@ import LineTag from '../components/LineTag.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
 import LoadFailure from '../components/LoadFailure.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
+import MessageLinkDialog from '../components/MessageLinkDialog.vue'
 import MessageMatchListItem from '../components/MessageMatchListItem.vue'
+import MessageText from '../components/MessageText.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
 import SearchField from '../components/SearchField.vue'
 import SelectableListRow from '../components/SelectableListRow.vue'
@@ -988,6 +990,14 @@ async function removeUnsent(message: OutgoingMessage): Promise<void> {
   if (conversationIsGone()) await router.replace({ name: 'messages', query: messageFilterQuery() })
 }
 
+const linkOpen = ref(false)
+const shownLink = ref<MessageLink>()
+
+function showLink(link: MessageLink): void {
+  shownLink.value = link
+  linkOpen.value = true
+}
+
 const stopShowing = showOutgoing({
   // A page that is being left shows nothing any more.
   conversation: () =>
@@ -1581,7 +1591,10 @@ onBeforeUnmount(() => {
                   <div class="message-bubble">
                     <!-- The side of a bubble says this to those who see it. -->
                     <span class="sr-only">{{ entry.direction === 'outgoing' ? t('messages.you') : peerName }}: </span>
-                    <p :class="{ 'is-empty': !entry.content }">{{ entry.content || t('messages.noText') }}</p>
+                    <p v-if="entry.content">
+                      <MessageText :content="entry.content" :links="entry.message?.links" @link="showLink" />
+                    </p>
+                    <p v-else class="is-empty">{{ t('messages.noText') }}</p>
                     <span class="num">
                       {{ formatMessageTime(entry.timestamp) }}
                       <template v-if="entry.state && !isUnsent(entry)">
@@ -1717,6 +1730,7 @@ onBeforeUnmount(() => {
       </WorkspaceDetailPane>
     </template>
   </WorkspaceMasterDetail>
+  <MessageLinkDialog :open="linkOpen" :link="shownLink" @close="linkOpen = false" />
 </template>
 
 <style scoped>
@@ -1852,6 +1866,10 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-lg);
   box-shadow: var(--elev-1);
   transition: box-shadow var(--motion-slow) var(--ease-standard);
+}
+
+.message-row--incoming .message-bubble {
+  --message-link: var(--accent-strong);
 }
 
 .message-row--outgoing .message-bubble {

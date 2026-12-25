@@ -5,7 +5,7 @@ import { useCopy } from '../composables/useCopy'
 
 defineProps<{ code: string }>()
 const { t } = useI18n()
-const { copied, copy } = useCopy()
+const { copied, failed, copy } = useCopy()
 </script>
 
 <template>
@@ -16,6 +16,7 @@ const { copied, copy } = useCopy()
       <span class="num">{{ copied ? t('messages.copied') : t('messages.copyCode', { code }) }}</span>
     </button>
     <span class="sr-only" role="status">{{ copied ? t('messages.copied') : '' }}</span>
+    <small v-if="failed" class="field-error" role="alert">{{ t('messages.copyFailed') }}</small>
   </div>
 </template>
 

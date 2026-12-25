@@ -867,6 +867,8 @@ export default {
     copyCodeLabel: 'Copy verification code {code}',
     copied: 'Copied',
     copyFailed: 'Unable to copy. Select the text and copy it yourself.',
+    openLink: 'Open',
+    copyLink: 'Copy link',
     viewExistingConversation: 'View the existing conversation on this line',
     sendingLine: 'Sending line',
     unsupported: 'Messages unsupported',

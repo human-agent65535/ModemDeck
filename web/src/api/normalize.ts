@@ -11,6 +11,7 @@ import type {
   LineSummary,
   Message,
   MessageDeliveryStatus,
+  MessageLink,
   MessageMatch,
   MessageThread,
   Page,
@@ -259,6 +260,16 @@ export function parseThreads(value: unknown): Page<MessageThread> {
   return parsePage(value, 'threads', parseThread)
 }
 
+function parseMessageLink(value: unknown): MessageLink {
+  const path = 'message.links'
+  const source = objectValue(value, path)
+  return {
+    text: requiredString(source, path, 'text'),
+    url: requiredString(source, path, 'url'),
+    host: requiredString(source, path, 'host')
+  }
+}
+
 export function parseMessage(value: unknown): Message {
   const source = objectValue(value, 'message')
   const type = numberValue(source, 'type')
@@ -271,6 +282,7 @@ export function parseMessage(value: unknown): Message {
     direction: type === 1 ? 'incoming' : 'outgoing',
     content: stringValue(source, 'content'),
     code: stringValue(source, 'code') || undefined,
+    links: Array.isArray(source.links) ? source.links.map(parseMessageLink) : undefined,
     timestamp: stringValue(source, 'timestamp'),
     type,
     status: numberValue(source, 'status'),
