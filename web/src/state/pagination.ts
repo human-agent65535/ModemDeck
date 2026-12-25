@@ -35,7 +35,7 @@ export function acceptPage(state: PaginationState, meta: PageMeta): void {
 }
 
 // The server returns this many rows unless asked for more, and never more than the largest page.
-const PAGE = 50
+export const PAGE = 50
 const LARGEST_PAGE = 200
 
 /**
@@ -44,8 +44,7 @@ const LARGEST_PAGE = 200
  */
 export async function reloadPages<T>(
   loaded: number,
-  loader: (query: { cursor?: string; limit?: number }) => Promise<Page<T>>,
-  prepend = false
+  loader: (query: { cursor?: string; limit?: number }) => Promise<Page<T>>
 ): Promise<Page<T>> {
   const wanted = loaded > PAGE ? loaded : 0
   let page = await loader(wanted ? { limit: Math.min(wanted, LARGEST_PAGE) } : {})
@@ -55,7 +54,7 @@ export async function reloadPages<T>(
       cursor: page.meta.next_cursor,
       limit: Math.min(wanted - items.length, LARGEST_PAGE)
     })
-    items = prepend ? [...page.items, ...items] : [...items, ...page.items]
+    items = [...items, ...page.items]
   }
   return { items, meta: page.meta }
 }

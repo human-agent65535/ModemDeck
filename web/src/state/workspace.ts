@@ -39,6 +39,7 @@ import {
   acceptPage,
   acceptReloadedPages,
   loadNextPage as loadNextPageFrom,
+  PAGE,
   paginationState,
   reloadPages,
   resetPagination,
@@ -154,16 +155,23 @@ async function loadFirstPage<T>(
   }
 }
 
-async function refreshPages<T>(
+function refreshPages<T>(
   target: Resource<T[]>,
   pagination: PaginationState,
-  loader: (query: { cursor?: string; limit?: number }) => Promise<Page<T>>,
-  prepend = false
+  loader: (query: { cursor?: string; limit?: number }) => Promise<Page<T>>
+): Promise<T[] | null> {
+  return refreshLoaded(target, pagination, () => reloadPages(target.data.length, loader))
+}
+
+async function refreshLoaded<T>(
+  target: Resource<T[]>,
+  pagination: PaginationState,
+  reload: () => Promise<Page<T>>
 ): Promise<T[] | null> {
   const generation = workspaceGeneration
   const pageGeneration = pagination.generation
   try {
-    const page = await reloadPages(target.data.length, loader, prepend)
+    const page = await reload()
     if (
       generation !== workspaceGeneration ||
       pageGeneration !== pagination.generation
@@ -1115,6 +1123,35 @@ export function loadMoreMessages(thread: MessageThread): Promise<Message[] | nul
   )
 }
 
+/**
+ * What is loaded of a conversation as it is now, with all that came since. It begins with the same
+ * message, so that none goes while it is being read, but is at least a page.
+ */
+async function reloadMessages(thread: MessageThread): Promise<Page<Message>> {
+  const query = messageQueryForThread(thread)
+  const target = messagesFor(thread.key)
+  const from = target.data[1] ?? target.data[0]
+  if (!from) return gateway.listMessages(query)
+  // The server adds `limit` earlier ones to those it goes back through.
+  const limit = Math.max(1, PAGE - Math.max(1, target.data.length - 1))
+  let page: Page<Message>
+  try {
+    page = await gateway.listMessages({ ...query, through: from.id, limit })
+  } catch (error) {
+    // The conversation was deleted elsewhere, and began again since.
+    if (error instanceof ApiError && error.code === 'message_not_found') return gateway.listMessages(query)
+    throw error
+  }
+  // An earlier page may have come meanwhile.
+  const start = target.data.findIndex(message => message.id === page.items[0]?.id)
+  if (start <= 0) return page
+  const { hasMore, nextCursor } = messagePaginationFor(thread.key)
+  return {
+    items: [...target.data.slice(0, start), ...page.items],
+    meta: { ...page.meta, has_more: hasMore, next_cursor: nextCursor }
+  }
+}
+
 /** The first time a conversation is left to whoever opens it, who knows which message is wanted. */
 export function refreshMessages(thread: MessageThread): Promise<Message[] | null> {
   // What is only being loaded may lack what came since.
@@ -1124,11 +1161,10 @@ export function refreshMessages(thread: MessageThread): Promise<Message[] | null
   if (pending) return pending
   const target = messagesFor(thread.key)
   if (target.status !== 'ready') return Promise.resolve(null)
-  const operation = refreshPages(
+  const operation = refreshLoaded(
     target,
     messagePaginationFor(thread.key),
-    query => gateway.listMessages({ ...messageQueryForThread(thread), ...query }),
-    true
+    () => reloadMessages(thread)
   ).finally(() => {
     if (messageRefreshes.get(thread.key) === operation) messageRefreshes.delete(thread.key)
   })

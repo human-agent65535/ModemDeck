@@ -4,7 +4,7 @@ import { ApiError } from '../src/api/types.ts'
 import { gateway } from '../src/api/client.ts'
 import { messageThreadRoute } from '../src/router/messageRoute.ts'
 import {
-  bootstrapResource, loadThreads, refreshMessageWorkspace, resetWorkspaceState
+  bootstrapResource, loadThreads, refreshMessageWorkspace, refreshThreads, resetWorkspaceState
 } from '../src/state/workspace.ts'
 import { findNodes, textOf } from './helpers/component-harness.mjs'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
@@ -97,6 +97,15 @@ async function mountSearch(t) {
   opened.length = 0
   return Object.assign(page, {
     asked, opened, reads, server, history,
+    /** So many later ones come in with somebody, whether or not the page hears of it. */
+    receive(key, count) {
+      const thread = page.threads.find(item => item.key === key)
+      const all = history[thread.peer]
+      const from = Number(all.at(-1).id) + 1
+      for (let id = from; id < from + count; id += 1) all.push(message(thread, id, `later ${id}`))
+      const last = all.at(-1)
+      Object.assign(thread, { last_message_id: last.id, last_content: last.content, last_timestamp: last.timestamp })
+    },
     /** The messages of the open conversation, the first and the last. */
     shown() {
       const ids = findNodes(page.viewport, node => node.props?.['data-message']).map(node => node.props['data-message'])
@@ -327,6 +336,65 @@ for (const latestFirst of [true, false]) {
   })
 }
 
+test('a result that was open before is gone to again after many others came in', async t => {
+  const page = await mountSearch(t)
+  await page.search('water')
+  const open = () => page.click(page.matches().find(row => /on day 10(?!\d)/.test(textOf(row))))
+  await page.press('more')
+  await open()
+  assert.deepEqual(page.shown(), ['200', '319', 120])
+  page.router.back(); await flushView()
+  t.mock.timers.tick(2500)
+  page.receive('A', 25)
+  await refreshThreads()
+
+  await open()
+  assert.equal(page.inSight, 'The water is off on day 10')
+  assert.deepEqual(page.marked(), ['The water is off on day 10'])
+  assert.equal(page.viewport.scrollTop, 300)
+  assert.deepEqual(page.shown(), ['200', '344', 145])
+  assert.deepEqual(page.reads, [])
+})
+
+test('what is being read stays while others come in, and nothing older is added to it', async t => {
+  const page = await mountSearch(t)
+  await page.search('water')
+  await page.press('more')
+  await page.click(page.matches().find(row => /on day 60/.test(textOf(row))))
+  assert.deepEqual(page.shown(), ['210', '319', 110])
+  for (const [count, last, all] of [[1, '320', 111], [0, '320', 111], [3, '323', 114], [60, '383', 174]]) {
+    page.receive('A', count)
+    await refreshMessageWorkspace('A')
+    await flushView()
+    assert.deepEqual(page.shown(), ['210', last, all])
+  }
+  assert.equal(page.viewport.scrollTop, 300)
+  assert.deepEqual(page.reads, [])
+  await page.state.loadOlderMessages()
+  await flushView()
+  assert.deepEqual(page.shown(), ['200', '383', 184], 'and those before it are still to be had')
+})
+
+test('the very first message stays as well, and a conversation that began again shows only that', async t => {
+  const page = await mountSearch(t)
+  const all = page.history[page.threads[0].peer]
+  all.splice(60)
+  await page.router.push(messageThreadRoute('A', { at: '200' }))
+  await flushView()
+  page.receive('A', 1)
+  await refreshMessageWorkspace('A')
+  await flushView()
+  assert.deepEqual(page.shown(), ['200', '260', 61])
+
+  // Deleted on the phone, and then somebody writes again.
+  page.receive('A', 1)
+  all.splice(0, 61)
+  await refreshMessageWorkspace('A')
+  await flushView()
+  assert.deepEqual(page.shown(), ['261', '261', 1])
+  assert.deepEqual(page.alerts(), [])
+})
+
 for (const latency of [50, 150, 600]) {
   test(`a result is gone to also when the conversation takes ${latency} ms to come`, async t => {
     const page = await mountSearch(t)
@@ -363,7 +431,7 @@ test('another result of the same conversation is gone to at once, and Back finds
   }
   assert.equal(await open(60), 'The water is off on day 60')
   assert.equal(await open(110), 'The water is off on day 110')
-  assert.deepEqual(page.opened.filter(({ through }) => through).length, 1, 'that one was there already')
+  assert.ok(!page.opened.some(({ through }) => through === '310'), 'that one was there already')
   page.viewport.scrollTop = 0
   assert.equal(await open(110), 'The water is off on day 110')
   assert.equal(page.viewport.scrollTop, 300, 'also when somebody has moved away since')

@@ -671,13 +671,10 @@ async function openThread(thread: MessageThread): Promise<void> {
   const at = messageToShow.value
   const isCurrent = () => composer.isCurrent(presentation) && at === messageToShow.value
   const resource = messagesFor(thread.key)
-  const isThere = () => resource.status === 'ready' && (!at || resource.data.some(message => message.id === at))
   destination = at
-  const cached = isThere()
+  const cached = resource.status === 'ready' && (!at || resource.data.some(message => message.id === at))
   if (cached) void nextTick(() => { if (isCurrent()) arrive() })
-  let messages = await (cached ? refreshMessages(thread) : loadMessages(thread, true, at))
-  // The answer to an earlier request may have come in between, without that message.
-  if (isCurrent() && resource.status === 'ready' && !isThere()) messages = await loadMessages(thread, true, at)
+  const messages = await (cached ? refreshMessages(thread) : loadMessages(thread, true, at))
   if (!messages || !isCurrent()) return
 
   await nextTick()
