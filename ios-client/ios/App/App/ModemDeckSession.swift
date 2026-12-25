@@ -1087,6 +1087,9 @@ final class ModemDeckCallController: NSObject, ObservableObject, ModemDeckCallSt
         endedCall = nil
     }
 
+    /// There is one call at a time, so nothing offers to call somebody else meanwhile.
+    var canStart: Bool { !busy && call == nil }
+
     func start(
         lineID: String,
         number: String,
@@ -1094,7 +1097,7 @@ final class ModemDeckCallController: NSObject, ObservableObject, ModemDeckCallSt
         recording: Bool?,
         reportsFailureInline: Bool = false
     ) async {
-        guard !busy, call == nil else { return }
+        guard canStart else { return }
         busy = true
         errorMessage = ""
         startFailure = nil

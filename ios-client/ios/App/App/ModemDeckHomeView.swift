@@ -407,7 +407,7 @@ struct ModemDeckHomeView: View {
                 ModemDeckMessageThreadRow(thread: thread, contact: contact(for: item), controller: controller, contextActions: actions)
             case .call(let group):
                 ModemDeckCallRecordRow(
-                    group: group, contact: contact(for: item), controller: controller,
+                    group: group, contact: contact(for: item), controller: controller, callController: controller.callController,
                     recorded: recorded(group), contextActions: actions
                 )
             }

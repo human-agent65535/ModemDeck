@@ -462,8 +462,7 @@ struct ModemDeckDialerView: View {
         contactsStore.contacts.modemDeckContact(id: nil, number: draft.number)
     }
     private var canDial: Bool {
-        dialTarget.error == .none && selectedLine != nil && controller.isOnline &&
-        !callController.busy && callController.call == nil
+        dialTarget.error == .none && selectedLine != nil && controller.isOnline && callController.canStart
     }
 
     /// Letters in the entry make it a name search rather than a number to dial.
@@ -975,6 +974,7 @@ final class ModemDeckCallsFilter: ObservableObject {
 struct ModemDeckCallsView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @ObservedObject var filter: ModemDeckCallsFilter
+    @ObservedObject private var callController: ModemDeckCallController
     @StateObject private var store: ModemDeckCallsStore
     @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
     @Environment(\.modemDeckNavigation) private var navigation
@@ -988,6 +988,7 @@ struct ModemDeckCallsView: View {
     init(controller: ModemDeckSessionController, filter: ModemDeckCallsFilter) {
         self.controller = controller
         self.filter = filter
+        callController = controller.callController
         _store = StateObject(wrappedValue: controller.callsStore)
     }
 
@@ -1182,7 +1183,7 @@ struct ModemDeckCallsView: View {
             delete: { try await store.mutate(.delete, calls: group.calls) }
         ) { actions in
             ModemDeckCallRecordRow(
-                group: group, contact: contact(for: group.latest), controller: controller,
+                group: group, contact: contact(for: group.latest), controller: controller, callController: callController,
                 recorded: recorded, contextActions: actions
             )
         }
@@ -1333,7 +1334,7 @@ extension ModemDeckSessionController {
         let number = call?.remoteNumber ?? "", unreachable = number.isEmpty || !isOnline
         return [
             ModemDeckContextAction(
-                title: text("呼叫", "Call"), icon: "phone", disabled: unreachable || voiceDialLines.isEmpty || callController.busy
+                title: text("呼叫", "Call"), icon: "phone", disabled: unreachable || voiceDialLines.isEmpty || !callController.canStart
             ) { Task { await self.startCall(lineID: call?.lineId, number: number, displayName: name) } },
             ModemDeckContextAction(title: text("发短信", "Send Message"), icon: "message", disabled: unreachable) {
                 navigation?.open(.writeTo(number: number, contactID: call?.contactId, lineID: call?.lineId))
@@ -1411,6 +1412,7 @@ struct ModemDeckCallRecordRow: View {
     let group: ModemDeckCallGroup
     var contact: ModemDeckContact? = nil
     @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject var callController: ModemDeckCallController
     var recorded = false
     var contextActions: [ModemDeckContextAction] = []
     @Environment(\.modemDeckRowsShowTimeOnly) private var rowsShowTimeOnly
@@ -1947,7 +1949,7 @@ private struct ModemDeckReachBackButtons: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
+                .disabled(controller.voiceDialLines.isEmpty || !callController.canStart || !controller.isOnline)
 
                 NavigationLink(value: ModemDeckRoute.writeTo(number: number, contactID: contactID, lineID: lineID)) {
                     ModemDeckDetailAction(

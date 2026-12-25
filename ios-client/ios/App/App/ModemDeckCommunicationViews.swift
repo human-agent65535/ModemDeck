@@ -811,7 +811,7 @@ struct ModemDeckContactDetailView: View {
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(.mdAccent)
-                                .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
+                                .disabled(controller.voiceDialLines.isEmpty || !callController.canStart || !controller.isOnline)
 
                                 NavigationLink(value: ModemDeckRoute.writeTo(
                                     number: phone.destination,
@@ -3002,7 +3002,7 @@ struct ModemDeckConversationView: View {
                 icon: "phone.fill",
                 title: controller.text("呼叫", "Call"),
                 color: .mdAccent,
-                disabled: controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline,
+                disabled: controller.voiceDialLines.isEmpty || !callController.canStart || !controller.isOnline,
                 busy: callController.busy,
                 inline: true
             ) { startCall() },

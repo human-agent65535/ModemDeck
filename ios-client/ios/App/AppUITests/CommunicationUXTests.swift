@@ -1351,6 +1351,44 @@ final class CommunicationUXTests: XCTestCase {
         capture("reach-from-calls-message", app: app)
     }
 
+    /// There is one call at a time. While it is in the bar, nothing offers to call somebody else; once it is over, it does again.
+    func testNobodyElseCanBeCalledDuringACall() async throws {
+        let app = try await launch(callSurface: true)
+        XCTAssertTrue(app.buttons["call-collapse"].waitForExistence(timeout: 8))
+        app.buttons["call-collapse"].tap()
+        let end = app.buttons["call-mini-end"], call = app.buttons["呼叫"].firstMatch, write = app.buttons["发短信"].firstMatch
+        XCTAssertTrue(end.waitForExistence(timeout: 3))
+        let recent = app.buttons["activity-call-uat-call-missed"]
+        XCTAssertTrue(recent.waitForExistence(timeout: 20))
+        recent.press(forDuration: 1)
+        XCTAssertTrue(call.waitForExistence(timeout: 3))
+        XCTAssertFalse(call.isEnabled)
+        capture("reach-during-a-call-recents", app: app)
+        write.tap()
+        XCTAssertTrue(app.textViews["短信内容"].waitForExistence(timeout: 5), "Writing goes on during a call")
+        if !sideBySide(app) { backButton(app).tap() }
+
+        for (name, row) in [("messages", "message-\(threadID)"), ("contacts", "contact-uat-contact-example"), ("calls", "call-uat-call-example")] {
+            section(app, name).tap()
+            XCTAssertTrue(app.buttons[row].waitForExistence(timeout: 5))
+            app.buttons[row].tap()
+            XCTAssertTrue(call.waitForExistence(timeout: 5))
+            XCTAssertFalse(call.isEnabled, name)
+            if !sideBySide(app) { backButton(app).tap() }
+        }
+        let missed = app.buttons["call-uat-call-missed"]
+        XCTAssertTrue(missed.waitForExistence(timeout: 5))
+        missed.press(forDuration: 0.65)
+        XCTAssertTrue(app.staticTexts["已选择 1 项"].waitForExistence(timeout: 3))
+        XCTAssertTrue(write.isEnabled)
+        XCTAssertFalse(call.isEnabled)
+        capture("reach-during-a-call", app: app)
+        end.tap()
+        let over = NSPredicate { _, _ in call.isEnabled }
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: over, object: nil)], timeout: 5)
+        capture("reach-after-the-call", app: app)
+    }
+
     /// A new message that is not sent yet is still there when the form is opened again.
     func testNewMessageIsKeptWhileItsFormIsClosed() async throws {
         let app = try await launch()
