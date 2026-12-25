@@ -2794,40 +2794,57 @@ struct ModemDeckConversationView: View {
     }
 }
 
-/// Once a Chinese keyboard has confirmed letters as they were typed, the SwiftUI field ignores what its text is set
-/// to (seen on iOS 27.3), and what was sent stays in it. So what the app writes is set in the field itself as well.
-private struct ModemDeckDraftWriter: UIViewRepresentable {
-    let draft: ModemDeckMessageDraft
+/// Up to five lines of text, then it scrolls. In SwiftUI's own field, Return on a hardware keyboard ends the editing and
+/// drops what a Chinese keyboard is composing, and once such a keyboard has confirmed letters as they were typed, the
+/// field ignores what its text is set to, so what was sent stays in it (iOS 27.3).
+private struct ModemDeckMessageBox: UIViewRepresentable {
+    let label: String
+    @ObservedObject var draft: ModemDeckMessageDraft
 
-    final class Coordinator { var written: AnyCancellable? }
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    final class Coordinator: NSObject, UITextViewDelegate {
+        let draft: ModemDeckMessageDraft
+        var written: AnyCancellable?
+        /// Five empty lines. How high a line is depends on the language as well as on the font.
+        let ruler = ModemDeckMessageBox.box()
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        context.coordinator.written = draft.written.sink { [weak view] text in
-            guard let view else { return }
-            Self.field(beside: view)?.text = text
+        init(draft: ModemDeckMessageDraft) {
+            self.draft = draft
+            ruler.text = "\n\n\n\n"
         }
-        return view
+
+        func textViewDidChange(_ box: UITextView) { draft.text = box.text }
     }
 
-    func updateUIView(_ view: UIView, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(draft: draft) }
 
-    private static func field(beside view: UIView) -> UITextView? {
-        var ancestor = view.superview
-        while let current = ancestor {
-            if let field = field(in: current) { return field }
-            ancestor = current.superview
-        }
-        return nil
+    private static func box() -> UITextView {
+        let box = UITextView()
+        box.font = .preferredFont(forTextStyle: .body)
+        box.adjustsFontForContentSizeCategory = true
+        box.tintColor = UIColor(Color.mdAccent)
+        box.backgroundColor = .clear
+        box.textContainerInset = .zero
+        box.textContainer.lineFragmentPadding = 0
+        return box
     }
 
-    private static func field(in view: UIView) -> UITextView? {
-        if let field = view as? UITextView { return field }
-        for subview in view.subviews {
-            if let field = field(in: subview) { return field }
-        }
-        return nil
+    func makeUIView(context: Context) -> UITextView {
+        let box = Self.box()
+        box.text = draft.text
+        box.delegate = context.coordinator
+        box.accessibilityLabel = label
+        // Only what the app writes itself goes into the box. What was typed must not: the next letter is there already.
+        context.coordinator.written = draft.written.sink { [weak box] in box?.text = $0 }
+        return box
+    }
+
+    func updateUIView(_ box: UITextView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView box: UITextView, context: Context) -> CGSize? {
+        let space = CGSize(width: proposal.replacingUnspecifiedDimensions().width, height: .greatestFiniteMagnitude)
+        let ruler = context.coordinator.ruler
+        if ruler.font != box.font { ruler.font = box.font }
+        return CGSize(width: space.width, height: min(box.sizeThatFits(space).height, ruler.sizeThatFits(space).height))
     }
 }
 
@@ -2841,16 +2858,21 @@ private struct ModemDeckMessageComposer: View {
     var lineReady = true
     let send: () -> Void
 
+    private var placeholder: String { controller.text("短信内容", "Message") }
+
     private var canSend: Bool {
         !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending && lineReady && controller.isOnline
     }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
-            TextField(controller.text("短信内容", "Message"), text: $draft.text, axis: .vertical)
-                .background(ModemDeckDraftWriter(draft: draft))
+            ModemDeckMessageBox(label: placeholder, draft: draft)
                 .focused(focused)
-                .lineLimit(1...5)
+                .overlay(alignment: .topLeading) {
+                    if draft.text.isEmpty {
+                        Text(placeholder).foregroundStyle(Color(uiColor: .placeholderText)).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
                 .padding(.leading, 14)
                 .padding(.vertical, 9)
             Button(action: send) {

@@ -504,7 +504,7 @@ test('native app targets iOS 26 and supports expanding message composers', async
   assert.equal((project.match(/IPHONEOS_DEPLOYMENT_TARGET = 26\.0;/g) || []).length, 6)
   assert.doesNotMatch(project, /IPHONEOS_DEPLOYMENT_TARGET = (?!26\.0;)/)
   // A conversation and a number written to for the first time share the one composer.
-  assert.match(communication, /struct ModemDeckMessageComposer[\s\S]*axis: \.vertical\)[\s\S]*?\.lineLimit\(1\.\.\.5\)/)
+  assert.match(communication, /struct ModemDeckMessageComposer[\s\S]*?ModemDeckMessageBox\(/)
   assert.equal((communication.match(/ModemDeckMessageComposer\(/g) || []).length, 2)
 })
 

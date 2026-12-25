@@ -616,14 +616,14 @@ final class CommunicationUXTests: XCTestCase {
         let app = try await launch()
         section(app, "messages").tap()
         app.buttons["message-\(threadID)"].tap()
-        let composer = app.textFields["短信内容"]
+        let composer = app.textViews["短信内容"]
         XCTAssertTrue(composer.waitForExistence(timeout: 6))
         composer.tap()
         composer.typeText("KEEP_THIS_UNSENT_DRAFT")
         let draft = app.descendants(matching: .any).matching(
             NSPredicate(format: "value CONTAINS %@", "KEEP_THIS_UNSENT_DRAFT")
         ).firstMatch
-        XCTAssertTrue(draft.exists)
+        XCTAssertTrue(draft.waitForExistence(timeout: 3))
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
             let expectedLandscape = orientation == .landscapeLeft
@@ -643,7 +643,7 @@ final class CommunicationUXTests: XCTestCase {
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: landscape, object: app)], timeout: 8)
         section(app, "messages").tap()
         app.buttons["message-\(threadID)"].tap()
-        let composer = app.textFields["短信内容"]
+        let composer = app.textViews["短信内容"]
         XCTAssertTrue(composer.waitForExistence(timeout: 6))
         composer.tap()
         composer.typeText("SPLIT_DRAFT")
@@ -674,7 +674,7 @@ final class CommunicationUXTests: XCTestCase {
         let landscape = NSPredicate { _, _ in app.frame.width > app.frame.height }
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: landscape, object: app)], timeout: 8)
         // The pushed conversation becomes the side-by-side selection, not a page over a placeholder.
-        XCTAssertTrue(app.textFields["短信内容"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.textViews["短信内容"].waitForExistence(timeout: 6))
         XCTAssertTrue(row.waitForExistence(timeout: 6))
         XCTAssertTrue(row.isSelected, "The open conversation must be selected in the list")
         XCTAssertFalse(app.staticTexts["选择对话"].exists)
@@ -682,7 +682,7 @@ final class CommunicationUXTests: XCTestCase {
 
         XCUIDevice.shared.orientation = .portrait
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: portrait, object: app)], timeout: 8)
-        XCTAssertTrue(app.textFields["短信内容"].waitForExistence(timeout: 6), "Folding back keeps the conversation open")
+        XCTAssertTrue(app.textViews["短信内容"].waitForExistence(timeout: 6), "Folding back keeps the conversation open")
         XCTAssertTrue(backButton(app).exists)
     }
 
@@ -740,7 +740,7 @@ final class CommunicationUXTests: XCTestCase {
         await rotate(app, to: .landscapeLeft)
         defer { XCUIDevice.shared.orientation = .portrait }
         let play = app.buttons["播放录音"]
-        let composer = app.textFields["短信内容"]
+        let composer = app.textViews["短信内容"]
 
         section(app, "calls").tap()
         let recorded = app.buttons["call-uat-call-example"]
@@ -780,7 +780,7 @@ final class CommunicationUXTests: XCTestCase {
         try XCTSkipIf(sideBySide(app), "Portrait must be single-column on this device")
         defer { XCUIDevice.shared.orientation = .portrait }
         let play = app.buttons["播放录音"]
-        let composer = app.textFields["短信内容"]
+        let composer = app.textViews["短信内容"]
         let segment = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch
 
         await rotate(app, to: .landscapeLeft)
@@ -858,7 +858,7 @@ final class CommunicationUXTests: XCTestCase {
 
         app.buttons["call-uat-call-missed"].tap()
         contentButton(app, "短信").tap()
-        let composer = app.textFields["短信内容"]
+        let composer = app.textViews["短信内容"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
         composer.typeText("KEEP_NEW_PEER_TEXT")
@@ -896,7 +896,7 @@ final class CommunicationUXTests: XCTestCase {
         // Read, it leaves the unread conversations, but the user is still reading it.
         section(app, "messages").tap()
         app.buttons["未读"].firstMatch.tap()
-        let conversation = app.buttons["message-\(threadID)"], composer = app.textFields["短信内容"]
+        let conversation = app.buttons["message-\(threadID)"], composer = app.textViews["短信内容"]
         XCTAssertTrue(conversation.waitForExistence(timeout: 5))
         conversation.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 6))
@@ -969,7 +969,7 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         XCUIDevice.shared.press(.home)
         app.activate()
-        let composer = app.textFields["短信内容"]
+        let composer = app.textViews["短信内容"]
         XCTAssertTrue(composer.waitForExistence(timeout: 8))
         XCTAssertTrue(done.waitForNonExistence(timeout: 3) && composer.isHittable, "Settings still cover it")
         capture("notification-over-settings", app: app)
@@ -983,9 +983,10 @@ final class CommunicationUXTests: XCTestCase {
         if UIDevice.current.userInterfaceIdiom == .pad { await rotate(app, to: .landscapeLeft) }
         section(app, "messages").tap()
         app.buttons["message-\(threadID)"].tap()
-        let empty = app.textFields["短信内容"]
-        XCTAssertTrue(empty.waitForExistence(timeout: 6))
-        empty.tap()
+        let composer = app.textViews["短信内容"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        composer.tap()
+        func isEmpty() -> Bool { (composer.value as? String ?? "").isEmpty }
         func type(_ word: String, confirm: Bool = true) {
             for letter in word { app.keys[String(letter)].tap() }
             if confirm { app.keyboards.buttons["确认"].tap() }
@@ -999,10 +1000,10 @@ final class CommunicationUXTests: XCTestCase {
             let sending = Date(), bubble = app.staticTexts[word]
             app.buttons["发送"].tap()
             // `waitForExistence` looks only once a second.
-            while !(bubble.exists && empty.exists), Date().timeIntervalSince(sending) < 8 {}
+            while !(bubble.exists && isEmpty()), Date().timeIntervalSince(sending) < 8 {}
             sends.append(Date().timeIntervalSince(sending))
             XCTAssertTrue(bubble.exists, word)
-            XCTAssertTrue(empty.exists, "\(word) stays in the field")
+            XCTAssertTrue(isEmpty(), "\(word) stays in the field")
             XCTAssertTrue(app.keyboards.firstMatch.exists)
         }
         XCTAssertLessThan(sends.min()!, letters.min()! + 1, "Sending holds up the app")
@@ -1016,6 +1017,27 @@ final class CommunicationUXTests: XCTestCase {
         let both = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "退回来的 UAT 短信\nok")).firstMatch
         XCTAssertTrue(both.waitForExistence(timeout: 5), "Otherwise something would be sent that the field does not show")
         capture("chinese-keyboard-taken-back", app: app)
+    }
+
+    /// On a hardware keyboard, Return keeps the letters that the Chinese keyboard is composing, and the next one starts a
+    /// new line. Neither ends the editing.
+    func testReturnOnAHardwareKeyboardKeepsWhatIsComposed() async throws {
+        let app = try await launch(arguments: ["-AppleLanguages", "(zh-Hans)"])
+        section(app, "messages").tap()
+        app.buttons["message-\(threadID)"].tap()
+        let composer = app.textViews["短信内容"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        composer.tap()
+        for letter in "wifi" { app.keys[String(letter)].tap() }
+        app.typeKey("\n", modifierFlags: [])
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(composer.value as? String, "wifi")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        app.typeKey("\n", modifierFlags: [])
+        app.typeKey("1", modifierFlags: [])
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(composer.value as? String, "wifi\n1")
+        capture("hardware-return", app: app)
     }
 
     /// The offline notice and a collapsed call, together, on a list and on the pages opened from it.
@@ -1089,7 +1111,7 @@ final class CommunicationUXTests: XCTestCase {
             row.tap()
             // The draft typed in the first round is still there in the second.
             let typed = app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS %@", "写得了字")).firstMatch
-            let composer = wide ? typed : app.textFields["短信内容"]
+            let composer = wide ? typed : app.textViews["短信内容"]
             XCTAssertTrue(composer.waitForExistence(timeout: 6))
             let more = app.buttons["detail-more-actions"].firstMatch
             assertClear("conversation", wide ? [more, composer, row] : [backButton(app), more, composer])
@@ -1253,7 +1275,7 @@ final class CommunicationUXTests: XCTestCase {
         }
         let recent = app.buttons["activity-message-\(threadID)"], row = app.buttons["message-\(threadID)"]
         func write(_ text: String) {
-            let composer = app.textFields["短信内容"]
+            let composer = app.textViews["短信内容"]
             XCTAssertTrue(composer.waitForExistence(timeout: 5))
             composer.tap()
             composer.typeText(text)
@@ -1281,7 +1303,11 @@ final class CommunicationUXTests: XCTestCase {
         write("today #fail")
         XCTAssertTrue(message("today #fail", "未送达 · 轻点重试").waitForExistence(timeout: 5))
         capture("unsent-here", app: app)
-        app.staticTexts["today #fail"].firstMatch.press(forDuration: 1)
+        // The keyboard comes back after the message was typed for the test, and moves it.
+        let bubble = app.staticTexts["today #fail"].firstMatch
+        var place = CGRect.null
+        while place != bubble.frame { place = bubble.frame; try await Task.sleep(nanoseconds: 700_000_000) }
+        bubble.press(forDuration: 1)
         XCTAssertTrue(app.buttons["重新发送"].waitForExistence(timeout: 3) && app.buttons["复制短信"].exists)
         app.buttons["编辑"].tap()
         let typed = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "today #fail")).firstMatch
@@ -1617,7 +1643,7 @@ final class CommunicationUXTests: XCTestCase {
         capture("direct-message-new-peer", app: app)
 
         // Until its first message is sent, only this app has the conversation. It is listed all the same.
-        let composer = app.textFields["短信内容"], unsent = app.staticTexts["first #fail"].firstMatch
+        let composer = app.textViews["短信内容"], unsent = app.staticTexts["first #fail"].firstMatch
         composer.tap()
         composer.typeText("first #fail")
         app.buttons["发送"].tap()

@@ -1825,8 +1825,9 @@ final class ModemDeckMessageDraft: ObservableObject {
 
     /// Every change that is not typed.
     func write(_ value: String) {
-        text = value
+        // The field first: it takes in a letter that was still on its way, which would come back into the text.
         written.send(value)
+        text = value
     }
 
     /// A message that did not go out is written again here, before what was typed since.
