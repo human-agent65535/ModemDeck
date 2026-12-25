@@ -34,6 +34,8 @@ const state = reactive({
   allowedLineIDs: [] as string[],
   setupRequired: false,
   setupCodeRequired: false,
+  /** The session ended by itself, which the sign-in page says in its own language. */
+  expired: false,
   error: ''
 })
 
@@ -67,9 +69,18 @@ function authorizationScopeSignature(scope: AuthorizationScope): string {
   return JSON.stringify([scope.userID.trim(), scope.role.trim(), lineIDs])
 }
 
-async function applySession(session: SessionResponse, signedOutMessage = ''): Promise<boolean> {
+/** Nobody has chosen a language here. One that cannot be loaded leaves the page as it is. */
+function speakLikeTheBrowser(): Promise<unknown> {
+  return setSystemLanguage('auto').catch(() => undefined)
+}
+
+async function applySession(session: SessionResponse): Promise<boolean> {
   if (!session.authenticated) {
-    clearSession(signedOutMessage, session.setup_required, session.setup_code_required)
+    const expired = state.status === 'authenticated'
+    clearSession('', session.setup_required, session.setup_code_required)
+    state.expired = expired
+    // The first page is painted in it.
+    await speakLikeTheBrowser()
     return false
   }
 
@@ -112,6 +123,7 @@ async function applySession(session: SessionResponse, signedOutMessage = ''): Pr
   state.allowedLineIDs = [...(session.allowed_line_ids || [])]
   state.setupRequired = false
   state.setupCodeRequired = false
+  state.expired = false
   state.error = ''
   setClientCSRFToken(session.csrf_token)
   if (reloadForAuthorizationChange) window.location.reload()
@@ -124,7 +136,8 @@ export function clearSession(
   setupCodeRequired = false
 ): void {
   if (fixtureMode) return
-  void setSystemLanguage('en-US')
+  void speakLikeTheBrowser()
+  state.expired = false
   if (state.status === 'anonymous') {
     state.setupRequired = setupRequired
     state.setupCodeRequired = setupCodeRequired
@@ -158,7 +171,8 @@ setAuthenticationRequiredHandler(() => {
     return
   }
   if (state.status !== 'authenticated') return
-  clearSession(translate('auth.sessionExpired'))
+  clearSession()
+  state.expired = true
 })
 
 setSessionCheck(async () => {
@@ -171,7 +185,7 @@ export const isAdministrator = computed(() => state.role === 'admin')
 
 export async function refreshSession(): Promise<boolean> {
   if (fixtureMode) return true
-  return applySession(await gateway.getSession(), translate('auth.sessionExpired'))
+  return applySession(await gateway.getSession())
 }
 
 export function setSessionProfileContact(contactID: string): void {
@@ -190,8 +204,7 @@ export async function inspectSession(): Promise<void> {
     .then(async session => { await applySession(session) })
     .catch(async () => {
       state.status = 'unavailable'
-      // A language that cannot be loaded either leaves the page in English.
-      await setSystemLanguage('auto').catch(() => undefined)
+      await speakLikeTheBrowser()
     })
     .finally(() => {
       inspection = undefined

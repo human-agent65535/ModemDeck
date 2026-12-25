@@ -210,5 +210,5 @@ test('a page whose session ended goes to the sign-in page by itself', async t =>
   streams[0].fail(EventSource.CLOSED)
   await settle()
   assert.equal(sessionState.status, 'anonymous')
-  assert.notEqual(sessionState.error, '')
+  assert.equal(sessionState.expired, true)
 })

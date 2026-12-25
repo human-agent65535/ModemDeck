@@ -24,7 +24,9 @@ const isSetup = computed(() => sessionState.setupRequired)
 const isSetupCodeRequired = computed(
   () => isSetup.value && sessionState.setupCodeRequired
 )
-const visibleError = computed(() => submitError.value || sessionState.error)
+const visibleError = computed(() =>
+  submitError.value || sessionState.error || (sessionState.expired ? t('auth.sessionExpired') : '')
+)
 const visibleNotice = computed(() =>
   !isSetup.value && route.query.passwordChanged === '1' && !visibleError.value
     ? t('auth.passwordChanged')
