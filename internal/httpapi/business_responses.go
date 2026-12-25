@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/store"
+	"github.com/human-agent65535/modemdeck/internal/textsearch"
 )
 
 type incomingMessageEventResponse struct {
@@ -182,6 +183,28 @@ func messageResponseItems(messages []store.Message) []messageResponseItem {
 	result := make([]messageResponseItem, 0, len(messages))
 	for _, message := range messages {
 		result = append(result, messageResponseItemFromStore(message))
+	}
+	return result
+}
+
+type foundMessageResponse struct {
+	messageResponseItem
+	ThreadKey   string             `json:"thread_key"`
+	ContactID   string             `json:"contact_id,omitempty"`
+	ContactName string             `json:"contact_name,omitempty"`
+	Match       textsearch.Excerpt `json:"match"`
+}
+
+func foundMessageResponses(messages []store.FoundMessage) []foundMessageResponse {
+	result := make([]foundMessageResponse, 0, len(messages))
+	for _, message := range messages {
+		result = append(result, foundMessageResponse{
+			messageResponseItem: messageResponseItemFromStore(message.Message),
+			ThreadKey:           store.MessageThreadKey(message.LineID, message.Peer),
+			ContactID:           message.ContactID,
+			ContactName:         message.ContactName,
+			Match:               message.Match,
+		})
 	}
 	return result
 }

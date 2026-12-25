@@ -1,6 +1,10 @@
 package store
 
-import "time"
+import (
+	"time"
+
+	"github.com/human-agent65535/modemdeck/internal/textsearch"
+)
 
 const (
 	DefaultQueryLimit           = 50
@@ -121,6 +125,9 @@ type MessageQuery struct {
 	Chronological bool
 	After         *MessageCursor
 	Lookahead     bool
+	// Through asks for everything from the message with this ID to the newest,
+	// whatever Limit says.
+	Through int64
 }
 
 type MessageCursor struct {
@@ -181,6 +188,15 @@ type Message struct {
 	DeliveryReportRequested bool                  `json:"-"`
 	DeliveryReportTrackable bool                  `json:"-"`
 	DeliveryReportCode      *int64                `json:"-"`
+}
+
+// FoundMessage is a message that a search found, with the contact its peer
+// belongs to and the place that matched.
+type FoundMessage struct {
+	Message
+	ContactID   string
+	ContactName string
+	Match       textsearch.Excerpt
 }
 
 type CallKind string

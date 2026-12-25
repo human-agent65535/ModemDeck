@@ -266,6 +266,10 @@ func (repository *fakeRepository) MessageThreads(
 	return repository.threads, nil
 }
 
+func (*fakeRepository) SearchMessages(context.Context, string, store.MessageQuery) ([]store.FoundMessage, error) {
+	return nil, nil
+}
+
 func (repository *fakeRepository) Messages(_ context.Context, query store.MessageQuery) ([]store.Message, error) {
 	repository.messageQuery = query
 	return repository.messages, nil

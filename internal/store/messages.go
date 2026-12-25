@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/human-agent65535/modemdeck/internal/auth"
+	"github.com/human-agent65535/modemdeck/internal/textsearch"
 )
 
 const contactIDForNumberSQL = `COALESCE((
@@ -267,17 +269,95 @@ func (s *Store) MessageUnreadSummaryForUser(
 	return summary, nil
 }
 
+// messageColumns are the columns of sms that scanMessage reads.
+const messageColumns = `id, request_id, line_id, endpoint_line_id, endpoint_message_id,
+	imsi, iccid, peer, reported_peer, local_phone, sender, recipient,
+	content, type, status, state, delivery_status, message_reference,
+	delivery_report_requested, delivery_report_trackable, delivery_report_code,
+	failure_code, revision, timestamp, created_at,
+	COALESCE(CAST(timestamp AS TEXT), '')`
+
+const newestMessageFirst = "COALESCE(timestamp, '') DESC, id DESC"
+
 func (s *Store) Messages(ctx context.Context, query MessageQuery) ([]Message, error) {
+	conditions, arguments, err := messageConditions(ctx, query)
+	if err != nil {
+		return nil, err
+	}
 	limit := queryLimit(query.Limit, query.Lookahead)
-	statement := `SELECT id, request_id, line_id, endpoint_line_id, endpoint_message_id,
-		imsi, iccid, peer, reported_peer, local_phone, sender, recipient,
-		content, type, status, state, delivery_status, message_reference,
-		delivery_report_requested, delivery_report_trackable, delivery_report_code,
-		failure_code, revision, timestamp, created_at,
-		COALESCE(CAST(timestamp AS TEXT), '')
-		FROM sms`
+	if query.Through > 0 {
+		limit = -1
+	}
+	rows, err := s.database.QueryContext(
+		ctx,
+		"SELECT "+messageColumns+" FROM sms WHERE "+conditions+
+			" ORDER BY "+newestMessageFirst+" LIMIT ?",
+		append(arguments, limit)...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("query messages: %w", err)
+	}
+	defer rows.Close()
+
+	messages := make([]Message, 0)
+	for rows.Next() {
+		var message Message
+		if err := scanMessage(rows, &message); err != nil {
+			return nil, err
+		}
+		messages = append(messages, message)
+	}
+	if err := rowsError("read messages", rows.Err()); err != nil {
+		return nil, err
+	}
+	if query.Chronological {
+		slices.Reverse(messages)
+	}
+	return messages, nil
+}
+
+// SearchMessages lists the messages that contain text, newest first.
+func (s *Store) SearchMessages(ctx context.Context, text string, query MessageQuery) ([]FoundMessage, error) {
+	conditions, arguments, err := messageConditions(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	folded := textsearch.Fold(text)
+	contactOwner := contactOwnerSQL(ctx, "contacts")
+	rows, err := s.database.QueryContext(
+		ctx,
+		"SELECT "+messageColumns+", "+
+			fmt.Sprintf(contactIDForNumberSQL, "sms.peer", contactOwner)+", "+
+			fmt.Sprintf(contactNameForNumberSQL, "sms.peer", contactOwner)+`
+		FROM sms
+		WHERE id IN (
+			SELECT id FROM sms
+			WHERE `+conditions+` AND text_contains(content, ?)
+			ORDER BY `+newestMessageFirst+` LIMIT ?
+		)
+		ORDER BY `+newestMessageFirst,
+		append(arguments, folded, queryLimit(query.Limit, query.Lookahead))...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("search messages: %w", err)
+	}
+	defer rows.Close()
+
+	messages := make([]FoundMessage, 0)
+	for rows.Next() {
+		var message FoundMessage
+		if err := scanMessage(rows, &message.Message, &message.ContactID, &message.ContactName); err != nil {
+			return nil, err
+		}
+		message.Match = textsearch.Find(message.Content, folded)
+		messages = append(messages, message)
+	}
+	return messages, rowsError("read found messages", rows.Err())
+}
+
+func messageConditions(ctx context.Context, query MessageQuery) (string, []any, error) {
 	conditions := []string{"deleted_at IS NULL"}
-	arguments := make([]any, 0, 5)
+	arguments := make([]any, 0, 8)
 	if condition, values, scoped := principalLineScope(ctx, "line_id"); scoped {
 		conditions = append(conditions, condition)
 		arguments = append(arguments, values...)
@@ -288,11 +368,8 @@ func (s *Store) Messages(ctx context.Context, query MessageQuery) ([]Message, er
 	}
 	if len(query.LineIDs) > 0 {
 		lineIDs := uniqueNonEmptyStrings(query.LineIDs)
-		if len(lineIDs) == 0 {
-			return []Message{}, nil
-		}
 		if len(lineIDs) > MaxQueryLimit {
-			return nil, fmt.Errorf("query messages: too many line IDs")
+			return "", nil, fmt.Errorf("query messages: too many line IDs")
 		}
 		conditions = append(conditions, "line_id IN ("+placeholders(len(lineIDs))+")")
 		for _, lineID := range lineIDs {
@@ -315,81 +392,67 @@ func (s *Store) Messages(ctx context.Context, query MessageQuery) ([]Message, er
 			query.After.ID,
 		)
 	}
-	if len(conditions) > 0 {
-		statement += " WHERE " + strings.Join(conditions, " AND ")
+	if query.Through > 0 {
+		conditions = append(conditions, `(COALESCE(timestamp, ''), id) >= (
+			SELECT COALESCE(timestamp, ''), id FROM sms WHERE id = ?
+		)`)
+		arguments = append(arguments, query.Through)
 	}
-	statement += " ORDER BY COALESCE(timestamp, '') DESC, id DESC LIMIT ?"
-	arguments = append(arguments, limit)
+	return strings.Join(conditions, " AND "), arguments, nil
+}
 
-	rows, err := s.database.QueryContext(ctx, statement, arguments...)
-	if err != nil {
-		return nil, fmt.Errorf("query messages: %w", err)
+// scanMessage reads messageColumns and the columns selected after them.
+func scanMessage(rows *sql.Rows, message *Message, more ...any) error {
+	var (
+		requestID, lineID, endpointLineID, endpointID, imsi, iccid, peer sql.NullString
+		reportedPeer, local, sender, recipient, content, state           sql.NullString
+		deliveryStatus, failureCode                                      sql.NullString
+		messageType, status, messageReference, reportRequested           sql.NullInt64
+		reportTrackable, reportCode, revision                            sql.NullInt64
+		timestamp, createdAt, sortTimestamp                              sql.NullString
+	)
+	if err := rows.Scan(append([]any{
+		&message.ID, &requestID, &lineID, &endpointLineID, &endpointID,
+		&imsi, &iccid, &peer, &reportedPeer, &local, &sender, &recipient,
+		&content, &messageType, &status, &state, &deliveryStatus,
+		&messageReference, &reportRequested, &reportTrackable, &reportCode,
+		&failureCode, &revision,
+		&timestamp, &createdAt, &sortTimestamp,
+	}, more...)...); err != nil {
+		return fmt.Errorf("scan message: %w", err)
 	}
-	defer rows.Close()
-
-	messages := make([]Message, 0)
-	for rows.Next() {
-		var (
-			message                                                          Message
-			requestID, lineID, endpointLineID, endpointID, imsi, iccid, peer sql.NullString
-			reportedPeer, local, sender, recipient, content, state           sql.NullString
-			deliveryStatus, failureCode                                      sql.NullString
-			messageType, status, messageReference, reportRequested           sql.NullInt64
-			reportTrackable, reportCode, revision                            sql.NullInt64
-			timestamp, createdAt, sortTimestamp                              sql.NullString
-		)
-		if err := rows.Scan(
-			&message.ID, &requestID, &lineID, &endpointLineID, &endpointID,
-			&imsi, &iccid, &peer, &reportedPeer, &local, &sender, &recipient,
-			&content, &messageType, &status, &state, &deliveryStatus,
-			&messageReference, &reportRequested, &reportTrackable, &reportCode,
-			&failureCode, &revision,
-			&timestamp, &createdAt, &sortTimestamp,
-		); err != nil {
-			return nil, fmt.Errorf("scan message: %w", err)
-		}
-		message.RequestID = stringValue(requestID)
-		message.LineID = stringValue(lineID)
-		message.EndpointLineID = stringValue(endpointLineID)
-		message.EndpointMessageID = stringValue(endpointID)
-		message.IMSI = stringValue(imsi)
-		message.ICCID = stringValue(iccid)
-		message.Peer = stringValue(peer)
-		message.ReportedPeer = stringValue(reportedPeer)
-		message.LocalPhone = stringValue(local)
-		message.Sender = stringValue(sender)
-		message.Recipient = stringValue(recipient)
-		message.Content = stringValue(content)
-		message.Type = intValue(messageType)
-		switch message.Type {
-		case 1:
-			message.Direction = "incoming"
-		case 2:
-			message.Direction = "outgoing"
-		}
-		message.Status = intValue(status)
-		message.State = stringValue(state)
-		message.DeliveryStatus = MessageDeliveryStatus(stringValue(deliveryStatus))
-		message.MessageReference = nullableIntValue(messageReference)
-		message.DeliveryReportRequested = boolValue(reportRequested)
-		message.DeliveryReportTrackable = boolValue(reportTrackable)
-		message.DeliveryReportCode = nullableIntValue(reportCode)
-		message.FailureCode = stringValue(failureCode)
-		message.Revision = intValue(revision)
-		message.Timestamp = stringValue(timestamp)
-		message.CreatedAt = stringValue(createdAt)
-		message.SortTimestamp = stringValue(sortTimestamp)
-		messages = append(messages, message)
+	message.RequestID = stringValue(requestID)
+	message.LineID = stringValue(lineID)
+	message.EndpointLineID = stringValue(endpointLineID)
+	message.EndpointMessageID = stringValue(endpointID)
+	message.IMSI = stringValue(imsi)
+	message.ICCID = stringValue(iccid)
+	message.Peer = stringValue(peer)
+	message.ReportedPeer = stringValue(reportedPeer)
+	message.LocalPhone = stringValue(local)
+	message.Sender = stringValue(sender)
+	message.Recipient = stringValue(recipient)
+	message.Content = stringValue(content)
+	message.Type = intValue(messageType)
+	switch message.Type {
+	case 1:
+		message.Direction = "incoming"
+	case 2:
+		message.Direction = "outgoing"
 	}
-	if err := rowsError("read messages", rows.Err()); err != nil {
-		return nil, err
-	}
-	if query.Chronological {
-		for left, right := 0, len(messages)-1; left < right; left, right = left+1, right-1 {
-			messages[left], messages[right] = messages[right], messages[left]
-		}
-	}
-	return messages, nil
+	message.Status = intValue(status)
+	message.State = stringValue(state)
+	message.DeliveryStatus = MessageDeliveryStatus(stringValue(deliveryStatus))
+	message.MessageReference = nullableIntValue(messageReference)
+	message.DeliveryReportRequested = boolValue(reportRequested)
+	message.DeliveryReportTrackable = boolValue(reportTrackable)
+	message.DeliveryReportCode = nullableIntValue(reportCode)
+	message.FailureCode = stringValue(failureCode)
+	message.Revision = intValue(revision)
+	message.Timestamp = stringValue(timestamp)
+	message.CreatedAt = stringValue(createdAt)
+	message.SortTimestamp = stringValue(sortTimestamp)
+	return nil
 }
 
 func (s *Store) DeleteMessageThread(

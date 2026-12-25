@@ -46,6 +46,7 @@ type Repository interface {
 	DeleteContacts(context.Context, []store.ContactRevision) error
 	MessageThreads(context.Context, store.ThreadQuery) ([]store.MessageThread, error)
 	Messages(context.Context, store.MessageQuery) ([]store.Message, error)
+	SearchMessages(context.Context, string, store.MessageQuery) ([]store.FoundMessage, error)
 	MessageUnreadSummary(context.Context) (store.MessageUnreadSummary, error)
 	MarkMessageThreadRead(context.Context, store.MessageThreadIdentity) error
 	MarkAllMessageThreadsRead(context.Context, string) error
@@ -525,6 +526,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.messageThreadsCollection(response, request)
 	case "/api/v1/messages":
 		api.messagesCollection(response, request)
+	case "/api/v1/messages/search":
+		api.getOnly(response, request, api.searchMessages)
 	case "/api/v1/messages/read":
 		api.messageRead(response, request)
 	case "/api/v1/messages/read-all":
@@ -1233,8 +1236,33 @@ func (api *API) messages(response http.ResponseWriter, request *http.Request) {
 	if hasCursor {
 		query.After = &after
 	}
+	var through int64
+	if !hasCursor && request.URL.Query().Has("through") {
+		if through, ok = requiredPositiveInt64(response, request, "through"); !ok {
+			return
+		}
+	}
 	if _, notModified := api.prepareConditionalCollectionRead(response, request); notModified {
 		return
+	}
+	var newer []store.Message
+	if through > 0 {
+		var err error
+		newer, err = api.repository.Messages(request.Context(), store.MessageQuery{
+			LineID:        lineID,
+			Peer:          peer,
+			Through:       through,
+			Chronological: true,
+		})
+		if err != nil {
+			api.writeInternalError(response, request, "list messages through one", err)
+			return
+		}
+		if len(newer) == 0 || newer[0].ID != through {
+			writeError(response, http.StatusNotFound, "message_not_found", "Message is no longer in this conversation", "")
+			return
+		}
+		query.After = &store.MessageCursor{Timestamp: newer[0].SortTimestamp, ID: through}
 	}
 	messages, err := api.repository.Messages(request.Context(), query)
 	if err != nil {
@@ -1259,7 +1287,62 @@ func (api *API) messages(response http.ResponseWriter, request *http.Request) {
 		}
 	}
 	writeJSON(response, http.StatusOK, messagesResponse{
-		Messages: messageResponseItems(messages),
+		Messages: messageResponseItems(append(messages, newer...)),
+		Meta:     meta,
+	})
+}
+
+func (api *API) searchMessages(response http.ResponseWriter, request *http.Request) {
+	limit, ok := requestLimit(response, request)
+	if !ok {
+		return
+	}
+	search, ok := requestSearch(response, request)
+	if !ok {
+		return
+	}
+	if search == "" {
+		writeError(response, http.StatusBadRequest, "invalid_argument", "q is required", "q")
+		return
+	}
+	lineID, ok := boundedFilter(response, request.URL.Query().Get("line_id"), "line_id", maxIdentifierLength)
+	if !ok || lineID != "" && !api.requireLineAccess(response, request, lineID) {
+		return
+	}
+	queryIdentity := lineID + "\x00" + search
+	var after store.MessageCursor
+	hasCursor, ok := decodePageCursor(response, request, "message_search", queryIdentity, &after)
+	if !ok {
+		return
+	}
+	query := store.MessageQuery{LineID: lineID, Limit: limit, Lookahead: true}
+	if hasCursor {
+		query.After = &after
+	}
+	if _, notModified := api.prepareConditionalCollectionRead(response, request); notModified {
+		return
+	}
+	messages, err := api.repository.SearchMessages(request.Context(), search, query)
+	if err != nil {
+		api.writeInternalError(response, request, "search messages", err)
+		return
+	}
+	messages, hasMore := pageItems(messages, limit)
+	meta := responseMeta{Limit: limit, HasMore: hasMore}
+	if hasMore {
+		last := messages[len(messages)-1]
+		meta.NextCursor, err = encodePageCursor(
+			"message_search",
+			queryIdentity,
+			store.MessageCursor{Timestamp: last.SortTimestamp, ID: last.ID},
+		)
+		if err != nil {
+			api.writeInternalError(response, request, "encode message search cursor", err)
+			return
+		}
+	}
+	writeJSON(response, http.StatusOK, foundMessagesResponse{
+		Messages: foundMessageResponses(messages),
 		Meta:     meta,
 	})
 }

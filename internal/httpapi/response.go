@@ -66,6 +66,11 @@ type messagesResponse struct {
 	Meta     responseMeta          `json:"meta"`
 }
 
+type foundMessagesResponse struct {
+	Messages []foundMessageResponse `json:"messages"`
+	Meta     responseMeta           `json:"meta"`
+}
+
 type callSessionResponse struct {
 	ID             string  `json:"id"`
 	LineID         string  `json:"line_id"`

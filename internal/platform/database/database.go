@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"net/url"
 	"os"
@@ -10,8 +11,25 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+
+	"github.com/human-agent65535/modemdeck/internal/textsearch"
 )
+
+// text_contains(text, query) searches for a query from textsearch.Fold. LOWER
+// and LIKE of SQLite know only the letters A to Z:
+// https://www.sqlite.org/lang_corefunc.html#lower
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(
+		"text_contains",
+		2,
+		func(_ *sqlite.FunctionContext, arguments []driver.Value) (driver.Value, error) {
+			text, _ := arguments[0].(string)
+			query, _ := arguments[1].(string)
+			return textsearch.Contains(text, query), nil
+		},
+	)
+}
 
 type Config struct {
 	TargetPath string
