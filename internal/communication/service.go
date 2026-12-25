@@ -1870,8 +1870,9 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 		return message, nil
 	}
 
-	// The modem sends on when the page that asked for it is gone, so its answer is waited for all the same.
-	commandContext, cancel := context.WithTimeout(context.WithoutCancel(normalizeContext(ctx)), commandTimeout)
+	// The modem sends on when the page that asked for it is gone, so everything after this happens all the same.
+	ctx = context.WithoutCancel(normalizeContext(ctx))
+	commandContext, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	receipt, err := s.agent.SendMessage(commandContext, agentclient.SendMessageRequest{
 		RequestID:               requestID,

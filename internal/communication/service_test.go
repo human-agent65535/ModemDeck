@@ -2816,6 +2816,13 @@ func (agent *departingClientAgent) SendMessage(
 	return agent.fakeAgent.SendMessage(ctx, request)
 }
 
+func (agent *departingClientAgent) Health(ctx context.Context) (agentclient.Health, error) {
+	if err := ctx.Err(); err != nil {
+		return agentclient.Health{}, err
+	}
+	return agent.fakeAgent.Health(ctx)
+}
+
 func TestMessageIsSentToItsEndWhenThePageGoesAway(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.November, 12, 12, 0, 0, 0, time.UTC)
@@ -2850,6 +2857,9 @@ func TestMessageIsSentToItsEndWhenThePageGoesAway(t *testing.T) {
 	}
 	if got := repository.messageInput.RequestID; got != input.RequestID {
 		t.Fatalf("stored request ID = %q, want %q, by which the page finds its message again", got, input.RequestID)
+	}
+	if !service.CurrentStatus().Connected {
+		t.Fatal("the modems count as disconnected for everybody because one page went away")
 	}
 	if _, err := service.SendMessage(context.Background(), input); err != nil {
 		t.Fatalf("SendMessage() after the page was loaded again: %v", err)
