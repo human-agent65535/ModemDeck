@@ -1207,7 +1207,7 @@ private struct ModemDeckCallSettingsView: View {
                 if managesIncomingCallMode {
                     ModemDeckSettingsMenuRow(
                         title: controller.text("来电模式", "Incoming Calls"),
-                        icon: incomingCallMode.doNotDisturb == true ? "moon.fill" : "moon",
+                        icon: incomingCallMode.doNotDisturb == true ? "moon.fill" : "phone",
                         value: incomingCallModeText(incomingCallMode.doNotDisturb),
                         choices: [false, true].map {
                             ModemDeckSettingsChoice(id: $0 ? "do_not_disturb" : "receive", title: incomingCallModeText($0))
@@ -1505,7 +1505,7 @@ private struct ModemDeckDevicesSettingsView: View {
                         let incoming = linePolicies[line.id]
                         ModemDeckSettingsMenuRow(
                             title: line.displayName,
-                            icon: incoming.map(incomingCallMode.doNotDisturb) == true ? "moon.fill" : "moon",
+                            icon: incoming.map(incomingCallMode.doNotDisturb) == true ? "moon.fill" : "phone",
                             value: policyValue(incoming),
                             choices: ModemDeckIncomingCallPolicyText.choices.map {
                                 ModemDeckSettingsChoice(id: $0, title: policyTitle($0))

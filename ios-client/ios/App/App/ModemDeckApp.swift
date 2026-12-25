@@ -736,7 +736,7 @@ private struct ModemDeckPageNotices: ViewModifier {
         VStack(spacing: 0) {
             // A row of its own: when a list's top inset grows instead, its first rows stay under the notice.
             if !inSplitDetail, controller.connectionState == .offline {
-                ModemDeckOfflineBanner(controller: controller)
+                ModemDeckOfflineBanner(controller: controller).zIndex(1)
             }
             content
         }
@@ -775,33 +775,62 @@ private struct ModemDeckKeyboardSpace: ViewModifier {
     }
 }
 
+/// A line across the top of a page that says what is not as usual, with the one thing to do about it.
+/// The line is lower than a finger needs, and the navigation bar takes the touches above it, so its button
+/// is touched down to 10 points below it. For that, the line has to lie above what follows it.
+struct ModemDeckNoticeBar: View {
+    let icon: String
+    let text: String
+    var hint = ""
+    var action: ModemDeckContextAction?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption.weight(.semibold))
+            Text(text)
+                .font(.caption.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHint(hint)
+            Spacer(minLength: 8)
+            if let action {
+                Button(action: action.perform) {
+                    Text(action.title)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, ModemDeckSpacing.sm).padding(.top, 9).padding(.bottom, 19)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, -ModemDeckSpacing.sm).padding(.top, -9).padding(.bottom, -19)
+                .opacity(action.disabled ? 0.4 : 1)
+                .disabled(action.disabled)
+            }
+        }
+        .foregroundColor(.mdText)
+        .padding(.horizontal, ModemDeckSpacing.sm)
+        .padding(.vertical, ModemDeckSpacing.xxs)
+        .frame(minHeight: 34)
+        .background(Color.mdWarningSoft, ignoresSafeAreaEdges: .horizontal)
+        .accessibilityElement(children: .contain)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.mdWarningBorder).frame(height: 1)
+        }
+    }
+}
+
 private struct ModemDeckOfflineBanner: View {
     @ObservedObject var controller: ModemDeckSessionController
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "wifi.slash")
-                .font(.caption.weight(.semibold))
-            Text(controller.text("暂时离线 · 自动重连中", "Offline · Reconnecting"))
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
-                .accessibilityHint(controller.text("历史内容仍可查看和复制。", "Saved history remains available to read and copy."))
-            Spacer(minLength: 8)
-            Button(controller.text("重试", "Retry")) {
+        ModemDeckNoticeBar(
+            icon: "wifi.slash",
+            text: controller.text("暂时离线 · 自动重连中", "Offline · Reconnecting"),
+            hint: controller.text("历史内容仍可查看和复制。", "Saved history remains available to read and copy."),
+            action: ModemDeckContextAction(title: controller.text("重试", "Retry"), icon: "arrow.clockwise", disabled: controller.reconnecting) {
                 Task { await controller.refresh() }
             }
-            .font(.caption.weight(.semibold))
-            .disabled(controller.reconnecting)
-        }
-        .foregroundColor(.mdText)
-        .padding(.horizontal, ModemDeckSpacing.sm)
-        .frame(minHeight: 34)
-        .background(Color.mdWarningSoft, ignoresSafeAreaEdges: .horizontal)
-        .accessibilityElement(children: .contain)
+        )
         .accessibilityIdentifier("connection-offline")
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Color.mdWarningBorder).frame(height: 1)
-        }
     }
 }
 
@@ -1453,9 +1482,9 @@ private struct ModemDeckLinePolicyLoad: Equatable {
     let online: Bool
 }
 
-/// One line's own incoming-call policy, on its home card. The moon is filled and
-/// coloured while do-not-disturb applies to the line, whether by its own choice
-/// or because the account-wide mode covers it. Nothing shows until the policy is known.
+/// One line's own incoming-call policy, on its home card: a handset, or a coloured moon while
+/// do-not-disturb applies to the line, whether by its own choice or because the account-wide mode
+/// covers it. Nothing shows until the policy is known.
 private struct ModemDeckLineIncomingPolicyMenu: View {
     @ObservedObject var controller: ModemDeckSessionController
     @ObservedObject private var store: ModemDeckIncomingCallModeStore
@@ -1491,7 +1520,7 @@ private struct ModemDeckLineIncomingPolicyMenu: View {
                     ownPolicyPicker(incoming)
                 }
             } label: {
-                Image(systemName: doNotDisturb ? "moon.fill" : "moon")
+                Image(systemName: doNotDisturb ? "moon.fill" : "phone")
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(doNotDisturb ? .mdWarning : .mdMuted)
                     .frame(width: ModemDeckLayout.controlHitSize, height: ModemDeckLayout.controlHitSize)
@@ -1530,12 +1559,7 @@ private struct ModemDeckLineIncomingPolicyMenu: View {
     }
 
     private func turnOffAccountDoNotDisturb() {
-        Task {
-            do { try await store.setDoNotDisturb(false) } catch {
-                ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
-                failure = error.localizedDescription
-            }
-        }
+        Task { failure = await store.choose(doNotDisturb: false) }
     }
 
     private func choose(_ policy: String) {

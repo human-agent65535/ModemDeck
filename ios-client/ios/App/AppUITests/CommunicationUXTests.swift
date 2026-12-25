@@ -817,11 +817,13 @@ final class CommunicationUXTests: XCTestCase {
         func assertClear(_ page: String, _ controls: [XCUIElement], file: StaticString = #filePath, line: UInt = #line) {
             XCTAssertEqual(app.otherElements.matching(identifier: "connection-offline").count, 1, "\(page): one offline notice", file: file, line: line)
             XCTAssertEqual(app.buttons.matching(identifier: "call-restore").count, 1, "\(page): one call bar", file: file, line: line)
+            // What is drawn of the notice, 34 pt; the button in it can also be touched below that.
+            let middle = offline.staticTexts["暂时离线 · 自动重连中"].frame.midY
+            let notice = CGRect(x: offline.frame.minX, y: middle - 17, width: offline.frame.width, height: 34)
             for control in controls {
                 XCTAssertTrue(control.exists, "\(page): \(control) is missing", file: file, line: line)
-                // XCTest reports the notice 6 pt taller than its strip, above and below.
-                let frame = control.frame.insetBy(dx: 1, dy: 7)
-                XCTAssertFalse(frame.intersects(offline.frame), "\(page): the offline notice covers \(control)", file: file, line: line)
+                let frame = control.frame.insetBy(dx: 1, dy: 1)
+                XCTAssertFalse(frame.intersects(notice), "\(page): the offline notice covers \(control)", file: file, line: line)
                 XCTAssertFalse(frame.intersects(call.frame), "\(page): the call covers \(control)", file: file, line: line)
                 XCTAssertTrue(control.isHittable, "\(page): \(control) cannot be tapped", file: file, line: line)
             }
@@ -896,6 +898,36 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(only.waitForExistence(timeout: 5))
         XCTAssertLessThan(only.frame.minY, app.navigationBars.firstMatch.frame.maxY + 100, "The message floats in the page")
         capture("short-conversation-during-call", app: app)
+    }
+
+    /// While calls are declined for the whole account, Home says so on top, and as currently as the rest of the page.
+    func testHomeSaysThatDoNotDisturbIsOn() async throws {
+        var app = try await launch()
+        func notice(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["免打扰已开，来电会自动拒接"] }
+        XCTAssertFalse(notice(app).exists)
+        capture("calls-received", app: app)
+        app.buttons["incoming-call-mode"].tap()
+        // A tap on a menu that is still opening does nothing.
+        XCTAssertTrue(app.buttons["免打扰"].waitForExistence(timeout: 3))
+        try await Task.sleep(nanoseconds: 700_000_000)
+        app.buttons["免打扰"].tap()
+        XCTAssertTrue(notice(app).waitForExistence(timeout: 5))
+        XCTAssertLessThan(notice(app).frame.midY, app.staticTexts["我的线路"].frame.midY)
+        capture("calls-declined", app: app)
+        app.buttons["关闭"].tap()
+        XCTAssertTrue(notice(app).waitForNonExistence(timeout: 5))
+
+        // Somebody turns it on in another place. The server does not announce that.
+        _ = try await fixture("/__uat/configure", body: ["doNotDisturb": true])
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        XCTAssertTrue(notice(app).waitForExistence(timeout: 10), "Pulling down reads it again")
+
+        // A member is told as well, but cannot turn it off.
+        app = try await launch(configuration: ["role": "member", "doNotDisturb": true])
+        XCTAssertTrue(notice(app).waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["关闭"].exists)
+        XCTAssertFalse(app.buttons["incoming-call-mode"].exists)
+        capture("calls-declined-member", app: app)
     }
 
     /// A message that did not go out looks and works the same, whether the server remembers it or only this app.

@@ -317,6 +317,7 @@ final class ModemDeckSessionController: ObservableObject {
 
     func refresh() async {
         await recovery.refresh()
+        if isOnline { await incomingCallMode.refresh() }
     }
 
     func resume() async {
@@ -1521,7 +1522,11 @@ final class ModemDeckIncomingCallModeStore: ObservableObject {
         self.api = api
     }
 
-    var doNotDisturb: Bool? { settings.map { !$0.receiveCalls } }
+    /// Whether the account-wide do-not-disturb is on; nil until known. Only administrators may read
+    /// the setting itself, but every line carries it.
+    var doNotDisturb: Bool? {
+        settings.map { !$0.receiveCalls } ?? linePolicies.values.first.map(accountDoNotDisturb)
+    }
 
     /// Whether the account-wide do-not-disturb is on, as the server reported with the line.
     func accountDoNotDisturb(_ line: ModemDeckLineIncomingCalls) -> Bool {
@@ -1575,6 +1580,27 @@ final class ModemDeckIncomingCallModeStore: ObservableObject {
         // A save in flight already shows the user's choice; its answer is newer.
         guard scope == self.scope, !saving else { return }
         settings = loaded
+    }
+
+    /// Reads again what is shown: the server does not announce that another client changed it.
+    func refresh() async {
+        if settings != nil {
+            do { try await load() } catch {
+                ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
+            }
+        }
+        if linePoliciesLoaded { await loadLinePolicies(lineIDs: Array(linePolicies.keys)) }
+    }
+
+    /// Changes the account-wide mode and returns what went wrong, if anything did.
+    func choose(doNotDisturb enabled: Bool) async -> String {
+        do {
+            try await setDoNotDisturb(enabled)
+            return ""
+        } catch {
+            ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
+            return error.localizedDescription
+        }
     }
 
     /// Shows the choice at once. If the server refuses it, the server's own value
