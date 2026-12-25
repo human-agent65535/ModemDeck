@@ -1431,7 +1431,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
-    private func notificationRoute(
+    func notificationRoute(
         from userInfo: [AnyHashable: Any]
     ) -> ModemDeckNotificationRoute? {
         let rawMessage = userInfo["modemdeck_message"]

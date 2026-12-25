@@ -2530,6 +2530,35 @@ private struct ModemDeckTimestampPan: UIGestureRecognizerRepresentable {
     }
 }
 
+/// Knows which conversation somebody has before their eyes.
+struct ModemDeckConversationInFront: UIViewRepresentable {
+    final class Marker: UIView { var thread = "" }
+
+    private static let markers = NSHashTable<Marker>.weakObjects()
+    let thread: String
+
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.isUserInteractionEnabled = false
+        Self.markers.add(marker)
+        return marker
+    }
+
+    func updateUIView(_ marker: Marker, context: Context) { marker.thread = thread }
+
+    /// Whether a touch in the middle of its page would reach the page. It does not if that is in another tab, or lies
+    /// below another page, a sheet or the call screen.
+    static func shows(_ thread: String) -> Bool {
+        markers.allObjects.contains { marker in
+            let responders = sequence(first: marker as UIResponder, next: \.next)
+            guard marker.thread == thread, let window = marker.window,
+                  let page = responders.lazy.compactMap({ $0 as? UIViewController }).first else { return false }
+            let middle = marker.convert(CGPoint(x: marker.bounds.midX, y: marker.bounds.midY), to: window)
+            return window.hitTest(middle, with: nil)?.isDescendant(of: page.view) == true
+        }
+    }
+}
+
 struct ModemDeckConversationView: View {
     let thread: ModemDeckMessageThread
     @ObservedObject var controller: ModemDeckSessionController
@@ -2666,6 +2695,7 @@ struct ModemDeckConversationView: View {
                 }
             }
         }
+        .background { ModemDeckConversationInFront(thread: thread.key) }
         .background(Color.mdBackground)
         .modemDeckImmersiveScreen(showsBackButton)
         .onAppear { if continuesTyping { composerFocused = true } }

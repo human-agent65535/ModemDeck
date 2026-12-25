@@ -51,10 +51,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        ModemDeckPushCoordinator.handleRemoteNotification(
-            notification.request.content.userInfo
-        )
-        completionHandler([.banner, .list, .sound, .badge])
+        // As above, nobody changes these while they go to the main queue.
+        nonisolated(unsafe) let userInfo = notification.request.content.userInfo
+        nonisolated(unsafe) let completionHandler = completionHandler
+        ModemDeckPushCoordinator.handleRemoteNotification(userInfo)
+        DispatchQueue.main.async {
+            let thread = ModemDeckPushCoordinator.shared.notificationRoute(from: userInfo)?.threadKey
+            // Whoever looks at the conversation sees the message come in there.
+            completionHandler(thread.map(ModemDeckConversationInFront.shows) == true ? [] : [.banner, .list, .sound, .badge])
+        }
     }
 
     nonisolated func userNotificationCenter(
