@@ -285,7 +285,8 @@ struct ModemDeckHomeView: View {
                             .foregroundColor(attention ? .mdDanger : .mdText)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
-                        Text(title).font(.footnote).foregroundColor(.mdMuted).lineLimit(1)
+                        // Beside a detail on an iPad a card has 64 pt for its title.
+                        Text(title).font(.footnote).foregroundColor(.mdMuted).lineLimit(1).minimumScaleFactor(0.6)
                     }
                 }
             }

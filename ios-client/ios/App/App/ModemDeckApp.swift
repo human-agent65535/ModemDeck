@@ -2442,12 +2442,13 @@ struct ModemDeckValueRow: View {
             Text(title)
                 .font(.body)
                 .foregroundColor(.mdText)
-            Spacer(minLength: 14)
+            // All the room the title leaves: a spacer in between would take half of it and cut the value off.
             Text(value)
                 .font(.subheadline)
                 .foregroundColor(valueColor)
                 .multilineTextAlignment(.trailing)
                 .lineLimit(lineLimit)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, ModemDeckSpacing.xs)
