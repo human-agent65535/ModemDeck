@@ -226,11 +226,11 @@ test('call rows reuse one selectable surface without a trailing callback button'
 
   assert.match(
     calls,
-    /<CallHistoryListItem[\s\S]*?:call="call"[\s\S]*?@select="selectCall"/
+    /<CallHistoryListItem[\s\S]*?:calls="row"[\s\S]*?@select="selectCall\(row\)"/
   )
   assert.match(
     row,
-    /<button[\s\S]*?class="list-item call-list-item"[\s\S]*?@click="emit\('select', props\.call\)"/
+    /<button[\s\S]*?class="list-item call-list-item"[\s\S]*?@click="emit\('select'\)"/
   )
   assert.doesNotMatch(calls, /call-list-item__call/)
   assert.doesNotMatch(row, /call-list-item__call/)
