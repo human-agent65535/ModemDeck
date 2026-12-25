@@ -2832,13 +2832,12 @@ private struct ModemDeckMessageBox: UIViewRepresentable {
         let box = Self.box()
         box.text = draft.text
         box.delegate = context.coordinator
-        box.accessibilityLabel = label
         // Only what the app writes itself goes into the box. What was typed must not: the next letter is there already.
         context.coordinator.written = draft.written.sink { [weak box] in box?.text = $0 }
         return box
     }
 
-    func updateUIView(_ box: UITextView, context: Context) {}
+    func updateUIView(_ box: UITextView, context: Context) { box.accessibilityLabel = label }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView box: UITextView, context: Context) -> CGSize? {
         let space = CGSize(width: proposal.replacingUnspecifiedDimensions().width, height: .greatestFiniteMagnitude)
