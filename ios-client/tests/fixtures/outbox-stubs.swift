@@ -86,7 +86,7 @@ enum ModemDeckDateText {
     /// What is written in New Message, closing the form at any time.
     @MainActor static func newMessage() async {
         let api = ModemDeckAPIClient(), outbox = ModemDeckMessageOutbox(api: api), drafts = ModemDeckNewMessageDrafts()
-        outbox.onSent = drafts.sent
+        outbox.onSettled = drafts.settled
         func send(_ draft: ModemDeckNewMessageDraft, while line: ModemDeckAPIClient.Line) async {
             api.line = line
             _ = try? await outbox.deliver(lineID: draft.lineID, to: draft.recipient, content: draft.content, attempt: draft.attempt)
@@ -107,6 +107,7 @@ enum ModemDeckDateText {
         // Refused: it stays to be corrected. An unchanged one is the same message, a changed one is another.
         let first = written.attempt
         await send(written, while: .unplugged)
+        outbox.remove(first)
         precondition(drafts.draft(for: "").content == "half written" && written.attempt == first)
         written.content = "written"
         precondition(written.attempt != first)
@@ -116,7 +117,12 @@ enum ModemDeckDateText {
         await send(written, while: .works)
         let next = drafts.draft(for: "")
         precondition([next.recipient, next.lineID, next.content] == ["", "", ""] && api.sent == ["written"], "sent, so the form is empty")
-        next.content = "next"
+        // Deleted in its conversation, or taken back to be written again there: it is the same message, so the form does not keep it.
+        next.recipient = "+8613000000102"; next.content = "next"
+        await send(next, while: .noNetwork)
+        outbox.discard(next.attempt)
+        precondition(drafts.draft(for: "").content.isEmpty, "deleted in its conversation")
+        drafts.draft(for: "").content = "last"
         drafts.clear()
         precondition(drafts.draft(for: "").content.isEmpty, "unpaired")
     }
