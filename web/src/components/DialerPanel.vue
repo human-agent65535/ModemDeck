@@ -1375,12 +1375,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.dialer-primary-action .call-button {
-  width: var(--keypad-action-primary-size);
-  height: var(--keypad-action-primary-size);
-  flex-basis: var(--keypad-action-primary-size);
-}
-
 .dialer-primary-action small {
   color: var(--muted);
   font-size: var(--text-2xs);
@@ -1456,19 +1450,19 @@ onBeforeUnmount(() => {
   .dialer-number-entry :deep(.suggest-input__field) {
     height: 54px;
   }
-
-  .dialer-primary-actions {
-    --keypad-action-primary-size: 56px;
-    --keypad-action-secondary-size: 48px;
-
-    min-height: 96px;
-    padding-block: 8px 10px;
-  }
 }
 
 @media (max-height: 620px) {
+  .drawer-backdrop {
+    padding: var(--space-2);
+  }
+
+  .dialer-panel {
+    max-height: calc(100dvh - 2 * var(--space-2));
+  }
+
   .dialer-toolbar {
-    min-height: 48px;
+    min-height: var(--touch-target);
     padding-block: var(--space-1);
   }
 
@@ -1497,19 +1491,6 @@ onBeforeUnmount(() => {
 
   .dialer-number-entry :deep(.suggest-input__field) {
     height: 46px;
-  }
-
-  .dialer-primary-actions {
-    --keypad-action-primary-size: 48px;
-    --keypad-action-secondary-size: 42px;
-
-    min-height: 0;
-    padding-block: 6px;
-  }
-
-  .dialer-primary-actions .keypad-action-item {
-    min-height: 0;
-    gap: 2px;
   }
 }
 

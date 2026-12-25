@@ -627,6 +627,24 @@ strong {
   transform: scale(0.97);
 }
 
+/* Every page stays in reach where the window is low. */
+@media (max-height: 620px) {
+  .rail__primary,
+  .rail__secondary {
+    gap: 2px;
+    padding-block: var(--space-1);
+  }
+
+  .rail__account {
+    padding-bottom: var(--space-2);
+  }
+
+  .rail-link {
+    min-height: 42px;
+    gap: 2px;
+  }
+}
+
 .shell-main {
   display: grid;
   min-width: 0;
@@ -1903,6 +1921,37 @@ dd {
 
 .keypad-action-item > small {
   line-height: 14px;
+}
+
+.keypad-action-item .call-button {
+  width: var(--keypad-action-primary-size);
+  height: var(--keypad-action-primary-size);
+  flex-basis: var(--keypad-action-primary-size);
+}
+
+@media (max-height: 760px) {
+  .keypad-action-grid {
+    --keypad-action-primary-size: 56px;
+    --keypad-action-secondary-size: 48px;
+
+    min-height: 96px;
+    padding-block: 8px 10px;
+  }
+}
+
+@media (max-height: 620px) {
+  .keypad-action-grid {
+    --keypad-action-primary-size: 48px;
+    --keypad-action-secondary-size: 42px;
+
+    min-height: 0;
+    padding-block: 6px;
+  }
+
+  .keypad-action-item {
+    min-height: 0;
+    gap: 2px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

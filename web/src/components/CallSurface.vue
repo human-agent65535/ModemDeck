@@ -1210,12 +1210,6 @@ onBeforeUnmount(() => {
   grid-column: 3;
 }
 
-.call-primary-action .call-button {
-  width: var(--keypad-action-primary-size);
-  height: var(--keypad-action-primary-size);
-  flex-basis: var(--keypad-action-primary-size);
-}
-
 .call-button--hangup,
 .call-button--answer {
   color: #fff;
@@ -1336,13 +1330,49 @@ onBeforeUnmount(() => {
   .call-surface__dtmf-display {
     margin-bottom: 2px;
   }
+}
 
-  .call-surface__primary-actions {
-    --keypad-action-primary-size: 56px;
-    --keypad-action-secondary-size: 48px;
+/* A window this low has room for the words and the buttons, not for the picture. */
+@media (max-height: 620px) {
+  .call-surface__content,
+  .call-surface__content.is-dtmf-open,
+  .call-surface__content.is-devices-open {
+    padding-block: max(var(--space-1), env(safe-area-inset-top)) var(--space-1);
+  }
 
-    min-height: 96px;
-    padding-block: 8px 10px;
+  .call-surface__avatar {
+    display: none;
+  }
+
+  .call-surface__status,
+  .call-surface__content.is-dtmf-open .call-surface__status {
+    min-height: 0;
+    flex-direction: row;
+    gap: var(--space-2);
+  }
+
+  .call-surface__timer,
+  .call-surface__content.is-dtmf-open .call-surface__timer {
+    font-size: var(--text-lg);
+  }
+
+  .call-surface__content.is-dtmf-open .call-surface__name {
+    display: none;
+  }
+
+  .call-surface__dtmf-display {
+    min-height: 30px;
+    line-height: var(--leading-xl);
+  }
+
+  .call-control {
+    min-height: 0;
+    gap: var(--space-1);
+  }
+
+  .call-control__icon {
+    width: var(--touch-target);
+    height: var(--touch-target);
   }
 }
 
