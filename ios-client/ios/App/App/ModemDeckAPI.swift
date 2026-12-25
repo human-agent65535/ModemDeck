@@ -510,9 +510,8 @@ extension Collection where Element == ModemDeckContact {
         guard let identity = ModemDeckPhoneIdentity.canonical(number) else { return nil }
         let matches = filter { contact in
             contact.phones.contains { phone in
-                if let canonical = ModemDeckPhoneIdentity.canonical(phone.canonicalE164 ?? "") {
-                    return canonical == identity
-                }
+                // The server's own form needs no reading; reading every number again for every row held up long lists.
+                if let saved = phone.canonicalE164, !saved.isEmpty { return saved == identity }
                 return ModemDeckPhoneIdentity.canonical(phone.displayNumber) == identity
             }
         }
