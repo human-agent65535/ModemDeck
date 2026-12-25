@@ -3360,7 +3360,7 @@ onMounted(() => {
 
 .ip-mode-options input:checked + span {
   color: var(--text);
-  background: var(--surface);
+  background: var(--control-selected);
   box-shadow: var(--elev-1);
 }
 
@@ -3513,7 +3513,7 @@ onMounted(() => {
   left: 3px;
   width: calc((100% - 6px) / 2);
   pointer-events: none;
-  background: var(--surface);
+  background: var(--control-selected);
   border-radius: var(--radius-xs);
   box-shadow: var(--elev-1);
   transition: transform var(--motion-base) var(--ease-standard);
@@ -3899,7 +3899,7 @@ onMounted(() => {
   left: 3px;
   width: calc((100% - 6px) / 2);
   pointer-events: none;
-  background: var(--surface);
+  background: var(--control-selected);
   border-radius: var(--radius-xs);
   box-shadow: var(--elev-1);
   transform: translateX(0);

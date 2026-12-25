@@ -339,16 +339,15 @@ watch(
 .proxy-segmented button {
   min-height: 34px;
   padding: 0 12px;
-  color: var(--muted);
+  color: var(--muted-strong);
   font-size: var(--text-xs);
   font-weight: var(--weight-strong);
-  background: transparent;
   border-radius: var(--radius-xs);
 }
 
 .proxy-segmented button.is-selected {
   color: var(--accent-strong);
-  background: var(--surface);
+  background: var(--control-selected);
   box-shadow: var(--elev-1);
 }
 
