@@ -71,7 +71,14 @@ struct ModemDeckNameForms {
 
     /// The words of a name in plain letters and digits, and each Chinese character as its pinyin.
     static func words(of name: String) -> [Substring] {
-        let spaced = name.unicodeScalars.map { $0.properties.isIdeographic ? " \($0) " : String($0) }.joined()
+        // A syllable begins beside a digit or a letter as well. Among themselves the characters stay together, since the
+        // system knows how one reads in some words: 重庆 is Chongqing.
+        var spaced = "", inChinese = false
+        for scalar in name.unicodeScalars {
+            if scalar.properties.isIdeographic != inChinese { spaced += " " }
+            inChinese = scalar.properties.isIdeographic
+            spaced.unicodeScalars.append(scalar)
+        }
         return plain(spaced.applyingTransform(.mandarinToLatin, reverse: false) ?? spaced)
             .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
     }

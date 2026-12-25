@@ -71,6 +71,10 @@ struct Store { var contacts: [ModemDeckContact], conversations: [ModemDeckMessag
             precondition(ContactsPage(store: store, query: typed).filteredContacts.map(\.displayName) == ["98号 样本"], typed)
         }
 
+        // The system knows how a character reads in some words.
+        let city = Store(contacts: [contact("重庆样本2", ("+1 202 555 0187", nil))], conversations: [])
+        for typed in ["chongqing", "qingyang", "cqyb"] { precondition(ContactsPage(store: city, query: typed).filteredContacts.count == 1, typed) }
+
         // The dialer, as on the Web (web/contract-tests/dial-search.test.mjs).
         let dialed = [
             contact("示例联系人", ("+1 202 555 0101", nil)), contact("John Smith", ("+1 202 555 0177", nil), ("+44 20 7946 0000", nil)),
