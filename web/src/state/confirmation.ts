@@ -28,8 +28,8 @@ let resolveRequest: ((confirmed: boolean) => void) | null = null
 export const confirmationState = readonly(state)
 
 export function requestConfirmation(options: ConfirmationOptions): Promise<boolean> {
-  if (state.request) return Promise.resolve(false)
-
+  // Whoever is asked something else has not agreed to what was asked before.
+  answerConfirmation(false)
   state.request = {
     id: nextID,
     title: options.title,

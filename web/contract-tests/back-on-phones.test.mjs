@@ -361,6 +361,22 @@ test('in a wide window a notification leaves the dialer and a call beside the pa
   assert.deepEqual([uiState.dialerOpen, uiState.callMinimized], [true, false])
 })
 
+test('whoever is asked about going back and presses a notification is asked about that instead', async t => {
+  const app = await openNotified(t, { pages: { settings: Draft } })
+  t.after(() => { text.value = '' })
+  for (const path of ['/messages', '/settings/users']) await app.open(path)
+  text.value = 'half a name'
+  await app.back()
+  await app.pressMessage('meanwhile')
+  assert.ok(confirmationState.request)
+  assert.equal(app.at, '/settings/users')
+  answerConfirmation(true)
+  await settle()
+  assert.match(app.at, /^\/messages\/m_/)
+  await app.back()
+  assert.equal(app.at, '/settings/users')
+})
+
 /** The page of contacts with one of them being edited, in the real editor. */
 async function editContact(t, path, { open = openApp, ...options } = {}) {
   const ContactEditor = await component('ContactEditor', { './OverlayDialog.vue': OverlayDialog })
