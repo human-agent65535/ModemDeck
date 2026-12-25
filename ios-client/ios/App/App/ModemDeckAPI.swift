@@ -47,6 +47,15 @@ enum ModemDeckAPIError: LocalizedError {
         }
     }
 
+    /// This app's own code, for a number that the server cannot read in the country of the line. It refuses one like any
+    /// other fault in a request, but the number is all that people write themselves in a request to call or to send.
+    private static let unreadableNumber = "unreadable_number"
+
+    static func refusingNumber(_ error: Error) -> Error {
+        guard case .server(let status, "invalid_argument", let body) = error as? ModemDeckAPIError else { return error }
+        return ModemDeckAPIError.server(status: status, code: unreadableNumber, body: body)
+    }
+
     /// Why a call failed, told from the code that is kept with it.
     static func callFailure(code: String) -> String {
         knownMessage(code: code) ?? ModemDeckErrorLanguage.text("通话失败", "Call failed")
@@ -83,6 +92,9 @@ enum ModemDeckAPIError: LocalizedError {
             return text("录音暂时不可用。", "Recording isn't available right now.")
         case "invalid_line":
             return text("请选择可用线路。", "Choose an available line.")
+        case unreadableNumber:
+            return text("这条线路认不出这个号码，请加上 + 和国家码，例如 +86…",
+                        "This line can’t read the number. Add + and the country code, such as +86…")
         case "network_rejected":
             return text("移动网络拒绝了此请求。", "The mobile network rejected this request.")
         case "not_supported":
@@ -1507,14 +1519,15 @@ final class ModemDeckAPIClient: Sendable {
             let content: String
         }
         let payload = Payload(requestId: requestID, lineId: lineID, to: to, content: content)
-        let response = try await decode(
-            ModemDeckMessageResponse.self,
-            path: "/api/v1/messages",
-            method: "POST",
-            headers: ["Idempotency-Key": requestID],
-            body: try encoder.encode(payload)
-        )
-        return response.message
+        do {
+            return try await decode(
+                ModemDeckMessageResponse.self,
+                path: "/api/v1/messages",
+                method: "POST",
+                headers: ["Idempotency-Key": requestID],
+                body: try encoder.encode(payload)
+            ).message
+        } catch { throw ModemDeckAPIError.refusingNumber(error) }
     }
 
     func unreadSummary() async throws -> ModemDeckUnreadSummary {
@@ -1739,7 +1752,7 @@ final class ModemDeckAPIClient: Sendable {
         } catch {
             ModemDeckDiagnostics.shared.record(.app, "outgoing_prepare_failed", fields: ["session_id": sessionID,
                 "elapsed_ms": String(Int((ProcessInfo.processInfo.systemUptime - started) * 1000))], error: error)
-            throw error
+            throw ModemDeckAPIError.refusingNumber(error)
         }
     }
 

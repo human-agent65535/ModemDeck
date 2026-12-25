@@ -1492,6 +1492,16 @@ final class CommunicationUXTests: XCTestCase {
         compose.tap()
         XCTAssertTrue(recipient.waitForExistence(timeout: 5))
         XCTAssertEqual(typed(), ["姓名或号码", ""], "It was sent")
+
+        // The line is American, and does not take this for a number.
+        recipient.tap()
+        recipient.typeText("13800138000\n")
+        app.typeText("no country")
+        try await keyboardIsBack(app)
+        app.buttons["发送短信"].tap()
+        XCTAssertTrue(app.staticTexts["这条线路认不出这个号码，请加上 + 和国家码，例如 +86…"].waitForExistence(timeout: 8))
+        XCTAssertEqual(typed(), ["13800138000", "no country"], "It can be corrected")
+        capture("new-message-unreadable-number", app: app)
     }
 
     /// What a test types takes the keyboard of an iPad away for a moment, and a form moves along.

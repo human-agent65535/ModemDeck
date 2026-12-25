@@ -854,6 +854,11 @@ async function fixtureWrite(request, response, pathname) {
       send(response, 409, { code: noted, message: 'This request was already handled', outcome: noted === 'request_failed' ? 'not_sent' : 'unknown' })
       return
     }
+    if (/^1[3-9]\d{9}$/.test(body.to)) {
+      // A Chinese number without its country, which the American line cannot read.
+      send(response, 400, { code: 'invalid_argument', message: 'recipient is not valid for the selected line', outcome: 'not_sent' })
+      return
+    }
     if (text.includes('#fail')) {
       sends.set(body.request_id, 'request_failed')
       send(response, 503, { code: 'communications_unavailable', message: 'The modem rejected the message', outcome: 'not_sent' })

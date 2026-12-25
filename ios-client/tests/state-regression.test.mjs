@@ -141,6 +141,13 @@ test('a message is never sent twice without asking, says what is known about it,
   ], { '// INSERT_API_METHODS': declaration(api, 'func sendOutcomeUnknown(') })
 })
 
+test('a number that the line cannot read is told as such, with what to do', { skip: process.platform !== 'darwin' }, async () => {
+  const api = await readFile(new URL('../ios/App/App/ModemDeckAPI.swift', import.meta.url), 'utf8')
+  await verify('number-refusal-stubs.swift',
+    ['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:'].map(marker => declaration(api, marker)),
+    { '// INSERT_API_METHODS': ['func sendMessage(', 'func prepareCall('].map(marker => declaration(api, marker)).join('\n') })
+})
+
 test('a phone is paired, disconnected and signed out completely, and only when it should be', { skip: process.platform !== 'darwin' }, async () => {
   const [session, api, native] = await Promise.all(['ModemDeckSession', 'ModemDeckAPI', 'ModemDeckNative']
     .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
