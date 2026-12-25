@@ -907,6 +907,8 @@ export default {
     "messageContact": "Nachricht {name}",
     "callBack": "Rufen Sie zurück",
     "message": "Nachricht",
+    "messageReceived": "Nachricht empfangen",
+    "messageSent": "Nachricht gesendet",
     "callDetails": "Anrufdetails",
     "direction": "Richtung",
     "missedCall": "Anruf verpasst",

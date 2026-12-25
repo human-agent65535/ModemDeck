@@ -943,6 +943,8 @@ export default {
     messageContact: 'Message {name}',
     callBack: 'Call back',
     message: 'Message',
+    messageReceived: 'Message received',
+    messageSent: 'Message sent',
     callDetails: 'Call details',
     direction: 'Direction',
     missedCall: 'Missed call',
