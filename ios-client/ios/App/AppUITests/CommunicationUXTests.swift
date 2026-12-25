@@ -22,7 +22,7 @@ final class CommunicationUXTests: XCTestCase {
         return (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    private func launch(configuration: [String: Any] = [:], callSurface: Bool = false, testAudio: Bool = false, waitForActivity: Bool = true, environment: [String: String] = [:]) async throws -> XCUIApplication {
+    private func launch(configuration: [String: Any] = [:], callSurface: Bool = false, testAudio: Bool = false, waitForActivity: Bool = true, environment: [String: String] = [:], arguments: [String] = []) async throws -> XCUIApplication {
         continueAfterFailure = false
         _ = try await fixture("/__uat/reset", body: [:])
         if !configuration.isEmpty {
@@ -35,6 +35,7 @@ final class CommunicationUXTests: XCTestCase {
             "MODEMDECK_UAT_TOKEN": token, "MODEMDECK_UAT_INITIAL_SECTION": "home"
         ]
         app.launchEnvironment.merge(environment) { _, next in next }
+        app.launchArguments = arguments
         if callSurface {
             app.launchEnvironment["MODEMDECK_UAT_CALL_STATE"] = environment["MODEMDECK_UAT_CALL_STATE"] ?? "active"
             app.launchEnvironment["MODEMDECK_UAT_TEST_AUDIO_DYNAMIC"] = "1"
@@ -871,6 +872,39 @@ final class CommunicationUXTests: XCTestCase {
         capture("notification-over-settings", app: app)
     }
 
+    /// The Chinese keyboard confirms letters as they were typed. After that the field still shows what the app has:
+    /// what was sent does not stay in it, as the next message would then start with it.
+    func testComposerFollowsTheAppAfterTheChineseKeyboardConfirmsLetters() async throws {
+        let app = try await launch(configuration: ["bouncedReply": true], arguments: ["-AppleLanguages", "(zh-Hans)"])
+        section(app, "messages").tap()
+        app.buttons["message-\(threadID)"].tap()
+        let empty = app.textFields["短信内容"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 6))
+        empty.tap()
+        func type(_ word: String, confirm: Bool = true) {
+            for letter in word { app.keys[String(letter)].tap() }
+            if confirm { app.keyboards.buttons["确认"].tap() }
+        }
+        // Sent before they are confirmed, the letters must leave the keyboard as well.
+        for (word, confirm) in [("wifi", true), ("vpn", true), ("ok", true), ("wo", false), ("sim", true)] {
+            type(word, confirm: confirm)
+            app.buttons["发送"].tap()
+            XCTAssertTrue(app.staticTexts[word].waitForExistence(timeout: 5), word)
+            XCTAssertTrue(empty.waitForExistence(timeout: 3), "\(word) stays in the field")
+            XCTAssertTrue(app.keyboards.firstMatch.exists)
+        }
+        capture("chinese-keyboard-sent", app: app)
+
+        // A message that did not go out is taken back before what is typed.
+        type("ok")
+        app.staticTexts["退回来的 UAT 短信"].firstMatch.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["编辑"].waitForExistence(timeout: 3))
+        app.buttons["编辑"].tap()
+        let both = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "退回来的 UAT 短信\nok")).firstMatch
+        XCTAssertTrue(both.waitForExistence(timeout: 5), "Otherwise something would be sent that the field does not show")
+        capture("chinese-keyboard-taken-back", app: app)
+    }
+
     /// The offline notice and a collapsed call, together, on a list and on the pages opened from it.
     func testNoticesCoverNothing() async throws {
         let app = try await launch(configuration: ["moreContacts": 30], callSurface: true)
@@ -1453,6 +1487,17 @@ final class CommunicationUXTests: XCTestCase {
         message.tap()
         XCTAssertTrue(app.staticTexts["发送线路"].waitForExistence(timeout: 5), "A new peer shows the sending line")
         capture("direct-message-new-peer", app: app)
+
+        // Once a message is sent, the page becomes the conversation, and the next one is typed without a tap.
+        let composer = app.textFields["短信内容"]
+        composer.tap()
+        composer.typeText("first")
+        app.buttons["发送"].tap()
+        XCTAssertTrue(app.staticTexts["发送线路"].waitForNonExistence(timeout: 5))
+        app.typeText("second")
+        let typed = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "second")).firstMatch
+        XCTAssertTrue(typed.waitForExistence(timeout: 5))
+        capture("direct-message-goes-on", app: app)
 
         app = try await launch()
         section(app, "contacts").tap()

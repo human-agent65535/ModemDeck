@@ -503,8 +503,9 @@ test('native app targets iOS 26 and supports expanding message composers', async
   // The project, the app and its UI tests, in both configurations.
   assert.equal((project.match(/IPHONEOS_DEPLOYMENT_TARGET = 26\.0;/g) || []).length, 6)
   assert.doesNotMatch(project, /IPHONEOS_DEPLOYMENT_TARGET = (?!26\.0;)/)
-  assert.ok((communication.match(/axis: \.vertical/g) || []).length >= 2)
-  assert.ok((communication.match(/\.lineLimit\(1\.\.\.5\)/g) || []).length >= 2)
+  // A conversation and a number written to for the first time share the one composer.
+  assert.match(communication, /struct ModemDeckMessageComposer[\s\S]*axis: \.vertical\)[\s\S]*?\.lineLimit\(1\.\.\.5\)/)
+  assert.equal((communication.match(/ModemDeckMessageComposer\(/g) || []).length, 2)
 })
 
 test('native tabs retain an independent NavigationStack per module', async () => {
@@ -834,7 +835,7 @@ test('unresolved native writes retain one operation identity across ambiguous re
   assert.match(api, /status == 408 \|\| status == 409 \|\| status == 425/)
   // The SMS request belongs to one unconfirmed message in the stored outbox, not to its
   // text: a retry repeats it, while the same words sent later are a new SMS.
-  assert.match(session, /@Published var text = "" \{\s*didSet \{\s*revision \+= 1[\s\S]*?if text != oldValue \{ sendAttempt = ModemDeckOutgoingMessage\.newAttempt\(\) \}/)
+  assert.match(session, /@Published var text = "" \{[\s\S]*?didSet \{ if text != oldValue \{ sendAttempt = ModemDeckOutgoingMessage\.newAttempt\(\) \}/)
   assert.match(communication, /let attempt = draft\.sendAttempt[\s\S]*store\.send\(value, attempt: attempt\)/)
   // A selection larger than the server's batch limit is split in the API, not in a view.
   assert.match(api, /static let batchLimit = 100/)

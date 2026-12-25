@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -1337,6 +1338,7 @@ struct ModemDeckDirectMessageView: View {
     /// What is typed here before the number has a conversation. It is kept like a conversation's own draft.
     @ObservedObject private var draft: ModemDeckMessageDraft
     @State private var sending = false
+    @FocusState private var composerFocused: Bool
     @State private var thread: ModemDeckMessageThread?
     @State private var sentMessages: [ModemDeckMessage] = []
 
@@ -1366,16 +1368,19 @@ struct ModemDeckDirectMessageView: View {
     }
 
     var body: some View {
-        if let thread {
-            // An existing or newly created thread replaces the composer so history and delivery are visible.
-            ModemDeckConversationView(
-                thread: thread,
-                controller: controller,
-                contact: messagesStore.contacts.modemDeckContact(id: thread.contactId, number: thread.peer),
-                onChanged: { Task { await messagesStore.load() } }
-            )
-        } else {
-            composeView
+        ZStack {
+            // An existing or newly created thread replaces this page so history and delivery are visible. The
+            // keyboard stays up when the field that has it goes only after the conversation's field took it.
+            if thread == nil || composerFocused { composeView }
+            if let thread {
+                ModemDeckConversationView(
+                    thread: thread,
+                    controller: controller,
+                    contact: messagesStore.contacts.modemDeckContact(id: thread.contactId, number: thread.peer),
+                    continuesTyping: composerFocused,
+                    onChanged: { Task { await messagesStore.load() } }
+                )
+            }
         }
     }
 
@@ -1415,6 +1420,7 @@ struct ModemDeckDirectMessageView: View {
                                 {
                                     draft.takeBack(outgoing.content)
                                     pendingSends.discard(outgoing.id)
+                                    composerFocused = true
                                 }
                             },
                             onDiscard: outgoing.map { outgoing in { pendingSends.discard(outgoing.id) } }
@@ -1435,6 +1441,7 @@ struct ModemDeckDirectMessageView: View {
                 }
                 .padding(.horizontal, ModemDeckSpacing.md)
                 .padding(.vertical, 6)
+                .frame(maxWidth: ModemDeckLayout.readableContentWidth)
                 .frame(maxWidth: .infinity)
                 .background(Color.mdSurface)
                 .overlay(alignment: .top) { Rectangle().fill(Color.mdBorder).frame(height: 1) }
@@ -1443,7 +1450,10 @@ struct ModemDeckDirectMessageView: View {
             if modemDeckOneWaySender(number) {
                 ModemDeckOneWaySenderNotice(controller: controller)
             } else {
-                composer
+                ModemDeckMessageComposer(
+                    controller: controller, draft: draft, focused: $composerFocused,
+                    sending: sending, hasLine: defaultLine != nil, send: send
+                )
             }
         }
         .background(Color.mdBackground)
@@ -1469,36 +1479,9 @@ struct ModemDeckDirectMessageView: View {
         guard thread == nil, let target else { return }
         let reply = messagesStore.draft(for: target.id)
         let handedOff = modemDeckHandOffDirectDraft(typed: draft.text, conversationDraft: reply.text)
-        if handedOff != reply.text { reply.text = handedOff }
-        draft.text = ""
+        if handedOff != reply.text { reply.write(handedOff) }
+        draft.write("")
         thread = target
-    }
-
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField(
-                controller.text("短信内容", "Message"),
-                text: $draft.text,
-                axis: .vertical
-            )
-                .lineLimit(1...5)
-                .padding(.horizontal, ModemDeckSpacing.sm)
-                .frame(minHeight: ModemDeckLayout.detailActionHeight)
-                .background(Color.mdSurfaceHover)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            Button { send() } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 32))
-                    .foregroundColor(.mdAccent)
-            }
-            .disabled(
-                draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                    sending || defaultLine == nil || !controller.isOnline
-            )
-        }
-        .padding(ModemDeckSpacing.sm)
-        .background(Color.mdSurface)
-        .overlay(alignment: .top) { Rectangle().fill(Color.mdBorder).frame(height: 1) }
     }
 
     private var unconfirmed: [ModemDeckOutgoingMessage] {
@@ -1512,7 +1495,7 @@ struct ModemDeckDirectMessageView: View {
         guard !message.isEmpty else { return }
         // The text moves into a sending bubble at once, as in a conversation; a failure
         // stays on that bubble with retry.
-        draft.text = ""
+        draft.write("")
         deliver(message, attempt: ModemDeckOutgoingMessage.newAttempt(), lineID: line.id)
     }
 
@@ -2296,6 +2279,7 @@ struct ModemDeckConversationView: View {
     @ObservedObject private var callController: ModemDeckCallController
     let contact: ModemDeckContact?
     let showsBackButton: Bool
+    let continuesTyping: Bool
     let onChanged: () -> Void
     let onDeleted: (String) -> Void
     @StateObject private var store: ModemDeckConversationStore
@@ -2324,6 +2308,7 @@ struct ModemDeckConversationView: View {
         controller: ModemDeckSessionController,
         contact: ModemDeckContact? = nil,
         showsBackButton: Bool = true,
+        continuesTyping: Bool = false,
         onChanged: @escaping () -> Void = {},
         onDeleted: @escaping (String) -> Void = { _ in }
     ) {
@@ -2332,6 +2317,7 @@ struct ModemDeckConversationView: View {
         _callController = ObservedObject(wrappedValue: controller.callController)
         self.contact = contact
         self.showsBackButton = showsBackButton
+        self.continuesTyping = continuesTyping
         self.onChanged = onChanged
         self.onDeleted = onDeleted
         _draft = StateObject(wrappedValue: controller.messagesStore.draft(for: thread.id))
@@ -2398,64 +2384,25 @@ struct ModemDeckConversationView: View {
             if oneWaySender {
                 ModemDeckOneWaySenderNotice(controller: controller)
             } else {
-                let canSend = !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-                    !store.sending && controller.isOnline
-                // Chat-style composer: the send button lives inside the rounded field.
-                HStack(alignment: .bottom, spacing: 6) {
-                    TextField(
-                        controller.text("短信内容", "Message"),
-                        text: $draft.text,
-                        axis: .vertical
-                    )
-                        .focused($composerFocused)
-                        .lineLimit(1...5)
-                        .padding(.leading, 14)
-                        .padding(.vertical, 9)
-                    Button {
-                        let value = draft.text
-                        let revision = draft.revision
-                        let attempt = draft.sendAttempt
-                        // The text moves into a sending bubble at once, as in Messages; a failure
-                        // stays on that bubble with retry instead of returning to the composer.
-                        draft.clear(ifRevision: revision)
+                ModemDeckMessageComposer(
+                    controller: controller, draft: draft, focused: $composerFocused, sending: store.sending
+                ) {
+                    let value = draft.text
+                    let attempt = draft.sendAttempt
+                    // The text moves into a sending bubble at once, as in Messages; a failure
+                    // stays on that bubble with retry instead of returning to the composer.
+                    draft.write("")
+                    scrollToBottom()
+                    Task {
+                        _ = await store.send(value, attempt: attempt)
                         scrollToBottom()
-                        Task {
-                            _ = await store.send(value, attempt: attempt)
-                            scrollToBottom()
-                        }
-                    } label: {
-                        Group {
-                            if store.sending {
-                                ProgressView().frame(width: ModemDeckLayout.smallIconTileSize, height: ModemDeckLayout.smallIconTileSize)
-                            } else {
-                                Image(systemName: "arrow.up.circle.fill")
-                                    .font(.system(size: 30))
-                                    .foregroundColor(canSend ? .mdAccent : .mdFaint)
-                            }
-                        }
-                        .frame(width: 44, height: 40)
-                        .contentShape(Rectangle())
                     }
-                    .disabled(!canSend)
-                    .accessibilityLabel(controller.text("发送", "Send"))
                 }
-                .frame(minHeight: 40)
-                .background(Color.mdSurface)
-                .clipShape(RoundedRectangle.modemDeck(ModemDeckRadius.large))
-                .overlay(
-                    RoundedRectangle.modemDeck(ModemDeckRadius.large)
-                        .stroke(Color.mdBorder, lineWidth: ModemDeckStroke.regular)
-                )
-                .padding(.horizontal, ModemDeckSpacing.sm)
-                .padding(.vertical, ModemDeckSpacing.xs)
-                .frame(maxWidth: ModemDeckLayout.readableContentWidth)
-                .frame(maxWidth: .infinity)
-                .background(.bar)
-                .overlay(alignment: .top) { ModemDeckHairline() }
             }
         }
         .background(Color.mdBackground)
         .modemDeckImmersiveScreen(showsBackButton)
+        .onAppear { if continuesTyping { composerFocused = true } }
         .task {
             await store.load()
             initialLoadFinished = true
@@ -2847,6 +2794,87 @@ struct ModemDeckConversationView: View {
                 mutationBusy = false
             }
         }
+    }
+}
+
+/// Once a Chinese keyboard has confirmed letters as they were typed, the SwiftUI field ignores what its text is set
+/// to (seen on iOS 27.3), and what was sent stays in it. So what the app writes is set in the field itself as well.
+private struct ModemDeckDraftWriter: UIViewRepresentable {
+    let draft: ModemDeckMessageDraft
+
+    final class Coordinator { var written: AnyCancellable? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        context.coordinator.written = draft.written.sink { [weak view] text in
+            guard let view else { return }
+            Self.field(beside: view)?.text = text
+        }
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    private static func field(beside view: UIView) -> UITextView? {
+        func field(in view: UIView) -> UITextView? {
+            view as? UITextView ?? view.subviews.lazy.compactMap(field).first
+        }
+        return sequence(first: view, next: \.superview).lazy.compactMap(field).first
+    }
+}
+
+/// Where a message is written, the same in a conversation and to a number without one: the send button
+/// lives inside the rounded field.
+private struct ModemDeckMessageComposer: View {
+    @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject var draft: ModemDeckMessageDraft
+    let focused: FocusState<Bool>.Binding
+    let sending: Bool
+    var hasLine = true
+    let send: () -> Void
+
+    private var canSend: Bool {
+        !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending && hasLine && controller.isOnline
+    }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            TextField(controller.text("短信内容", "Message"), text: $draft.text, axis: .vertical)
+                .background(ModemDeckDraftWriter(draft: draft))
+                .focused(focused)
+                .lineLimit(1...5)
+                .padding(.leading, 14)
+                .padding(.vertical, 9)
+            Button(action: send) {
+                Group {
+                    if sending {
+                        ProgressView().frame(width: ModemDeckLayout.smallIconTileSize, height: ModemDeckLayout.smallIconTileSize)
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 30))
+                            .foregroundColor(canSend ? .mdAccent : .mdFaint)
+                    }
+                }
+                .frame(width: 44, height: 40)
+                .contentShape(Rectangle())
+            }
+            .disabled(!canSend)
+            .accessibilityLabel(controller.text("发送", "Send"))
+        }
+        .frame(minHeight: 40)
+        .background(Color.mdSurface)
+        .clipShape(RoundedRectangle.modemDeck(ModemDeckRadius.large))
+        .overlay(
+            RoundedRectangle.modemDeck(ModemDeckRadius.large)
+                .stroke(Color.mdBorder, lineWidth: ModemDeckStroke.regular)
+        )
+        .padding(.horizontal, ModemDeckSpacing.sm)
+        .padding(.vertical, ModemDeckSpacing.xs)
+        .frame(maxWidth: ModemDeckLayout.readableContentWidth)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .top) { ModemDeckHairline() }
     }
 }
 

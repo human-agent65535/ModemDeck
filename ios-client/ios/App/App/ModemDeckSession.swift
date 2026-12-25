@@ -1812,24 +1812,24 @@ func modemDeckHandOffDirectDraft(typed: String, conversationDraft: String) -> St
 
 final class ModemDeckMessageDraft: ObservableObject {
     @Published var text = "" {
-        didSet {
-            revision += 1
-            // Bindings can rewrite the same text; only a real edit is a new SMS.
-            if text != oldValue { sendAttempt = ModemDeckOutgoingMessage.newAttempt() }
-        }
+        // Bindings can rewrite the same text; only a real edit is a new SMS.
+        didSet { if text != oldValue { sendAttempt = ModemDeckOutgoingMessage.newAttempt() } }
     }
-    private(set) var revision = 0
+    /// What the app wrote itself, for the field that shows the draft.
+    let written = PassthroughSubject<String, Never>()
     /// Stays the same until the text changes, so resending an unedited draft
     /// retries the same SMS instead of sending another one.
     private(set) var sendAttempt = ModemDeckOutgoingMessage.newAttempt()
 
-    func clear(ifRevision expected: Int) {
-        if revision == expected { text = "" }
+    /// Every change that is not typed.
+    func write(_ value: String) {
+        text = value
+        written.send(value)
     }
 
     /// A message that did not go out is written again here, before what was typed since.
     func takeBack(_ content: String) {
-        text = modemDeckHandOffDirectDraft(typed: text, conversationDraft: content)
+        write(modemDeckHandOffDirectDraft(typed: text, conversationDraft: content))
     }
 }
 
