@@ -1205,7 +1205,8 @@ struct ModemDeckCallsView: View {
             selectAll: { selectedIDs.modemDeckToggleAll(groups.map(\.id)) },
             done: endCallSelection
         ) {
-            // What is for one row only stays in place and is disabled for several, so the bar never reflows.
+            // What is for one row only stays in place and is disabled for several, so the bar never reflows. Five buttons are
+            // as many as fit beside a detail on an iPad (54 pt each, iPadOS 27.3), so the rest is under "More".
             let call = rows.count == 1 ? rows[0].latest : nil
             ForEach(controller.reachActions(for: call, name: call.map(displayName(for:)) ?? "", navigation: navigation)) { action in
                 ModemDeckBatchActionButton(title: action.title, icon: action.icon, disabled: action.disabled || batchBusy) {
@@ -1213,9 +1214,6 @@ struct ModemDeckCallsView: View {
                     action.perform()
                 }
             }
-            ModemDeckBatchCopyMenu(controller: controller, items: call.map {
-                controller.callCopyItems(name: displayName(for: $0), number: $0.remoteNumber)
-            } ?? [])
             // Read state applies to missed calls; it stays in the bar, disabled for other calls.
             ModemDeckBatchActionButton(
                 title: missed.isEmpty || missedHasUnread
@@ -1224,13 +1222,21 @@ struct ModemDeckCallsView: View {
                 icon: missed.isEmpty || missedHasUnread ? "phone.badge.checkmark" : "phone.badge.waveform",
                 disabled: missed.isEmpty || batchBusy || !controller.isOnline
             ) { mutate(missedHasUnread ? .read : .unread, calls: missed) }
-            ModemDeckBatchActionButton(
-                title: allFavorite
-                    ? controller.text("取消收藏", "Unfavorite")
-                    : controller.text("收藏", "Favorite"),
-                icon: allFavorite ? "star.slash" : "star",
-                disabled: selected.isEmpty || batchBusy || !controller.isOnline
-            ) { mutate(allFavorite ? .unfavorite : .favorite, calls: selected) }
+            Menu {
+                Button {
+                    mutate(allFavorite ? .unfavorite : .favorite, calls: selected)
+                } label: {
+                    Label(allFavorite ? controller.text("取消收藏", "Unfavorite") : controller.text("收藏", "Favorite"),
+                          systemImage: allFavorite ? "star.slash" : "star")
+                }
+                .disabled(!controller.isOnline)
+                ForEach(call.map { controller.callCopyItems(name: displayName(for: $0), number: $0.remoteNumber) } ?? []) { item in
+                    Button { UIPasteboard.general.string = item.value } label: { Label(item.label, systemImage: "doc.on.doc") }
+                }
+            } label: {
+                ModemDeckBatchToolbarLabel(title: controller.text("更多操作", "More Actions"), icon: "ellipsis")
+            }
+            .disabled(selected.isEmpty || batchBusy)
             ModemDeckBatchActionButton(
                 title: controller.text("删除", "Delete"),
                 icon: "trash",
@@ -1383,6 +1389,8 @@ struct ModemDeckAddNumberView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("add-number-\(contact.id)")
                 }
+                .scrollContentBackground(.hidden)
+                .background(Color.mdBackground)
                 .searchable(text: $query, prompt: controller.text("搜索姓名或号码", "Search name or number"))
                 .navigationTitle(controller.text("加入已有联系人", "Add to Existing Contact"))
                 .navigationBarTitleDisplayMode(.inline)
@@ -1392,6 +1400,7 @@ struct ModemDeckAddNumberView: View {
                     }
                 }
             }
+            .tint(.mdAccent)
         }
     }
 }
