@@ -1024,17 +1024,14 @@ onBeforeUnmount(() => {
 
 .dialer-status-slot {
   display: flex;
-  width: 52px;
-  align-items: center;
-  justify-content: flex-start;
+  flex: 0 0 auto;
 }
 
 .dialer-toolbar__title {
-  display: grid;
-  width: 104px;
+  display: flex;
   min-width: 0;
-  grid-template-columns: minmax(0, 52px) 52px;
   align-items: center;
+  gap: var(--space-4);
 }
 
 .dialer-toolbar__title h2 {
