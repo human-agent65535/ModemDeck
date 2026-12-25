@@ -857,6 +857,20 @@ final class CommunicationUXTests: XCTestCase {
         }
     }
 
+    /// Whatever lies over the page, tapping a message notification shows its conversation.
+    func testNotificationShowsItsConversationWhileSettingsAreOpen() async throws {
+        let app = try await launch(environment: ["MODEMDECK_UAT_NOTIFICATION_THREAD": threadID])
+        app.buttons["open-settings"].firstMatch.tap()
+        let done = app.buttons["settings-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        let composer = app.textFields["短信内容"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        XCTAssertTrue(done.waitForNonExistence(timeout: 3) && composer.isHittable, "Settings still cover it")
+        capture("notification-over-settings", app: app)
+    }
+
     /// The offline notice and a collapsed call, together, on a list and on the pages opened from it.
     func testNoticesCoverNothing() async throws {
         let app = try await launch(configuration: ["moreContacts": 30], callSurface: true)

@@ -914,7 +914,7 @@ enum ModemDeckSectionForm: Identifiable {
 
     var id: String {
         switch self {
-        case .newMessage: return "new-message"
+        case .newMessage(let recipient): return "new-message-\(recipient)"
         case .contact(let contact): return "contact-\(contact?.id ?? "")"
         }
     }
@@ -1165,8 +1165,14 @@ private struct ModemDeckWorkspaceShell: View {
             navigation.shownSection = tabSection(controller.selectedSection)
             presentRequestedSettings()
             presentRequestedDialer()
+            presentRequestedMessage()
         }
         .onChange(of: controller.dialRequestRevision) { presentRequestedDialer() }
+        .onChange(of: controller.requestedComposeRecipient) { presentRequestedMessage() }
+        // The conversation itself opens in Messages, as soon as its list has it.
+        .onChange(of: controller.requestedMessageThreadKey) { _, thread in
+            if thread != nil { makeWay() }
+        }
         .onChange(of: controller.selectedSection) { _, section in
             presentRequestedSettings()
             UIApplication.shared.sendAction(
@@ -1264,8 +1270,26 @@ private struct ModemDeckWorkspaceShell: View {
     private func presentRequestedDialer() {
         guard controller.dialRequestRevision != shownDialRequest else { return }
         shownDialRequest = controller.dialRequestRevision
-        showingSettings = false
+        makeWay()
         openDialer()
+    }
+
+    /// Each system request opens New Message once, with the number filled in.
+    private func presentRequestedMessage() {
+        guard let number = controller.requestedComposeRecipient else { return }
+        makeWay()
+        navigation.navigation(for: .messages).form = .newMessage(recipient: number)
+        controller.acceptRequestedCompose()
+    }
+
+    /// What was asked for outside the app, a call, a message or a notification, has to be seen, so whatever
+    /// lies over the page makes way. A new message keeps what is written in it. A contact stays open, as what
+    /// was changed in it would be lost.
+    private func makeWay() {
+        showingSettings = false
+        showingDialer = false
+        let shown = navigation.navigation(for: navigation.shownSection)
+        if case .newMessage = shown.form { shown.form = nil }
     }
 }
 

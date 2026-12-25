@@ -67,6 +67,20 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         privacyShield = shield
     }
 
+    #if DEBUG
+    private var left = false
+
+    func sceneDidEnterBackground(_ scene: UIScene) { left = true }
+
+    /// A UI test cannot tap a notification, so coming back to the app stands for tapping one of this conversation.
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        let environment = ProcessInfo.processInfo.environment
+        guard left, environment["MODEMDECK_UAT_MODE"] == "1",
+              let thread = environment["MODEMDECK_UAT_NOTIFICATION_THREAD"] else { return }
+        ModemDeckPushCoordinator.handleNotificationResponse(["modemdeck_message": ["thread_key": thread]])
+    }
+    #endif
+
     func sceneDidBecomeActive(_ scene: UIScene) {
         privacyShield?.removeFromSuperview()
         privacyShield = nil
