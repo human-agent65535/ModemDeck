@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useUnsavedChangesGuard } from '../composables/useUnsavedChangesGuard'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -68,9 +68,8 @@ const botToken = ref('')
 const saving = ref(false)
 const deleting = ref(false)
 const saveError = ref('')
-/** Which saved version of which bot a test message went out for, and what came of it. */
-const testing = ref('')
-const tested = ref<{ version: string; error: string }>()
+/** What came of the test message of each saved version of a bot, and null until its answer is there. */
+const tests = reactive(new Map<string, { error: string } | null>())
 const searchQuery = ref('')
 const users = ref<UserAccount[]>([])
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
@@ -224,9 +223,8 @@ const savedVersion = computed(() => {
   const unit = selectedUnit.value
   return unit && !creating.value && !formChanged.value ? `${unit.id}:${unit.revision}` : ''
 })
-const testResult = computed(() =>
-  tested.value?.version === savedVersion.value ? tested.value : undefined
-)
+const testResult = computed(() => tests.get(savedVersion.value))
+const testing = computed(() => testResult.value === null)
 // Choosing another entry or leaving Settings asks before an edit is thrown away.
 const confirmDiscardChanges = useUnsavedChangesGuard(
   () => !saving.value && formChanged.value
@@ -424,18 +422,15 @@ async function submit(): Promise<void> {
 
 async function sendTestMessage(): Promise<void> {
   const version = savedVersion.value
-  if (!version || testing.value === version) return
-  testing.value = version
-  tested.value = undefined
+  if (!version || testing.value) return
+  tests.set(version, null)
   let error = ''
   try {
     await gateway.testTelegramUnit(selectedID.value)
   } catch (cause) {
     error = userErrorMessage(cause, t('runtime.requestFailed'))
   }
-  // Another bot may be waiting for its own answer by now.
-  if (testing.value === version) testing.value = ''
-  tested.value = { version, error }
+  tests.set(version, { error })
 }
 
 async function remove(): Promise<void> {
@@ -707,10 +702,10 @@ onMounted(() => {
             <button
               class="secondary-button"
               type="button"
-              :disabled="!savedVersion || testing === savedVersion || saving || deleting"
+              :disabled="!savedVersion || testing || saving || deleting"
               @click="sendTestMessage"
             >
-              <LoaderCircle v-if="testing && testing === savedVersion" class="spin" :size="16" />
+              <LoaderCircle v-if="testing" class="spin" :size="16" />
               <Send v-else :size="16" />
               <span>{{ t('telegram.sendTest') }}</span>
             </button>
