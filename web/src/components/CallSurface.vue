@@ -829,10 +829,13 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
+/* The rings spread this far around the picture; what is above and below keeps clear of them. */
 .call-surface__avatar {
+  --ring-reach: 20px;
+
   position: relative;
   display: inline-grid;
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--ring-reach);
   place-items: center;
 }
 
@@ -845,7 +848,8 @@ onBeforeUnmount(() => {
 
 .call-surface__ring {
   position: absolute;
-  inset: -14px;
+  /* mobile-call-wave enlarges them to 1.18 of this. */
+  inset: calc(50% - (50% + var(--ring-reach)) / 1.18);
   border: 2px solid var(--call-answer);
   border-radius: 50%;
   opacity: 0;
@@ -853,8 +857,11 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
+.call-surface__ring--inner {
+  --ring-reach: 10px;
+}
+
 .call-surface__ring--outer {
-  inset: -28px;
   animation-delay: 320ms;
 }
 
@@ -1233,10 +1240,6 @@ onBeforeUnmount(() => {
     width: 68px;
     height: 68px;
     font-size: var(--text-lg);
-  }
-
-  .call-surface__avatar {
-    margin-bottom: var(--space-2);
   }
 
   .call-surface__timer {
