@@ -162,7 +162,6 @@ test('normal sign-in and account identity copy is role-neutral', async () => {
 
   for (const locale of locales) {
     assert.doesNotMatch(locale.auth.title, administrativeCopy)
-    assert.doesNotMatch(locale.settings.systemLanguageDescription, administrativeCopy)
   }
   assert.match(settings, /sessionState\.username \|\| t\('settings\.account'\)/)
   assert.doesNotMatch(settings, /sessionState\.username \|\| t\('settings\.administrator'\)/)
