@@ -165,121 +165,142 @@ function submit(): void {
     </header>
 
     <form class="editor-form" @submit.prevent="submit">
-      <ContactAvatarPicker
-        v-model="draft.avatar"
-        :name="draft.name"
-        :disabled="saving"
-        @processing="avatarBusy = $event"
-      />
-
-      <label class="field">
-        <span>{{ t('contacts.name') }}</span>
-        <input v-model="draft.name" autocomplete="name" required />
-      </label>
-
-      <label class="contact-favorite-toggle">
-        <span>
-          <Star :size="18" :fill="draft.favorite ? 'currentColor' : 'none'" />
-          <strong>{{ t('contacts.favorite') }}</strong>
-        </span>
-        <input
-          v-model="draft.favorite"
-          class="ui-switch"
-          type="checkbox"
-          role="switch"
+      <div class="editor-form__fields">
+        <ContactAvatarPicker
+          v-model="draft.avatar"
+          :name="draft.name"
+          :disabled="saving"
+          @processing="avatarBusy = $event"
         />
-      </label>
 
-      <fieldset class="phone-fields">
-        <legend>{{ t('contacts.phoneNumbers') }}</legend>
-        <div v-for="(phone, index) in draft.phones" :key="phone.id || index" class="phone-row">
+        <label class="field">
+          <span>{{ t('contacts.name') }}</span>
+          <input v-model="draft.name" autocomplete="name" required />
+        </label>
+
+        <label class="contact-favorite-toggle">
+          <span>
+            <Star :size="18" :fill="draft.favorite ? 'currentColor' : 'none'" />
+            <strong>{{ t('contacts.favorite') }}</strong>
+          </span>
           <input
-            v-model="phone.label"
-            class="phone-row__label"
-            :aria-label="t('contacts.phoneType')"
+            v-model="draft.favorite"
+            class="ui-switch"
+            type="checkbox"
+            role="switch"
           />
-          <div class="phone-row__number">
-            <CountryRegionSelector
-              v-model="phone.region"
-              :regions="preferredPhoneRegions"
-            />
+        </label>
+
+        <fieldset class="phone-fields">
+          <legend>{{ t('contacts.phoneNumbers') }}</legend>
+          <div v-for="(phone, index) in draft.phones" :key="phone.id || index" class="phone-row">
             <input
-              v-model="phone.number"
-              type="tel"
-              autocomplete="tel"
-              :aria-label="t('contacts.phoneNumber')"
-              required
+              v-model="phone.label"
+              class="phone-row__label"
+              :aria-label="t('contacts.phoneType')"
             />
+            <div class="phone-row__number">
+              <CountryRegionSelector
+                v-model="phone.region"
+                :regions="preferredPhoneRegions"
+              />
+              <input
+                v-model="phone.number"
+                type="tel"
+                autocomplete="tel"
+                :aria-label="t('contacts.phoneNumber')"
+                required
+              />
+            </div>
+            <label
+              class="primary-radio"
+              :title="
+                phone.primary
+                  ? t('contacts.primaryNumber')
+                  : t('contacts.makePrimary')
+              "
+            >
+              <input
+                class="ui-radio"
+                type="radio"
+                name="primary-phone"
+                :checked="phone.primary"
+                @change="setPrimary(index)"
+              />
+              <span>{{ t('contacts.primary') }}</span>
+            </label>
+            <button
+              class="icon-button icon-button--quiet"
+              type="button"
+              :title="t('contacts.removeNumber')"
+              :aria-label="t('contacts.removeNumber')"
+              :disabled="draft.phones.length === 1"
+              @click="removePhone(index)"
+            >
+              <Trash2 :size="17" />
+            </button>
           </div>
-          <label
-            class="primary-radio"
-            :title="
-              phone.primary
-                ? t('contacts.primaryNumber')
-                : t('contacts.makePrimary')
-            "
-          >
-            <input
-              class="ui-radio"
-              type="radio"
-              name="primary-phone"
-              :checked="phone.primary"
-              @change="setPrimary(index)"
-            />
-            <span>{{ t('contacts.primary') }}</span>
-          </label>
-          <button
-            class="icon-button icon-button--quiet"
-            type="button"
-            :title="t('contacts.removeNumber')"
-            :aria-label="t('contacts.removeNumber')"
-            :disabled="draft.phones.length === 1"
-            @click="removePhone(index)"
-          >
-            <Trash2 :size="17" />
+          <button class="text-button" type="button" @click="addPhone">
+            <Plus :size="16" />{{ t('contacts.addNumber') }}
+          </button>
+        </fieldset>
+
+        <LineSelector
+          v-if="lines?.length"
+          v-model="draft.preferredLineID"
+          :lines="lines"
+          :label="t('contacts.preferredLine')"
+          include-all
+          all-value=""
+          :all-label="t('contacts.followDefaultLine')"
+          :all-description="t('contacts.followDefaultLineDescription')"
+        />
+
+        <label class="field">
+          <span>{{ t('contacts.notes') }}</span>
+          <textarea v-model="draft.notes" rows="3" />
+        </label>
+      </div>
+
+      <footer class="editor-form__end">
+        <p v-if="error" class="field-error" role="alert">{{ error }}</p>
+        <div class="dialog-actions">
+          <button class="secondary-button" type="button" :disabled="saving" @click="emit('close')">
+            {{ t('common.cancel') }}
+          </button>
+          <button class="primary-button" type="submit" :disabled="!valid || saving">
+            {{ saving ? t('common.saving') : t('common.save') }}
           </button>
         </div>
-        <button class="text-button" type="button" @click="addPhone">
-          <Plus :size="16" />{{ t('contacts.addNumber') }}
-        </button>
-      </fieldset>
-
-      <LineSelector
-        v-if="lines?.length"
-        v-model="draft.preferredLineID"
-        :lines="lines"
-        :label="t('contacts.preferredLine')"
-        include-all
-        all-value=""
-        :all-label="t('contacts.followDefaultLine')"
-        :all-description="t('contacts.followDefaultLineDescription')"
-      />
-
-      <label class="field">
-        <span>{{ t('contacts.notes') }}</span>
-        <textarea v-model="draft.notes" rows="3" />
-      </label>
-
-      <p v-if="error" class="field-error" role="alert">{{ error }}</p>
-      <footer class="dialog-actions">
-        <button class="secondary-button" type="button" :disabled="saving" @click="emit('close')">
-          {{ t('common.cancel') }}
-        </button>
-        <button class="primary-button" type="submit" :disabled="!valid || saving">
-          {{ saving ? t('common.saving') : t('common.save') }}
-        </button>
       </footer>
     </form>
   </OverlayDialog>
 </template>
 
 <style scoped>
+/* The fields scroll where the window is low; how to save them, and why that failed, stays in sight. */
 .editor-form {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.editor-form__fields {
   display: flex;
   flex-direction: column;
   gap: 18px;
   padding: 18px;
   overflow-y: auto;
+}
+
+.editor-form__end {
+  flex: 0 0 auto;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.editor-form__end .field-error {
+  margin: 0 0 var(--space-2);
 }
 
 .phone-fields {
