@@ -16,12 +16,12 @@ const nothing = new Set()
 const openHome = (t, options) => open(t, '/', { dashboard: pages['/'] }, options)
 
 /** A page in the shell, over a server that leaves some requests without an answer for a while. */
-async function open(t, path, pages, { missing, streamOpen = true, fail = noAnswer, role = 'admin' }) {
+async function open(t, path, pages, { missing, streamOpen = true, fail = noAnswer, role = 'admin', ...others }) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const demo = createFixtureGateway()
-  const [device, ...others] = await demo.listDevices()
+  const devices = await demo.listDevices()
   // Only the list of devices knows a module that has no card.
-  demo.listDevices = async () => [device, ...others, { ...device, imei: '860000000000017', sim_inserted: false }]
+  demo.listDevices = async () => [...devices, { ...devices[0], imei: '860000000000017', sim_inserted: false }]
   demo.checkForUpdates = async () => ({
     status: 'up_to_date', current_version: 'v1.9.3', latest_version: 'v1.9.3', checked_at: '2026-12-25T00:00:00Z',
     apply_available: false, hardware_confirmation_required: false
@@ -36,7 +36,7 @@ async function open(t, path, pages, { missing, streamOpen = true, fail = noAnswe
     await state.slow?.(name)
     return state.missing.has(name) ? state.fail() : demo[name](...args)
   }]))
-  const shell = await mountShell(t, path, { streamOpen, role, ...server }, pages)
+  const shell = await mountShell(t, path, { streamOpen, role, ...server, ...others }, pages)
   await settle()
   // Long enough for a whole round of requests, one after the other.
   const seconds = async count => {
@@ -393,6 +393,31 @@ test('the shell says steadily that two parts of a page get no answer, also where
     }
   }
   assert.deepEqual([...said], [`${disconnected} Retry`])
+})
+
+// While the server was gone the history could not be loaded, so the stream brings all of it, thousands of lines.
+test('lines of the log that come together are drawn together', async t => {
+  let stream
+  const page = await open(t, '/settings', { settings: Diagnostics }, {
+    missing: nothing, listDiagnosticLogs: async () => ({ entries: [], oldest_id: 0, newest_id: 0, truncated: false }),
+    subscribeDiagnosticLogs: (_query, handlers) => { stream = handlers; handlers.onOpen(); return () => {} }
+  })
+  const lines = () => page.shell.byClass('log-entry').map(textOf)
+  const drawn = new Set()
+  const arrive = async (...ids) => {
+    for (const id of ids) {
+      stream.onEntry({ id, timestamp: '2026-12-25T00:00:00Z', level: 'info', component: 'http', message: `line ${id}.` })
+      for (let turn = 0; turn < 3; turn += 1) await Promise.resolve()
+      drawn.add(lines().length)
+    }
+    await new Promise(resolve => window.setTimeout(resolve, 150))
+    await settle()
+  }
+  await arrive(...Array.from({ length: 300 }, (_, index) => index + 1))
+  assert.deepEqual([...drawn], [0])
+  assert.equal(lines().length, 300)
+  await arrive(302, 301)
+  assert.deepEqual(lines().slice(-3).map(line => line.match(/line \d+/)[0]), ['line 300', 'line 301', 'line 302'])
 })
 
 test('the state of the system says in its place that it alone failed, and leaves the rest usable', async t => {
