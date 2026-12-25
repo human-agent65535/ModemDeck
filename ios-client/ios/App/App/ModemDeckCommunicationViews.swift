@@ -1412,16 +1412,16 @@ struct ModemDeckDirectMessageView: View {
                             entry: entry,
                             controller: controller,
                             showsDelivery: true,
-                            retry: controller.isOnline && !entry.repeated ? outgoing.map { outgoing in
+                            onRetry: outgoing.map { outgoing in
                                 { deliver(outgoing.content, attempt: outgoing.id, lineID: outgoing.lineID) }
-                            } : nil,
-                            edit: outgoing.map { outgoing in
+                            },
+                            onEdit: outgoing.map { outgoing in
                                 {
                                     draft.takeBack(outgoing.content)
                                     pendingSends.discard(outgoing.id)
                                 }
                             },
-                            discard: outgoing.map { outgoing in { pendingSends.discard(outgoing.id) } }
+                            onDiscard: outgoing.map { outgoing in { pendingSends.discard(outgoing.id) } }
                         )
                     }
                 }
@@ -2662,7 +2662,6 @@ struct ModemDeckConversationView: View {
         _ entry: ModemDeckConversationEntry, joinsPrevious: Bool, joinsNext: Bool, showsDelivery: Bool
     ) -> some View {
         let outgoing = entry.outgoing(in: store.outbox)
-        let unsettled = entry.delivery?.unsettled == true
         ModemDeckMessageBubble(
             entry: entry,
             controller: controller,
@@ -2670,7 +2669,7 @@ struct ModemDeckConversationView: View {
             showsDelivery: showsDelivery,
             joinsPrevious: joinsPrevious,
             joinsNext: joinsNext,
-            retry: unsettled && !entry.repeated && controller.isOnline ? {
+            onRetry: {
                 scrollToBottom()
                 Task {
                     if let outgoing { _ = await store.retry(outgoing) } else {
@@ -2679,13 +2678,13 @@ struct ModemDeckConversationView: View {
                     }
                     scrollToBottom()
                 }
-            } : nil,
-            edit: unsettled ? {
+            },
+            onEdit: {
                 draft.takeBack(entry.content)
                 if let outgoing { store.discard(outgoing) }
                 composerFocused = true
-            } : nil,
-            discard: unsettled ? outgoing.map { outgoing in { store.discard(outgoing) } } : nil
+            },
+            onDiscard: outgoing.map { outgoing in { store.discard(outgoing) } }
         )
     }
 
@@ -2884,12 +2883,16 @@ private struct ModemDeckMessageBubble: View {
     /// Neighbouring bubbles from the same side and day; their facing corners tighten.
     var joinsPrevious = false
     var joinsNext = false
-    /// What can be done about a message that is not known to have gone out.
-    var retry: (() -> Void)?
-    var edit: (() -> Void)?
-    var discard: (() -> Void)?
+    /// How the page does what can be done about a message. Whether it can be done depends on the message.
+    var onRetry: (() -> Void)?
+    var onEdit: (() -> Void)?
+    var onDiscard: (() -> Void)?
     @State private var bubbleSize = CGSize.zero
     @State private var statusHeight: CGFloat = 0
+
+    private var retry: (() -> Void)? { entry.canBeSentAgain && controller.isOnline ? onRetry : nil }
+    private var edit: (() -> Void)? { entry.canBeTakenBack ? onEdit : nil }
+    private var discard: (() -> Void)? { entry.canBeTakenBack ? onDiscard : nil }
 
     private var bubbleShape: UnevenRoundedRectangle {
         let tight: CGFloat = 6
@@ -2906,7 +2909,7 @@ private struct ModemDeckMessageBubble: View {
             )
     }
 
-    private var unsettled: Bool { entry.delivery?.unsettled == true }
+    private var unsettled: Bool { entry.canBeTakenBack }
 
     private var status: String? {
         guard let delivery = entry.delivery, showsDelivery || unsettled || delivery == .sending else { return nil }
