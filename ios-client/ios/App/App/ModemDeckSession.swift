@@ -1518,7 +1518,7 @@ final class ModemDeckIncomingCallModeStore: ObservableObject {
     @Published private(set) var settings: ModemDeckGlobalCallSettings?
     @Published private(set) var saving = false
 
-    /// Each line's own policy, by line ID. A line whose policy could not be read
+    /// Each line's own policy, by line ID. A line whose policy could never be read
     /// has no entry; `linePoliciesLoaded` tells that apart from not read yet.
     @Published private(set) var linePolicies: [String: ModemDeckLineIncomingCalls] = [:]
     @Published private(set) var linePoliciesLoaded = false
@@ -1550,16 +1550,18 @@ final class ModemDeckIncomingCallModeStore: ObservableObject {
 
     func loadLinePolicies(lineIDs: [String]) async {
         let scope = scope
-        var loaded: [String: ModemDeckLineIncomingCalls] = [:]
+        var read: [String: ModemDeckLineIncomingCalls] = [:]
         for lineID in lineIDs {
-            do { loaded[lineID] = try await api.lineIncomingCalls(lineID: lineID) } catch {
+            do { read[lineID] = try await api.lineIncomingCalls(lineID: lineID) } catch {
                 ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
             }
         }
         guard scope == self.scope, !Task.isCancelled else { return }
-        // A save in flight owns its line: its answer is newer than this read.
-        if let savingLineID, let current = linePolicies[savingLineID] { loaded[savingLineID] = current }
-        linePolicies = loaded
+        // A line that could not be read keeps what is known, and so does one that was changed since it was read.
+        linePolicies = lineIDs.reduce(into: [:]) { policies, lineID in
+            let known = linePolicies[lineID], read = read[lineID]
+            policies[lineID] = (known?.revision ?? 0) > (read?.revision ?? 0) ? known : read
+        }
         linePoliciesLoaded = true
     }
 
@@ -1586,8 +1588,8 @@ final class ModemDeckIncomingCallModeStore: ObservableObject {
     func load() async throws {
         let scope = scope
         let loaded = try await api.callSettings()
-        // A save in flight already shows the user's choice; its answer is newer.
-        guard scope == self.scope, !saving else { return }
+        // A save in flight already shows the user's choice, and one that ended since is newer than this read.
+        guard scope == self.scope, !saving, loaded.revision >= (settings?.revision ?? 0) else { return }
         settings = loaded
     }
 
@@ -1906,7 +1908,7 @@ final class ModemDeckMessagesStore: ObservableObject {
         $threads.combineLatest(pendingSends.$messages)
             .map { threads, outbox in threads.ending(with: outbox) }
             .assign(to: &$conversations)
-        pendingSends.newestMessageID = { [weak self] in self?.threads.map(\.lastMessageId).max() }
+        pendingSends.newestMessageID = { [weak self] in self?.threads.map(\.lastMessageId).max() ?? 0 }
         pendingSends.onSettled = newMessages.settled
     }
 
@@ -1982,6 +1984,7 @@ final class ModemDeckMessagesStore: ObservableObject {
             if action == .delete {
                 drafts.removeValue(forKey: thread.id)
                 api.cacheMessages([], lineID: thread.lineId, peer: thread.peer)
+                pendingSends.messages(lineID: thread.lineId, peer: thread.peer).forEach { pendingSends.discard($0.id) }
                 return nil
             }
             return thread.applying(action)
@@ -2180,7 +2183,7 @@ final class ModemDeckMessageOutbox: ObservableObject {
     /// Called with the peer of each SMS the server confirms, so the system can
     /// offer this app for that contact.
     private let onDelivered: (String) -> Void
-    var newestMessageID: () -> Int64? = { nil }
+    var newestMessageID: () -> Int64 = { 0 }
     /// Called with the attempt of each SMS that needs nothing more: the server confirmed it, or the user
     /// deleted it or took it back to write it again.
     var onSettled: (String) -> Void = { _ in }
@@ -2218,7 +2221,7 @@ final class ModemDeckMessageOutbox: ObservableObject {
         let scope = scope
         var outgoing = ModemDeckOutgoingMessage(
             id: attempt, requestID: attempt, lineID: lineID, peer: peer, content: content, state: .sending,
-            mayHaveBeenSent: false, triedAt: Date(), after: [newest, newestMessageID()].compactMap { $0 }.max()
+            mayHaveBeenSent: false, triedAt: Date(), after: max(newest ?? 0, newestMessageID())
         )
         if let known = messages.first(where: { $0.id == attempt }) {
             // A request ID stands for one exact SMS; anything else under it is a different one.

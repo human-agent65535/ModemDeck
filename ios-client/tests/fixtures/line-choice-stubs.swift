@@ -23,6 +23,7 @@ struct ModemDeckContact { let preferredLineId: String? }
 }
 @MainActor final class DirectMessage {
     let controller: Controller, preferredLineID: String?
+    var usedLineID = ""
     init(_ controller: Controller, preferredLineID: String?) { self.controller = controller; self.preferredLineID = preferredLineID }
     // INSERT_DIRECT_MESSAGE_METHODS
 }
@@ -88,7 +89,7 @@ struct ModemDeckContact { let preferredLineId: String? }
         // A contact that follows the default line, which is not the first one.
         let follows = App(default: "B"), calls = follows.controller.callController
         precondition(follows.dialer.selectedLine?.id == "B", "the dialer proposes the default line")
-        precondition(DirectMessage(follows.controller, preferredLineID: "").defaultLine?.id == "B")
+        precondition(DirectMessage(follows.controller, preferredLineID: "").line?.id == "B")
         await follows.controller.startCall(lineID: "", number: "0366667777", displayName: "")
         precondition(calls.started == ["0366667777 from B"])
         follows.set(["A": .works, "B": .doesNotAnswer])
@@ -99,9 +100,26 @@ struct ModemDeckContact { let preferredLineId: String? }
         // "Send Message" in the dialer goes out from the line picked there.
         let writes = App()
         writes.dialer.matchedContact = ModemDeckContact(preferredLineId: "A")
-        precondition(DirectMessage(writes.controller, preferredLineID: writes.dialer.messageLineID).defaultLine?.id == "A")
+        precondition(DirectMessage(writes.controller, preferredLineID: writes.dialer.messageLineID).line?.id == "A")
         writes.dialer.draft.selectedLineID = "B"; writes.dialer.draft.lineSelectionOverridden = true
-        precondition(DirectMessage(writes.controller, preferredLineID: writes.dialer.messageLineID).defaultLine?.id == "B")
+        precondition(DirectMessage(writes.controller, preferredLineID: writes.dialer.messageLineID).line?.id == "B")
+
+        // A message to the other side of a call, or one that was not sent, belongs to line B.
+        for trouble in [App.Line.doesNotAnswer, .unplugged] {
+            let app = App(), page = DirectMessage(app.controller, preferredLineID: "B")
+            precondition(page.line?.id == "B" && page.lineReady)
+            app.set(["A": .works, "B": trouble])
+            precondition(page.line?.id == "B" && !page.lineReady, "the page keeps its line, and nothing goes out from another SIM")
+            app.set(["A": trouble, "B": trouble])
+            precondition(page.line?.id == "B" && !page.lineReady)
+        }
+        let removed = DirectMessage(App().controller, preferredLineID: "a line the account no longer has")
+        precondition(removed.line?.id == "A" && removed.lineReady)
+        // Opened for no line in particular, it sends from the default one, which fails there and then.
+        let fails = App(), sends = DirectMessage(fails.controller, preferredLineID: "")
+        sends.usedLineID = sends.line!.id
+        fails.set(["A": .doesNotAnswer, "B": .works])
+        precondition(sends.line?.id == "A" && !sends.lineReady, "what was not sent stays on the page")
 
         // Nobody chose a default line.
         let any = App(default: "")

@@ -180,6 +180,11 @@ enum ModemDeckDateText {
         await earlierUnplugged.tapSend(while: .unplugged)
         precondition(earlierUnplugged.bubble == .failed)
 
+        // The very first message did not go out, and later the other side writes. It does not stay the last one for good.
+        let first = Phone()
+        await first.tapSend(while: .unplugged)
+        precondition(reads([listed(1, "a", incoming: true)], first.outbox.messages) == ["hello:failed", "a:"])
+
         // The app was closed while a message was on its way.
         let killed = Phone()
         killed.api.stored = Data(#"[{"id":"a","requestID":"a","lineID":"line","peer":"+8613000000102","content":"hello","state":{"sending":{}},"mayHaveBeenSent":false}]"#.utf8)

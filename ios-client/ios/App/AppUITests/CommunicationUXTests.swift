@@ -829,6 +829,31 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["选择对话"].waitForExistence(timeout: 3))
         capture("deleted-conversation", app: app)
 
+        // One that only this app has, until a message is sent from the page beside the list.
+        section(app, "calls").tap()
+        app.buttons["call-uat-call-missed"].tap()
+        contentButton(app, "短信").tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("first #fail")
+        app.buttons["发送"].tap()
+        backButton(app).tap()
+        section(app, "messages").tap()
+        func begun(_ text: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'message-' AND label CONTAINS %@", text)).firstMatch
+        }
+        XCTAssertTrue(begun("first #fail").waitForExistence(timeout: 5))
+        begun("first #fail").tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("second")
+        app.buttons["发送"].tap()
+        XCTAssertTrue(begun("second").waitForExistence(timeout: 6))
+        XCTAssertTrue(begun("second").isSelected, "The list shows what is open")
+        capture("begun-conversation", app: app)
+        delete(begun("second"))
+        XCTAssertTrue(app.staticTexts["选择对话"].waitForExistence(timeout: 3))
+
         section(app, "contacts").tap()
         let contact = app.buttons["contact-uat-contact-example"]
         XCTAssertTrue(contact.waitForExistence(timeout: 5))
@@ -1231,7 +1256,9 @@ final class CommunicationUXTests: XCTestCase {
     /// iPadOS floats a number pad over a phone number field, and the first tap beside the pad only closes it.
     private func closeNumberPad(_ app: XCUIApplication) {
         let beside = app.otherElements["PopoverDismissRegion"].firstMatch
-        if beside.waitForExistence(timeout: UIDevice.current.userInterfaceIdiom == .pad ? 2 : 0) { beside.tap() }
+        guard beside.waitForExistence(timeout: UIDevice.current.userInterfaceIdiom == .pad ? 2 : 0) else { return }
+        beside.tap()
+        XCTAssertTrue(beside.waitForNonExistence(timeout: 3))
     }
 
     func testContactBatchDeleteKeepsItsOriginalSelection() async throws {
@@ -1513,13 +1540,27 @@ final class CommunicationUXTests: XCTestCase {
         section(app, "calls").tap()
         message.tap()
         composer.tap()
-        composer.typeText("first")
+        composer.typeText("first #fail")
+        app.buttons["发送"].tap()
+        XCTAssertTrue(unsent.waitForExistence(timeout: 5))
+        composer.typeText("second")
         app.buttons["发送"].tap()
         XCTAssertTrue(app.staticTexts["发送线路"].waitForNonExistence(timeout: 5))
-        app.typeText("second")
-        let typed = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "second")).firstMatch
+        app.typeText("third")
+        let typed = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "third")).firstMatch
         XCTAssertTrue(typed.waitForExistence(timeout: 5))
         capture("direct-message-goes-on", app: app)
+
+        // Deleted, the conversation takes along what was never sent in it.
+        backButton(app).tap()
+        section(app, "messages").tap()
+        let sent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'message-' AND label CONTAINS %@", "second")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 5))
+        sent.swipeLeft()
+        app.buttons["删除"].firstMatch.tap()
+        app.alerts.buttons["删除"].tap()
+        XCTAssertTrue(sent.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(row.waitForExistence(timeout: 2), "It must not come back as one that only this app has")
 
         app = try await launch()
         section(app, "contacts").tap()

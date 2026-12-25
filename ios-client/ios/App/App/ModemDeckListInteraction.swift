@@ -139,10 +139,7 @@ struct ModemDeckRouteContent: View {
 }
 
 extension ModemDeckMessageThread {
-    private var unlistedRoute: ModemDeckRoute { .writeTo(number: peer, contactID: nil, lineID: lineId) }
-    var route: ModemDeckRoute { listed ? .message(id) : unlistedRoute }
-    /// The page opened before its first message was sent goes on to show the conversation.
-    func isOpen(in selection: ModemDeckRoute?) -> Bool { selection == route || selection == unlistedRoute }
+    var route: ModemDeckRoute { listed ? .message(id) : .writeTo(number: peer, contactID: nil, lineID: lineId) }
 }
 
 struct ModemDeckContextAction: Identifiable {
