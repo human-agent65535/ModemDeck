@@ -32,7 +32,7 @@ export default {
     "setup_code_not_configured": "この ModemDeck にはセットアップコードが設定されていません。インストーラーを再実行してから、もう一度お試しください。",
     "telegram_token_invalid": "この token は Telegram に認識されません。{'@'}BotFather からもう一度コピーしてください。",
     "telegram_chat_not_started": "Bot はこのチャットに送信できません。Telegram で Bot を開いて「開始」を押すか、ブロックを解除してください。グループの場合は先に Bot を追加してください。",
-    "telegram_chat_not_found": "Telegram にこのチャットが見つかりません。Chat ID を確認してください。まだ Bot を使っていない場合は、Telegram で Bot を開いて「開始」を押してください。",
+    "telegram_chat_not_found": "Telegram にこのチャットが見つかりません。まず Telegram でボットを開いて「開始」を一度押し、それから Chat ID を確認してください。",
     "telegram_unreachable": "Telegram に接続できません。しばらくしてからやり直してください。"
   },
   callTest: {

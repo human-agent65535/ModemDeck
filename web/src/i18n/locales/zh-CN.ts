@@ -32,7 +32,7 @@ export default {
     setup_code_not_configured: '此 ModemDeck 未配置设置码。请重新运行安装程序后再试。',
     telegram_token_invalid: 'Telegram 不认这个 token，去 {\'@\'}BotFather 重新复制一次。',
     telegram_chat_not_started: 'Bot 不能往这个聊天里发。先在 Telegram 里打开它，点“开始”，屏蔽过就解除；发到群里要先把它拉进群。',
-    telegram_chat_not_found: 'Telegram 找不到这个聊天。检查 Chat ID；还没用过这个 Bot 的话，先在 Telegram 里打开它，点“开始”。',
+    telegram_chat_not_found: 'Telegram 找不到这个聊天。先在 Telegram 里打开这个 Bot，点一次“开始”，再核对 Chat ID。',
     telegram_unreachable: '连不上 Telegram，过一会儿再试。'
   },
   callTest: {

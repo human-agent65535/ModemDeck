@@ -32,7 +32,7 @@ export default {
     "setup_code_not_configured": "Este ModemDeck no tiene un código de configuración. Vuelva a ejecutar el instalador e inténtelo de nuevo.",
     "telegram_token_invalid": "Telegram no acepta este token. Cópialo de nuevo desde {'@'}BotFather.",
     "telegram_chat_not_started": "El bot no puede escribir en este chat. Ábrelo en Telegram y pulsa Iniciar, o desbloquéalo. Si es un grupo, añádelo antes.",
-    "telegram_chat_not_found": "Telegram no encuentra este chat. Revisa el Chat ID. Si aún no has usado el bot, ábrelo en Telegram y pulsa Iniciar.",
+    "telegram_chat_not_found": "Telegram no encuentra este chat. Primero abre el bot en Telegram y pulsa Iniciar una vez; luego revisa el Chat ID.",
     "telegram_unreachable": "No se puede conectar con Telegram. Inténtalo en unos minutos."
   },
   callTest: {

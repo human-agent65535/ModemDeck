@@ -32,7 +32,7 @@ export default {
     "setup_code_not_configured": "ModemDeck này chưa được cấu hình mã thiết lập. Hãy chạy lại trình cài đặt rồi thử lại.",
     "telegram_token_invalid": "Telegram không chấp nhận token này. Hãy sao chép lại từ {'@'}BotFather.",
     "telegram_chat_not_started": "Bot không thể gửi vào cuộc trò chuyện này. Hãy mở bot trong Telegram và bấm Bắt đầu, hoặc bỏ chặn bot. Với nhóm, hãy thêm bot vào nhóm trước.",
-    "telegram_chat_not_found": "Telegram không tìm thấy cuộc trò chuyện này. Hãy kiểm tra Chat ID. Nếu chưa dùng bot, hãy mở bot trong Telegram và bấm Bắt đầu.",
+    "telegram_chat_not_found": "Telegram không tìm thấy cuộc trò chuyện này. Hãy mở bot trong Telegram và bấm Bắt đầu một lần, rồi kiểm tra lại Chat ID.",
     "telegram_unreachable": "Không kết nối được với Telegram. Hãy thử lại sau ít phút."
   },
   callTest: {

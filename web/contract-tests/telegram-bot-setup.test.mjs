@@ -53,7 +53,7 @@ test('a saved bot can send a test message, and what came of it stands beside the
   for (const [status, code, says] of [
     [422, 'telegram_token_invalid', /token.*@BotFather/],
     [422, 'telegram_chat_not_started', /open the bot.*Start/i],
-    [422, 'telegram_chat_not_found', /Chat ID.*Start/],
+    [422, 'telegram_chat_not_found', /press Start once.*Chat ID/],
     [503, 'telegram_unreachable', /reach Telegram/]
   ]) {
     await shell.press('Send test message')
