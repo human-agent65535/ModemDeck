@@ -900,6 +900,37 @@ final class CommunicationUXTests: XCTestCase {
         capture("short-conversation-during-call", app: app)
     }
 
+    /// Marking everything read cannot be undone, so it asks first, with the number of conversations it will mark.
+    func testMarkingEverythingReadAsksFirst() async throws {
+        let app = try await launch(configuration: ["shortUnreadThread": true])
+        section(app, "messages").tap()
+        let row = app.buttons["message-\(threadID)"], other = app.buttons["message-uat-line-a:UAT-SERVICE"]
+        func unread() -> [Bool] { [row, other].map { ($0.value as? String)?.hasPrefix("未读") == true } }
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        app.buttons["全部标为已读"].tap()
+        let asksForBoth = app.alerts["把 2 段对话标为已读？"]
+        XCTAssertTrue(asksForBoth.waitForExistence(timeout: 3))
+        capture("mark-read-asks", app: app)
+        asksForBoth.buttons["取消"].tap()
+        XCTAssertEqual(unread(), [true, true])
+
+        // A filter narrows what is marked, and the number with it.
+        let filter = app.buttons["collection-filters"]
+        filter.tap()
+        app.buttons["仅收藏"].tap()
+        XCTAssertTrue(other.waitForNonExistence(timeout: 3))
+        app.buttons["将显示的对话标为已读"].tap()
+        let asksForOne = app.alerts["把 1 段对话标为已读？"]
+        XCTAssertTrue(asksForOne.waitForExistence(timeout: 3))
+        asksForOne.buttons["标为已读"].tap()
+        let read = NSPredicate(format: "value BEGINSWITH %@", "已读")
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: read, object: row)], timeout: 5)
+        filter.tap()
+        app.buttons["仅收藏"].tap()
+        XCTAssertTrue(other.waitForExistence(timeout: 3))
+        XCTAssertEqual(unread(), [false, true], "The conversation that the filter hides stays unread")
+    }
+
     /// While calls are declined for the whole account, Home says so on top, and as currently as the rest of the page.
     func testHomeSaysThatDoNotDisturbIsOn() async throws {
         var app = try await launch()
