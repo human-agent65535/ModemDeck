@@ -598,15 +598,14 @@ final class CommunicationUXTests: XCTestCase {
                     XCTAssertEqual(end.frame.width, realCallEndFrame.width, accuracy: 2)
                 } else { realCallEndFrame = end.frame }
                 if !testCall {
-                    let keypad = app.buttons["call-keypad"]
-                    let recording = app.buttons["call-recording"]
-                    // The call stage's own scroll view, not a page's list behind the call.
+                    // The call stage's own scroll view, not a page's list behind the call. The frame of a control in it
+                    // includes what the edge of the scroll view cuts off, which is neither seen nor tapped.
                     let stage = app.scrollViews.containing(.button, identifier: "call-keypad").firstMatch
-                    for _ in 0..<3 where !keypad.isHittable || !recording.isHittable { stage.swipeUp() }
-                    XCTAssertTrue(keypad.isHittable, "Auxiliary controls must remain reachable at larger text sizes")
-                    XCTAssertTrue(recording.isHittable, "Auxiliary controls must remain reachable at larger text sizes")
-                    XCTAssertLessThan(keypad.frame.maxY, end.frame.minY)
-                    XCTAssertLessThan(app.buttons["call-recording"].frame.maxY, end.frame.minY)
+                    XCTAssertLessThan(stage.frame.maxY, end.frame.minY, "Nothing may come up against End")
+                    for control in [app.buttons["call-keypad"], app.buttons["call-recording"]] {
+                        for _ in 0..<3 where !stage.frame.contains(control.frame) { stage.swipeUp() }
+                        XCTAssertTrue(stage.frame.contains(control.frame) && control.isHittable, "Every control can be brought into view in whole")
+                    }
                 }
                 capture("call-active-\(testCall ? "test" : "real")-\(largeText ? "accessibility" : "default")", app: app)
             }
