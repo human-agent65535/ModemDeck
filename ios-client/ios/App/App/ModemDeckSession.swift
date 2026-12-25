@@ -2524,6 +2524,18 @@ final class ModemDeckConversationStore: ObservableObject {
         return (merge([], with: loaded), cursor)
     }
 
+    /// Whether a message that was notified of comes in here soon, while the page can be seen. The page loads it on its
+    /// own; a notification comes from Apple, also while this server cannot be reached.
+    func receives(_ messageID: String, within limit: Duration = .seconds(2), visible: () -> Bool) async -> Bool {
+        let id = Int64(messageID), deadline = ContinuousClock.now + limit
+        while visible() {
+            if messages.contains(where: { $0.id == id }) { return true }
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
+    }
+
     func loadOlder() async -> Int64? {
         guard !loading, !loadingOlder, !nextCursor.isEmpty else { return nil }
         loadingOlder = true

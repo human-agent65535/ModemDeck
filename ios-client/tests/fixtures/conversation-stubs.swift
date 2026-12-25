@@ -26,12 +26,13 @@ enum ModemDeckDateText {
  var askedThrough: [Int64?] = [], askedCursors: [String] = []
  func messagePage(lineID: String, peer: String, cursor: String = "", through messageID: Int64? = nil) async throws -> ModemDeckMessagesResponse {
   if cursor.isEmpty { askedThrough.append(messageID) } else { askedCursors.append(cursor) }
+  if hangs { try await Task.sleep(for: .seconds(60)) }
   if let listed { return try answer(listed, before: Int64(cursor), through: knowsThrough ? messageID : nil) }
   return cursor.isEmpty ? response : (older ?? response)
  }
  /// The whole conversation on the server, which answers with two messages at a time, and with all of them back to one
  /// that is asked for. Servers of the last version do not know how to do that.
- var listed: ClosedRange<Int64>?, online = true, knowsThrough = true
+ var listed: ClosedRange<Int64>?, online = true, hangs = false, knowsThrough = true
  private func answer(_ listed: ClosedRange<Int64>, before: Int64?, through: Int64?) throws -> ModemDeckMessagesResponse {
   guard online else { throw URLError(.notConnectedToInternet) }
   if let through, before == nil, !listed.contains(through) { throw ModemDeckAPIError.server(status: 404, code: "message_not_found", body: nil) }
@@ -126,6 +127,29 @@ enum ModemDeckDateText {
   }
  }
 
+ /// A notification comes for the open conversation. The message itself comes from the server, which may be out of reach.
+ @MainActor static func notified() async {
+  func seen(online: Bool = true, hangs: Bool = false, leaves: Bool = false) async -> (Bool, Duration) {
+   let api = ModemDeckAPIClient()
+   let thread = ModemDeckMessageThread(id: "line:peer", lineId: "line", peer: "peer", firstUnreadMessageId: nil)
+   let store = ModemDeckConversationStore(api: api, thread: thread, messagesStore: ModemDeckMessagesStore(api: api))
+   api.listed = 1...20
+   await store.load()
+   api.listed = 1...21; api.online = online; api.hangs = hangs
+   let started = ContinuousClock.now
+   Task { await store.load() }
+   let seen = await store.receives("21", within: .milliseconds(400)) { !leaves || ContinuousClock.now - started < .milliseconds(50) }
+   return (seen, ContinuousClock.now - started)
+  }
+  let (arrived, soon) = await seen()
+  precondition(arrived && soon < .milliseconds(300), "it is on the page: \(soon)")
+  let (offline, _) = await seen(online: false), (hanging, late) = await seen(hangs: true)
+  precondition(!offline && !hanging, "nobody saw it")
+  precondition(late < .seconds(1), "the system waits for an answer: \(late)")
+  let (left, gone) = await seen(hangs: true, leaves: true)
+  precondition(!left && gone < .milliseconds(300), "nobody looks at the page any more: \(gone)")
+ }
+
  @MainActor static func main() async {
   let api = ModemDeckAPIClient()
   func message(_ id: Int64) -> ModemDeckMessage { .init(id: id, timestamp: "2026-09-05T01:00:00Z", incoming: true) }
@@ -209,6 +233,7 @@ enum ModemDeckDateText {
   precondition(api.askedCursors.last == "before 3" && long.messages.map(\.id) == [1, 2, 3, 4, 5] && !long.hasMore)
 
   await foundLongAgo()
+  await notified()
   print("authoritative cache reconciliation and drafts passed")
  }
 }

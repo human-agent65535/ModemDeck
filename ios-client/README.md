@@ -26,7 +26,8 @@ PushKit, CallKit, and WSS/Opus call audio remain native platform services.
   through the text of every message and opens the conversation at the one chosen.
 - A one-time code that came in is copied alone with the button below it. A web
   address in a message says where it leads before the browser opens it.
-- A message shows no notification banner while its conversation is on screen.
+- A message that comes in on the open page of its conversation is only heard. If it
+  does not get there within two seconds, its notification shows as elsewhere.
 - Long-press a contact, message, call or recording to select it and begin batch
   operations. Copy remains available for one selected item, as do calling and
   writing back in Calls, and More provides

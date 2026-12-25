@@ -55,10 +55,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         nonisolated(unsafe) let userInfo = notification.request.content.userInfo
         nonisolated(unsafe) let completionHandler = completionHandler
         ModemDeckPushCoordinator.handleRemoteNotification(userInfo)
-        DispatchQueue.main.async {
-            let thread = ModemDeckPushCoordinator.shared.notificationRoute(from: userInfo)?.threadKey
-            // Whoever looks at the conversation sees the message come in there.
-            completionHandler(thread.map(ModemDeckConversationInFront.shows) == true ? [] : [.banner, .list, .sound, .badge])
+        Task { @MainActor in
+            var seen = false
+            if let route = ModemDeckPushCoordinator.shared.notificationRoute(from: userInfo) {
+                seen = await ModemDeckConversationInFront.receives(route)
+            }
+            // No banner over a message that is there to be read. The phone may lie on the table, so it is still heard.
+            completionHandler(seen ? [.sound] : [.banner, .list, .sound, .badge])
         }
     }
 

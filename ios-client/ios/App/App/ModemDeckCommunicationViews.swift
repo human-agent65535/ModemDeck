@@ -2537,10 +2537,21 @@ private struct ModemDeckTimestampPan: UIGestureRecognizerRepresentable {
 
 /// Knows which conversation somebody has before their eyes.
 struct ModemDeckConversationInFront: UIViewRepresentable {
-    final class Marker: UIView { var thread = "" }
+    final class Marker: UIView {
+        weak var store: ModemDeckConversationStore?
+
+        /// Whether a touch in the middle of its page would reach the page. It does not if that is in another tab, or lies
+        /// below another page, a sheet or the call screen.
+        var inFront: Bool {
+            let responders = sequence(first: self as UIResponder, next: \.next)
+            guard let window, let page = responders.lazy.compactMap({ $0 as? UIViewController }).first else { return false }
+            let middle = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: window)
+            return window.hitTest(middle, with: nil)?.isDescendant(of: page.view) == true
+        }
+    }
 
     private static let markers = NSHashTable<Marker>.weakObjects()
-    let thread: String
+    let store: ModemDeckConversationStore
 
     func makeUIView(context: Context) -> Marker {
         let marker = Marker()
@@ -2549,18 +2560,12 @@ struct ModemDeckConversationInFront: UIViewRepresentable {
         return marker
     }
 
-    func updateUIView(_ marker: Marker, context: Context) { marker.thread = thread }
+    func updateUIView(_ marker: Marker, context: Context) { marker.store = store }
 
-    /// Whether a touch in the middle of its page would reach the page. It does not if that is in another tab, or lies
-    /// below another page, a sheet or the call screen.
-    static func shows(_ thread: String) -> Bool {
-        markers.allObjects.contains { marker in
-            let responders = sequence(first: marker as UIResponder, next: \.next)
-            guard marker.thread == thread, let window = marker.window,
-                  let page = responders.lazy.compactMap({ $0 as? UIViewController }).first else { return false }
-            let middle = marker.convert(CGPoint(x: marker.bounds.midX, y: marker.bounds.midY), to: window)
-            return window.hitTest(middle, with: nil)?.isDescendant(of: page.view) == true
-        }
+    /// Whether somebody sees the message that a notification came for.
+    static func receives(_ route: ModemDeckNotificationRoute) async -> Bool {
+        func front() -> Marker? { markers.allObjects.first { $0.store?.thread.key == route.threadKey && $0.inFront } }
+        return await front()?.store?.receives(route.messageID) { front() != nil } ?? false
     }
 }
 
@@ -2700,7 +2705,7 @@ struct ModemDeckConversationView: View {
                 }
             }
         }
-        .background { ModemDeckConversationInFront(thread: thread.key) }
+        .background { ModemDeckConversationInFront(store: store) }
         .background(Color.mdBackground)
         .modemDeckImmersiveScreen(showsBackButton)
         .onAppear { if continuesTyping { composerFocused = true } }
