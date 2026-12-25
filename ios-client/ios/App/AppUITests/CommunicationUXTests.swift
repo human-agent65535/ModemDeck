@@ -1050,7 +1050,7 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertEqual(unread(), [false, true], "The conversation that the filter hides stays unread")
     }
 
-    /// While calls are declined for the whole account, Home says so on top, and as currently as the rest of the page.
+    /// While calls are declined for the whole account, Home says so on top, wherever that was changed.
     func testHomeSaysThatDoNotDisturbIsOn() async throws {
         var app = try await launch()
         func notice(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["免打扰已开，来电会自动拒接"] }
@@ -1067,10 +1067,9 @@ final class CommunicationUXTests: XCTestCase {
         app.buttons["关闭"].tap()
         XCTAssertTrue(notice(app).waitForNonExistence(timeout: 5))
 
-        // Somebody turns it on in another place. The server does not announce that.
+        // Somebody turns it on in another place.
         _ = try await fixture("/__uat/configure", body: ["doNotDisturb": true])
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
-        XCTAssertTrue(notice(app).waitForExistence(timeout: 10), "Pulling down reads it again")
+        XCTAssertTrue(notice(app).waitForExistence(timeout: 10))
 
         // A member is told as well, but cannot turn it off.
         app = try await launch(configuration: ["role": "member", "doNotDisturb": true])

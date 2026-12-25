@@ -1560,19 +1560,7 @@ private struct ModemDeckDevicesSettingsView: View {
             }
         }
         .task { await load() }
-        .task(id: lines.map(\.id)) { await loadLinePolicies() }
-    }
-
-    private func loadLinePolicies() async {
-        let lineIDs = lines.map(\.id)
-        guard !lineIDs.isEmpty else { return }
-        if controller.session?.role == "admin" {
-            // Failure is not shown: each line still carries the global value it was read with.
-            do { try await incomingCallMode.load() } catch {
-                ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
-            }
-        }
-        await incomingCallMode.loadLinePolicies(lineIDs: lineIDs)
+        .task { await controller.loadIncomingCallMode() }
     }
 
     private func setPolicy(_ policy: String, line: ModemDeckLine) {

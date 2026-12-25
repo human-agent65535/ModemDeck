@@ -103,13 +103,6 @@ struct ModemDeckIncomingCallModeMenu: View {
             ? controller.text("免打扰", "Do Not Disturb")
             : controller.text("接听来电", "Receive Calls"))
         .accessibilityIdentifier("incoming-call-mode")
-        .task(id: controller.isOnline) {
-            guard controller.isOnline else { return }
-            // A failed read leaves the button disabled; the next connection retries it.
-            do { try await store.load() } catch {
-                ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
-            }
-        }
         .modemDeckCallModeFailure($failure, controller: controller)
     }
 
@@ -136,7 +129,8 @@ private struct ModemDeckDoNotDisturbNotice: View {
                     icon: "moon.fill",
                     text: controller.text("免打扰已开，来电会自动拒接", "Do Not Disturb is on. Calls are declined automatically."),
                     action: controller.session?.role == "admin" ? ModemDeckContextAction(
-                        title: controller.text("关闭", "Turn Off"), icon: "phone", disabled: store.saving || !controller.isOnline
+                        title: controller.text("关闭", "Turn Off"), icon: "phone",
+                        disabled: store.settings == nil || store.saving || !controller.isOnline
                     ) {
                         Task { failure = await store.choose(doNotDisturb: false) }
                     } : nil

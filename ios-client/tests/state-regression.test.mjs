@@ -426,6 +426,16 @@ test('a call from a hidden number says so and leaves nothing to copy, and a fail
   ])
 })
 
+test('do not disturb is read again after a failure, for every line and only by who may', { skip: process.platform !== 'darwin' }, async () => {
+  const [api, session] = await Promise.all(['ModemDeckAPI', 'ModemDeckSession']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  await verify('incoming-mode-stubs.swift', [
+    ...['struct ModemDeckGlobalCallSettings:', 'struct ModemDeckLineIncomingCalls:'].map(marker => declaration(api, marker)),
+    '@MainActor\n' + declaration(session, 'final class ModemDeckIncomingCallModeStore:'),
+    declaration(session, 'enum ModemDeckIncomingCallPolicyText')
+  ])
+})
+
 test('opened call and recording details resolve updates through their existing collection owner', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckCallViews.swift', import.meta.url), 'utf8')
   await verify('runtime-detail-stubs.swift', [

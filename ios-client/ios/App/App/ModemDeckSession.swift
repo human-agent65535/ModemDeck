@@ -317,7 +317,6 @@ final class ModemDeckSessionController: ObservableObject {
 
     func refresh() async {
         await recovery.refresh()
-        if isOnline { await incomingCallMode.refresh() }
     }
 
     func resume() async {
@@ -350,7 +349,14 @@ final class ModemDeckSessionController: ObservableObject {
         async let contacts: () = contactsStore.load()
         async let messages: () = messagesStore.load()
         async let calls: () = callsStore.load()
-        _ = await (contacts, messages, calls)
+        async let callMode: () = loadIncomingCallMode()
+        _ = await (contacts, messages, calls, callMode)
+    }
+
+    func loadIncomingCallMode() async {
+        await incomingCallMode.refresh(
+            account: session?.role == "admin", lineIDs: bootstrap?.lines.map(\.id) ?? []
+        )
     }
 
     private func startRuntimeEvents() {
@@ -512,6 +518,7 @@ final class ModemDeckSessionController: ObservableObject {
         guard generation == runtimeEventGeneration, runtimeForeground, phase == .paired else { return }
         do {
             let news = try runtimeWatermark.accept(data)
+            var linesChanged = false
             runtimeReconnectAttempts = 0
             // While the server cannot read the modems it reports every line as unable to do anything.
             // What was known before is the better answer, above all during a call.
@@ -522,9 +529,10 @@ final class ModemDeckSessionController: ObservableObject {
                     lineCatalog: communication.lineCatalog,
                     lineSettings: current.lineSettings, systemSettings: current.systemSettings
                 )
+                linesChanged = next.lines.map(\.id) != current.lines.map(\.id)
                 if next != current { bootstrap = next }
             }
-            if news?.dataChanged == true || runtimeReloadRequested { requestRuntimeCollectionsRefresh() }
+            if news?.dataChanged == true || linesChanged || runtimeReloadRequested { requestRuntimeCollectionsRefresh() }
         } catch {
             // Reconnect to obtain an authoritative snapshot after malformed framing/data.
             runtimeEventGeneration &+= 1
@@ -552,6 +560,7 @@ final class ModemDeckSessionController: ObservableObject {
                     self.runtimeReloadRequested = true
                     break
                 }
+                await self.loadIncomingCallMode()
             }
             if generation == self.runtimeCollectionsGeneration { self.runtimeCollectionsTask = nil }
         }
@@ -1582,14 +1591,14 @@ final class ModemDeckIncomingCallModeStore: ObservableObject {
         settings = loaded
     }
 
-    /// Reads again what is shown: the server does not announce that another client changed it.
-    func refresh() async {
-        if settings != nil {
+    /// Reads what the account and its lines do with incoming calls. Only an administrator may read the former.
+    func refresh(account: Bool, lineIDs: [String]) async {
+        if account {
             do { try await load() } catch {
                 ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
             }
         }
-        if linePoliciesLoaded { await loadLinePolicies(lineIDs: Array(linePolicies.keys)) }
+        if !lineIDs.isEmpty { await loadLinePolicies(lineIDs: lineIDs) }
     }
 
     /// Changes the account-wide mode and returns what went wrong, if anything did.

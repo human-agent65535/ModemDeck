@@ -1512,17 +1512,7 @@ struct ModemDeckHomeLineGrid: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .task(id: ModemDeckLinePolicyLoad(lineIDs: lines.map(\.id), online: controller.isOnline)) {
-            guard controller.isOnline, !lines.isEmpty else { return }
-            await controller.incomingCallMode.loadLinePolicies(lineIDs: lines.map(\.id))
-        }
     }
-}
-
-/// Line policies are read again when the set of lines changes or the connection returns.
-private struct ModemDeckLinePolicyLoad: Equatable {
-    let lineIDs: [String]
-    let online: Bool
 }
 
 /// One line's own incoming-call policy, on its home card: a handset, or a coloured moon while
