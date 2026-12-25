@@ -21,7 +21,7 @@ test('calls replace the desktop dialer and share the mobile dialer height', asyn
   assert.match(styles, /--dialer-width: clamp\(360px, 28vw, 420px\);/)
   assert.match(
     dialer,
-    /@media \(max-width: 640px\)[\s\S]*\.drawer-backdrop \.dialer-panel \{[\s\S]*height: min\(720px, calc\(100dvh - var\(--mobile-nav-height\) - 8px\)\);/
+    /@media \(max-width: 640px\)[\s\S]*\.dialer-panel \{[\s\S]*height: min\(720px, calc\(100dvh - var\(--mobile-nav-height\) - 8px\)\);/
   )
 })
 

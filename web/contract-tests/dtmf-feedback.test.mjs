@@ -95,7 +95,7 @@ test('dial and in-call keypads share a bottom-aligned interaction stage', async 
   assert.match(dialer, /class="dialer-keypad-stage"[\s\S]*class="keypad"/)
   assert.match(
     dialer,
-    /\.dialer-keypad-stage \{[\s\S]*flex: 1 0 311px;[\s\S]*align-items: flex-end;/
+    /\.dialer-keypad-stage \{[\s\S]*flex: 1 1 311px;[\s\S]*align-items: flex-end;/
   )
   assert.match(
     styles,

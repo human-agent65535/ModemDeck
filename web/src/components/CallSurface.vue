@@ -1282,14 +1282,9 @@ onBeforeUnmount(() => {
   }
 
   .call-surface__dtmf {
-    grid-template-rows: 34px repeat(4, var(--keypad-track-size));
-  }
+    --keypad-track-size: 56px;
 
-  .call-surface__dtmf .keypad__key {
-    width: 56px;
-    height: 56px;
-    align-self: center;
-    justify-self: center;
+    grid-template-rows: 34px repeat(4, var(--keypad-track-size));
   }
 
   .call-surface__primary-actions {
@@ -1298,6 +1293,16 @@ onBeforeUnmount(() => {
 
     min-height: 96px;
     padding-block: 8px 10px;
+  }
+}
+
+@media (max-height: 620px) {
+  .call-surface__dtmf {
+    --keypad-track-size: 46px;
+  }
+
+  .call-surface__dtmf .keypad__key strong {
+    font-size: var(--text-lg);
   }
 }
 

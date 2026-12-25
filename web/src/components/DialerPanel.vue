@@ -76,6 +76,10 @@ const selectedLineId = ref('')
 const formattedNumber = computed(() =>
   formatDialInput(number.value, lineForKey(selectedLineId.value)?.home_country_iso)
 )
+// In em: digits and signs are about this wide, the spaces between them half of it.
+const numberWidth = computed(() =>
+  Array.from(formattedNumber.value).reduce((width, char) => width + (char === ' ' ? 0.32 : 0.65), 0)
+)
 const selectedContactID = ref('')
 const selectedContactPreferredLineID = computed(() =>
   contactIndexEntry(selectedContactID.value)?.preferred_line_id
@@ -232,6 +236,7 @@ function syncResolvedLine(force = false): void {
 
 function beginDraft(target = '', label = '', focus = false, contextLineKey = ''): void {
   resettingDraft = true
+  listsMatches.value = false
   number.value = target
   contactLabel.value = label
   selectedContactID.value = ''
@@ -345,7 +350,7 @@ function updateNumber(value: string): void {
 }
 
 function appendDigit(digit: string): void {
-  typedOnKeypad.value = true
+  listsMatches.value = false
   updateNumber(number.value + digit)
   contactLabel.value = ''
   selectedContactID.value = ''
@@ -354,11 +359,11 @@ function appendDigit(digit: string): void {
   if (!numberFocused.value) focusNumber()
 }
 
-// A list under the field would cover the keys being pressed, so keypad entry shows the best
-// match as one line under the number; "+N" opens the full list.
-const typedOnKeypad = ref(false)
+// A list under the field would cover the keys, so it opens only for what is typed in the field.
+// Otherwise the best match is one line under the number; "+N" opens the full list.
+const listsMatches = ref(false)
 const keypadSuggestions = computed(() =>
-  typedOnKeypad.value && !contactLabel.value
+  !listsMatches.value && !contactLabel.value
     ? dialSuggestions(searchableContactIndex.value, number.value, {
         spellsNames: true,
         minimumNumberDigits: 3,
@@ -368,7 +373,7 @@ const keypadSuggestions = computed(() =>
 )
 
 function showAllMatches(): void {
-  typedOnKeypad.value = false
+  listsMatches.value = true
   focusNumber()
 }
 
@@ -448,7 +453,7 @@ function removeDigit(): void {
 const dialCharacter = /[\d+*#]/
 
 function editNumber(value: string): void {
-  typedOnKeypad.value = false
+  listsMatches.value = true
   contactLabel.value = ''
   selectedContactID.value = ''
   const stripped = stripDialFormatting(value)
@@ -487,6 +492,7 @@ function chooseContact(suggestion?: {
   phone: { number: string; normalized_number?: string }
 }): void {
   if (!suggestion) return
+  listsMatches.value = false
   number.value = phoneDestination(suggestion.phone)
   contactLabel.value = suggestion.contact.display_name
   selectedContactID.value = suggestion.contact.id
@@ -703,6 +709,7 @@ onBeforeUnmount(() => {
                     'has-inline-validation': validationVisible,
                     'is-invalid': validationVisible
                   }"
+                  :style="{ '--number-width': Math.max(1, numberWidth) }"
                 >
                   <span v-if="touchInput" class="dialer-number-leading">
                     <button
@@ -727,7 +734,7 @@ onBeforeUnmount(() => {
                     :described-by="validationVisible ? validationMessageId : ''"
                     spells-names
                     :input-mode="numberInputMode"
-                    :menu-hidden="typedOnKeypad"
+                    :menu-hidden="!listsMatches"
                     @update:model-value="editNumber"
                     @select="chooseContact"
                     @submit="placeCall"
@@ -757,6 +764,9 @@ onBeforeUnmount(() => {
                     </button>
                   </span>
                 </div>
+              </div>
+
+              <div class="dialer-context">
                 <div v-if="contactLabel" class="dialer-contact-match">
                   <BaseAvatar :name="contactLabel" size="small" />
                   <span class="dialer-contact-match__copy">
@@ -792,17 +802,15 @@ onBeforeUnmount(() => {
                     +{{ keypadSuggestions.length - 1 }}
                   </button>
                 </div>
-              </div>
-
-              <p v-if="dialerRecordingState.status === 'ready'" class="dialer-recording-note">
-                {{ t(dialerRecordingState.enabled ? 'dialer.recordingEnabled' : 'dialer.recordingDisabled') }}
-              </p>
-
-              <LoadFailure v-if="dialerRecordingState.error" @retry="resetDialerRecording">
-                <p class="dialer-recording__error" role="alert">
-                  {{ dialerRecordingState.error }}
+                <p v-if="dialerRecordingState.status === 'ready'" class="dialer-recording-note">
+                  {{ t(dialerRecordingState.enabled ? 'dialer.recordingEnabled' : 'dialer.recordingDisabled') }}
                 </p>
-              </LoadFailure>
+                <LoadFailure v-if="dialerRecordingState.error" @retry="resetDialerRecording">
+                  <p class="dialer-recording__error" role="alert">
+                    {{ dialerRecordingState.error }}
+                  </p>
+                </LoadFailure>
+              </div>
 
               <p v-if="dialUnavailable || dialLines.length === 0" class="unavailable-note">
                 {{ dialUnavailable || t('dialer.noLines') }}
@@ -907,33 +915,60 @@ onBeforeUnmount(() => {
   transform: translateY(var(--space-2)) scale(0.99);
 }
 
+.drawer-backdrop {
+  position: fixed;
+  z-index: var(--layer-drawer);
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: var(--space-5);
+  background: rgb(var(--shadow-color) / 18%);
+}
+
+.drawer-backdrop--call {
+  z-index: var(--layer-call);
+  align-items: center;
+  justify-content: center;
+}
+
 .dialer-host--permanent {
-  min-width: 0;
-  min-height: 0;
+  position: fixed;
+  z-index: 12;
+  top: var(--header-height);
+  right: 0;
+  bottom: 0;
+  width: var(--dialer-width);
+  overflow: hidden;
   background: var(--surface);
   border-left: 1px solid var(--border);
 }
 
-.dialer-panel--permanent {
+.dialer-panel {
   display: flex;
-  width: 100%;
-  height: 100%;
-  max-height: none;
+  width: min(370px, calc(100vw - 32px));
+  min-height: 0;
+  max-height: calc(100dvh - 40px);
   flex-direction: column;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+
+/* The sheet takes the focus for its buttons, it is not one itself. */
+.dialer-panel:focus-visible {
+  outline: none;
+}
+
+.dialer-panel :deep(.field) {
+  margin-top: var(--space-3);
 }
 
 .dialer-panel--call {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
   /* A live call outranks the workspace it floats over. */
   background: linear-gradient(180deg, var(--accent-soft) 0, var(--surface) 120px);
-}
-
-.dialer-panel--call:not(.dialer-panel--permanent) {
   border-radius: var(--radius-lg);
   box-shadow: var(--elev-3);
 }
@@ -943,21 +978,13 @@ onBeforeUnmount(() => {
   border-bottom-color: transparent;
 }
 
-.dialer-panel {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-}
-
-/* The sheet takes the focus for its buttons, it is not one itself. */
-.dialer-panel:focus-visible {
-  outline: none;
-}
-
-.drawer-backdrop--call {
-  z-index: var(--layer-call);
-  align-items: center;
-  justify-content: center;
+.dialer-panel--permanent {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .drawer-backdrop--call .dialer-panel--call {
@@ -1027,10 +1054,6 @@ onBeforeUnmount(() => {
   background: var(--control-muted);
 }
 
-.dialer-toolbar {
-  display: flex;
-}
-
 .dialer-line-switcher {
   flex: 0 0 auto;
   margin: 16px 20px 0;
@@ -1043,7 +1066,6 @@ onBeforeUnmount(() => {
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  padding: 0;
   overflow: hidden;
 }
 
@@ -1056,19 +1078,30 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 
+/* Its list of contacts lies over the keys. */
 .dialer-number-entry {
   position: relative;
+  z-index: 1;
   padding: 14px 0 8px;
 }
 
 .dialer-number-control {
+  /* What the buttons at both ends take from the number. */
+  --number-start: 50px;
+  --number-end: 50px;
+
   position: relative;
+  container-type: inline-size;
+}
+
+.dialer-number-control.has-inline-validation {
+  --number-end: 104px;
 }
 
 .dialer-number-entry :deep(.suggest-input__field) {
   height: 68px;
   justify-content: center;
-  padding: 0 50px;
+  padding: 0 var(--number-end) 0 var(--number-start);
   color: var(--muted);
   background: transparent;
   border: 0;
@@ -1089,10 +1122,15 @@ onBeforeUnmount(() => {
   display: none;
 }
 
+/* A long number is written smaller, so that all of it can be seen. */
 .dialer-number-entry :deep(.suggest-input__field input) {
   padding: 0;
   color: var(--text);
-  font-size: clamp(26px, 2.4vw, 32px);
+  font-size: clamp(
+    16px,
+    calc((100cqi - var(--number-start) - var(--number-end)) / var(--number-width)),
+    32px
+  );
   font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
@@ -1109,10 +1147,6 @@ onBeforeUnmount(() => {
   font-size: var(--text-base);
   font-weight: var(--weight-regular);
   letter-spacing: 0;
-}
-
-.dialer-number-control.has-inline-validation :deep(.suggest-input__field input) {
-  padding: 0;
 }
 
 .dialer-number-control.is-invalid :deep(.suggest-input__field),
@@ -1175,13 +1209,20 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 
+/* Whose number it is, and whether the call will be recorded. */
+.dialer-context {
+  display: grid;
+  gap: var(--space-2);
+}
+
 .dialer-contact-match {
   display: flex;
   width: fit-content;
-  max-width: calc(100% - 16px);
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: var(--space-2);
-  margin: 9px auto 0;
+  margin-inline: auto;
   padding: 5px 11px 5px 6px;
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 12%, transparent);
@@ -1199,25 +1240,26 @@ onBeforeUnmount(() => {
   font-size: var(--text-2xs);
 }
 
-.dialer-contact-match__copy strong {
+.dialer-contact-match__copy :is(strong, small) {
   overflow: hidden;
-  color: var(--text);
-  font-size: var(--text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.dialer-contact-match__copy strong {
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
 .dialer-keypad-match {
   display: flex;
-  max-width: calc(100% - 16px);
+  min-width: 0;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  margin: 0 auto;
 }
 
 .dialer-keypad-match .dialer-keypad-match__best {
-  min-width: 0;
   margin-inline: 0;
   color: inherit;
   font: inherit;
@@ -1232,50 +1274,56 @@ onBeforeUnmount(() => {
 .dialer-keypad-match__more {
   min-width: 44px;
   min-height: 36px;
-  margin-top: 9px;
   padding: 0 var(--space-2);
   color: var(--accent);
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--weight-strong);
   background: var(--surface-hover);
-  border: 0;
   border-radius: var(--radius-pill);
-  cursor: pointer;
 }
 
-.keypad__key {
-  touch-action: manipulation;
-  user-select: none;
+.dialer-recording-note {
+  color: var(--muted);
+  font-size: var(--text-xs);
 }
 
 .dialer-recording__error {
-  margin-top: 7px;
   color: var(--danger);
   font-size: var(--text-xs);
 }
 
+/* The keys are as large as the height allows, and stay below whatever is written above. */
 .dialer-keypad-stage {
+  --keypad-row-gap: 9px;
+
   display: flex;
-  min-height: 311px;
-  flex: 1 0 311px;
+  min-height: 146px;
+  flex: 1 1 311px;
   align-items: flex-end;
   justify-content: center;
   padding: 24px 0 12px;
+  container-type: size;
 }
 
 .dialer-keypad-stage > .keypad {
+  --keypad-track-size: clamp(32px, calc((100cqb - 3 * var(--keypad-row-gap)) / 4), 62px);
+
   margin: 0;
+  row-gap: var(--keypad-row-gap);
+}
+
+.dialer-keypad-stage .keypad__key {
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.dialer-keypad-stage .keypad__key strong {
+  font-size: min(var(--text-display), calc(var(--keypad-track-size) * 0.46));
 }
 
 .dialer-primary-actions {
   min-width: 0;
-}
-
-.dialer-recording-note {
-  margin-top: 7px;
-  color: var(--muted);
-  font-size: var(--text-xs);
 }
 
 .dialer-primary-action {
@@ -1287,7 +1335,6 @@ onBeforeUnmount(() => {
   grid-column: 1;
   color: var(--muted);
   font-size: var(--text-2xs);
-  background: transparent;
 }
 
 .dialer-recording-action__icon {
@@ -1338,11 +1385,54 @@ onBeforeUnmount(() => {
   font-size: var(--text-2xs);
 }
 
-@media (max-height: 760px) {
+/* Without room to spare there is one line below the number, whatever it says: a contact that
+   is found while somebody dials must not move the keys. */
+@media (max-width: 640px), (max-height: 760px) {
   .dialer-panel__scroll {
-    padding-block: 0 8px;
+    padding-bottom: 6px;
   }
 
+  .dialer-number-entry {
+    padding: 8px 0 0;
+  }
+
+  .dialer-context {
+    height: 40px;
+    flex: 0 0 auto;
+    align-content: center;
+  }
+
+  .dialer-context:has(.dialer-contact-match) .dialer-recording-note {
+    display: none;
+  }
+
+  .dialer-contact-match {
+    height: 34px;
+    padding-block: 0;
+  }
+
+  .dialer-contact-match :deep(.avatar) {
+    width: 24px;
+    height: 24px;
+    font-size: var(--text-2xs);
+  }
+
+  .dialer-contact-match__copy {
+    align-items: baseline;
+    grid-auto-flow: column;
+    gap: 6px;
+  }
+
+  .dialer-keypad-match__more {
+    min-height: 34px;
+  }
+
+  .dialer-keypad-stage {
+    padding: 0;
+  }
+}
+
+@media (max-height: 760px) {
   .dialer-line-switcher {
     margin-top: 10px;
     padding-bottom: var(--space-2);
@@ -1362,24 +1452,12 @@ onBeforeUnmount(() => {
     height: 32px;
   }
 
-  .dialer-number-entry {
-    padding: 8px 0 4px;
-  }
-
   .dialer-number-entry :deep(.suggest-input__field) {
-    height: 58px;
+    height: 54px;
   }
 
   .dialer-keypad-stage {
-    min-height: 255px;
-    flex-basis: 255px;
-    padding: 0 0 4px;
-  }
-
-  .dialer-keypad-stage .keypad__key {
-    width: 56px;
-    height: 56px;
-    justify-self: center;
+    --keypad-row-gap: 6px;
   }
 
   .dialer-primary-actions {
@@ -1388,6 +1466,53 @@ onBeforeUnmount(() => {
 
     min-height: 96px;
     padding-block: 8px 10px;
+  }
+}
+
+@media (max-height: 620px) {
+  .dialer-toolbar {
+    min-height: 48px;
+    padding-block: var(--space-1);
+  }
+
+  .dialer-line-switcher {
+    margin-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .dialer-line-switcher :deep(.line-selector) {
+    gap: 0;
+  }
+
+  /* The control says it as well. */
+  .dialer-line-switcher :deep(.line-selector__label) {
+    display: none;
+  }
+
+  .dialer-line-switcher :deep(.line-selector__control) {
+    min-height: 46px;
+    padding-block: 2px;
+  }
+
+  .dialer-number-entry {
+    padding-top: var(--space-1);
+  }
+
+  .dialer-number-entry :deep(.suggest-input__field) {
+    height: 46px;
+  }
+
+  .dialer-primary-actions {
+    --keypad-action-primary-size: 48px;
+    --keypad-action-secondary-size: 42px;
+
+    min-height: 0;
+    padding-block: 6px;
+  }
+
+  .dialer-primary-actions .keypad-action-item {
+    min-height: 0;
+    gap: 2px;
   }
 }
 
@@ -1405,19 +1530,28 @@ onBeforeUnmount(() => {
 
 @media (max-width: 640px) {
   .drawer-backdrop {
-    align-items: flex-end;
-    justify-content: flex-end;
     padding: 0 0 var(--mobile-nav-height);
   }
 
-  .drawer-backdrop .dialer-panel {
+  .dialer-panel {
     width: 100%;
     height: min(720px, calc(100dvh - var(--mobile-nav-height) - 8px));
-    max-height: calc(100dvh - var(--mobile-nav-height) - 8px);
+    max-height: none;
     border-right: 0;
     border-bottom: 0;
     border-left: 0;
     border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  }
+
+  /* The phone call sheet covers the whole screen; AppShell hides the tab bar. */
+  .drawer-backdrop--call {
+    padding: 0;
+  }
+
+  .drawer-backdrop--call .dialer-panel--call {
+    height: 100dvh;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   .dialer-surface-enter-from .dialer-panel,
@@ -1426,25 +1560,12 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 640px) {
-  /* The phone call sheet covers the whole screen; AppShell hides the tab bar. */
-  .drawer-backdrop.drawer-backdrop--call {
-    padding: 0;
-  }
-
-  .drawer-backdrop--call .dialer-panel.dialer-panel--call {
-    height: 100dvh;
-    max-height: none;
-    border-radius: 0;
-    box-shadow: none;
-  }
-}
-
 @media (min-width: 641px) and (max-width: 1479px) {
   .drawer-backdrop--nonmodal {
     z-index: var(--layer-dialer-nonmodal);
     align-items: flex-end;
     justify-content: flex-end;
+    padding: var(--space-5);
     pointer-events: none;
     background: transparent;
   }
@@ -1478,5 +1599,4 @@ onBeforeUnmount(() => {
     transform: none;
   }
 }
-
 </style>

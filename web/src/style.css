@@ -1758,27 +1758,6 @@ dd {
   font-size: var(--text-2xs);
 }
 
-.drawer-backdrop {
-  position: fixed;
-  z-index: var(--layer-drawer);
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  padding: var(--space-5);
-  background: rgb(var(--shadow-color) / 18%);
-}
-
-.dialer-panel {
-  width: min(370px, calc(100vw - 32px));
-  max-height: calc(100dvh - 40px);
-  overflow: hidden;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow);
-}
-
 .tool-header {
   display: flex;
   min-height: 60px;
@@ -1799,11 +1778,6 @@ dd {
   font-size: var(--text-2xs);
 }
 
-.dialer-panel__body {
-  padding: 16px 20px 18px;
-  overflow-y: auto;
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -1822,10 +1796,6 @@ dd {
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-}
-
-.dialer-panel .field {
-  margin-top: var(--space-3);
 }
 
 .keypad {
@@ -2720,16 +2690,6 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
   .route-stage {
     margin-right: var(--dialer-width);
   }
-
-  .dialer-host--permanent {
-    position: fixed;
-    z-index: 12;
-    top: var(--header-height);
-    right: 0;
-    bottom: 0;
-    width: var(--dialer-width);
-    overflow: hidden;
-  }
 }
 
 /* Tablet and narrow desktop: the rail stays, two columns share the width and the header
@@ -3137,31 +3097,18 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
     height: 18px;
   }
 
-  .drawer-backdrop {
-    padding: 0 0 var(--mobile-nav-height);
-  }
-
   .app-shell.has-call-sheet .mobile-nav {
     display: none;
   }
 
   /* A conversation or record gets the whole screen, as in Messages and WhatsApp;
      the shell's back button returns to the list and its tab bar. */
-  .app-shell.is-communication-detail {
-    grid-template-rows: minmax(0, 1fr) env(safe-area-inset-bottom, 0px);
+  :root:has(.app-shell.is-communication-detail) {
+    --mobile-nav-height: env(safe-area-inset-bottom, 0px);
   }
 
   .app-shell.is-communication-detail .mobile-nav {
     display: none;
-  }
-
-  .dialer-panel {
-    width: 100%;
-    max-height: calc(100dvh - var(--mobile-nav-height) - 8px);
-    border-right: 0;
-    border-bottom: 0;
-    border-left: 0;
-    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   }
 }
 

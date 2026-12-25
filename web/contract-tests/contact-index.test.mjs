@@ -16,11 +16,11 @@ import { callState, shutdownCallRuntime } from '../src/state/call.ts'
 import { resetFeedback } from '../src/state/feedback.ts'
 import { resetMessageDrafts } from '../src/state/messageDrafts.ts'
 import { acceptRuntimeState, initializeRuntimeEvents, shutdownRuntimeEvents } from '../src/state/runtimeEvents.ts'
-import { openDialerAndCall, resetUIState } from '../src/state/ui.ts'
+import { openDialer, openDialerAndCall, resetUIState } from '../src/state/ui.ts'
 import * as workspace from '../src/state/workspace.ts'
 import { contactNumberIdentity } from '../src/utils/communicationAddress.ts'
 import { dialSuggestions } from '../src/utils/dialSearch.ts'
-import { findNodes, hasClass, loadComponent, mountComponent } from './helpers/component-harness.mjs'
+import { findNodes, hasClass, loadComponent, mountComponent, textOf } from './helpers/component-harness.mjs'
 
 const target = {
   id: 'contact-51',
@@ -1254,6 +1254,32 @@ test('dialer keypad matches and selects a T9 result from beyond the first page',
   await flush()
   assert.match(input.props.value.replace(/\s|-/g, ''), /^\+819012345678$/)
   assert.ok(visibleNodes(view, node => node.text === target.display_name).length)
+})
+
+test('a list of contacts lies over the keys only while somebody types into the number field', async t => {
+  const { view } = await mountDialer(t)
+  const [field] = visibleNodes(view, node => node.props.role === 'combobox')
+  const called = () => visibleNodes(view, node => hasClass(node, 'dialer-contact-match')).map(textOf)
+  const [{ number, normalized_number }] = target.phones
+  field.props.onFocus({})
+
+  // Called from a contact, and from a conversation with a number that belongs to one.
+  for (const [name, says] of [[target.display_name, target.display_name], ['', `${target.display_name}${number}`]]) {
+    openDialer(normalized_number, name)
+    await flush()
+    assert.equal(options(view).length, 0)
+    assert.ok(called()[0].endsWith(says), called()[0])
+  }
+
+  field.props.onInput({ target: { value: '12345678' } })
+  await flush()
+  assert.equal(options(view).length, 1)
+  options(view)[0].props.onMousedown({ preventDefault() {} })
+  await flush()
+  field.props.onFocus({})
+  await flush()
+  assert.equal(options(view).length, 0)
+  assert.ok(called()[0].endsWith(target.display_name))
 })
 
 async function mountMessageCompose(t, lineKey = '') {
