@@ -181,6 +181,8 @@ export default {
     receiveDescription: 'Lines not set to do not disturb ring normally',
     doNotDisturb: 'Do not disturb',
     doNotDisturbDescription: 'Applies to every line; turning it off restores each line\'s own setting',
+    doNotDisturbOn: 'Do not disturb is on. Calls are declined automatically.',
+    turnOff: 'Turn off',
     deviceCapabilityNotice: 'Actual line capabilities depend on device settings.',
     reload: 'Reload'
   },

@@ -181,6 +181,8 @@ export default {
     "receiveDescription": "Leitungen ohne „Nicht stören“ klingeln normal",
     "doNotDisturb": "Nicht stören",
     "doNotDisturbDescription": "Gilt für alle Leitungen; nach dem Ausschalten gilt wieder die eigene Einstellung jeder Leitung",
+    "doNotDisturbOn": "„Nicht stören“ ist an. Anrufe werden automatisch abgewiesen.",
+    "turnOff": "Ausschalten",
     "deviceCapabilityNotice": "Die tatsächlichen Leitungsfunktionen hängen von den Geräteeinstellungen ab.",
     "reload": "Neu laden"
   },

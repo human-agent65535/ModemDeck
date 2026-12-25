@@ -181,6 +181,8 @@ export default {
     receiveDescription: '未設為免打擾的線路正常響鈴',
     doNotDisturb: '免打擾',
     doNotDisturbDescription: '對所有線路生效；關閉後恢復各線路自己的設定',
+    doNotDisturbOn: '免打擾已開，來電會自動拒接',
+    turnOff: '關閉',
     deviceCapabilityNotice: '線路實際執行能力見裝置設定。',
     reload: '重新讀取'
   },

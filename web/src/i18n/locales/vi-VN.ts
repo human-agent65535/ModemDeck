@@ -181,6 +181,8 @@ export default {
     "receiveDescription": "Các đường dây không đặt Đừng làm phiền sẽ đổ chuông bình thường",
     "doNotDisturb": "Đừng làm phiền",
     "doNotDisturbDescription": "Áp dụng cho mọi đường dây; khi tắt, mỗi đường dây trở lại cài đặt riêng của mình",
+    "doNotDisturbOn": "Đừng làm phiền đang bật. Cuộc gọi đến tự động bị từ chối.",
+    "turnOff": "Tắt",
     "deviceCapabilityNotice": "Khả năng của đường dây thực tế phụ thuộc vào cài đặt thiết bị.",
     "reload": "Tải lại"
   },

@@ -32,6 +32,7 @@ import CallHistoryListItem from '../components/CallHistoryListItem.vue'
 import ContactEditor from '../components/ContactEditor.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
 import ModuleCard from '../components/ModuleCard.vue'
+import DoNotDisturbNotice from '../components/DoNotDisturbNotice.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
 import LoadFailure from '../components/LoadFailure.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
@@ -710,6 +711,7 @@ onMounted(() => {
         </template>
       </WorkspaceListHeader>
 
+      <DoNotDisturbNotice />
       <button
         class="list-item dashboard-overview-row"
         :class="{ 'is-selected': overviewSelected }"

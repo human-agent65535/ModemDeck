@@ -205,7 +205,7 @@ export async function loadGlobalIncomingCallSettings(force = false): Promise<boo
   ) {
     return globalIncomingCallState.status === 'ready'
   }
-  globalIncomingCallState.status = 'loading'
+  if (!globalIncomingCallState.data) globalIncomingCallState.status = 'loading'
   globalIncomingCallState.error = ''
   const generation = ++globalSettingsGeneration
   try {
