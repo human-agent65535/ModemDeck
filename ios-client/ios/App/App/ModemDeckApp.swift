@@ -1812,6 +1812,8 @@ struct ModemDeckSettingsButton: View {
 struct ModemDeckRowText<Title: View, Detail: View>: View {
     var time: Text?
     var line: ModemDeckLine?
+    /// How many lines what it was may take up, below the accessibility sizes.
+    var detailLines = 1
     /// What VoiceOver says for the mark of a recording. The star it hears from the row itself.
     var recorded: String?
     var favorite = false
@@ -1834,9 +1836,9 @@ struct ModemDeckRowText<Title: View, Detail: View>: View {
                     Spacer(minLength: 6)
                     when
                 }
-                HStack(spacing: 7) {
+                HStack(alignment: detailLines > 1 ? .firstTextBaseline : .center, spacing: 7) {
                     lineTag
-                    detail.lineLimit(1).accessibilitySortPriority(3)
+                    detail.lineLimit(detailLines).accessibilitySortPriority(3)
                     Spacer(minLength: 0)
                     marks
                 }

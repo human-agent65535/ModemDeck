@@ -2161,6 +2161,7 @@ struct ModemDeckMessageThreadRow: View {
     @ObservedObject var controller: ModemDeckSessionController
     var contextActions: [ModemDeckContextAction] = []
     @Environment(\.modemDeckRowsShowTimeOnly) private var rowsShowTimeOnly
+    @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var line: ModemDeckLine? { controller.bootstrap?.listedLine(id: thread.lineId) }
@@ -2191,7 +2192,8 @@ struct ModemDeckMessageThreadRow: View {
                 time: Text(rowsShowTimeOnly
                     ? controller.timeOfDayText(thread.lastTimestamp)
                     : controller.compactDateText(thread.lastTimestamp)).monospacedDigit(),
-                line: line, favorite: thread.favorite
+                // Beside a conversation the list is narrow, and a line ends in the middle of a code.
+                line: line, detailLines: usesSplitWorkspace ? 2 : 1, favorite: thread.favorite
             ) {
                 Text(displayName)
                     .font(.subheadline.weight(unread ? .semibold : .regular))
@@ -2210,6 +2212,7 @@ struct ModemDeckMessageThreadRow: View {
             }
         }
         .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
+        .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 0 : ModemDeckSpacing.xs)
         .frame(minHeight: ModemDeckLayout.listRowMinHeight)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
