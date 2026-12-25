@@ -25,7 +25,7 @@ const components = {
   '../components/workspace/WorkspaceMasterDetail.vue': renderAllSlots
 }
 const view = async name => loadComponent(new URL(`../../src/views/${name}.vue`, import.meta.url), { components })
-const pages = { '/': await view('DashboardView'), '/recordings': await view('RecordingsView') }
+export const pages = { '/': await view('DashboardView'), '/recordings': await view('RecordingsView') }
 const original = { ...gateway }
 
 export async function mountPage(t, path, server, role = 'admin') {

@@ -571,8 +571,7 @@ export function loadBootstrap(force = false): Promise<BootstrapResponse | null> 
 
 /** Like loadBootstrap, but what is there, data or failure, stays until the answer. */
 export function refreshBootstrap(): Promise<BootstrapResponse | null> {
-  if (bootstrapRefresh) return bootstrapRefresh
-  bootstrapRefresh = refreshResource(bootstrapResource, () => gateway.getBootstrap()).finally(() => {
+  bootstrapRefresh ??= refreshResource(bootstrapResource, () => gateway.getBootstrap()).finally(() => {
     bootstrapRefresh = undefined
   })
   return bootstrapRefresh
@@ -965,13 +964,15 @@ export function loadDevices(force = false): Promise<Device[] | null> {
   return devicesLoad
 }
 
+export function refreshDevices(): Promise<Device[] | null> {
+  devicesRefresh ??= refreshResource(devicesResource, () => gateway.listDevices()).finally(() => {
+    devicesRefresh = undefined
+  })
+  return devicesRefresh
+}
+
 export async function refreshDeviceWorkspace(): Promise<void> {
-  if (!devicesRefresh) {
-    devicesRefresh = refreshResource(devicesResource, () => gateway.listDevices()).finally(() => {
-      devicesRefresh = undefined
-    })
-  }
-  await Promise.all([refreshBootstrap(), devicesRefresh])
+  await Promise.all([refreshBootstrap(), refreshDevices()])
 }
 
 export async function createDevice(input: CreateDeviceInput): Promise<Device> {

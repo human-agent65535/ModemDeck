@@ -1,20 +1,13 @@
 import { computed, onScopeDispose, watch, type ComputedRef } from 'vue'
-import { failuresShown, serverNotice } from '../state/serverNotice'
+import { failures, serverNotice } from '../state/serverNotice'
 
 /**
- * For whatever says on a page that something could not be loaded. It stays quiet while the shell
- * says that the server is the reason, and tries again by itself once that is over.
+ * For whatever says on a page that something could not be loaded. It is asked for again with the
+ * rest of the page, and stays quiet while the shell says that the server is the reason.
  */
-export function useLoadFailure(failed: () => boolean, retry: () => void): ComputedRef<boolean> {
-  let counted = false
-  const count = (now: boolean) => {
-    if (now !== counted) failuresShown.value += now ? 1 : -1
-    counted = now
-  }
-  watch(failed, count, { immediate: true })
-  onScopeDispose(() => count(false))
-  watch(serverNotice, (notice, before) => {
-    if (before && !notice && failed()) retry()
-  })
+export function useLoadFailure(failed: () => boolean, retry: () => unknown): ComputedRef<boolean> {
+  const ask = () => retry()
+  watch(failed, now => { if (now) failures.add(ask); else failures.delete(ask) }, { immediate: true })
+  onScopeDispose(() => failures.delete(ask))
   return computed(() => failed() && Boolean(serverNotice.value))
 }

@@ -11,6 +11,7 @@ const unreachable = "Can't reach ModemDeck. Check your connection and try again.
 const broken = 'ModemDeck ran into a problem. Try again in a moment.'
 const disconnected = 'Disconnected from the server. What you see may be out of date.'
 const gone = () => new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } })
+const brokenOff = () => new Response(new ReadableStream({ start: body => body.error(new TypeError('terminated')) }))
 const failure = () => Response.json({ code: 'internal_error', message: 'database is locked' }, { status: 500 })
 
 const StatePanel = await loadComponent(new URL('../src/components/StatePanel.vue', import.meta.url))
@@ -26,7 +27,8 @@ test('an answer that is not from ModemDeck means that it cannot be reached', asy
   const { fetch } = globalThis
   t.after(() => { globalThis.fetch = fetch })
   for (const [answer, text] of [
-    [() => { throw new TypeError('Failed to fetch') }, unreachable], [gone, unreachable], [failure, broken]
+    [() => { throw new TypeError('Failed to fetch') }, unreachable], [gone, unreachable], [brokenOff, unreachable],
+    [failure, broken]
   ]) {
     globalThis.fetch = async () => answer()
     await assert.rejects(gateway.getAbout(), error => {
@@ -74,19 +76,42 @@ test('a request that fails in the background is no news by itself', async t => {
   assert.equal(shell.notice, undefined)
 })
 
-test('what cannot be loaded without the server is said once, at the top, and loads by itself afterwards', async t => {
+test('what cannot be loaded while the server is gone is said once, at the top and at once', async t => {
   const { state, page } = failingPage()
+  state.failed = false
   const shell = await mountShell(t, '/calls', {}, { calls: page })
-  assert.match(textOf(shell.byClass('page')[0]), /Could not load calls.*Retry/)
-
+  shell.stream().onError()
   await request(gone())
+  state.failed = true
+  await settle()
   assert.equal(shell.notice, `${disconnected} Retry`)
   assert.equal(textOf(shell.byClass('page')[0]), '')
   assert.equal(state.retries, 0)
 
-  shell.stream().onHeartbeat('2026-10-17T00:00:00Z')
+  shell.stream().onOpen()
   await settle()
   assert.equal(shell.notice, undefined)
+  assert.equal(state.retries, 1)
+})
+
+test('what shows only after the server is back that it could not be loaded, still loads by itself', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { state, page } = failingPage()
+  state.failed = false
+  const shell = await mountShell(t, '/calls', {}, { calls: page })
+  shell.stream().onError()
+  t.mock.timers.tick(5_100)
+  await settle()
+  assert.equal(shell.notice, `${disconnected} Retry`)
+  await request(gone())
+  shell.stream().onOpen()
+  await settle()
+  assert.equal(shell.notice, undefined)
+  // A skeleton keeps its place for a moment.
+  state.failed = true
+  await settle()
+  t.mock.timers.tick(3_000)
+  await settle()
   assert.equal(state.retries, 1)
 })
 

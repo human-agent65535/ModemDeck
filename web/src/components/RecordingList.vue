@@ -107,6 +107,7 @@ watch(
       </template>
       <LoadFailure
         v-if="current.status === 'error' || current.status === 'forbidden'"
+        :forbidden="current.status === 'forbidden'"
         @retry="loadCallRecordings(callId, true)"
       >
         <div class="recording-list__state recording-list__state--error" role="alert">

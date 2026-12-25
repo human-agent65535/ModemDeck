@@ -648,6 +648,7 @@ onBeforeUnmount(() => {
       </div>
       <LoadFailure
         v-else-if="callState.syncStatus === 'error' || callState.syncStatus === 'forbidden'"
+        :forbidden="callState.syncStatus === 'forbidden'"
         @retry="requestActiveCallRefresh"
       >
         <div class="call-sync-status call-sync-status--error" role="alert">

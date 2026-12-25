@@ -4,6 +4,9 @@ import { gateway } from '../../src/api/client.ts'
 import { createFixtureGateway } from '../../src/api/fixture.ts'
 import { i18n } from '../../src/i18n/index.ts'
 import { resetFeedback } from '../../src/state/feedback.ts'
+import { resetNetworkState } from '../../src/state/network.ts'
+import { resetRecordingState } from '../../src/state/recording.ts'
+import { retryServer } from '../../src/state/serverNotice.ts'
 import { resetWorkspaceState } from '../../src/state/workspace.ts'
 import {
   createTestNode, createTestRenderer, findNodes, hasClass, loadComponent, textOf
@@ -45,6 +48,15 @@ export async function settle() {
   await nextTick()
 }
 
+// Requests that no test answers end at a proxy that does not reach the server.
+globalThis.fetch = async (_path, { signal } = {}) => {
+  signal?.throwIfAborted()
+  return new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } })
+}
+
+/** What becomes in the real client of a request that gets no answer. */
+export const noAnswer = () => original.getAbout()
+
 /** A request of the real client, to a server that gives this answer or none at all. */
 export async function request(answer) {
   const { fetch } = globalThis
@@ -56,13 +68,21 @@ export async function request(answer) {
   await settle()
 }
 
-export async function mountShell(t, path = '/', server = {}, pages = {}) {
-  const reset = () => { resetWorkspaceState(); resetFeedback() }
+export async function mountShell(t, path = '/', { streamOpen = true, ...server } = {}, pages = {}) {
+  // With nothing left to ask for, the round that the last page was waiting for comes to nothing.
+  const reset = () => {
+    for (const forget of [resetWorkspaceState, resetNetworkState, resetRecordingState, resetFeedback]) forget()
+    void retryServer()
+  }
   reset()
   const events = { handlers: undefined }
   const demo = createFixtureGateway()
   Object.assign(gateway, demo, {
-    subscribeRuntimeEvents(handlers) { events.handlers = handlers; handlers.onOpen(); return () => {} },
+    subscribeRuntimeEvents(handlers) {
+      events.handlers = handlers
+      if (streamOpen) handlers.onOpen()
+      return () => {}
+    },
     ...server
   })
   const router = createRouter({ history: createMemoryHistory(), routes: [

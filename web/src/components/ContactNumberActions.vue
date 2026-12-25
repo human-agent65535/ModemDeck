@@ -184,7 +184,11 @@ async function addToContact(): Promise<void> {
     class="contact-number-actions"
     :class="{ 'is-compact': compact }"
   >
-    <LoadFailure v-if="indexFailed" @retry="loadContactIndex">
+    <LoadFailure
+      v-if="indexFailed"
+      :forbidden="contactIndexResource.status === 'forbidden'"
+      @retry="loadContactIndex"
+    >
       <p class="field-error" role="alert">
         {{ contactIndexResource.error || t('contacts.loadFailed') }}
       </p>
