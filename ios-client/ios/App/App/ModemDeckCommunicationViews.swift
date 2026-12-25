@@ -2622,6 +2622,7 @@ struct ModemDeckConversationView: View {
         guard index > 0, index < entries.count else { return false }
         return entries[index].incoming == entries[index - 1].incoming &&
             entries[index - 1].delivery?.unsettled != true && entries[index - 1].id != lastListedOutgoing &&
+            entries[index - 1].code == nil &&
             entries.heading(at: index) == nil &&
             entries[index].id != initialUnread
     }
@@ -2969,6 +2970,13 @@ private struct ModemDeckMessageBubble: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            message
+            if let code = entry.code { ModemDeckCopyCodeButton(code: code, controller: controller) }
+        }
+    }
+
+    private var message: some View {
         ZStack(alignment: .trailing) {
             Text(controller.timeOfDayText(entry.timestamp))
                 .font(.caption2.monospacedDigit())
@@ -3003,6 +3011,7 @@ private struct ModemDeckMessageBubble: View {
                         // Only the bubble opens the menu: a full-width long-press target
                         // claimed any back swipe that started with a brief pause.
                         .modemDeckCopyMenu([
+                            ModemDeckCopyItem(label: entry.code.map(controller.copyCodeText) ?? "", value: entry.code ?? ""),
                             ModemDeckCopyItem(
                                 label: controller.text("复制短信", "Copy Message"),
                                 value: entry.content
@@ -3061,4 +3070,53 @@ private struct ModemDeckMessageBubble: View {
             discard.map { ModemDeckContextAction(title: controller.text("删除", "Delete"), icon: "trash", destructive: true, perform: $0) }
         ].compactMap { $0 }
     }
+}
+
+/// Copies the one-time code of the message above it, and nothing else of it.
+private struct ModemDeckCopyCodeButton: View {
+    let code: String
+    @ObservedObject var controller: ModemDeckSessionController
+    /// Counts the taps. Each one says for two seconds that the code was copied.
+    @State private var taps = 0
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = code
+            taps += 1
+        } label: {
+            // Both are laid out, so that the button stays as wide as it is.
+            ZStack {
+                label(controller.text("复制 \(code)", "Copy \(code)"), icon: "doc.on.doc").opacity(copied ? 0 : 1)
+                label(done, icon: "checkmark").opacity(copied ? 1 : 0)
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundColor(.mdAccentStrong)
+            .padding(.horizontal, ModemDeckSpacing.sm)
+            .padding(.vertical, 6)
+            .background(Color.mdAccentSoft)
+            .clipShape(RoundedRectangle.modemDeck(ModemDeckRadius.medium))
+            // Drawn smaller than a finger needs, it is also touched above and below.
+            .padding(.vertical, ModemDeckSpacing.xs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(copied ? done : controller.copyCodeText(code))
+        .task(id: taps) {
+            guard taps > 0 else { return }
+            copied = true
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = false }
+        }
+    }
+
+    private var done: String { controller.text("已复制", "Copied") }
+
+    private func label(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon).multilineTextAlignment(.leading)
+    }
+}
+
+private extension ModemDeckSessionController {
+    func copyCodeText(_ code: String) -> String { text("复制验证码 \(code)", "Copy Code \(code)") }
 }

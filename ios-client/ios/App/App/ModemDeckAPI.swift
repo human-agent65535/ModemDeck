@@ -652,6 +652,8 @@ struct ModemDeckMessage: Codable, Identifiable, Hashable {
     let status: Int
     let state: String?
     let deliveryStatus: String?
+    /// The one-time code in a message that came in, as it is to be copied. The server finds it.
+    var code: String?
 
     var incoming: Bool { type == 1 }
     var delivery: ModemDeckDelivery? { deliveryStatus.flatMap(ModemDeckDelivery.init) }

@@ -1,6 +1,6 @@
 import Foundation
 import Combine
-struct ModemDeckMessage { let id: Int64; let timestamp: String; let incoming: Bool; var content = ""; var delivery: ModemDeckDelivery? }
+struct ModemDeckMessage { let id: Int64; let timestamp: String; let incoming: Bool; var content = "", delivery: ModemDeckDelivery?, code: String? }
 struct ModemDeckMessageThread { let id: String; let lineId: String; let peer: String; let firstUnreadMessageId: Int64? }
 struct Meta { let hasMore: Bool; let nextCursor: String }
 typealias ModemDeckPageMeta = Meta

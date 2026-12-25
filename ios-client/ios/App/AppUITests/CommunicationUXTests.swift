@@ -1515,6 +1515,34 @@ final class CommunicationUXTests: XCTestCase {
         }
     }
 
+    /// Below a message with a code, a button copies the code and nothing else of it. The menu of the message begins with the same.
+    func testCodeIsCopiedAlone() async throws {
+        let app = try await launch(configuration: ["messagesToday": true], arguments: ["-AppleLanguages", "(zh-Hans)"])
+        section(app, "messages").tap()
+        app.buttons["message-\(threadID)"].tap()
+        let copy = app.buttons["复制验证码 482913"], composer = app.textViews["短信内容"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 6))
+        XCTAssertGreaterThanOrEqual(copy.frame.height, 44)
+        capture("code", app: app)
+        copy.tap()
+        XCTAssertTrue(app.buttons["已复制"].waitForExistence(timeout: 2))
+        XCTAssertTrue(copy.waitForExistence(timeout: 4), "It can be copied again")
+
+        composer.tap()
+        composer.press(forDuration: 1)
+        XCTAssertTrue(app.menuItems["粘贴"].waitForExistence(timeout: 4))
+        app.menuItems["粘贴"].tap()
+        let pasted = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "482913")).firstMatch
+        XCTAssertTrue(pasted.waitForExistence(timeout: 4))
+        capture("code-pasted", app: app)
+
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "验证码 482913，")).firstMatch.press(forDuration: 1)
+        let whole = app.buttons["复制短信"]
+        XCTAssertTrue(whole.waitForExistence(timeout: 3))
+        XCTAssertLessThan(copy.firstMatch.frame.minY, whole.frame.minY)
+        capture("code-menu", app: app)
+    }
+
     func testMessageSwipeBackAfterSwitchingTabs() async throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
         let app = try await launch()

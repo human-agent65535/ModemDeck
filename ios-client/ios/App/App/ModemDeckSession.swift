@@ -2127,6 +2127,7 @@ struct ModemDeckConversationEntry: Identifiable, Equatable {
     let content: String
     let timestamp: String
     let delivery: ModemDeckDelivery?
+    var code: String?
     /// The same text was tried again later, so nothing is left to do about this one.
     var repeated = false
 
@@ -2142,7 +2143,8 @@ struct ModemDeckConversationEntry: Identifiable, Equatable {
     /// What is on its way stands last. What stopped stays where it was tried, and newer messages follow it.
     static func conversation(_ messages: [ModemDeckMessage], outbox: [ModemDeckOutgoingMessage]) -> [Self] {
         var entries = messages.map {
-            Self(id: .listed($0.id), incoming: $0.incoming, content: $0.content, timestamp: $0.timestamp, delivery: $0.delivery)
+            Self(id: .listed($0.id), incoming: $0.incoming, content: $0.content, timestamp: $0.timestamp, delivery: $0.delivery,
+                 code: $0.code)
         }
         for outgoing in outbox {
             let place = outgoing.state == .sending ? entries.endIndex : entries.lastIndex { entry in

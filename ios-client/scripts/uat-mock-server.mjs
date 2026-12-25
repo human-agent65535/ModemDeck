@@ -194,6 +194,7 @@ const callSettings = { receive_calls: true, revision: 1 }
 let role = 'admin'
 // What another client changes is announced to every open app.
 const runtimeStreams = new Set()
+const messageStreams = new Set()
 let dataRevision = 0
 function announceChange() {
   dataRevision += 1
@@ -419,8 +420,6 @@ function readOnlyBody(pathname) {
     }
   case '/api/v1/messages/unread-summary':
     return unreadSummary()
-  case '/api/v1/messages':
-    return { messages, meta: pageMeta }
   case '/api/v1/calls':
     return { calls, meta: pageMeta }
   case '/api/v1/calls/active':
@@ -546,6 +545,38 @@ function unreadSummary() {
     unread_message_count: threads.reduce((total, thread) => total + (thread.unread_count || 0), 0),
     unread_thread_count: counts.filter(count => count > 0).length
   }
+}
+
+/** A page of a conversation runs from old to new. `through` takes everything back to that message at once, and a page before it. */
+function messagePage(query) {
+  const limit = Number(query.get('limit')) || pageMeta.limit
+  const conversation = messages.filter(message => message.line_id === query.get('line_id') && message.peer === query.get('peer'))
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp) || a.id - b.id)
+  const at = name => conversation.findIndex(message => message.id === Number(query.get(name)))
+  const end = query.get('cursor') ? at('cursor') : conversation.length
+  const oldest = query.get('through') && !query.get('cursor') ? at('through') : end
+  if (oldest < 0) return undefined
+  const start = Math.max(0, oldest - limit)
+  return { messages: conversation.slice(start, end), meta: { limit, has_more: start > 0, next_cursor: start > 0 ? String(conversation[start].id) : '' } }
+}
+
+/** Neither case nor accents matter. */
+const folded = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('đ', 'd')
+
+/** Messages with a text in them, the newest first. */
+function foundMessages(query) {
+  const wanted = folded((query.get('q') || '').trim())
+  const limit = Number(query.get('limit')) || pageMeta.limit
+  const found = messages.flatMap(message => {
+    const thread = threads.find(item => item.line_id === message.line_id && item.peer === message.peer)
+    const at = folded(message.content).indexOf(wanted)
+    if (!thread || at < 0 || (query.get('line_id') && message.line_id !== query.get('line_id'))) return []
+    const text = message.content.replaceAll('\n', ' ')
+    return [{ ...message, thread_key: thread.key, ...(thread.contact_id ? { contact_id: thread.contact_id, contact_name: thread.contact_name } : {}),
+      match: { before: (at > 10 ? '…' : '') + text.slice(Math.max(0, at - 10), at), text: text.slice(at, at + wanted.length), after: text.slice(at + wanted.length) } }]
+  }).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || b.id - a.id)
+  const start = Number(query.get('cursor')) || 0, end = start + limit
+  return { messages: found.slice(start, end), meta: { limit, has_more: end < found.length, next_cursor: end < found.length ? String(end) : '' } }
 }
 
 const diagnosticBatches = []
@@ -697,7 +728,22 @@ async function fixtureWrite(request, response, pathname) {
         today[index].timestamp = new Date(new Date().setHours(...time, 0, 0)).toISOString()
       }
       today[2].content = '【示例银行】验证码 482913，您正在登录手机银行，5 分钟内有效，请勿告诉他人。'
+      today[2].code = '482913'
       Object.assign(thread, { last_timestamp: today[2].timestamp, last_content: today[2].content })
+    }
+    if (body.longConversation) {
+      // What is looked for was said long ago, and the last two messages are new.
+      const count = Math.min(5000, Number(body.longConversation)), peer = '+12025550150', from = 1001
+      const line = { line_id: 'uat-line-a', peer }
+      for (let index = 0; index < count; index++) {
+        const incoming = index % 4 !== 0
+        messages.push({ id: from + index, ...line, direction: incoming ? 'incoming' : 'outgoing', type: incoming ? 1 : 2, status: 0, revision: 1,
+          content: index === 21 ? '小区通知：明天上午 9 点到 12 点停水，请提前储水。' : `长对话第 ${index + 1} 条`,
+          timestamp: new Date(Date.UTC(2026, 7, 9, 9) - (count - index) * 3_600_000).toISOString(), delivery_status: incoming ? '' : 'delivered' })
+      }
+      const last = messages.at(-1)
+      threads.unshift({ key: `${line.line_id}:${peer}`, ...line, last_message_id: last.id, last_timestamp: last.timestamp, last_content: last.content,
+        unread_count: 2, first_unread_message_id: last.id - 1, marked_unread: false, favorite: false })
     }
     for (let index = 1; index <= Math.min(200, Number(body.moreContacts) || 0); index++) {
       const extra = structuredClone(initial.contacts[0])
@@ -715,6 +761,15 @@ async function fixtureWrite(request, response, pathname) {
     return
   } else if (pathname === '/__uat/connectivity') {
     online = body.online !== false
+  } else if (pathname === '/__uat/receive') {
+    // A message comes in while the app is open.
+    const thread = threads.find(item => item.key === body.thread_key)
+    const message = { id: Math.max(...messages.map(item => item.id)) + 1, line_id: thread.line_id, peer: thread.peer, direction: 'incoming',
+      content: body.content, ...(body.code ? { code: body.code } : {}), timestamp: new Date().toISOString(), type: 1, status: 0, delivery_status: '', revision: 1 }
+    messages.push(message)
+    Object.assign(thread, { last_message_id: message.id, last_timestamp: message.timestamp, last_content: message.content,
+      unread_count: thread.unread_count + 1, first_unread_message_id: thread.first_unread_message_id ?? message.id })
+    for (const stream of messageStreams) stream.write(`event: sms\ndata: ${JSON.stringify(message)}\n\n`)
   } else if (pathname === '/api/v1/messages/read') {
     applyState(threads, item => item.line_id === body.line_id && item.peer === body.peer, 'read')
   } else if (pathname === '/api/v1/messages/read-all') {
@@ -887,11 +942,12 @@ const server = https.createServer(
       response.write(': ios-uat-connected\n\n')
       const timer = setInterval(() => response.write(': keepalive\n\n'), 10_000)
       activeStreams.add(timer)
-      if (url.pathname === '/api/v1/runtime/events') runtimeStreams.add(response)
+      const streams = url.pathname === '/api/v1/runtime/events' ? runtimeStreams : messageStreams
+      streams.add(response)
       request.on('close', () => {
         clearInterval(timer)
         activeStreams.delete(timer)
-        runtimeStreams.delete(response)
+        streams.delete(response)
       })
     } else if (request.method === 'GET') {
       if (['/api/v1/calls', '/api/v1/recordings'].includes(url.pathname)) {
@@ -909,12 +965,9 @@ const server = https.createServer(
         response.end(recordingAudio)
         return
       }
-      let body = readOnlyBody(url.pathname)
-      // Each conversation only returns its own messages, so short threads can be reviewed.
-      if (url.pathname === '/api/v1/messages' && url.searchParams.get('peer')) {
-        const peer = url.searchParams.get('peer')
-        body = { ...body, messages: messages.filter(message => message.peer === peer) }
-      }
+      const body = url.pathname === '/api/v1/messages' ? messagePage(url.searchParams)
+        : url.pathname === '/api/v1/messages/search' ? foundMessages(url.searchParams)
+          : readOnlyBody(url.pathname)
       if (body !== undefined) {
         send(response, 200, body)
       } else if (url.pathname === '/api/v1/network' || url.pathname === '/api/v1/proxies') {
