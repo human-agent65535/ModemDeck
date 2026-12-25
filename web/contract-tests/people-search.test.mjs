@@ -135,6 +135,34 @@ for (const page of ['contacts', 'calls', 'recordings']) {
   })
 }
 
+test('contacts: many who are found are drawn as somebody scrolls to them, and counted and deleted all together', async t => {
+  const many = Array.from({ length: 130 }, (_, index) => ({
+    id: `many-${index}`, display_name: `Person ${String(index).padStart(3, '0')}`, revision: 1, preferred_line_id: '',
+    phones: [{ number: '+1 202 555 0100', normalized_number: '+12025550100' }]
+  })).reverse()
+  const deleted = []
+  const view = await mountListPage(t, 'contacts', {
+    ...server, listContactIndex: async () => many, deleteContacts: async contacts => { deleted.push(...contacts) }
+  })
+  const drawn = () => [view.names().length, view.names().at(-1), view.count()]
+  await view.search('person')
+  assert.deepEqual(drawn(), [50, 'Person 049', '130'])
+  await view.press('more')
+  assert.deepEqual(drawn(), [100, 'Person 099', '130'])
+  await view.press('more')
+  assert.deepEqual(drawn(), [130, 'Person 129', '130'])
+  assert.equal(view.nodes(node => node.tag === 'button' && textOf(node) === 'more').length, 0)
+
+  await view.search('person 0')
+  assert.deepEqual(drawn(), [50, 'Person 049', '100'], 'other words begin with the first ones')
+  await view.press('Select')
+  await view.press('Select all')
+  await view.press('Delete')
+  answerConfirmation(true)
+  await flushView()
+  assert.equal(deleted.length, 100)
+})
+
 test('contacts: whoever was found can be deleted, and is gone at once', async t => {
   let answers = true
   const deleted = []

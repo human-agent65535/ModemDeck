@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { toRaw } from 'vue'
+import { h, toRaw } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { gateway } from '../../src/api/client.ts'
 import { createFixtureGateway } from '../../src/api/fixture.ts'
@@ -25,7 +25,13 @@ const components = {
   '../components/CallHistoryListItem.vue': await component('CallHistoryListItem', { './LineTag.vue': LineTag }),
   '../components/SelectableListRow.vue': await component('SelectableListRow'),
   '../components/SearchField.vue': await component('SearchField'),
+  '../components/BatchActionBar.vue': await component('BatchActionBar'),
   '../components/ListSelectionToggle.vue': await component('ListSelectionToggle'),
+  // Instead of the end of a list coming into sight, which nothing does here.
+  '../components/InfiniteScrollTrigger.vue': {
+    props: ['hasMore', 'loading', 'error', 'loadingLabel', 'retryLabel', 'onLoad'],
+    setup: props => () => props.hasMore && h('button', { onClick: () => props.onLoad() }, 'more')
+  },
   '../components/skeletons/LoadingSkeletonBoundary.vue': {
     props: { loading: Boolean },
     setup: (props, { slots }) => () => props.loading ? slots.skeleton?.() : slots.default?.()

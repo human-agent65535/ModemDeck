@@ -46,6 +46,7 @@ import { messageComposeRoute } from '../router/messageRoute'
 import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import { showSuccess } from '../state/feedback'
+import { PAGE } from '../state/pagination'
 import { openDialer } from '../state/ui'
 import {
   capabilityReason,
@@ -114,6 +115,11 @@ const filteredContacts = computed<ListedContact[]>(() => {
     : contactsResource.data.slice()
   return contacts.sort((a, b) => a.display_name.localeCompare(b.display_name))
 })
+// What a search finds is all there at once, but drawing thousands would hold up every letter.
+const drawn = ref(PAGE)
+const drawnContacts = computed(() =>
+  searching.value ? filteredContacts.value.slice(0, drawn.value) : filteredContacts.value
+)
 const loadedContacts = computed(() => new Map(contactsResource.data.map(contact => [contact.id, contact])))
 
 /** What the index leaves out, for contacts that are not in the list yet with the details of their avatar. */
@@ -147,6 +153,7 @@ const contactLines = computed(
 const batchContacts = computed(() => selection.selected(filteredContacts.value))
 
 watch(search, () => {
+  drawn.value = PAGE
   selection.clear()
   if (contactList.value) contactList.value.scrollTop = 0
 })
@@ -359,7 +366,7 @@ onMounted(() => {
         </div>
         <template v-else>
           <SelectableListRow
-            v-for="contact in filteredContacts"
+            v-for="contact in drawnContacts"
             :key="contact.id"
             :active="selecting"
             :selected="selection.has(contact)"
@@ -406,13 +413,12 @@ onMounted(() => {
           </SelectableListRow>
         </template>
         <InfiniteScrollTrigger
-          v-if="!searching"
-          :has-more="contactsPagination.hasMore"
-          :loading="contactsPagination.loadingMore"
-          :error="contactsPagination.error"
+          :has-more="searching ? drawnContacts.length < filteredContacts.length : contactsPagination.hasMore"
+          :loading="!searching && contactsPagination.loadingMore"
+          :error="searching ? '' : contactsPagination.error"
           :loading-label="t('contacts.loading')"
           :retry-label="t('common.retry')"
-          @load="loadMoreContacts"
+          @load="searching ? (drawn += PAGE) : loadMoreContacts()"
         />
         </div>
       </LoadingSkeletonBoundary>
