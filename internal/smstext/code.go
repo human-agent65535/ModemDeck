@@ -105,16 +105,19 @@ var (
 	toNumber = regexp.MustCompile(`^(?:|(?:[^.` + endOf + `]|\.[^\s]|[,:]\d)*?(?:(?:^|[\s"')])` + is + `\s*:?|[为是為係はが]\s*:?|[:=>]|\s[-–—]))` + brackets + `$`)
 	// From the label of another number directly to that number.
 	toOwnNumber = regexp.MustCompile(`^\s*[.#]?\s*(?:` + is + `|[为是為係は])?\s*:?` + brackets + `$`)
-	// From a number to its label: "is your Example", "作为". A warning is no tie, as
-	// in "95588 为您服务 请勿泄露验证码".
+	// From a number to its label: "is your Example", "作为".
 	toLabel = regexp.MustCompile(`^` + brackets + `(?:la\s+` +
 		`|\b(?:is (?:your|the|my|an?|secret)|ist (?:ihre?|deine?|der|die|das)|est (?:votre|ton|le)|es (?:tu|su|el|la)|e (?:o |a )?(?:seu|sua|teu|tua)|as(?: your| the| an?)?|als(?: ihre?n?| deine?n?)?|comme(?: votre| ton)?|como(?: tu| su| seu| o)?)(?: [^\s\d.()` + endOf + `]+){0,4} ` +
-		`|(?:是|为|為|係|作为|作為|は|が|を)[^\d勿不别別泄洩索告见見` + endOf + `]{0,30})$`)
+		`|(?:是|为|為|係|作为|作為|は|が|を)[^\d` + endOf + `]{0,30})$`)
 	// A message that begins with its code need not say so: "[Shop] 482913 (login
 	// code)". Shorter numbers there are years, rooms and the names of services.
 	messageStart     = regexp.MustCompile(`^(?:[【\[][^】\]]*[】\]])*\s*$`)
 	toLabelFromStart = regexp.MustCompile(`^[^的\d.` + endOf + `]{0,40}$`)
 	endOfClause      = regexp.MustCompile(`^\s*(?:[.)` + endOf + `]|$)`)
+	// From the number of a hotline to what it warns about: "95588 为您服务
+	// 请勿泄露验证码", "800555 never share your code".
+	warning = regexp.MustCompile(`[勿不別别泄洩索告见見]|保管|` + words(
+		`never|not|don['’]?t|share|nie|niemals|nicht|teilen|ne|jamais|no|nunca|jamas|comparta\w*|nao|compartilh\w+|partilh\w+|khong|chia se`))
 
 	numberPattern = regexp.MustCompile(`\d{3,4}(?: \d{3,4})+|[a-z0-9]*\d[a-z0-9]*(?:-[a-z0-9]+)*|[a-z]{1,3}(?:-[a-z0-9]*\d[a-z0-9]*)+`)
 	shortened     = regexp.MustCompile(`^x{2,}\d`)
@@ -226,8 +229,9 @@ func (m message) codeOf(label label) (span, string) {
 	}
 	if codeBefore != "" {
 		between := m.folded[before.end:label.start]
-		if toLabel.Match(between) || len(codeBefore) >= 6 && messageStart.Match(m.folded[:before.start]) &&
-			toLabelFromStart.Match(between) && endOfClause.Match(m.folded[label.end:]) {
+		fromStart := len(codeBefore) >= 6 && messageStart.Match(m.folded[:before.start]) &&
+			toLabelFromStart.Match(between) && endOfClause.Match(m.folded[label.end:])
+		if (fromStart || toLabel.Match(between)) && !warning.Match(between) {
 			return before, codeBefore
 		}
 	}
