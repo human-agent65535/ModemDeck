@@ -23,7 +23,8 @@ export function useUnsavedChangesGuard(
   }
 
   onBeforeRouteLeave(confirmDiscard)
-  onBeforeRouteUpdate(confirmDiscard)
+  // Going back within the same page only closes what lay over it.
+  onBeforeRouteUpdate((to, from) => to.fullPath === from.fullPath || confirmDiscard())
 
   function onBeforeUnload(event: BeforeUnloadEvent): void {
     if (unsaved()) event.preventDefault()

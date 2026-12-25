@@ -1,6 +1,13 @@
 import { computed, shallowReactive } from 'vue'
 
-const overlayStack = shallowReactive<{ id: string; focus: () => void }[]>([])
+type OverlayActions = {
+  /** Gives the dialog the focus back where it was. */
+  focus: () => void
+  /** What Escape does. */
+  close: () => void
+}
+
+const overlayStack = shallowReactive<({ id: string } & OverlayActions)[]>([])
 
 export const overlayOpen = computed(() => overlayStack.length > 0)
 
@@ -12,10 +19,9 @@ function syncApplicationInert(): void {
   application.inert = overlayOpen.value
 }
 
-/** `focus` gives the dialog the focus back where it was. */
-export function registerOverlay(id: string, focus: () => void): void {
+export function registerOverlay(id: string, actions: OverlayActions): void {
   unregisterOverlay(id)
-  overlayStack.push({ id, focus })
+  overlayStack.push({ id, ...actions })
   syncApplicationInert()
 }
 
@@ -31,4 +37,8 @@ export function overlayIsTopmost(id: string): boolean {
 
 export function focusTopmostOverlay(): void {
   overlayStack.at(-1)?.focus()
+}
+
+export function closeTopmostOverlay(): void {
+  overlayStack.at(-1)?.close()
 }

@@ -99,11 +99,15 @@ async function closeUnlessGuarded(): Promise<void> {
   emit('close')
 }
 
+function dismiss(): void {
+  if (props.closeOnEscape) void closeUnlessGuarded()
+}
+
 function onEscape(event: KeyboardEvent): void {
   if (!props.closeOnEscape || event.defaultPrevented || !overlayIsTopmost(overlayID)) return
   event.preventDefault()
   event.stopPropagation()
-  void closeUnlessGuarded()
+  dismiss()
 }
 
 watch(
@@ -114,7 +118,7 @@ watch(
         typeof document === 'undefined'
           ? null
           : (document.activeElement as HTMLElement | null)
-      registerOverlay(overlayID, returnFocus)
+      registerOverlay(overlayID, { focus: returnFocus, close: dismiss })
       registered = true
       await nextTick()
       focusInitialControl()

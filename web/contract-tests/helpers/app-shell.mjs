@@ -74,7 +74,9 @@ export const session = role => ({
   role, ios_pairing_enabled: false, allowed_line_ids: ['line-fixture-main'], csrf_token: 'token', language: 'en-US'
 })
 
-export async function mountShell(t, path = '/', { streamOpen = true, role = 'admin', ...server } = {}, pages = {}) {
+export async function mountShell(
+  t, path = '/', { streamOpen = true, role = 'admin', history = createMemoryHistory(), ...server } = {}, pages = {}
+) {
   const reset = () => {
     for (const forget of [resetWorkspaceState, resetNetworkState, resetRecordingState, resetFeedback]) forget()
   }
@@ -92,7 +94,7 @@ export async function mountShell(t, path = '/', { streamOpen = true, role = 'adm
     },
     ...server
   })
-  const router = createRouter({ history: createMemoryHistory(), routes: [
+  const router = createRouter({ history, routes: [
     ['dashboard', '/'], ['contacts', '/contacts/:contactId?'], ['messages', '/messages/:threadRef?'], ['calls', '/calls'],
     ['recordings', '/recordings'], ['traffic', '/traffic'], ['settings', '/settings/:section?'], ['login', '/login']
   ].map(([name, path]) => ({ name, path, component: pages[name] || { render: () => h('section') } })) })

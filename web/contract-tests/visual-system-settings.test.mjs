@@ -67,7 +67,7 @@ test('explicit-save settings keep Save in reach and ask before discarding edits'
   ])
 
   assert.match(guard, /onBeforeRouteLeave\(confirmDiscard\)/)
-  assert.match(guard, /onBeforeRouteUpdate\(confirmDiscard\)/)
+  assert.match(guard, /onBeforeRouteUpdate\([\s\S]*confirmDiscard\(\)\)/)
   assert.match(guard, /window\.addEventListener\('beforeunload', onBeforeUnload\)/)
   for (const form of [users, telegram]) assert.match(form, /t\('common\.unsavedChanges'\)/)
   assert.match(styles, /\.settings-form-actions \{[\s\S]*?position: sticky;[\s\S]*?bottom: 0;/)
@@ -148,6 +148,15 @@ test('the unsaved-changes guard asks before leaving, switching entries or closin
     await navigation
     assert.equal(router.currentRoute.value.fullPath, '/settings?entry=b')
   }
+
+  // What is opened over the form and closed with Back leaves it as it is.
+  void router.push({ path: '/settings', query: { entry: 'b' }, force: true })
+  await settle()
+  assert.equal(confirmationState.request, null)
+  router.back()
+  await settle()
+  assert.equal(confirmationState.request, null)
+  assert.equal(router.currentRoute.value.fullPath, '/settings?entry=b')
 
   // The returned check asks the same question for in-page selection changes.
   const asked = confirmDiscard()
