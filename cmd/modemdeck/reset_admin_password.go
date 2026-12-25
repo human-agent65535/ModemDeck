@@ -21,6 +21,10 @@ func resetAdminPassword(ctx context.Context, arguments []string, output io.Write
 	flags := flag.NewFlagSet(resetAdminPasswordCommand, flag.ExitOnError)
 	path := databasePathFlag(flags)
 	_ = flags.Parse(arguments)
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q, nothing was changed: there is only one administrator, so %s takes no name",
+			flags.Arg(0), resetAdminPasswordCommand)
+	}
 	if _, err := os.Stat(*path); err != nil {
 		return fmt.Errorf("find the database: %w", err)
 	}

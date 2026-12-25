@@ -105,6 +105,24 @@ func TestResetAdminPasswordLetsTheAdministratorBackIn(t *testing.T) {
 	}
 }
 
+func TestResetAdminPasswordRefusesArguments(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "modemdeck.db")
+	t.Setenv("MODEMDECK_DATABASE_PATH", path)
+	_, server := runningServer(t, path)
+	if err := server.Setup(t.Context(), "admin", "remembered password"); err != nil {
+		t.Fatal(err)
+	}
+	for _, argument := range []string{"help", "admin"} {
+		var output bytes.Buffer
+		if err := resetAdminPassword(t.Context(), []string{argument}, &output); err == nil || output.Len() > 0 {
+			t.Errorf("reset-admin-password %s = %v and prints %q, want it refused", argument, err, output.String())
+		}
+		if _, err := server.Login(t.Context(), "admin", "remembered password"); err != nil {
+			t.Fatalf("reset-admin-password %s changed the password: %v", argument, err)
+		}
+	}
+}
+
 func TestResetAdminPasswordWithoutAnAdministrator(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "modemdeck.db")
 	t.Setenv("MODEMDECK_DATABASE_PATH", path)
