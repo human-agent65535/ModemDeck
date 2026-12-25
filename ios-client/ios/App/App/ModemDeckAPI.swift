@@ -24,7 +24,8 @@ enum ModemDeckErrorLanguage {
 enum ModemDeckAPIError: LocalizedError {
     case notPaired
     case invalidResponse
-    case server(status: Int, code: String, message: String)
+    /// `body` is the server's own answer. Its text is written for developers and never shown.
+    case server(status: Int, code: String, body: ModemDeckServerError? = nil)
 
     var errorDescription: String? {
         let text = ModemDeckErrorLanguage.text
@@ -34,8 +35,7 @@ enum ModemDeckAPIError: LocalizedError {
         case .invalidResponse:
             return text("ModemDeck 返回了无法识别的响应，请稍后重试。", "ModemDeck returned an invalid response. Try again shortly.")
         case .server(let status, let code, _):
-            // Server text is written for developers and never shown: known codes and status
-            // classes get a translated, actionable message, anything else a plain one.
+            // Known codes and status classes get a translated, actionable message, anything else a plain one.
             if let known = Self.knownMessage(code: code) { return known }
             switch status {
             case 401: return text("登录已过期，请重新配对或登录。", "Your session has expired. Pair or sign in again.")
@@ -124,6 +124,13 @@ enum ModemDeckAPIError: LocalizedError {
             return code
         }
         return ""
+    }
+
+    /// Which of a contact's numbers the server refused: it answers `phones[1].number`.
+    var refusedPhoneIndex: Int? {
+        guard case .server(_, _, let body) = self,
+              let index = body?.field?.wholeMatch(of: #/phones\[(\d+)\]\.number/#)?.1 else { return nil }
+        return Int(index)
     }
 }
 
@@ -324,6 +331,8 @@ struct ModemDeckLine: Codable, Identifiable, Hashable {
     let id: String
     let phoneNumber: String
     let operatorName: String
+    /// The country of the line's SIM card; nil in lines cached before the app read it.
+    let homeCountryIso: String?
     let servingOperatorName: String
     let registrationState: String
     let roaming: Bool
@@ -355,6 +364,7 @@ struct ModemDeckLine: Codable, Identifiable, Hashable {
         case id
         case phoneNumber
         case operatorName = "operator"
+        case homeCountryIso
         case servingOperatorName
         case registrationState
         case roaming
@@ -404,6 +414,14 @@ extension ModemDeckBootstrap {
     func liveLine(id: String, singleLineFallback: Bool) -> ModemDeckLine? {
         lines.first { $0.id == id } ??
             (singleLineFallback && id.isEmpty && lines.count == 1 ? lines.first : nil)
+    }
+
+    /// Where a number without a country code is from: the country of the default line, or else of
+    /// the first line that has one. Empty when no line does.
+    var homeCountry: String {
+        (lineCatalog.filter { $0.id == lineSettings.defaultLineId } + lineCatalog)
+            .compactMap { $0.homeCountryIso?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+            .first { !$0.isEmpty } ?? ""
     }
 }
 
@@ -1149,7 +1167,8 @@ private struct ModemDeckTelegramUnitsResponse: Decodable {
 struct ModemDeckServerError: Decodable {
     let code: String?
     let message: String?
-    let detail: String?
+    /// The part of the request that was refused.
+    let field: String?
 
     /// The error body of a failed response; nil when there is no body or it is not one.
     /// Each caller still turns it into its own error and text.
@@ -1207,8 +1226,8 @@ final class ModemDeckAPIClient: Sendable {
             return (try validatedCredential(serverURL: code.serverURL, token: pairing.token), pairing.session)
         } catch ModemDeckAPIError.server(404, _, _) {
             return (code, try await verify(code))
-        } catch ModemDeckAPIError.server(let status, _, let message) where status == 401 || status == 409 {
-            throw ModemDeckAPIError.server(status: status, code: "pairing_rejected", message: message)
+        } catch ModemDeckAPIError.server(let status, _, let body) where status == 401 || status == 409 {
+            throw ModemDeckAPIError.server(status: status, code: "pairing_rejected", body: body)
         }
     }
 
@@ -2077,7 +2096,6 @@ final class ModemDeckAPIClient: Sendable {
                 await reportConnectivity(false, credential: credential, verifying: pairingVerification)
             }
             let serverError = ModemDeckServerError.decode(payload)
-            let message = serverError?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
             if response.statusCode == 401, !pairingVerification {
                 await MainActor.run {
                     guard self.isCurrentCredential(credential) else { return }
@@ -2090,9 +2108,7 @@ final class ModemDeckAPIClient: Sendable {
             throw ModemDeckAPIError.server(
                 status: response.statusCode,
                 code: serverError?.code ?? "http_\(response.statusCode)",
-                message: message?.isEmpty == false
-                    ? message!
-                    : "ModemDeck request failed (HTTP \(response.statusCode))."
+                body: serverError
             )
         }
         await reportConnectivity(true, credential: credential, verifying: pairingVerification)

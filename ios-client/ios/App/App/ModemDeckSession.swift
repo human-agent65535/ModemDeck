@@ -613,11 +613,7 @@ final class ModemDeckSessionController: ObservableObject {
             let decoder = JSONDecoder()
             let payload = try decoder.decode(ModemDeckPairingPayload.self, from: payloadData)
             guard payload.version == 1, payload.type == "modemdeck.ios.pairing" else {
-                throw ModemDeckAPIError.server(
-                    status: 400,
-                    code: "invalid_pairing",
-                    message: "This QR code is not a ModemDeck iOS pairing code."
-                )
+                throw ModemDeckAPIError.server(status: 400, code: "invalid_pairing")
             }
             let code = try validatedCredential(
                 serverURL: payload.serverURL,
@@ -625,11 +621,7 @@ final class ModemDeckSessionController: ObservableObject {
             )
             let pairing = try await api.pair(with: code)
             guard pairing.session.authenticated else {
-                throw ModemDeckAPIError.server(
-                    status: 401,
-                    code: "pairing_rejected",
-                    message: "The pairing code was rejected by ModemDeck."
-                )
+                throw ModemDeckAPIError.server(status: 401, code: "pairing_rejected")
             }
             stopRuntimeEvents(resetWatermark: true)
             stopMessageEvents()
@@ -1109,11 +1101,7 @@ final class ModemDeckCallController: NSObject, ObservableObject, ModemDeckCallSt
                 }
             }
             guard microphoneGranted else {
-                throw ModemDeckAPIError.server(
-                    status: 403,
-                    code: "microphone_permission_denied",
-                    message: "Microphone access is required before placing a call."
-                )
+                throw ModemDeckAPIError.server(status: 403, code: "microphone_permission_denied")
             }
             try ModemDeckPushCoordinator.shared.validateOutgoingCallStart()
             let preparation = try await api.prepareCall(
@@ -2430,11 +2418,7 @@ final class ModemDeckContactImporter: ObservableObject {
                 }
             }
             guard granted else {
-                throw ModemDeckAPIError.server(
-                    status: 403,
-                    code: "contacts_permission_denied",
-                    message: "Contacts access is required before importing."
-                )
+                throw ModemDeckAPIError.server(status: 403, code: "contacts_permission_denied")
             }
             pendingContacts = try await readContacts(from: store)
             pendingCount = pendingContacts.count

@@ -49,7 +49,7 @@ struct KeychainFailure: Error {}
         requests.append(request)
         switch server {
         case .accepts: break
-        case .refuses: throw ModemDeckAPIError.server(status: 401, code: "pairing_rejected", message: "")
+        case .refuses: throw ModemDeckAPIError.server(status: 401, code: "pairing_rejected")
         case .unreachable: throw URLError(.notConnectedToInternet)
         }
     }

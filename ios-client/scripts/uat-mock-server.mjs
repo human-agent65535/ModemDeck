@@ -39,6 +39,7 @@ const bootstrap = {
       id: 'uat-line-a',
       phone_number: '+1 202 555 0100',
       operator: 'Example Mobile',
+      home_country_iso: 'US',
       serving_operator_name: 'Example Mobile',
       registration_state: 'registered',
       roaming: false,
@@ -499,6 +500,14 @@ async function readJSON(request) {
   return body ? JSON.parse(body) : {}
 }
 
+// The server reads a number without a country code by its region, and refuses it without one.
+function contactNumber({ number, region }) {
+  const digits = String(number || '').replace(/[^+0-9]/g, '')
+  const country = { US: '1', CN: '86', VN: '84' }[region]
+  const canonical = digits.startsWith('+') ? digits : country ? `+${country}${digits}` : ''
+  return /^\+\d{8,15}$/.test(canonical) ? canonical : ''
+}
+
 function applyState(items, predicate, action) {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
@@ -707,6 +716,15 @@ async function fixtureWrite(request, response, pathname) {
     (/^\/api\/v1\/contacts\/[^/]+$/.test(pathname) && pathname !== '/api/v1/contacts/batch')) {
     const existing = pathname === '/api/v1/contacts' ? null
       : contacts.find(item => item.id === decodeURIComponent(pathname.split('/')[4]))
+    const numbers = (body.phones || []).map(contactNumber)
+    if (numbers.includes('')) {
+      send(response, 400, { code: 'invalid_contact', message: 'Contact data is invalid', field: `phones[${numbers.indexOf('')}].number` })
+      return
+    }
+    if (contacts.some(item => item !== existing && item.phones.some(phone => numbers.includes(phone.canonical_e164)))) {
+      send(response, 409, { code: 'phone_conflict', message: 'Phone number is already assigned to another contact', field: 'phones' })
+      return
+    }
     const now = new Date().toISOString()
     const contact = {
       ...(existing || { id: `uat-contact-${Date.now()}`, created_at: now, revision: 0 }),
@@ -720,7 +738,7 @@ async function fixtureWrite(request, response, pathname) {
         id: phone.id || `uat-phone-${Date.now()}-${index}`,
         label: phone.label || 'mobile',
         original_number: phone.number,
-        canonical_e164: String(phone.number || '').replace(/[^+0-9]/g, ''),
+        canonical_e164: numbers[index],
         region: phone.region || '',
         primary: phone.primary === true
       }))
