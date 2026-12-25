@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { nextTick } from 'vue'
 
 import { gateway } from '../src/api/client.ts'
 import { createFixtureGateway } from '../src/api/fixture.ts'
@@ -17,7 +18,7 @@ import {
 } from '../src/state/call.ts'
 import { callMediaState } from '../src/state/callMedia.ts'
 import { bootstrapResource } from '../src/state/workspace.ts'
-import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
+import { findNodes, hasClass, loadComponent, mountComponent, textOf } from './helpers/component-harness.mjs'
 
 function call(overrides) {
   return {
@@ -309,6 +310,54 @@ test('another microphone can be chosen in a call whose audio could not start', a
   await devices.props.onClick()
   assert.deepEqual(labelled('calls.audioDevices').map(node => node.props.role), ['group'], 'the microphones are listed')
   assert.equal(findNodes(view.container, node => node.text === i18n.global.t('calls.retryAudio')).length, 1)
+})
+
+test('a call names its line like every other page, also a line that has no name', async t => {
+  const original = {
+    snapshot: gateway.getActiveCallSnapshot, bootstrap: bootstrapResource.data, status: bootstrapResource.status
+  }
+  const bootstrap = await createFixtureGateway().getBootstrap()
+  bootstrapResource.data = {
+    ...bootstrap,
+    lines: [{ ...bootstrap.lines[0], id: 'line_2c53a9ca613c427f', line_label: '', device_name: '', model: 'EG25' }]
+  }
+  bootstrapResource.status = 'ready'
+  const ringing = call({ id: 'call-first', line_id: 'line_2c53a9ca613c427f', display_name: 'Mom' })
+  const unknown = call({ id: 'call-second', line_id: 'line_77b01e5f0a4d9c10', display_name: 'Lin' })
+  gateway.getActiveCallSnapshot = async () => ({ calls: [ringing, unknown], reservations: [] })
+  const window = { setInterval, clearInterval, addEventListener() {}, removeEventListener() {} }
+  const CallSurface = await loadComponent(
+    new URL('../src/components/CallSurface.vue', import.meta.url), { globals: { window } }
+  )
+  initializeCallRuntime()
+  await requestActiveCallRefresh()
+  const show = async session => {
+    const view = mountComponent(CallSurface, { props: { session }, plugins: [i18n] })
+    await nextTick(); await nextTick()
+    const read = name => findNodes(view.container, node => hasClass(node, name)).map(node => textOf(node).trim())
+    const shown = {
+      line: read('call-surface__line'),
+      calls: read('call-card__copy'),
+      said: textOf(findNodes(view.container, node => node.props['aria-live'] === 'assertive')[0])
+    }
+    view.unmount()
+    return shown
+  }
+  t.after(() => {
+    shutdownCallRuntime()
+    gateway.getActiveCallSnapshot = original.snapshot
+    bootstrapResource.data = original.bootstrap
+    bootstrapResource.status = original.status
+  })
+
+  const first = await show(ringing)
+  assert.deepEqual(first.line, ['EG25'])
+  assert.deepEqual(first.calls, ['Mom EG25 · Incoming call', 'Lin Line 9c10 · Incoming call'])
+  assert.match(first.said, /^Incoming call from Mom.*EG25/)
+  // Its line may not have reached this page yet.
+  const second = await show(unknown)
+  assert.deepEqual(second.line, ['Line 9c10'])
+  assert.doesNotMatch(second.said, /line_/)
 })
 
 test('dial refuses a reserved line before invoking the gateway', async () => {

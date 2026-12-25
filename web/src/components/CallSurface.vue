@@ -41,6 +41,7 @@ import {
   contactPhoneRegion,
   displayPhoneNumber,
   lineForKey,
+  lineName,
   lineSupports,
   CONTACT_NAME_FIRST
 } from '../state/workspace'
@@ -91,9 +92,7 @@ const contactNumber = computed(() => {
   const number = presentedNumber.value
   return number && number !== contactName.value ? number : ''
 })
-const lineLabel = computed(() =>
-  line.value ? line.value.line_label.trim() || session.value.line_id || t('lines.line') : ''
-)
+const lineLabel = computed(() => (session.value.line_id ? lineName(session.value.line_id) : ''))
 const lineDot = computed(() => (line.value ? lineTone(line.value).dot : ''))
 const phaseLabel = computed(() => {
   if (isTestCall.value && session.value.phase === 'active') return callTestStatusLabel.value
@@ -277,10 +276,6 @@ function callPeerName(call: CallSession): string {
 function callPeer(call: CallSession): string {
   return callPeerName(call) || t('calls.unknownNumber')
 }
-function callLineLabel(call: CallSession): string {
-  const callLine = lineForKey(call.line_id)
-  return callLine?.line_label.trim() || call.line_id
-}
 function callLineDot(call: CallSession): string {
   const callLine = lineForKey(call.line_id)
   return callLine ? lineTone(callLine).dot : 'var(--muted)'
@@ -335,7 +330,7 @@ watch(
     if (!value) return
     void nextTick(() => {
       incomingAnnouncement.value = [
-        t('calls.incomingFrom', { name: contactName.value, line: lineLabel.value || session.value.line_id }),
+        t('calls.incomingFrom', { name: contactName.value, line: lineLabel.value }),
         t('calls.answerShortcutHint')
       ].join(' ')
     })
@@ -399,7 +394,7 @@ onBeforeUnmount(() => {
                 <strong>{{ callPeer(call) }}</strong>
                 <small>
                   <span class="call-line-dot" :style="{ backgroundColor: callLineDot(call) }" aria-hidden="true" />
-                  {{ callLineLabel(call) }} · {{ callPhaseLabel(call) }}
+                  {{ lineName(call.line_id) }} · {{ callPhaseLabel(call) }}
                 </small>
               </span>
               <span class="call-card__meta">
@@ -442,13 +437,12 @@ onBeforeUnmount(() => {
           <strong class="call-surface__name">{{ contactName }}</strong>
           <div class="call-surface__meta">
             <span v-if="contactNumber" class="call-surface__number">{{ contactNumber }}</span>
-            <span v-if="contactNumber && (line || isTestCall)" aria-hidden="true">·</span>
-            <span v-if="line" class="call-surface__line">
-              <span class="call-line-dot" :style="{ backgroundColor: lineDot }" aria-hidden="true" />
+            <span v-if="contactNumber && (lineLabel || isTestCall)" aria-hidden="true">·</span>
+            <span v-if="lineLabel" class="call-surface__line">
+              <span v-if="line" class="call-line-dot" :style="{ backgroundColor: lineDot }" aria-hidden="true" />
               {{ lineLabel }}
             </span>
             <span v-else-if="isTestCall">{{ t('callTest.testOnly') }}</span>
-            <span v-else-if="session.line_id" class="call-surface__line">{{ session.line_id }}</span>
             <small v-if="bearerLabel" class="call-surface__bearer">{{ bearerLabel }}</small>
           </div>
         </div>

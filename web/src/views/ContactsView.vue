@@ -57,7 +57,7 @@ import {
   deleteContact,
   deleteContacts,
   lineKey,
-  lineLabel,
+  lineName,
   loadBootstrap,
   loadContactDetails,
   loadContactIndex,
@@ -262,8 +262,7 @@ function openSavedContact(contact: Contact): void {
 }
 
 function preferredLineName(contact: Contact): string {
-  const line = preferredLine(contact)
-  return line ? lineLabel(line) : contact.preferred_line_id || ''
+  return contact.preferred_line_id ? lineName(contact.preferred_line_id) : ''
 }
 
 function preferredLine(contact: Contact) {
