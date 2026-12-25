@@ -8,7 +8,8 @@ import { randomRequestID } from '../utils/id'
 import { normalizedPhoneIdentity } from '../utils/lineIdentity'
 import { showError, withdrawFeedback } from './feedback'
 import { threadDrafts } from './messageDrafts'
-import { isAuthenticated } from './session'
+import { sessionState } from './session'
+import { recall, remember } from './tabMemory'
 import {
   communicationPeerName,
   CONTACT_NAME_FIRST,
@@ -29,8 +30,8 @@ import {
 export type OutgoingState = 'sending' | 'sent' | 'failed' | 'unconfirmed' | 'possiblySent'
 
 /**
- * A message from this browser, until its conversation lists it. It belongs to the session and not
- * to the page showing it: leaving the page neither loses it nor hides that it was not sent.
+ * A message from this browser, until its conversation lists it. It belongs to the session and not to
+ * the page showing it: neither leaving the page nor loading it again loses it or hides that it was not sent.
  */
 export type OutgoingMessage = {
   conversation: string
@@ -241,8 +242,19 @@ export function resetOutgoingMessages(): void {
   sending.clear()
 }
 
+/** Takes up what was not known to be sent when the page was left. What was on its way may have arrived. */
+export function restoreOutgoingMessages(): void {
+  messages.value = (recall('unsentMessages') as OutgoingMessage[]).map(message =>
+    message.state === 'sending' ? { ...message, state: 'unconfirmed', mayHaveBeenSent: true } : message
+  )
+}
+watch(messages, () => {
+  remember('unsentMessages', messages.value.filter(message => message.state !== 'sent'))
+}, { deep: true })
+
 // The session does not reset this store itself: that would load it at startup. What is still
 // waiting must not go out in the name of the next person.
-watch(isAuthenticated, authenticated => {
-  if (!authenticated) resetOutgoingMessages()
-}, { flush: 'sync' })
+watch(() => sessionState.userID, userID => {
+  resetOutgoingMessages()
+  if (userID) restoreOutgoingMessages()
+}, { flush: 'sync', immediate: true })

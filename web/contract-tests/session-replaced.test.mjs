@@ -9,6 +9,7 @@ import {
 } from '../src/router/messageRoute.ts'
 import { confirmationState, requestConfirmation } from '../src/state/confirmation.ts'
 import { loadNetworkSelection, networkSelectionResource, scanMobileNetworks } from '../src/state/networkSelection.ts'
+import { outgoingIn, sendOutgoing } from '../src/state/outgoingMessages.ts'
 import { clearSession, login, logout, sessionState } from '../src/state/session.ts'
 
 const json = (status, body) => new Response(JSON.stringify(body), {
@@ -110,8 +111,8 @@ test('a tab that starts again belongs to the person who is signed in then', asyn
   assert.equal(left.size, 1)
   const startAgain = async username => {
     clearSession()
-    await login(username, 'password')
     server.stored = new Map(left)
+    await login(username, 'password')
     const page = await import(`../src/router/messageRoute.ts?started=${username}`)
     return page.messageComposeContextFromReference(compose)
   }
@@ -136,6 +137,37 @@ test('the next person at a tab gets nothing of the one who signed out', async t 
   assert.equal(server.stored.size, 0)
   assert.equal(confirmationState.request, null)
   assert.equal(await deletion, false)
+})
+
+test('what somebody could not send stays in the tab, but for nobody else', async t => {
+  const server = signedInServer(t)
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  const unsent = () => outgoingIn('line-1|+12025550188').map(message => [message.input.content, message.state])
+  const loadAgainAs = async username => {
+    const left = new Map(server.stored)
+    clearSession()
+    await settle()
+    server.stored = left
+    await login(username, 'password')
+  }
+  const ends = {
+    'signing out': logout,
+    'a session that has ended': async () => { server.session = undefined; await gateway.callAction('call-1', 'answer').catch(() => {}) },
+    'somebody else in another tab': async () => { server.signIn('bob'); await gateway.callAction('call-1', 'answer').catch(() => {}) },
+    'somebody else when the page is loaded again': () => loadAgainAs('bob')
+  }
+  for (const [end, leave] of Object.entries(ends)) {
+    await login('alice', 'password')
+    // This server does not know what a message is.
+    sendOutgoing({ line_id: 'line-1', to: '+12025550188', content: 'meet me at noon' })
+    await settle()
+    await loadAgainAs('alice')
+    assert.deepEqual(unsent(), [['meet me at noon', 'unconfirmed']], end)
+    await leave()
+    await settle()
+    assert.deepEqual(unsent(), [], end)
+    assert.equal(server.stored.size, 0, end)
+  }
 })
 
 test('the next person at a tab does not see what the one before chose or searched for on a line', async t => {

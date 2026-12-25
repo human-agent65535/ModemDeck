@@ -676,3 +676,52 @@ test('signing out leaves no message behind, neither shown nor sent later', async
   await page.send('from somebody else')
   assert.equal(page.sends.at(-1).input.content, 'from somebody else')
 })
+
+test('what was not sent stands where it stood after the page is loaded again, and can be sent', async t => {
+  const page = await mountMessagesView(t)
+  await page.send('are you home?')
+  await reject(page.sends[0], refused())
+  await receive(page, 0, '50', 'ring the bell')
+  await page.send('at the door')
+  await reject(page.sends[1], unavailable())
+  const shown = () => [...page.bubbles(), page.preview('A'), page.preview('B')]
+  const before = shown()
+  assert.match(before.join(), /are you home\? \| Not delivered.*ring the bell.*at the door \| Not confirmed.*Not confirmed\s*at the door/)
+  await page.reload()
+  assert.deepEqual(shown(), before)
+
+  await page.press('Retry')
+  assert.deepEqual(page.sends[2].input, page.sends[1].input)
+  await complete(page.sends[2])
+  await page.press('Send again')
+  await complete(page.sends[3])
+  await page.reload()
+  assert.deepEqual(sent(page), ['ring the bell', 'at the door | Sent', 'are you home? | Sent'])
+})
+
+test('what was on its way while the page is loaded again is not confirmed, and repeating it is no other message', async t => {
+  const page = await mountMessagesView(t)
+  await page.send('first')
+  await page.send('second')
+  await page.reload()
+  assert.deepEqual(sent(page), ['first | Not confirmed Retry Delete', 'second | Not confirmed Retry Delete'])
+  await page.press('Retry')
+  await complete(page.sends[1])
+  await page.press('Retry')
+  assert.deepEqual(page.sends[1].input, page.sends[0].input)
+  assert.equal(page.sends[2].input.content, 'second')
+})
+
+test('what has gone out does not come back when the page is loaded again', async t => {
+  const page = await mountMessagesView(t)
+  await page.send('on my way')
+  await complete(page.sends[0])
+  await page.send('nearly there')
+  // The server has it, but its answer does not reach the page any more.
+  page.sends[1].store()
+  await page.open('B')
+  await page.reload()
+  assert.doesNotMatch(page.preview('A'), /Not confirmed/)
+  await page.open('A')
+  assert.deepEqual(sent(page), ['on my way | Sent', 'nearly there | Sent'])
+})

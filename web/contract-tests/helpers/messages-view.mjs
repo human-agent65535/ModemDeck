@@ -6,7 +6,7 @@ import { createFixtureGateway } from '../../src/api/fixture.ts'
 import { i18n } from '../../src/i18n/index.ts'
 import { messageThreadRoute } from '../../src/router/messageRoute.ts'
 import { resetMessageDrafts } from '../../src/state/messageDrafts.ts'
-import { resetOutgoingMessages } from '../../src/state/outgoingMessages.ts'
+import { resetOutgoingMessages, restoreOutgoingMessages } from '../../src/state/outgoingMessages.ts'
 import { resetWorkspaceState } from '../../src/state/workspace.ts'
 import {
   createTestRenderer, findNodes, hasClass, loadComponent, renderAllSlots, textOf
@@ -25,9 +25,17 @@ class ResizeObserver {
   observe(node) { this.nodes.add(toRaw(node)); queueMicrotask(() => this.changed([])) }
   disconnect() { this.nodes.clear() }
 }
+// What the browser remembers of the tab until it is closed.
+const tab = new Map()
+globalThis.window = {
+  addEventListener() {}, removeEventListener() {}, location: { search: '' },
+  sessionStorage: {
+    getItem: key => tab.get(key) ?? null, setItem: (key, value) => tab.set(key, value), removeItem: key => tab.delete(key)
+  }
+}
 const globals = {
   ResizeObserver,
-  window: { addEventListener() {}, removeEventListener() {} },
+  window: globalThis.window,
   document: { visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {} }
 }
 const original = { ...gateway }
@@ -116,7 +124,7 @@ export async function mountMessagesView(t, initialProps = {}) {
     let thread = threads.find(item => item.peer === peer && item.line_id === input.line_id)
     if (!thread) {
       thread = {
-        key: `new-${peer}`, line_id: input.line_id, peer,
+        key: `${input.line_id}|${peer}`, line_id: input.line_id, peer,
         unread_count: 0, marked_unread: false, favorite: false
       }
       threads.unshift(thread)
@@ -175,6 +183,18 @@ export async function mountMessagesView(t, initialProps = {}) {
       app.unmount()
       app = undefined
     },
+    /** The page is loaded again: all that is left is its address and what the tab remembers. */
+    async reload() {
+      view.unmount()
+      const remembered = [...tab]
+      resetMessages()
+      await flushView()
+      for (const [key, value] of remembered) tab.set(key, value)
+      restoreOutgoingMessages()
+      await view.mount()
+    },
+    /** Whether anything in the tab still says this. */
+    remembers: text => [...tab.values()].some(value => value.includes(text)),
     async open(key) { await router.push(messageThreadRoute(key)); await flushView() },
     get viewport() { return nodes(node => hasClass(node, 'messages-scroll'))[0] },
     readOlder() { view.viewport.scrollTop = 100; view.state.onMessagesScroll() },
@@ -218,15 +238,14 @@ export async function mountMessagesView(t, initialProps = {}) {
         .replace(/\d{1,2}:\d{2}(?:\s?[AP]M)?/i, '').replace(/[\s·]+/g, ' ').trim()
       return [textOf(content), beside].filter(Boolean).join(' | ')
     }),
+    rows: () => nodes(node => hasClass(node, 'list-item--thread')),
     /** What a conversation's row in the list says below the name. */
     preview: key => textOf(findNodes(
-      nodes(node => hasClass(node, 'list-item--thread'))[
-        view.state.filteredThreads.findIndex(thread => thread.key === key)
-      ],
+      view.rows()[view.state.filteredThreads.findIndex(thread => thread.key === key)],
       node => hasClass(node, 'message-thread-meta')
     )[0])
   }
-  t.after(() => { view.unmount(); Object.assign(gateway, original); resetMessages() })
+  t.after(() => { view.unmount(); Object.assign(gateway, original); resetMessages(); tab.clear() })
   await view.mount()
   return view
 }

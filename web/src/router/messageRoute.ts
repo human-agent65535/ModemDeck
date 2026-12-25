@@ -1,8 +1,8 @@
 import { watch } from 'vue'
 import type { LocationQueryRaw } from 'vue-router'
 import { sessionState } from '../state/session'
+import { recall, remember as rememberInTab } from '../state/tabMemory'
 
-const storageKey = 'modemdeck:message-route-references:v1'
 const referencePattern = /^m_[a-f0-9]{16}$/
 const maximumStoredReferences = 128
 
@@ -47,15 +47,6 @@ const identityReferences = new Map<string, string>()
 let storageLoaded = false
 let fallbackSequence = 0
 
-function browserStorage(): Storage | undefined {
-  if (typeof window === 'undefined') return undefined
-  try {
-    return window.sessionStorage
-  } catch {
-    return undefined
-  }
-}
-
 function identity(record: NewMessageReference): string {
   return record.kind === 'thread'
     ? `thread:${record.threadKey}`
@@ -85,40 +76,16 @@ function validRecord(value: unknown): value is MessageReference {
 function loadStoredReferences(): void {
   if (storageLoaded) return
   storageLoaded = true
-  const storage = browserStorage()
-  if (!storage) return
-  try {
-    const stored = JSON.parse(storage.getItem(storageKey) || '{}') as {
-      userID?: string
-      records: unknown[]
-    }
-    // Somebody else may have signed in before the page started again.
-    if (stored.userID !== sessionState.userID) {
-      storage.removeItem(storageKey)
-      return
-    }
-    for (const record of stored.records) {
-      if (!validRecord(record)) continue
-      referenceRecords.set(record.reference, record)
-      const storedIdentity = identity(record)
-      identityReferences.set(storedIdentity, record.reference)
-    }
-  } catch {
-    // A damaged or unavailable session cache must not block navigation.
+  for (const record of recall('references')) {
+    if (!validRecord(record)) continue
+    referenceRecords.set(record.reference, record)
+    const storedIdentity = identity(record)
+    identityReferences.set(storedIdentity, record.reference)
   }
 }
 
 function saveReferences(): void {
-  const storage = browserStorage()
-  if (!storage) return
-  try {
-    const records = [...referenceRecords.values()].slice(
-      -maximumStoredReferences
-    )
-    storage.setItem(storageKey, JSON.stringify({ userID: sessionState.userID, records }))
-  } catch {
-    // In-memory references still keep navigation working for this page.
-  }
+  rememberInTab('references', [...referenceRecords.values()].slice(-maximumStoredReferences))
 }
 
 // The next person at this tab must not find whom the one before wrote to. The session
@@ -127,7 +94,6 @@ watch([() => sessionState.status, () => sessionState.userID], ([status], [, prev
   if (status !== 'anonymous' && !previousUserID) return
   referenceRecords.clear()
   identityReferences.clear()
-  browserStorage()?.removeItem(storageKey)
 }, { flush: 'sync' })
 
 function randomReference(): string {
