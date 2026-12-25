@@ -11,7 +11,7 @@ import {
   UserPlus,
   UserRound
 } from '@lucide/vue'
-import type { Contact, ContactInput } from '../api/types'
+import type { Contact, ContactIndexEntry, ContactInput } from '../api/types'
 import LineTag from '../components/LineTag.vue'
 import RecentActivitySection from '../components/RecentActivitySection.vue'
 import BatchActionBar from '../components/BatchActionBar.vue'
@@ -50,6 +50,8 @@ import { openDialer } from '../state/ui'
 import {
   capabilityReason,
   bootstrapResource,
+  contactDetailResource,
+  contactIndexResource,
   contactsResource,
   contactsPagination,
   contactEditingAvailable,
@@ -70,7 +72,9 @@ import {
 import { phoneDestination, primaryPhone, primaryPhoneDestination } from '../utils/format'
 import { contactInputFromContact } from '../utils/contactInput'
 import { userErrorMessage } from '../utils/errorMessage'
-import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
+import { communicationQuery, matchesContact } from '../utils/communicationSearch'
+
+type ListedContact = Contact | ContactIndexEntry
 
 const route = useRoute()
 const router = useRouter()
@@ -83,7 +87,7 @@ const editorError = ref('')
 const deleting = ref(false)
 const favoritePending = ref(false)
 const batchBusy = ref(false)
-const selection = useListSelection<Contact>(contact => contact.id)
+const selection = useListSelection<ListedContact>(contact => contact.id)
 const selecting = selection.active
 const selectionCount = selection.count
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
@@ -99,19 +103,22 @@ const contactArrivals = useListArrivals(
   contact => contact.id
 )
 
-const filteredContacts = computed(() => {
-  const query = communicationQuery(search.value)
-  return contactsResource.data
-    .filter(contact => {
-      if (!query.text) return true
-      return matchesCommunicationQuery(query, {
-        text: [contact.display_name],
-        numbers: contact.phones.map(phone => phone.number)
-      })
-    })
-    .slice()
-    .sort((a, b) => a.display_name.localeCompare(b.display_name))
+// The list comes page by page, the index of all contacts at once: a search goes through that.
+const query = computed(() => communicationQuery(search.value))
+const searching = computed(() => Boolean(query.value.text))
+const listed = computed(() => (searching.value ? contactIndexResource : contactsResource))
+const filteredContacts = computed<ListedContact[]>(() => {
+  const contacts = searching.value
+    ? contactIndexResource.data.filter(contact => matchesContact(query.value, contact))
+    : contactsResource.data.slice()
+  return contacts.sort((a, b) => a.display_name.localeCompare(b.display_name))
 })
+const loadedContacts = computed(() => new Map(contactsResource.data.map(contact => [contact.id, contact])))
+
+/** What the index leaves out, for contacts that are not in the list yet with the details of their avatar. */
+function known(contact: ListedContact): Contact | null | undefined {
+  return loadedContacts.value.get(contact.id) ?? contactDetailResource(contact.id)?.data
+}
 
 const selectedId = computed(() => String(route.params.contactId || ''))
 const listedContact = computed(() =>
@@ -141,7 +148,7 @@ const batchContacts = computed(() => selection.selected(filteredContacts.value))
 watch(search, () => selection.clear())
 watch(filteredContacts, contacts => selection.reconcile(contacts))
 
-function selectContact(contact: Contact): void {
+function selectContact(contact: ListedContact): void {
   void router.push({ name: 'contacts', params: { contactId: contact.id } })
 }
 
@@ -172,7 +179,7 @@ async function save(input: ContactInput): Promise<void> {
   }
 }
 
-async function remove(contact: Contact): Promise<void> {
+async function remove(contact: ListedContact): Promise<void> {
   const confirmed = await requestConfirmation({
     title: t('contacts.deleteConfirmTitle'),
     message: t('contacts.deleteConfirmMessage', { name: contact.display_name }),
@@ -269,7 +276,7 @@ onMounted(() => {
         :title="t('shell.contacts')"
         compact-mode="floating-action"
         :count="
-          !initialLoading && contactsResource.status === 'ready'
+          !initialLoading && listed.status === 'ready'
             ? filteredContacts.length
             : undefined
         "
@@ -302,39 +309,38 @@ onMounted(() => {
       </CommunicationListToolbar>
 
       <LoadingSkeletonBoundary
-        :loading="initialLoading || contactsResource.status === 'loading'"
+        :loading="initialLoading || listed.status === 'loading'"
       >
         <template #skeleton>
           <ListSkeleton :label="t('contacts.loading')" />
         </template>
         <StatePanel
-          v-if="contactsResource.status === 'forbidden'"
+          v-if="listed.status === 'forbidden'"
           state="forbidden"
           :title="t('contacts.forbidden')"
-          :detail="contactsResource.error"
+          :detail="listed.error"
         />
         <StatePanel
-          v-else-if="contactsResource.status === 'error'"
+          v-else-if="listed.status === 'error'"
           state="error"
           :title="t('contacts.loadFailed')"
-          :detail="contactsResource.error"
+          :detail="listed.error"
           retryable
-          @retry="loadContacts(true)"
+          @retry="searching ? loadContactIndex() : loadContacts(true)"
         />
         <div v-else class="item-list" role="list">
         <div
           v-if="
             filteredContacts.length === 0 &&
-            !contactsPagination.hasMore &&
-            !contactsPagination.loadingMore
+            (searching || (!contactsPagination.hasMore && !contactsPagination.loadingMore))
           "
           class="contact-empty-state"
         >
           <StatePanel
             state="empty"
-            :title="search ? t('contacts.noMatches') : t('contacts.empty')"
+            :title="searching ? t('contacts.noMatches') : t('contacts.empty')"
           >
-            <template v-if="search && !searchedPhone" #actions>
+            <template v-if="searching && !searchedPhone" #actions>
               <button class="secondary-button" type="button" @click="search = ''">
                 {{ t('common.clearSearch') }}
               </button>
@@ -369,7 +375,11 @@ onMounted(() => {
                 @click="selectContact(contact)"
               >
                 <ListItemAvatarStatus>
-                  <BaseAvatar :name="contact.display_name" :src="contact.avatar" />
+                  <BaseAvatar
+                    :name="contact.display_name"
+                    :src="known(contact)?.avatar"
+                    :contact-id="loadedContacts.has(contact.id) ? undefined : contact.id"
+                  />
                 </ListItemAvatarStatus>
                 <span class="list-item__content">
                   <strong>{{ contact.display_name }}</strong>
@@ -378,7 +388,7 @@ onMounted(() => {
                 <ListItemStatusRail>
                   <template #favorite>
                     <Star
-                      v-if="contact.favorite"
+                      v-if="known(contact)?.favorite"
                       class="contact-favorite-mark"
                       :size="15"
                       fill="currentColor"
@@ -391,6 +401,7 @@ onMounted(() => {
           </SelectableListRow>
         </template>
         <InfiniteScrollTrigger
+          v-if="!searching"
           :has-more="contactsPagination.hasMore"
           :loading="contactsPagination.loadingMore"
           :error="contactsPagination.error"

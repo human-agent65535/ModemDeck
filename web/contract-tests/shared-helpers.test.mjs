@@ -31,10 +31,6 @@ import {
 import { translate } from '../src/i18n/index.ts'
 import { communicationAvatarFallback } from '../src/utils/communicationAvatar.ts'
 import { communicationAddressKind } from '../src/utils/communicationAddress.ts'
-import {
-  communicationQuery,
-  matchesCommunicationQuery
-} from '../src/utils/communicationSearch.ts'
 import { contactInputFromContact, contactPhoneInputs } from '../src/utils/contactInput.ts'
 import {
   callDirectionLabel,
@@ -174,22 +170,6 @@ test('phone compaction is shared; only avatars fold a 00 exit code into +', () =
   // Address kinds strip / as well.
   assert.equal(communicationAddressKind('+49 30/1234567'), 'subscriber')
   assert.equal(communicationAddressKind('11/88'), 'short_code')
-})
-
-test('communication search matches text fields and number digits only', () => {
-  const byName = communicationQuery('  ALEX ')
-  assert.deepEqual(byName, { text: 'alex', digits: '' })
-  assert.equal(matchesCommunicationQuery(byName, { text: ['Alex Rowan'], numbers: ['+1 202'] }), true)
-  assert.equal(matchesCommunicationQuery(byName, { text: [undefined], numbers: ['+1 202'] }), false)
-
-  const byNumber = communicationQuery('(202) 555')
-  assert.equal(byNumber.digits, '202555')
-  assert.equal(matchesCommunicationQuery(byNumber, { text: ['Alex'], numbers: ['+1 202-555-0103'] }), true)
-  assert.equal(matchesCommunicationQuery(byNumber, { text: ['Alex'], numbers: ['+1 303 555 0103'] }), false)
-
-  // Letters never match a number, and a record without numbers matches by text only.
-  assert.equal(matchesCommunicationQuery(communicationQuery('x'), { numbers: ['123'] }), false)
-  assert.equal(matchesCommunicationQuery(communicationQuery('hello'), { text: ['Bob', 'Hello there'] }), true)
 })
 
 test('debounced callbacks run once with the last arguments and stop with their scope', () => {

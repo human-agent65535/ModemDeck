@@ -238,7 +238,7 @@ export function recordingStatusLabel(status: string, playable?: boolean): string
   }
 }
 
-export function primaryPhone(phones: Array<{ number: string; primary: boolean }>): string {
+export function primaryPhone(phones: Array<{ number: string; primary?: boolean }>): string {
   return phones.find(phone => phone.primary)?.number || phones[0]?.number || ''
 }
 

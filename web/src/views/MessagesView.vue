@@ -284,9 +284,9 @@ const filteredThreads = computed(() => {
     if (!query.text) return true
     return matchesCommunicationQuery(query, {
       // The shown name may be the saved contact's, so both are searchable.
-      text: [displayNameForThread(thread), thread.contact_name, thread.last_content],
+      names: [displayNameForThread(thread), thread.contact_name],
       numbers: [thread.peer]
-    })
+    }) || Boolean(thread.last_content?.toLocaleLowerCase().includes(query.text))
   })
 })
 const batchThreads = computed(() => selection.selected(filteredThreads.value))

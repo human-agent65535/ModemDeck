@@ -14,7 +14,7 @@ import {
   threadsResource
 } from '../state/workspace'
 import { formatRelativeDate } from '../utils/format'
-import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
+import { communicationQuery, matchesCommunicationQuery, matchesContact } from '../utils/communicationSearch'
 import { isComposing } from '../utils/inputMethod'
 import { messageThreadRoute } from '../router/messageRoute'
 import SearchField from './SearchField.vue'
@@ -37,14 +37,11 @@ const normalized = computed(() => communicationQuery(query.value))
 
 function matching<Record>(
   records: readonly Record[],
-  fields: (record: Record) => Parameters<typeof matchesCommunicationQuery>[1],
+  matches: (record: Record) => boolean,
   result: (record: Record) => Result
 ): Result[] {
   if (!normalized.value.text) return []
-  return records
-    .filter(record => matchesCommunicationQuery(normalized.value, fields(record)))
-    .slice(0, 4)
-    .map(result)
+  return records.filter(matches).slice(0, 4).map(result)
 }
 
 // Matches only names carried on each record; it does not look up contact names.
@@ -55,10 +52,7 @@ const groups = computed(() =>
       icon: UsersRound,
       results: matching(
         searchableContactIndex.value,
-        contact => ({
-          text: [contact.display_name],
-          numbers: contact.phones.flatMap(phone => [phone.number, phone.normalized_number])
-        }),
+        contact => matchesContact(normalized.value, contact),
         contact => ({
           name: contact.display_name,
           detail: contact.phones[0]?.number || '',
@@ -71,7 +65,9 @@ const groups = computed(() =>
       icon: MessageSquareText,
       results: matching(
         threadsResource.data,
-        thread => ({ text: [thread.contact_name, thread.last_content], numbers: [thread.peer] }),
+        thread =>
+          matchesCommunicationQuery(normalized.value, { names: [thread.contact_name], numbers: [thread.peer] }) ||
+          Boolean(thread.last_content?.toLocaleLowerCase().includes(normalized.value.text)),
         thread => ({
           name: communicationPeerName(
             { number: thread.peer, lineID: thread.line_id, recordName: thread.contact_name },
@@ -87,7 +83,8 @@ const groups = computed(() =>
       icon: History,
       results: matching(
         callsResource.data,
-        call => ({ text: [call.display_name], numbers: [call.remote_number] }),
+        call =>
+          matchesCommunicationQuery(normalized.value, { names: [call.display_name], numbers: [call.remote_number] }),
         call => ({
           name: communicationPeerName(
             { number: call.remote_number, lineID: call.line_id, recordName: call.display_name },

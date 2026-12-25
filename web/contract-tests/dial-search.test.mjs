@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { dialSuggestions, nameSearchKeys } from '../src/utils/dialSearch.ts'
+import { dialSuggestions } from '../src/utils/dialSearch.ts'
 
 const contacts = [
   ['示例联系人', '+1 202 555 0101'],
@@ -21,7 +21,6 @@ const names = (value, options = {}) =>
   }).map(match => `${match.contact.display_name} ${match.phone.number}`)
 
 test('Chinese names are searched as pinyin syllables and initials', () => {
-  assert.deepEqual(nameSearchKeys('示例联系人').initials, 'sllxr')
   for (const query of ['示例', 'shili', 'lianxi', 'sl', 'sllxr', 'lxr', 'ShiLi']) {
     assert.deepEqual(names(query), ['示例联系人 +1 202 555 0101'], query)
   }

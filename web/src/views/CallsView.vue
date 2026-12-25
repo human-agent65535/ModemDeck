@@ -161,7 +161,7 @@ const filteredCalls = computed(() => {
         !query.text ||
         matchesCommunicationQuery(query, {
           // The shown name may be the saved contact's, so both are searchable.
-          text: [displayName(call), call.display_name],
+          names: [displayName(call), call.display_name],
           numbers: [call.remote_number]
         })
       return (

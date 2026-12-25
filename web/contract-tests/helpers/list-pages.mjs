@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { gateway } from '../../src/api/client.ts'
 import { createFixtureGateway } from '../../src/api/fixture.ts'
@@ -22,6 +23,7 @@ const components = {
   '../components/CallHistoryListItem.vue': await component('CallHistoryListItem', { './LineTag.vue': LineTag }),
   '../components/SelectableListRow.vue': await component('SelectableListRow'),
   '../components/SearchField.vue': await component('SearchField'),
+  '../components/ListSelectionToggle.vue': await component('ListSelectionToggle'),
   '../components/skeletons/LoadingSkeletonBoundary.vue': {
     props: { loading: Boolean },
     setup: (props, { slots }) => () => props.loading ? slots.skeleton?.() : slots.default?.()
@@ -61,6 +63,22 @@ export async function mountListPage(t, name, server = {}) {
   return {
     router, nodes,
     /** What each row says. */
-    rows: () => rows().map(textOf)
+    rows: () => rows().map(textOf),
+    /** Whom each row is about. */
+    names: () => rows().map(row => textOf(findNodes(row, node => node.tag === 'strong')[0])),
+    async search(text) {
+      nodes(node => node.props?.type === 'search')[0].props.onInput({ target: { value: text } })
+      await flushView()
+    },
+    async press(label) {
+      const [button] = nodes(node => node.tag === 'button' && [node.props['aria-label'], textOf(node).trim()].includes(label))
+      assert.ok(button, `there is a button “${label}”`)
+      button.props.onClick({})
+      await flushView()
+    },
+    async click(index, event = {}) {
+      rows()[index].props.onClickCapture({ preventDefault() {}, stopPropagation() {}, ...event })
+      await flushView()
+    }
   }
 }

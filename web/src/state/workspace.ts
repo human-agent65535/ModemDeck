@@ -1491,11 +1491,11 @@ function updateListedContact(saved: Contact): void {
     .sort((a, b) => a.display_name.localeCompare(b.display_name))
 }
 
-export async function deleteContact(contact: Contact): Promise<void> {
+export async function deleteContact(contact: Pick<Contact, 'id' | 'revision'>): Promise<void> {
   await deleteContacts([contact])
 }
 
-export async function deleteContacts(contacts: Contact[]): Promise<void> {
+export async function deleteContacts(contacts: Pick<Contact, 'id' | 'revision'>[]): Promise<void> {
   if (!gateway.deleteContacts) throw new LocalizedError(translate('runtime.contactWriteUnsupported'))
   const unique = Array.from(
     new Map(contacts.map(contact => [contact.id, contact])).values()
@@ -1512,6 +1512,7 @@ export async function deleteContacts(contacts: Contact[]): Promise<void> {
   if (generation !== workspaceGeneration) return
   const deleted = new Set(unique.map(contact => contact.id))
   contactsResource.data = contactsResource.data.filter(item => !deleted.has(item.id))
+  contactIndexResource.data = contactIndexResource.data.filter(item => !deleted.has(item.id))
   for (const id of deleted) {
     contactDetails.delete(id)
     contactDetailLoads.delete(id)

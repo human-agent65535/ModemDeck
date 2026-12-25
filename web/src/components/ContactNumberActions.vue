@@ -11,7 +11,7 @@ import OverlayDialog from './OverlayDialog.vue'
 import SearchField from './SearchField.vue'
 import { useContactDetails } from '../composables/useContactDetails'
 import { isContactPhoneCandidate } from '../utils/communicationAddress'
-import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
+import { communicationQuery, matchesContact } from '../utils/communicationSearch'
 import {
   bootstrapResource,
   contactEditingAvailable,
@@ -69,10 +69,7 @@ const sortedContacts = computed(() =>
 const filteredContacts = computed(() => {
   const query = communicationQuery(search.value)
   if (!query.text) return sortedContacts.value
-  return sortedContacts.value.filter(contact => matchesCommunicationQuery(query, {
-    text: [contact.display_name],
-    numbers: contact.phones.flatMap(phone => [phone.number, phone.normalized_number])
-  }))
+  return sortedContacts.value.filter(contact => matchesContact(query, contact))
 })
 const pageCount = computed(() => Math.ceil(filteredContacts.value.length / pageSize))
 const currentPage = computed(() => Math.min(page.value, Math.max(0, pageCount.value - 1)))

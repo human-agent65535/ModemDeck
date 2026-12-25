@@ -388,5 +388,5 @@ test('contacts expose avatar upload in full and quick create flows', async () =>
   // The whole-contact mapping, phone regions included, lives in utils/contactInput.ts.
   assert.match(viewSource, /contactInputFromContact\(contact, \{ favorite: !contact\.favorite \}\)/)
   assert.match(viewSource, /<FavoriteActionButton[\s\S]*:active="selected\.favorite"/)
-  assert.match(viewSource, /v-if="contact\.favorite"/)
+  assert.match(viewSource, /v-if="known\(contact\)\?\.favorite"/)
 })
