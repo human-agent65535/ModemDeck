@@ -155,10 +155,10 @@ async function installUserCertificate(): Promise<void> {
       private_key_pem: privateKeyPEM
     })
     clearSelectedFiles()
-    showSuccess(t('tls.savedNotice'))
+    showSuccess(t('tls.savedNotice'), 'web-certificate')
   } catch (error) {
     operationError.value = errorMessage(error, t('tls.installFailed'))
-    showError(operationError.value)
+    showError(operationError.value, 'web-certificate')
   } finally {
     saving.value = false
   }
@@ -177,10 +177,10 @@ async function useAutomaticCertificate(): Promise<void> {
   operationError.value = ''
   try {
     settings.value = await gateway.updateTLSSettings({ operation: 'use_automatic' })
-    showSuccess(t('tls.savedNotice'))
+    showSuccess(t('tls.savedNotice'), 'web-certificate')
   } catch (error) {
     operationError.value = errorMessage(error, t('tls.switchFailed'))
-    showError(operationError.value)
+    showError(operationError.value, 'web-certificate')
   } finally {
     saving.value = false
   }

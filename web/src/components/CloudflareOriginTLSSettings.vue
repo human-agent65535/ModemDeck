@@ -54,6 +54,7 @@ const statusLabel = computed(() => {
   return t('tls.valid')
 })
 const mutation = useSettingsMutation({
+  about: 'origin-certificate',
   errorMessage: cause => originTLSError(cause),
   successMessage: () => t('originTLS.saved'),
   toast: 'both'

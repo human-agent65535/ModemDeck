@@ -535,6 +535,29 @@ test('a message that fails on a page somebody left is told, and still there', as
   assert.equal(feedbackState.items.length, 1)
 })
 
+test('what was told about a message goes once somebody deals with it', async t => {
+  resetFeedback(); t.after(resetFeedback)
+  const page = await mountMessagesView(t)
+  const failElsewhere = async text => {
+    await page.open('A')
+    await page.send(text)
+    await page.open('B')
+    await reject(page.sends.at(-1), refused())
+    assert.deepEqual(feedbackState.items.map(item => item.message.includes(text)), [true])
+    await page.open('A')
+  }
+  await failElsewhere('see you at seven')
+  await page.press('Send again')
+  await complete(page.sends.at(-1))
+  assert.match(sent(page).at(-1), /^see you at seven \| Sent/)
+  assert.deepEqual(feedbackState.items, [])
+
+  await failElsewhere('or at eight')
+  await page.press('Edit')
+  assert.equal(page.input.value, 'or at eight')
+  assert.deepEqual(feedbackState.items, [])
+})
+
 test('a failure in another conversation is told and does not show in the open one', async t => {
   resetFeedback(); t.after(resetFeedback)
   const page = await mountMessagesView(t)

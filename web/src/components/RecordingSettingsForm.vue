@@ -15,6 +15,7 @@ import SettingsPreferenceRow from './settings/SettingsPreferenceRow.vue'
 const { t } = useI18n()
 const pendingEnabled = ref(false)
 const saveMutation = useSettingsMutation({
+  about: 'recording',
   errorMessage: cause =>
     userErrorMessage(
       cause,

@@ -229,6 +229,7 @@ async function submit(): Promise<void> {
   }
   saving.value = true
   saveError.value = ''
+  const about = `user:${creating.value ? 'new' : editableUser.value?.id}`
   try {
     const user = creating.value
       ? await gateway.createMember({
@@ -267,7 +268,7 @@ async function submit(): Promise<void> {
       resetNetworkState()
       await loadBootstrap(true)
     }
-    showSuccess(t('users.saved'))
+    showSuccess(t('users.saved'), about)
   } catch (cause) {
     if (cause instanceof ApiError && cause.code === 'username_conflict') {
       saveError.value = t('users.usernameConflict')
@@ -278,7 +279,7 @@ async function submit(): Promise<void> {
     } else {
       saveError.value = userErrorMessage(cause, t('users.saveFailed'))
     }
-    showError(saveError.value)
+    showError(saveError.value, about)
   } finally {
     saving.value = false
   }
@@ -312,13 +313,13 @@ async function setSelectedUserPassword(): Promise<void> {
   passwordResetError.value = ''
   try {
     await gateway.setMemberPassword(user.id, resetPassword.value)
-    showSuccess(t('users.passwordSet'))
+    showSuccess(t('users.passwordSet'), `password:${user.id}`)
     passwordDialogOpen.value = false
     resetPassword.value = ''
   } catch (cause) {
     passwordResetError.value =
       userErrorMessage(cause, t('users.setPasswordFailed'))
-    showError(passwordResetError.value)
+    showError(passwordResetError.value, `password:${user.id}`)
   } finally {
     passwordResetting.value = false
   }
@@ -352,11 +353,13 @@ async function revokeSelectedPairing(): Promise<void> {
         : current
     )
     showSuccess(
-      `${t('users.iosPairingAccess')}: ${t('iosPairing.notPaired')}`
+      `${t('users.iosPairingAccess')}: ${t('iosPairing.notPaired')}`,
+      `pairing:${user.id}`
     )
   } catch (cause) {
     showError(
-      userErrorMessage(cause, t('iosPairing.revokeFailed'))
+      userErrorMessage(cause, t('iosPairing.revokeFailed')),
+      `pairing:${user.id}`
     )
   } finally {
     pairingRevoking.value = false

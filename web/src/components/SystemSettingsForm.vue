@@ -21,6 +21,7 @@ const selected = ref<SystemLanguage>(initialSettings?.language || systemLanguage
 const loading = ref(!initialSettings)
 const loadError = ref('')
 const saveMutation = useSettingsMutation({
+  about: 'language',
   errorMessage: cause =>
     userErrorMessage(cause, t('settings.languageSaveFailed'))
 })

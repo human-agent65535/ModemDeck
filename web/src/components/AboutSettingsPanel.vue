@@ -25,7 +25,7 @@ import type {
 } from '../api/types'
 import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
 import { requestConfirmation } from '../state/confirmation'
-import { showError } from '../state/feedback'
+import { showError, withdrawFeedback } from '../state/feedback'
 import {
   monitorRuntimeUpdateOperation,
   subscribeRuntimeUpdateOperations
@@ -244,7 +244,7 @@ function handleUpdateOperation(operation: UpdateOperation): void {
     refreshApplication()
   } else {
     applying.value = false
-    showError(t('about.updateFailed'))
+    showError(t('about.updateFailed'), 'software-update')
   }
 }
 
@@ -275,12 +275,13 @@ async function applyUpdate(): Promise<void> {
         observedOperation?.id === operation.id ? observedOperation : operation
     }
     startingUpdate.value = false
+    withdrawFeedback('software-update')
     monitorRuntimeUpdateOperation(operation.id)
   } catch {
     startingUpdate.value = false
     applying.value = false
     setApplicationUpdateNoticeSuppressed(false)
-    showError(t('about.updateStartFailed'))
+    showError(t('about.updateStartFailed'), 'software-update')
   }
 }
 

@@ -50,7 +50,7 @@ import type {
 } from '../api/types'
 import { callState } from '../state/call'
 import { requestConfirmation, requestDiscardConfirmation } from '../state/confirmation'
-import { showError, showSuccess } from '../state/feedback'
+import { showError, showSuccess, withdrawFeedback } from '../state/feedback'
 import {
   connectData,
   deviceConfigurationResource,
@@ -265,6 +265,7 @@ const selectedResource = computed(() =>
   selectedLineID.value ? deviceConfigurationResource(selectedLineID.value) : null
 )
 const deviceMutation = useSettingsMutation({
+  about: 'device',
   errorMessage: cause =>
     userErrorMessage(cause, selectedResource.value?.error || t('runtime.requestFailed'))
 })
@@ -310,6 +311,7 @@ function lineRecovering(line: LineSummary): boolean {
 }
 
 async function runDeviceMutation(
+  setting: string,
   operation: () => Promise<boolean>
 ): Promise<boolean> {
   const result = await deviceMutation.run(async () => {
@@ -319,7 +321,7 @@ async function runDeviceMutation(
       throw new LocalizedError(selectedResource.value?.error || t('runtime.requestFailed'))
     }
     return true
-  })
+  }, `${setting}:${selectedLineID.value}`)
   return result.ok
 }
 const connectedDataConnection = computed(() =>
@@ -952,8 +954,9 @@ async function makeDefault(line: LineSummary): Promise<void> {
   if (!lineID || lineID === defaultLineID.value) return
   try {
     await updateDefaultLine(lineID)
+    withdrawFeedback('default-line')
   } catch (error) {
-    showError(userErrorMessage(error, t('device.defaultLineSaveFailed')))
+    showError(userErrorMessage(error, t('device.defaultLineSaveFailed')), 'default-line')
   }
 }
 
@@ -1028,11 +1031,11 @@ async function saveModuleName(): Promise<void> {
   try {
     await renameDevice(imei, { name })
     moduleNameEditing.value = false
-    showSuccess(t('common.saved'))
+    showSuccess(t('common.saved'), `module-name:${imei}`)
   } catch (error) {
     moduleNameError.value =
       userErrorMessage(error, t('device.moduleNameSaveFailed'))
-    showError(moduleNameError.value)
+    showError(moduleNameError.value, `module-name:${imei}`)
   } finally {
     moduleNamePending.value = false
   }
@@ -1054,11 +1057,11 @@ async function saveLineLabel(): Promise<void> {
       line_label: value,
       line_color: lineColorDraft.value
     })
-    showSuccess(t('common.saved'))
+    showSuccess(t('common.saved'), `line-label:${lineID}`)
   } catch (error) {
     lineLabelError.value =
       userErrorMessage(error, t('device.lineLabelSaveFailed'))
-    showError(lineLabelError.value)
+    showError(lineLabelError.value, `line-label:${lineID}`)
   } finally {
     lineLabelPending.value = false
   }
@@ -1089,7 +1092,7 @@ async function changeRadio(event: Event): Promise<void> {
     control.checked = Boolean(hardware.value?.flight_mode)
     return
   }
-  const saved = await runDeviceMutation(() =>
+  const saved = await runDeviceMutation('flight-mode', () =>
     setRadioEnabled(selectedLineID.value, !flightModeEnabled)
   )
   if (!saved) control.checked = Boolean(hardware.value?.flight_mode)
@@ -1097,7 +1100,7 @@ async function changeRadio(event: Event): Promise<void> {
 
 async function applyDataConnection(): Promise<boolean> {
   if (!selectedLineID.value || !dataConnectionWritable.value) return false
-  return runDeviceMutation(() =>
+  return runDeviceMutation('mobile-data', () =>
     connectData(selectedLineID.value, apn.value, ipFamily.value)
   )
 }
@@ -1110,7 +1113,7 @@ async function stopDataConnection(): Promise<boolean> {
     confirmLabel: t('device.turnOff')
   })
   if (!confirmed) return false
-  return runDeviceMutation(() =>
+  return runDeviceMutation('mobile-data', () =>
     disconnectData(selectedLineID.value)
   )
 }
@@ -1143,7 +1146,7 @@ async function applyVoLTE(event: Event): Promise<void> {
     voltePolicyDraft.value = previousPolicy
     return
   }
-  const saved = await runDeviceMutation(() =>
+  const saved = await runDeviceMutation('volte', () =>
     setVoLTEPolicy(selectedLineID.value, nextPolicy)
   )
   if (!saved) {
@@ -1171,7 +1174,7 @@ async function applyModemRestart(): Promise<void> {
 
 async function applyIncomingPolicy(): Promise<void> {
   if (selectedLineID.value) {
-    const saved = await runDeviceMutation(() =>
+    const saved = await runDeviceMutation('incoming-calls', () =>
       setIncomingCallPolicy(selectedLineID.value, incomingPolicyDraft.value)
     )
     if (!saved) {
@@ -1184,7 +1187,7 @@ async function applyDeliveryReports(event: Event): Promise<void> {
   if (!selectedLineID.value || !messaging.value) return
   const control = event.target as HTMLInputElement
   const previous = messaging.value.delivery_reports_enabled
-  const saved = await runDeviceMutation(() =>
+  const saved = await runDeviceMutation('delivery-reports', () =>
     setDeliveryReportsEnabled(
       selectedLineID.value,
       control.checked
@@ -1357,11 +1360,11 @@ async function saveProfile(): Promise<void> {
       editProfile()
       await loadProfiles(true)
     }
-    showSuccess(t('common.saved'))
+    showSuccess(t('common.saved'), `connection-profile:${lineID}`)
   } catch (error) {
     const message = userErrorMessage(error, t('device.profileSaveFailed'))
     if (isCurrentLineServiceRequest(lineID, generation)) profileError.value = message
-    showError(message)
+    showError(message, `connection-profile:${lineID}`)
   } finally {
     profilePending.value = false
   }

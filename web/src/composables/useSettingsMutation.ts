@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { showError, showSuccess } from '../state/feedback'
+import { showError, showSuccess, withdrawFeedback } from '../state/feedback'
 
 export type SettingsMutationStatus = 'idle' | 'saving' | 'saved' | 'error'
 export type SettingsMutationToast = 'none' | 'success' | 'error' | 'both'
@@ -7,6 +7,8 @@ export type SettingsMutationToast = 'none' | 'success' | 'error' | 'both'
 type MessageSource = string | (() => string)
 
 type SettingsMutationOptions = {
+  /** What is saved. An error about it stays on the screen until this has worked. */
+  about: string
   errorMessage: (cause: unknown) => string
   successMessage?: MessageSource
   toast?: SettingsMutationToast
@@ -50,13 +52,14 @@ export function useSettingsMutation(options: SettingsMutationOptions) {
     return generation
   }
 
-  function markSaved(currentGeneration = generation): void {
+  function markSaved(currentGeneration: number, about: string): void {
     if (currentGeneration !== generation) return
     status.value = 'saved'
     error.value = ''
     const successMessage = messageValue(options.successMessage)
+    withdrawFeedback(about)
     if ((toast === 'success' || toast === 'both') && successMessage) {
-      showSuccess(successMessage)
+      showSuccess(successMessage, about)
     }
     resetTimer = globalThis.setTimeout(() => {
       if (currentGeneration === generation) status.value = 'idle'
@@ -64,25 +67,28 @@ export function useSettingsMutation(options: SettingsMutationOptions) {
     }, savedDuration)
   }
 
-  function markError(cause: unknown, currentGeneration = generation): string {
+  function markError(cause: unknown, currentGeneration: number, about: string): string {
     if (currentGeneration !== generation) return error.value
     const message = options.errorMessage(cause)
     status.value = 'error'
     error.value = message
-    if (toast === 'error' || toast === 'both') showError(message)
+    if (toast === 'error' || toast === 'both') showError(message, about)
     return message
   }
 
-  async function run<T>(operation: () => Promise<T>): Promise<SettingsMutationResult<T>> {
+  async function run<T>(
+    operation: () => Promise<T>,
+    about = options.about
+  ): Promise<SettingsMutationResult<T>> {
     const currentGeneration = markSaving()
     try {
       const value = await operation()
-      markSaved(currentGeneration)
+      markSaved(currentGeneration, about)
       return { ok: true, value }
     } catch (cause) {
       return {
         ok: false,
-        error: markError(cause, currentGeneration)
+        error: markError(cause, currentGeneration, about)
       }
     }
   }
@@ -98,9 +104,6 @@ export function useSettingsMutation(options: SettingsMutationOptions) {
     saving: computed(() => status.value === 'saving'),
     saved: computed(() => status.value === 'saved'),
     run,
-    reset,
-    markSaving,
-    markSaved,
-    markError
+    reset
   }
 }

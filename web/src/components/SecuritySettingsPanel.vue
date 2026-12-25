@@ -57,10 +57,10 @@ async function revokeSession(target: AccountSession, label: string): Promise<voi
   try {
     await gateway.logoutAccountSession(id)
     sessions.value = sessions.value.filter(session => session.id !== id)
-    showSuccess(pairing ? t('account.pairingRevoked') : t('account.sessionLoggedOut'))
+    showSuccess(pairing ? t('account.pairingRevoked') : t('account.sessionLoggedOut'), `session:${id}`)
   } catch (cause) {
     const fallback = pairing ? t('iosPairing.revokeFailed') : t('account.sessionLogoutFailed')
-    showError(userErrorMessage(cause, fallback))
+    showError(userErrorMessage(cause, fallback), `session:${id}`)
   } finally {
     revokingID.value = ''
   }
@@ -83,9 +83,9 @@ async function revokeOtherSessions(): Promise<void> {
   try {
     await gateway.logoutOtherAccountSessions()
     sessions.value = sessions.value.filter(session => session.current)
-    showSuccess(t('account.otherSessionsLoggedOut'))
+    showSuccess(t('account.otherSessionsLoggedOut'), 'other-sessions')
   } catch (cause) {
-    showError(userErrorMessage(cause, t('account.sessionLogoutFailed')))
+    showError(userErrorMessage(cause, t('account.sessionLogoutFailed')), 'other-sessions')
     await loadSessions()
   } finally {
     revokingOthers.value = false

@@ -39,13 +39,21 @@ test('the home page says that do not disturb is on, and turns it off', async t =
   assert.deepEqual(notice(unread), [])
 })
 
-test('do not disturb that could not be turned off is still said to be on', async t => {
-  const page = await mountPage(t, '/', await server(false, {
-    updateGlobalCallSettings: async () => { throw new ApiError('database is locked', 500, 'internal_error') }
-  }))
+test('do not disturb that could not be turned off is still said to be on, until it is off', async t => {
+  const page = await mountPage(t, '/', await server(false))
+  const { updateGlobalCallSettings } = gateway
+  gateway.updateGlobalCallSettings = async () => { throw new ApiError('database is locked', 500, 'internal_error') }
   await page.press('Turn off')
   assert.deepEqual(notice(page), [`${line} Turn off`])
   assert.deepEqual(feedbackState.items.map(item => item.message), ['ModemDeck ran into a problem. Try again in a moment.'])
+
+  // On another device, or with the control in the header.
+  const { revision } = await gateway.getGlobalCallSettings()
+  await updateGlobalCallSettings({ receive_calls: true, expected_revision: revision })
+  await loadGlobalIncomingCallSettings(true)
+  await settle()
+  assert.deepEqual(notice(page), [])
+  assert.deepEqual(feedbackState.items, [])
 })
 
 test('a member sees that do not disturb is on, without a button that would be refused', async t => {

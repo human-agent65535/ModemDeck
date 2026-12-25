@@ -702,6 +702,7 @@ test('settings mutation reports success and failure, and ignores superseded save
   t.after(resetFeedback)
   const { result: mutation, unmount } = withSetup(() =>
     useSettingsMutation({
+      about: 'language',
       errorMessage: cause => `Could not save: ${cause.message}`,
       successMessage: () => 'Saved',
       toast: 'both',
@@ -726,7 +727,6 @@ test('settings mutation reports success and failure, and ignores superseded save
   )
 
   // A succeeding save clears the error, returns the value and returns to idle.
-  resetFeedback()
   const saved = await mutation.run(async () => ({ revision: 4 }))
   assert.deepEqual(saved, { ok: true, value: { revision: 4 } })
   assert.equal(mutation.status.value, 'saved')
@@ -779,6 +779,23 @@ test('settings mutation reports success and failure, and ignores superseded save
   assert.match(defaultLine, /const previous = selected\.value[\s\S]*?if \(!result\.ok\) selected\.value = previous/)
   assert.match(language, /const previous = selected\.value[\s\S]*?\} else \{\s*selected\.value = previous\s*await setSystemLanguage\(previous\)/)
   assert.match(recording, /if \(!result\.ok\) \{\s*pendingEnabled\.value = Boolean\(recordingSettingsState\.data\?\.default_enabled\)/)
+})
+
+test('an error goes once the same setting was saved, also by whoever left the page and came back', async t => {
+  resetFeedback()
+  t.after(resetFeedback)
+  const errors = () => feedbackState.items.map(item => item.message)
+  const open = about => {
+    const { result, unmount } = withSetup(() => useSettingsMutation({ about, errorMessage: cause => cause.message }))
+    t.after(unmount)
+    return result
+  }
+  const refuse = message => async () => { throw new Error(message) }
+  await open('language').run(refuse('language not saved'))
+  await open('default-line').run(refuse('default line not saved'))
+  assert.deepEqual(errors(), ['language not saved', 'default line not saved'])
+  await open('language').run(async () => {})
+  assert.deepEqual(errors(), ['default line not saved'])
 })
 
 test('save behavior distinguishes immediate preferences from dirty resource forms', async () => {

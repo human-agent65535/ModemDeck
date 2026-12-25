@@ -474,6 +474,10 @@ onBeforeUnmount(() => {
     display: none;
   }
 
+  .settings-detail-pane {
+    padding-bottom: var(--notice-room);
+  }
+
   .settings-detail-header .mobile-back {
     display: inline-grid;
   }

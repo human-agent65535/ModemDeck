@@ -17,6 +17,7 @@ import { userErrorMessage } from '../utils/errorMessage'
 const { t } = useI18n()
 const selected = ref('')
 const saveMutation = useSettingsMutation({
+  about: 'default-line',
   errorMessage: cause =>
     userErrorMessage(cause, t('device.defaultLineSaveFailed'))
 })

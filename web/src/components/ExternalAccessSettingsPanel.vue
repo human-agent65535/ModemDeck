@@ -101,12 +101,14 @@ const pairingRouteOptions = computed(() =>
   }))
 )
 const refreshMutation = useSettingsMutation({
+  about: 'external-access',
   errorMessage: cause =>
     errorMessage(cause, t('iosPairing.refreshFailed')),
   successMessage: () => t('iosPairing.refreshed'),
   toast: 'both'
 })
 const testCallMutation = useSettingsMutation({
+  about: 'test-call',
   errorMessage: cause => errorMessage(cause, t('iosPairing.testCallFailed')),
   successMessage: () => t('iosPairing.testCallAccepted'),
   toast: 'both'
@@ -466,8 +468,9 @@ async function sendTestCall(credentialID: string): Promise<void> {
   ) return
   pairingError.value = ''
   testingCredentialID.value = credentialID
-  const result = await testCallMutation.run(() =>
-    gateway.sendIOSTestCall(credentialID)
+  const result = await testCallMutation.run(
+    () => gateway.sendIOSTestCall(credentialID),
+    `test-call:${credentialID}`
   )
   testingCredentialID.value = ''
   if (!result.ok) pairingError.value = result.error

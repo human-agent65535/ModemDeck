@@ -118,11 +118,16 @@ test('a PIN typed for one SIM is not left in the form of another line', async t 
 test('a default line that could not be saved is reported where the line is open', async t => {
   const view = await openDevices(t)
   const line = bootstrapResource.data.lines.filter(item => !item.module_only)[1]
+  const { updateLineSettings } = gateway
   gateway.updateLineSettings = async () => { throw new ApiError('unavailable', 503) }
   await view.open(line.id)
   await view.press(translate('lines.setDefaultLine'))
   assert.equal(feedbackState.items.length, 1)
   assert.equal(feedbackState.items[0].tone, 'error')
+
+  gateway.updateLineSettings = updateLineSettings
+  await view.press(translate('lines.setDefaultLine'))
+  assert.deepEqual(feedbackState.items, [])
 })
 
 test('the SIM page says in words whether the SIM is locked and how many attempts are left', async t => {

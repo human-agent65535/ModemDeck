@@ -371,8 +371,9 @@ async function submit(): Promise<void> {
   if (saving.value || deleting.value || validationError.value) return
   saving.value = true
   saveError.value = ''
+  const current = selectedUnit.value
+  const about = `bot:${current?.id || 'new'}`
   try {
-    const current = selectedUnit.value
     const unit = await saveTelegramUnit(
       {
         display_name: displayName.value,
@@ -398,14 +399,14 @@ async function submit(): Promise<void> {
       params: { section: 'telegram' },
       query: { ...route.query, bot: unit.id, newBot: undefined }
     })
-    showSuccess(t('telegram.saved'))
+    showSuccess(t('telegram.saved'), about)
   } catch (error) {
     saveError.value = forbiddenOrUserErrorMessage(
       error,
       t('telegram.saveFailed'),
       t('telegram.updateForbidden')
     )
-    showError(saveError.value)
+    showError(saveError.value, about)
   } finally {
     saving.value = false
   }

@@ -80,10 +80,7 @@ test('mobile shell keeps navigation inside the structural viewport on iOS', asyn
     styles,
     /@media \(max-width: 640px\)[\s\S]*?\.app-shell \{[\s\S]*?display: grid;[\s\S]*?grid-template-rows: minmax\(0, 1fr\) var\(--mobile-nav-height\);[\s\S]*?overflow: hidden;/
   )
-  assert.match(
-    styles,
-    /@media \(max-width: 640px\)[\s\S]*?\.route-view \{\s*bottom: 0;/
-  )
+  assert.match(styles, /\.route-view \{\s*position: absolute;\s*inset: 0;/)
   assert.match(
     styles,
     /@media \(max-width: 640px\)[\s\S]*?\.mobile-nav \{[\s\S]*?position: relative;[\s\S]*?grid-row: 2;/
@@ -181,7 +178,7 @@ test('mobile list creation actions share one bottom-right floating treatment', a
   assert.match(messages, /class="pane-create-button mobile-list-fab"/)
   assert.match(
     styles,
-    /@media \(max-width: 640px\)[\s\S]*\.mobile-list-fab \{[\s\S]*position: fixed;[\s\S]*right: 16px;[\s\S]*bottom: calc\(var\(--mobile-nav-height\) \+ 16px\);/
+    /@media \(max-width: 640px\)[\s\S]*\.mobile-list-fab \{[\s\S]*position: fixed;[\s\S]*right: 16px;[\s\S]*bottom: calc\(var\(--mobile-nav-height\) \+ var\(--notice-room\) \+ 16px\);/
   )
   assert.match(styles, /\.mobile-list-fab > span \{\s*display: none;/)
   assert.match(

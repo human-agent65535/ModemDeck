@@ -6,6 +6,8 @@ export type FeedbackItem = {
   id: number
   message: string
   tone: FeedbackTone
+  /** What was tried. Whatever comes of it later takes the place of this. */
+  about: string
 }
 
 export const feedbackState = reactive<{ items: FeedbackItem[] }>({
@@ -32,6 +34,15 @@ export function dismissFeedback(id: number): void {
   feedbackState.items = feedbackState.items.filter(item => item.id !== id)
 }
 
+function dismissOutdated(outdated: (item: FeedbackItem) => boolean): void {
+  for (const item of feedbackState.items.filter(outdated)) dismissFeedback(item.id)
+}
+
+/** For what has worked without a word: an earlier error about it is out of date. */
+export function withdrawFeedback(about: string): void {
+  dismissOutdated(item => item.about === about)
+}
+
 /** Hover or focus holds every toast so it can be read (WCAG 2.2.1); leaving resumes the countdown. */
 export function pauseFeedback(): void {
   for (const timer of feedbackTimers.values()) {
@@ -52,15 +63,15 @@ export function resumeFeedback(): void {
 export function showFeedback(
   message: string,
   tone: FeedbackTone = 'success',
-  duration = tone === 'error' ? 0 : 4200
+  duration = tone === 'error' ? 0 : 4200,
+  about = ''
 ): number {
   const normalized = message.trim()
   if (!normalized) return 0
 
-  const duplicate = feedbackState.items.find(
-    item => item.message === normalized && item.tone === tone
+  dismissOutdated(item =>
+    Boolean(about && item.about === about) || (item.message === normalized && item.tone === tone)
   )
-  if (duplicate) dismissFeedback(duplicate.id)
 
   while (feedbackState.items.length >= 3) {
     const oldest = feedbackState.items[0]
@@ -69,7 +80,7 @@ export function showFeedback(
   }
 
   const id = nextFeedbackID++
-  feedbackState.items.push({ id, message: normalized, tone })
+  feedbackState.items.push({ id, message: normalized, tone, about })
   if (duration > 0) {
     const timer: FeedbackTimer = { remaining: Math.max(1200, duration), startedAt: 0 }
     feedbackTimers.set(id, timer)
@@ -78,12 +89,12 @@ export function showFeedback(
   return id
 }
 
-export function showSuccess(message: string): number {
-  return showFeedback(message, 'success')
+export function showSuccess(message: string, about?: string): number {
+  return showFeedback(message, 'success', undefined, about)
 }
 
-export function showError(message: string): number {
-  return showFeedback(message, 'error')
+export function showError(message: string, about: string): number {
+  return showFeedback(message, 'error', undefined, about)
 }
 
 export function resetFeedback(): void {

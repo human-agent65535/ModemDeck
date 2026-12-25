@@ -420,6 +420,7 @@ onMounted(() => {
   min-width: 0;
   min-height: 0;
   flex-direction: column;
+  padding-bottom: var(--notice-room);
   background: var(--background);
 }
 

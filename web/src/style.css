@@ -163,6 +163,8 @@
   --icon-tile-size: 38px;
   /* Field focus: the accent border carries the 3:1 indicator; the halo only softens it. */
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+  /* On the page, below the navigation beside it and whatever opens over it. */
+  --layer-feedback: 18;
   /* Non-modal dialer drawer on tablet widths; below popovers. */
   --layer-dialer-nonmodal: 65;
   --layer-popover: 80;
@@ -171,7 +173,6 @@
   --layer-critical: 180;
   /* A call can be answered and ended whatever dialog is open. */
   --layer-call: 200;
-  --layer-feedback: 220;
   --motion-fast: 90ms;
   --motion-base: 160ms;
   --motion-slow: 220ms;
@@ -209,6 +210,8 @@
   --call-panel-room: 0px;
   /* What the page leaves to the dialer or the call beside it. */
   --page-side-room: var(--call-panel-room);
+  /* What notices take in the lower left corner of the page. FeedbackHost measures it. */
+  --notice-room: 0px;
   --call-pill-width: 240px;
   --call-pill-height: 36px;
   color-scheme: light;
@@ -354,7 +357,7 @@ a:focus-visible {
 
 .skip-link {
   position: fixed;
-  z-index: var(--layer-feedback);
+  z-index: var(--layer-popover);
   top: var(--space-2);
   left: var(--space-2);
   padding: var(--space-2) var(--space-4);
@@ -825,6 +828,7 @@ strong {
 .list-pane {
   display: flex;
   flex-direction: column;
+  padding-bottom: var(--notice-room);
   background: var(--surface-subtle);
   border-right: 1px solid var(--border);
 }
@@ -2660,6 +2664,10 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
     display: none;
   }
 
+  :root:has(.dialer-panel--call) .detail-pane {
+    padding-bottom: var(--notice-room);
+  }
+
   :root:has(.dialer-panel--call) .is-communication-detail .mobile-shell-back {
     display: inline-grid;
   }
@@ -2746,14 +2754,6 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
     display: none;
   }
 
-  .route-stage {
-    padding-bottom: 0;
-  }
-
-  .route-view {
-    bottom: 0;
-  }
-
   .route-view-enter-active,
   .route-view-leave-active {
     transition: opacity var(--motion-base) var(--ease-standard);
@@ -2781,6 +2781,7 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
 
   .detail-pane {
     visibility: hidden;
+    padding-bottom: var(--notice-room);
     opacity: 0;
     pointer-events: none;
     transform: translateX(var(--space-3));
@@ -2992,7 +2993,7 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
     position: fixed;
     z-index: 35;
     right: 16px;
-    bottom: calc(var(--mobile-nav-height) + 16px);
+    bottom: calc(var(--mobile-nav-height) + var(--notice-room) + 16px);
     display: grid;
     width: 50px;
     height: 50px;

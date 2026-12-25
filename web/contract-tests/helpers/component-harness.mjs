@@ -150,7 +150,7 @@ async function evaluateModule(code, result, url, { globals = {}, components = {}
     let module
     if (specifier.endsWith('.vue')) module = { default: components[specifier] || passThrough }
     else if (specifier === '@lucide/vue') module = new Proxy({}, { get: () => ({ render: () => null }) })
-    else if (specifier === 'vue') module = { ...await import('vue'), Transition: passThrough }
+    else if (specifier === 'vue') module = { ...await import('vue'), Transition: passThrough, TransitionGroup: passThrough }
     else if (specifier.startsWith('.')) module = await import(new URL(`${specifier}.ts`, url).href)
     else module = await import(specifier)
     if (clause.name) bindings[clause.name.text] = module.default

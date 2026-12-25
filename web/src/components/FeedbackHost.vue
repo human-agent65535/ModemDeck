@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { CircleAlert, CircleCheck, Info, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -8,8 +9,18 @@ import {
   resumeFeedback,
   type FeedbackTone
 } from '../state/feedback'
+import ApplicationUpdateBar from './ApplicationUpdateBar.vue'
 
 const { t } = useI18n()
+const host = ref<HTMLElement | null>(null)
+
+// Whatever is in this corner of the page ends above the notices, by 12px as they do above its edge.
+const resizing = new ResizeObserver(([entry]) => {
+  const height = entry?.contentRect.height
+  document.documentElement.style.setProperty('--notice-room', height ? `${height + 24}px` : '0px')
+})
+onMounted(() => { if (host.value) resizing.observe(host.value) })
+onBeforeUnmount(() => resizing.disconnect())
 
 function iconFor(tone: FeedbackTone): typeof CircleCheck {
   if (tone === 'error') return CircleAlert
@@ -20,11 +31,13 @@ function iconFor(tone: FeedbackTone): typeof CircleCheck {
 
 <template>
   <Teleport to="body">
+    <!-- A pointer that only rests where a notice comes up does not hold it. -->
     <div
+      ref="host"
       class="feedback-host"
       aria-live="polite"
       aria-relevant="additions"
-      @pointerenter="pauseFeedback"
+      @pointermove="pauseFeedback"
       @pointerleave="resumeFeedback"
       @focusin="pauseFeedback"
       @focusout="resumeFeedback"
@@ -50,20 +63,24 @@ function iconFor(tone: FeedbackTone): typeof CircleCheck {
           </button>
         </article>
       </TransitionGroup>
+      <ApplicationUpdateBar />
     </div>
   </Teleport>
 </template>
 
 <style scoped>
 .feedback-host {
+  --page-width: calc(100vw - var(--rail-width) - var(--page-side-room));
+
   position: fixed;
   z-index: var(--layer-feedback);
-  top: calc(var(--header-height) + 14px);
-  right: 18px;
+  bottom: var(--space-3);
+  left: calc(var(--rail-width) + var(--space-3));
   display: flex;
-  width: min(380px, calc(100vw - 32px));
+  /* Within the narrowest list that a page has here, or within a page that is narrower itself. */
+  width: calc(min(clamp(300px, var(--page-width) * 0.42, 344px), var(--page-width)) - 2 * var(--space-3));
   flex-direction: column;
-  gap: 9px;
+  gap: var(--space-2);
   pointer-events: none;
 }
 
@@ -129,7 +146,7 @@ function iconFor(tone: FeedbackTone): typeof CircleCheck {
 .feedback-enter-from,
 .feedback-leave-to {
   opacity: 0;
-  transform: translateY(calc(var(--space-2) * -1)) scale(0.98);
+  transform: translateY(var(--space-2)) scale(0.98);
 }
 
 .feedback-move {
@@ -138,10 +155,9 @@ function iconFor(tone: FeedbackTone): typeof CircleCheck {
 
 @media (max-width: 640px) {
   .feedback-host {
-    top: auto;
-    right: 50%;
-    bottom: calc(var(--mobile-nav-height) + 14px);
-    transform: translateX(50%);
+    bottom: calc(var(--mobile-nav-height) + var(--space-3));
+    left: var(--space-3);
+    width: calc(100vw - 2 * var(--space-3));
   }
 }
 </style>

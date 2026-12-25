@@ -6,7 +6,7 @@ import { contactNumberIdentity } from '../utils/communicationAddress'
 import { userErrorMessage } from '../utils/errorMessage'
 import { randomRequestID } from '../utils/id'
 import { normalizedPhoneIdentity } from '../utils/lineIdentity'
-import { showError } from './feedback'
+import { showError, withdrawFeedback } from './feedback'
 import { threadDrafts } from './messageDrafts'
 import { isAuthenticated } from './session'
 import {
@@ -98,8 +98,8 @@ export function sendOutgoing(input: SendMessageInput): void {
 /** Try again or, if the server cannot tell what became of the message, send another one. */
 export function resendOutgoing(message: OutgoingMessage): void {
   if (!messages.value.includes(message)) return
-  if (message.state === 'possiblySent') renewRequest(message)
   forget(item => item === message)
+  if (message.state === 'possiblySent') renewRequest(message)
   start(message)
 }
 
@@ -123,10 +123,16 @@ export async function deleteConversations(threads: MessageThread[]): Promise<voi
   forget(message => deleted.has(message.conversation) && message.state !== 'sending')
 }
 
+/** Drops messages, with the notices that they were not sent. */
 function forget(finished: (message: OutgoingMessage) => boolean): void {
-  if (messages.value.some(finished)) {
-    messages.value = messages.value.filter(message => !finished(message))
-  }
+  const dropped = messages.value.filter(finished)
+  if (!dropped.length) return
+  messages.value = messages.value.filter(message => !dropped.includes(message))
+  for (const message of dropped) withdrawFeedback(noticeOf(message))
+}
+
+function noticeOf({ input }: OutgoingMessage): string {
+  return `message:${input.request_id}`
 }
 
 function renewRequest(message: OutgoingMessage): void {
@@ -227,7 +233,7 @@ function stop(message: OutgoingMessage, failure: MessageSendFailure, error: unkn
     name: communicationPeerName({ number: to, lineID: line_id }, CONTACT_NAME_FIRST),
     text: content,
     error: [translate(`messages.${message.state}`), message.reason].filter(Boolean).join(' · ')
-  }))
+  }), noticeOf(message))
 }
 
 export function resetOutgoingMessages(): void {

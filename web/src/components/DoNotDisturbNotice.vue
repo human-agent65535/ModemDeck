@@ -9,7 +9,7 @@ import {
   loadDeviceConfiguration,
   updateGlobalIncomingCallSettings
 } from '../state/deviceConfiguration'
-import { showError } from '../state/feedback'
+import { showError, withdrawFeedback } from '../state/feedback'
 import { isAdministrator } from '../state/session'
 import { bootstrapResource, lineKey } from '../state/workspace'
 
@@ -33,8 +33,15 @@ watch(lineID, id => void loadDeviceConfiguration(id), { immediate: true })
 useDurablePageRefresh(() => loadDeviceConfiguration(lineID.value, true), { refreshOnForeground: true })
 
 async function turnOff(): Promise<void> {
-  if (!(await updateGlobalIncomingCallSettings(true))) showError(globalIncomingCallState.error)
+  if (!(await updateGlobalIncomingCallSettings(true))) {
+    showError(globalIncomingCallState.error, 'do-not-disturb')
+  }
 }
+
+// By this button, by the control in the header or on another device.
+watch(receiving, on => {
+  if (on) withdrawFeedback('do-not-disturb')
+})
 </script>
 
 <template>

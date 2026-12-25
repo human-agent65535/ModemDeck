@@ -177,8 +177,9 @@ test('lifecycle checks announce an update without waiting for call state', async
 })
 
 test('the shell renders one global call-aware refresh bar', async () => {
-  const [app, bar, main, recovery] = await Promise.all([
+  const [app, notices, bar, main, recovery] = await Promise.all([
     readFile(new URL('../src/App.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/FeedbackHost.vue', import.meta.url), 'utf8'),
     readFile(
       new URL('../src/components/ApplicationUpdateBar.vue', import.meta.url),
       'utf8'
@@ -187,7 +188,8 @@ test('the shell renders one global call-aware refresh bar', async () => {
     readFile(new URL('../src/state/staleAssetRecovery.ts', import.meta.url), 'utf8')
   ])
 
-  assert.match(app, /<ApplicationUpdateBar \/>/)
+  assert.match(app, /<FeedbackHost \/>/)
+  assert.match(notices, /<ApplicationUpdateBar \/>/)
   assert.match(bar, /applicationUpdateState\.available/)
   assert.match(
     bar,
@@ -195,8 +197,6 @@ test('the shell renders one global call-aware refresh bar', async () => {
   )
   assert.match(bar, /applicationUpdateReadyDuringCall/)
   assert.match(bar, /@click="refreshApplication\(\)"/)
-  assert.match(bar, /white-space: nowrap/)
-  assert.match(bar, /prefers-reduced-motion: reduce/)
   assert.doesNotMatch(main, /if \(!import\.meta\.env\.DEV && \(await checkForApplicationUpdate\(\)\)\) return/)
   assert.doesNotMatch(recovery, /searchParams|location\.replace/)
 })

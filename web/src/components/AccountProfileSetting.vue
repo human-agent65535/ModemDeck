@@ -17,6 +17,7 @@ const emit = defineEmits<{
 
 const selectedContactID = ref(sessionState.profileContactID)
 const profileMutation = useSettingsMutation({
+  about: 'account-profile',
   errorMessage: cause =>
     userErrorMessage(cause, t('account.profileSaveFailed'))
 })
