@@ -45,7 +45,7 @@ import {
   searchableContactIndex
 } from '../state/workspace'
 import { playDTMFTone } from '../state/dtmfAudio'
-import { overlayOpen } from '../state/overlay'
+import { focusTopmostOverlay, overlayOpen } from '../state/overlay'
 import { normalizeDialTarget } from '../utils/dialTarget'
 import { formatDialInput, isDialEntry, phoneDestination, stripDialFormatting } from '../utils/format'
 import { phoneKeypad } from '../utils/phoneKeypad'
@@ -317,6 +317,11 @@ watch(
   }
 )
 
+// A call that is over still shows for a moment, without the button that had the focus.
+watch(() => presentedCallSession.value && isLiveCallSession(presentedCallSession.value), live => {
+  if (!live && overlayOpen.value) restoreDialogFocus()
+})
+
 watch(
   [dialLines, occupiedLineIDs, defaultLineID, number],
   () => syncResolvedLine(),
@@ -542,7 +547,8 @@ function restoreDialogFocus(): void {
   const focused = document.activeElement
   // Somebody may be writing beside the panel.
   if (focused && focused !== document.body && !panelRef.value?.contains(focused)) return
-  target?.focus()
+  if (overlayOpen.value) focusTopmostOverlay()
+  else target?.focus()
 }
 
 function trapCallFocus(event: KeyboardEvent): void {

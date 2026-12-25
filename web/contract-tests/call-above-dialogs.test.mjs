@@ -32,14 +32,19 @@ const call = {
 async function mountShell(t, layout) {
   callState.session = { ...call }
   showCallSurface()
-  const dialogs = reactive({ editor: false, question: false })
+  const dialogs = reactive({ editor: false, question: false, row: true })
   const container = Object.assign({ children: [], props: {} }, { tag: 'main' })
   page.querySelector = selector => selector === '#app' ? container : null
   globalThis.document = page
-  const renderer = createTestRenderer()
+  // Like in a browser, what is inert does not take the focus, and the focus is announced upwards.
+  const renderer = createTestRenderer({ focus() {
+    for (let node = toRaw(this); node; node = toRaw(node.parent)) if (node.inert || node.props?.inert) return
+    page.activeElement = this
+    for (let node = toRaw(this); node; node = toRaw(node.parent)) node.props?.onFocusin?.({ target: this })
+  } })
   const app = renderer.createApp({ render: () => [
     h('input', { class: 'page' }),
-    h(Dialog, { open: dialogs.editor }, () => h('input', { class: 'editor' })),
+    h(Dialog, { open: dialogs.editor }, () => dialogs.row ? [h('input', { class: 'editor' })] : []),
     h(Dialog, { open: dialogs.question }, () => h('button', { class: 'question' })),
     h(Dialer, layout),
     callState.session && uiState.callMinimized ? h(Pill, { ringing: true }) : null
@@ -122,6 +127,59 @@ test('a call lies above every dialog, as a panel and as a pill, and dialogs leav
   assert.match(pill, /\.active-call-pill \{[^}]*z-index: var\(--layer-call\);/)
   assert.match(dialog, /--overlay-top: max\(var\(--space-5\), var\(--call-pill-room\)\);/)
   assert.match(dialog, /padding:\s*var\(--overlay-top\)\s*calc\(var\(--space-5\) \+ var\(--call-panel-room\)\)/)
+})
+
+// A dialog takes the focus once it is on the page.
+const opened = () => new Promise(resolve => setImmediate(resolve))
+const partings = {
+  'puts it away': minimizeCallSurface,
+  // That it has ended stays on the screen for a second.
+  'hangs up': () => { callState.session = { ...callState.session, phase: 'ended' } },
+  'loses it': () => { callState.session = null }
+}
+for (const [where, layout] of Object.entries(layouts)) {
+  for (const [parting, leave] of Object.entries(partings)) {
+    test(`whoever is in a call and ${parting} is back where they were in the dialog they opened, ${where}`, async t => {
+      const shell = await mountShell(t, layout)
+      const focus = name => shell.nodes(name)[0].focus()
+      const focused = () => String(toRaw(page.activeElement).props?.class)
+      t.after(() => { page.activeElement = null })
+      focus('page')
+      shell.dialogs.editor = true
+      await opened()
+      focus('editor')
+      assert.equal(focused(), 'editor')
+      focus('answer')
+      leave()
+      await nextTick()
+      assert.equal(focused(), 'editor')
+
+      callState.session = { ...call, id: 'call-2' }
+      showCallSurface()
+      await nextTick()
+      shell.dialogs.question = true
+      await opened()
+      focus('answer')
+      leave()
+      await nextTick()
+      const [, question] = shell.nodes('overlay-dialog')
+      assert.equal(question.contains(page.activeElement), true, 'the topmost dialog, where Escape closes it')
+    })
+  }
+}
+
+test('the dialog itself takes the focus if the field somebody was in is gone', async t => {
+  const shell = await mountShell(t, layouts['floating over the page'])
+  t.after(() => { page.activeElement = null })
+  shell.dialogs.editor = true
+  await opened()
+  shell.nodes('editor')[0].focus()
+  shell.nodes('answer')[0].focus()
+  shell.dialogs.row = false
+  await nextTick()
+  minimizeCallSurface()
+  await nextTick()
+  assert.equal(toRaw(page.activeElement), toRaw(shell.nodes('overlay-dialog')[0]))
 })
 
 test('a call that comes and goes leaves the focus with somebody who is typing', async t => {

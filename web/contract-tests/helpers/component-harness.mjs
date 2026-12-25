@@ -57,9 +57,14 @@ export function createTestNode(fields) {
 // the `layout`, sizes that a browser would have measured.
 export function createTestRenderer(layout = {}) {
   const body = createTestNode({ tag: 'body' })
+  const connect = (node, connected) => {
+    if (node.isConnected === connected) return
+    node.isConnected = connected
+    for (const child of node.children) connect(child, connected)
+  }
   const renderer = createRenderer({
     querySelector: selector => selector === 'body' ? body : null,
-    createElement: tag => createTestNode({ tag, ...layout }),
+    createElement: tag => createTestNode({ tag, isConnected: false, ...layout }),
     createText: text => createTestNode({ text }),
     createComment: text => createTestNode({ comment: text }),
     insert(child, parent, anchor) {
@@ -69,11 +74,13 @@ export function createTestRenderer(layout = {}) {
       const index = anchor ? parent.children.indexOf(anchor) : -1
       if (index >= 0) parent.children.splice(index, 0, child)
       else parent.children.push(child)
+      connect(child, parent.isConnected !== false)
     },
     remove(child) {
       if (!child.parent) return
       child.parent.children = child.parent.children.filter(item => item !== child)
       child.parent = null
+      connect(child, false)
     },
     setText(target, text) { target.text = text },
     setElementText(target, text) { target.children = []; target.text = text },
