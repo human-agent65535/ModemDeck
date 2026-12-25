@@ -553,7 +553,7 @@ onMounted(() => {
   display: grid;
   min-width: 0;
   gap: var(--space-3);
-  grid-template-columns: repeat(auto-fit, minmax(320px, 420px));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 420px));
   justify-content: start;
 }
 
@@ -634,10 +634,6 @@ onMounted(() => {
   .traffic-page__content {
     gap: 18px;
     padding: 16px var(--space-4) 28px;
-  }
-
-  .traffic-line-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .traffic-line-filter > button {

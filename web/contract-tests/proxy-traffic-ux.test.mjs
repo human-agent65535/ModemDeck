@@ -4,7 +4,7 @@ import test from 'node:test'
 import { trafficLineState } from '../src/components/trafficLineState.ts'
 import { i18n } from '../src/i18n/index.ts'
 import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
-import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
+import { findNodes, hasClass, loadComponent, mountComponent, textOf } from './helpers/component-harness.mjs'
 
 const appShell = readFileSync(new URL('../src/components/AppShell.vue', import.meta.url), 'utf8')
 const router = readFileSync(new URL('../src/router/index.ts', import.meta.url), 'utf8')
@@ -54,16 +54,17 @@ test('traffic identity uses the shared line label and module fallback', () => {
   assert.match(trafficLineCard, /operator !== primaryIdentity\(\)/)
 })
 
+const disconnected = {
+  line_id: 'line-main',
+  connected: false,
+  interface: '',
+  dns: [],
+  rx_bytes: 0,
+  tx_bytes: 0,
+  error: ''
+}
+
 test('traffic line state treats inactive data as neutral and preserves explicit errors', () => {
-  const disconnected = {
-    line_id: 'line-main',
-    connected: false,
-    interface: '',
-    dns: [],
-    rx_bytes: 0,
-    tx_bytes: 0,
-    error: ''
-  }
 
   assert.deepEqual(trafficLineState(undefined), {
     kind: 'idle',
@@ -97,6 +98,17 @@ test('traffic line state treats inactive data as neutral and preserves explicit 
   )
 })
 
+test('a line has each of its addresses written out, by itself', async t => {
+  const LineCard = await loadComponent(new URL('../src/components/TrafficLineCard.vue', import.meta.url))
+  const addresses = ['192.0.2.10', '2001:db8:85a3:12f4:a1b2:8a2e:1370:7334']
+  const { container, unmount } = mountComponent(LineCard, {
+    plugins: [i18n],
+    props: { line: { phone_number: '', operator: '' }, fallback: 'Line', runtime: { ...disconnected, addresses } }
+  })
+  t.after(unmount)
+  assert.deepEqual(findNodes(container, node => hasClass(node, 'traffic-line-card__address')).map(node => textOf(node).trim()), addresses)
+})
+
 test('traffic line cards use a balanced responsive information grid', () => {
   assert.doesNotMatch(trafficLineCard, /<Cable|t\('traffic\.interface'\)/)
   assert.doesNotMatch(trafficLineCard, /v-if="connection\.kind !== 'idle'"/)
@@ -111,17 +123,13 @@ test('traffic line cards use a balanced responsive information grid', () => {
   )
   assert.match(
     trafficView,
-    /\.traffic-line-grid\s*\{[\s\S]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(320px,\s*420px\)\)[\s\S]*justify-content:\s*start/
+    /\.traffic-line-grid\s*\{[\s\S]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(320px,\s*100%\),\s*420px\)\)[\s\S]*justify-content:\s*start/
   )
   assert.match(
     trafficView,
     /\.traffic-line-grid\s*>\s*:deep\(\.traffic-line-card\)\s*\{[\s\S]*width:\s*100%[\s\S]*max-width:\s*var\(--card-max\)/
   )
   assert.match(styles, /--card-max: 420px;/)
-  assert.match(
-    trafficView,
-    /@media \(max-width:\s*560px\)[\s\S]*\.traffic-line-grid\s*\{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/
-  )
   assert.match(trafficLineCard, /globalThis\.setTimeout\([\s\S]*10_000/)
   assert.match(trafficLineCard, /onBeforeUnmount\(clearRateIdleTimer\)/)
 })

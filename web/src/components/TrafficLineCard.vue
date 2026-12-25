@@ -111,13 +111,14 @@ function secondaryIdentity(): string {
     </header>
 
     <dl>
-      <div>
+      <div class="is-wide">
         <dt><Network :size="14" /> {{ t('traffic.ipAddress') }}</dt>
-        <dd :title="runtime?.addresses.join('、')">
-          {{ runtime?.addresses.join(' · ') || '—' }}
+        <dd v-for="address in runtime?.addresses" :key="address" class="traffic-line-card__address">
+          {{ address }}
         </dd>
+        <dd v-if="!runtime?.addresses.length">—</dd>
       </div>
-      <div>
+      <div class="is-wide">
         <dt><Gauge :size="14" /> {{ t('traffic.currentRate') }}</dt>
         <dd class="traffic-line-card__rate">
           <span :title="t('traffic.downloadRate')">
@@ -214,9 +215,10 @@ function secondaryIdentity(): string {
 .traffic-line-card dl {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
   margin: 14px 0 0;
   overflow: hidden;
-  background: var(--surface-subtle);
+  background: var(--border);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
@@ -224,19 +226,14 @@ function secondaryIdentity(): string {
 .traffic-line-card dl > div {
   display: flex;
   min-width: 0;
-  min-height: 72px;
   flex-direction: column;
-  justify-content: center;
   gap: 7px;
   padding: 11px 12px;
+  background: var(--surface-subtle);
 }
 
-.traffic-line-card dl > div:nth-child(even) {
-  border-left: 1px solid var(--border);
-}
-
-.traffic-line-card dl > div:nth-child(n + 3) {
-  border-top: 1px solid var(--border);
+.traffic-line-card dl > .is-wide {
+  grid-column: 1 / -1;
 }
 
 .traffic-line-card dt {
@@ -256,6 +253,11 @@ function secondaryIdentity(): string {
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.traffic-line-card .traffic-line-card__address {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .traffic-line-card__rate {
@@ -290,14 +292,6 @@ function secondaryIdentity(): string {
 
   .traffic-line-card dl {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .traffic-line-card dl > div:nth-child(even) {
-    border-left: 0;
-  }
-
-  .traffic-line-card dl > div:nth-child(n + 2) {
-    border-top: 1px solid var(--border);
   }
 }
 </style>
