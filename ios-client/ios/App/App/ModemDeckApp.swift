@@ -379,12 +379,10 @@ enum ModemDeckDateText {
 
     /// How a length of time is written. Past an hour, both go on as `h:mm:ss`.
     enum DurationStyle {
-        /// `m:ss`, minutes counting on past an hour (`75:00`): call history and recording lengths.
-        case minutes
-        /// `mm:ss`, then `h:mm:ss` past an hour: the live call clock (matches Web).
+        /// `m:ss`: call history, recordings and the position in one.
+        case length
+        /// `mm:ss`: the live call clock (matches Web).
         case callClock
-        /// `m:ss`, then `h:mm:ss` past an hour: the recording player's position.
-        case playback
     }
 
     /// Negative lengths are written as zero.
