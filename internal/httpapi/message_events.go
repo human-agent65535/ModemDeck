@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/messageevents"
+	"github.com/human-agent65535/modemdeck/internal/smstext"
 )
 
 const messageHeartbeatInterval = 15 * time.Second
@@ -89,6 +90,7 @@ func incomingMessageEvent(event messageevents.IncomingSMS) incomingMessageEventR
 		LineID:     event.LineID,
 		Peer:       event.Peer,
 		Content:    event.Content,
+		Links:      smstext.Links(event.Content),
 		Timestamp:  event.Timestamp,
 		ObservedAt: event.ObservedAt,
 	}

@@ -3,18 +3,20 @@ package httpapi
 import (
 	"time"
 
+	"github.com/human-agent65535/modemdeck/internal/smstext"
 	"github.com/human-agent65535/modemdeck/internal/store"
 	"github.com/human-agent65535/modemdeck/internal/textsearch"
 )
 
 type incomingMessageEventResponse struct {
-	MessageID  string    `json:"message_id"`
-	ThreadKey  string    `json:"thread_key"`
-	LineID     string    `json:"line_id"`
-	Peer       string    `json:"peer"`
-	Content    string    `json:"content"`
-	Timestamp  string    `json:"timestamp"`
-	ObservedAt time.Time `json:"observed_at"`
+	MessageID  string         `json:"message_id"`
+	ThreadKey  string         `json:"thread_key"`
+	LineID     string         `json:"line_id"`
+	Peer       string         `json:"peer"`
+	Content    string         `json:"content"`
+	Links      []smstext.Link `json:"links,omitempty"`
+	Timestamp  string         `json:"timestamp"`
+	ObservedAt time.Time      `json:"observed_at"`
 }
 
 type lineSummaryResponse struct {
@@ -148,6 +150,7 @@ type messageResponseItem struct {
 	Sender         string                      `json:"sender,omitempty"`
 	Recipient      string                      `json:"recipient,omitempty"`
 	Content        string                      `json:"content"`
+	Links          []smstext.Link              `json:"links,omitempty"`
 	Type           int64                       `json:"type"`
 	Status         int64                       `json:"status"`
 	State          string                      `json:"state,omitempty"`
@@ -168,6 +171,7 @@ func messageResponseItemFromStore(message store.Message) messageResponseItem {
 		Sender:         message.Sender,
 		Recipient:      message.Recipient,
 		Content:        message.Content,
+		Links:          smstext.Links(message.Content),
 		Type:           message.Type,
 		Status:         message.Status,
 		State:          message.State,
