@@ -49,6 +49,7 @@ type ApplePushDelivery struct {
 	ResourceID   string
 	LineID       string
 	Peer         string
+	ContactName  string
 	Body         string
 	OccurredAt   time.Time
 	ExpiresAt    time.Time
@@ -73,7 +74,9 @@ func (s *Store) PendingApplePushDeliveries(
 				ELSE credential.apns_token
 			END,
 			credential.push_environment, credential.push_bundle_id,
-			e.event_type, e.resource_id, e.line_id, e.peer, e.body, e.occurred_at,
+			e.event_type, e.resource_id, e.line_id, e.peer,
+			`+fmt.Sprintf(contactNameForNumberSQL, "e.peer", " AND contacts.owner_user_id = credential.user_id")+`,
+			e.body, e.occurred_at,
 			d.expires_at, d.attempt_count,
 			CASE WHEN
 				credential.activated_at IS NOT NULL
@@ -129,6 +132,7 @@ func (s *Store) PendingApplePushDeliveries(
 			&delivery.ResourceID,
 			&delivery.LineID,
 			&delivery.Peer,
+			&delivery.ContactName,
 			&delivery.Body,
 			&occurredAt,
 			&expiresAt,

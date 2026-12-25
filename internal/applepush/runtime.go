@@ -605,7 +605,10 @@ func (runtime *Runtime) notificationForDelivery(
 				ThreadKey string `json:"thread_key"`
 			} `json:"modemdeck_message"`
 		}{}
-		payload.APS.Alert.Title = truncateAlert(delivery.Peer)
+		payload.APS.Alert.Title = truncateAlert(delivery.ContactName)
+		if payload.APS.Alert.Title == "" {
+			payload.APS.Alert.Title = truncateAlert(delivery.Peer)
+		}
 		if payload.APS.Alert.Title == "" {
 			payload.APS.Alert.Title = "New message"
 		}
