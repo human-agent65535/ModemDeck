@@ -469,8 +469,8 @@ function showIncomingCallNotification(session: CallSession): void {
     tag: `modemdeck-call-${session.id}`,
     onClick: () => {
       window.focus()
+      if (callState.sessions.some(({ id }) => id === session.id)) return showCallSurface()
       uncoverPage()
-      showCallSurface()
       void activeRouter?.push(incomingCallRoute())
     }
   })

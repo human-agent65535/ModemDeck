@@ -270,6 +270,7 @@ async function openNotified(t, options) {
   })
   let messages
   let calls = []
+  const callsAre = async active => { calls = active; await requestActiveCallRefresh(); await settle() }
   const app = await openApp(t, {
     ...options, subscribeMessageEvents: handlers => { messages = handlers; return () => {} },
     getActiveCallSnapshot: async () => ({ calls, reservations: [] })
@@ -284,7 +285,9 @@ async function openNotified(t, options) {
       shown.at(-1).onclick()
       await settle()
     },
-    async ring() { calls = [ringing]; await requestActiveCallRefresh(); await settle() },
+    // Each call is announced once.
+    ring: () => callsAre([{ ...ringing, id: t.name }]),
+    hangUp: () => callsAre([]),
     async pressCall() { shown.at(-1).onclick(); await settle() }
   })
 }
@@ -309,20 +312,36 @@ for (const [what, cover] of Object.entries(covers)) {
   })
 }
 
-test('the notification of a call shows the call, and once it is over the page of calls', async t => {
-  const app = await openNotified(t)
-  openDialer('+12025550199')
+for (const wide of [false, true]) {
+  test(`the notification of a call shows it over what somebody is writing, who goes on with that afterwards, ${wide ? 'in a wide window' : 'on a phone'}`, async t => {
+    const app = await openNotified(t, { wide, pages: { settings: Draft } })
+    t.after(() => { text.value = '' })
+    await app.open('/settings/users')
+    text.value = 'half a name'
+    await app.ring()
+    minimizeCallSurface()
+    await app.pressCall()
+    assert.equal(callState.session.phase, 'ringing')
+    assert.equal(covered(), true)
+    await app.hangUp()
+    assert.equal(confirmationState.request, null)
+    assert.equal(app.at, '/settings/users')
+    assert.equal(text.value, 'half a name')
+  })
+}
+
+test('the notification of a call that is over leads to the page of calls, which nothing covers', async t => {
+  const app = await openNotified(t, { pages: { settings: Draft } })
+  await app.open('/settings/users')
+  text.value = 'half a name'
   await app.ring()
-  minimizeCallSurface()
-  openDialer('+12025550199')
-  await settle()
+  await app.hangUp()
   await app.pressCall()
-  assert.equal(callState.session.id, ringing.id)
-  assert.equal(uiState.callMinimized, false)
-  callState.session = null
+  assert.equal(covered(), false)
+  assert.ok(confirmationState.request)
+  answerConfirmation(true)
   await settle()
   assert.equal(app.at, '/calls')
-  assert.equal(covered(), false)
 })
 
 test('in a wide window a notification leaves the dialer and a call beside the page', async t => {
