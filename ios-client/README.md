@@ -21,6 +21,12 @@ PushKit, CallKit, and WSS/Opus call audio remain native platform services.
 - Collection headers keep the title, the search field and quick status filters
   in view above the list. Line, favorite and call-direction filters share a
   menu with an active count and Clear Filters; queries survive tab changes.
+- Lists, the recipient of a new message and the dialer find people by any part of
+  the name, its pinyin or initials, or the digits of a number. Messages also looks
+  through the text of every message and opens the conversation at the one chosen.
+- A one-time code that came in is copied alone with the button below it. A web
+  address in a message says where it leads before the browser opens it.
+- A message shows no notification banner while its conversation is on screen.
 - Long-press a contact, message, call or recording to select it and begin batch
   operations. Copy remains available for one selected item, as do calling and
   writing back in Calls, and More provides
@@ -243,8 +249,8 @@ MODEMDECK_UAT_TOKEN=md_ios_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \
 ```
 
 `--mutable` only changes synthetic in-memory fixtures on loopback. It allows
-read/favorite/delete tests, simulated service outages, synthetic SMS sends
-(appended to the fixture conversation; text containing `#fail` is refused as
+read/favorite/delete tests, simulated service outages, messages that come in
+while the app is open, synthetic SMS sends (appended to the fixture conversation; text containing `#fail` is refused as
 not sent, and text containing `#lost` goes out without an answer), contact
 create/edit and the language preference. It never
 reaches a modem, places a call, or proxies requests to a real server. Without

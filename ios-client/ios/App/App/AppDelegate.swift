@@ -51,7 +51,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        // As above, nobody changes these while they go to the main queue.
+        // The system decoded the payload for this call, and nothing changes it on the way to the main queue.
         nonisolated(unsafe) let userInfo = notification.request.content.userInfo
         nonisolated(unsafe) let completionHandler = completionHandler
         ModemDeckPushCoordinator.handleRemoteNotification(userInfo)
