@@ -701,7 +701,7 @@ final class CommunicationUXTests: XCTestCase {
     /// are said in words, and only once.
     func testRowsAreReadInOneOrder() async throws {
         for size in ["L", "AccessibilityXL"] {
-            let app = try await launch(arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"])
+            let app = try await launch(waitForActivity: false, arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"])
             func assertRead(_ row: XCUIElement, _ parts: [String], line: UInt = #line) {
                 XCTAssertTrue(row.waitForExistence(timeout: 5), line: line)
                 let places = parts.map { row.label.range(of: $0)?.lowerBound }
@@ -1500,17 +1500,19 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertEqual(readOperation?["through_message_id"] as? Int, 30)
     }
 
-    /// When a message came can be read without a swipe.
+    /// When a message came can be read without a swipe, with the hours that the system uses.
     func testConversationSaysWhenMessagesCame() async throws {
-        let app = try await launch(configuration: ["messagesToday": true])
-        section(app, "messages").tap()
-        app.buttons["message-\(threadID)"].tap()
-        let received = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "482913")).element(boundBy: sideBySide(app) ? 1 : 0)
-        XCTAssertTrue(received.waitForExistence(timeout: 6))
-        let headings = app.staticTexts.matching(identifier: "message-heading").allElementsBoundByIndex
-        XCTAssertEqual(headings.suffix(2).map(\.label), ["今天 09:05", "12:33"], "At first, and again after a pause; not at 09:20, right after the first")
-        XCTAssertLessThan(headings.last!.frame.midY, received.frame.minY)
-        capture("message-times", app: app)
+        for (region, times) in [("zh_CN", ["今天 09:05", "12:33"]), ("en_US", ["今天 上午9:05", "中午12:33"])] {
+            let app = try await launch(configuration: ["messagesToday": true], arguments: ["-AppleLocale", region])
+            section(app, "messages").tap()
+            app.buttons["message-\(threadID)"].tap()
+            let received = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "482913")).element(boundBy: sideBySide(app) ? 1 : 0)
+            XCTAssertTrue(received.waitForExistence(timeout: 6))
+            let headings = app.staticTexts.matching(identifier: "message-heading").allElementsBoundByIndex
+            XCTAssertEqual(headings.suffix(2).map(\.label), times, "At first, and again after a pause; not at 09:20, right after the first")
+            XCTAssertLessThan(headings.last!.frame.midY, received.frame.minY)
+            capture("message-times-\(region)", app: app)
+        }
     }
 
     func testMessageSwipeBackAfterSwitchingTabs() async throws {
