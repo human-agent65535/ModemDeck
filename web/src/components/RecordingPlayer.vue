@@ -27,8 +27,8 @@ const props = withDefaults(
 
 // Around the middle of the handle, where a finger or the mouse still means it.
 const HANDLE_REACH = 14
-// Up to this distance from the line a drag keeps up with the finger, and halves its speed at every
-// SLOWER_BY from there: on a phone a pixel of a long recording stands for ten seconds.
+// Up to this distance from the line a drag keeps up with the finger. Every SLOWER_BY further it goes a
+// half, a third, a quarter as far: on a phone a pixel of a long recording stands for ten seconds.
 const FULL_SPEED_REACH = 16
 const SLOWER_BY = 20
 

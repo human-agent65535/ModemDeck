@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { Eye, EyeOff, LoaderCircle, LogIn, UserRoundPlus } from '@lucide/vue'
+import { ChevronDown, Eye, EyeOff, LoaderCircle, LogIn, UserRoundPlus } from '@lucide/vue'
 import { login, sessionState, setup as setupAdministrator } from '../state/session'
 import { userErrorMessage } from '../utils/errorMessage'
 import {
@@ -206,7 +206,10 @@ async function submit(): Promise<void> {
       </form>
 
       <details v-if="!isSetup" class="login-forgot">
-        <summary>{{ t('auth.forgotPassword') }}</summary>
+        <summary class="ui-disclosure-summary">
+          {{ t('auth.forgotPassword') }}
+          <ChevronDown class="ui-disclosure-summary__chevron" :size="14" aria-hidden="true" />
+        </summary>
         <p>{{ t('auth.forgotMember') }}</p>
         <p>{{ t('auth.forgotAdministrator') }}</p>
         <code>sudo docker exec modemdeck-api modemdeck reset-admin-password</code>
@@ -245,7 +248,10 @@ async function submit(): Promise<void> {
 }
 
 .login-forgot summary {
+  display: flex;
   width: fit-content;
+  align-items: center;
+  gap: var(--space-1);
   margin-inline: auto;
   padding: var(--space-1);
   cursor: pointer;
