@@ -7,6 +7,7 @@ import { contactDetailResource, contactIndexResource, loadContactIndex, searchab
 import { phoneDestination } from '../utils/format'
 import { dialSuggestions, searchesByName, type DialSuggestion } from '../utils/dialSearch'
 import BaseAvatar from './BaseAvatar.vue'
+import LoadFailure from './LoadFailure.vue'
 import PopoverTransition from './PopoverTransition.vue'
 
 type Suggestion = DialSuggestion<ContactIndexEntry, ContactIndexPhone>
@@ -183,14 +184,17 @@ function onBlur(event: FocusEvent): void {
         @keydown="onKeydown"
       />
     </div>
-    <div v-if="contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden'">
+    <LoadFailure
+      v-if="contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden'"
+      @retry="loadContactIndex"
+    >
       <small class="field-error" role="alert">
         {{ contactIndexResource.error || t('contacts.loadFailed') }}
       </small>
       <button class="secondary-button" type="button" @click="loadContactIndex()">
         {{ t('common.retry') }}
       </button>
-    </div>
+    </LoadFailure>
     <PopoverTransition>
       <div v-if="showSuggestions" :id="listboxId" class="suggest-menu" role="listbox">
         <button

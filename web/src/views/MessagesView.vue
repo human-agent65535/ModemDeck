@@ -24,6 +24,7 @@ import ContactSuggestInput from '../components/ContactSuggestInput.vue'
 import LineSelector from '../components/LineSelector.vue'
 import LineTag from '../components/LineTag.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
+import LoadFailure from '../components/LoadFailure.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
 import SearchField from '../components/SearchField.vue'
@@ -96,6 +97,7 @@ import {
   messagesFor,
   messagePaginationFor,
   recentIncomingMessageIDs,
+  refreshThreads,
   recentIncomingThreadKeys,
   refreshMessages,
   refreshMessageWorkspace,
@@ -1050,16 +1052,13 @@ onBeforeUnmount(() => {
           />
         </template>
       </CommunicationListToolbar>
-      <p
-        v-if="
-          threadsResource.status === 'ready' &&
-          (threadsResource.error || threadDeleteError)
-        "
-        class="field-error pane-error"
-        role="alert"
+      <p v-if="threadDeleteError" class="field-error pane-error" role="alert">{{ threadDeleteError }}</p>
+      <LoadFailure
+        v-else-if="threadsResource.status === 'ready' && threadsResource.error"
+        @retry="refreshThreads"
       >
-        {{ threadDeleteError || threadsResource.error }}
-      </p>
+        <p class="field-error pane-error" role="alert">{{ threadsResource.error }}</p>
+      </LoadFailure>
 
       <LoadingSkeletonBoundary
         :loading="initialLoading || threadsResource.status === 'loading'"
@@ -1341,18 +1340,25 @@ onBeforeUnmount(() => {
           class="messages-scroll"
           @scroll="onMessagesScroll"
         >
-          <p v-if="selectedReadError" class="message-read-error" role="alert">
-            <span>{{ selectedReadError }}</span>
-            <button type="button" @click="retryThreadRead">
-              {{ t('common.retry') }}
-            </button>
-          </p>
-          <p v-else-if="selectedRefreshError" class="message-read-error" role="alert">
-            <span>{{ selectedRefreshError }}</span>
-            <button type="button" @click="selectedThread && openThread(selectedThread)">
-              {{ t('common.retry') }}
-            </button>
-          </p>
+          <LoadFailure v-if="selectedReadError" @retry="retryThreadRead">
+            <p class="message-read-error" role="alert">
+              <span>{{ selectedReadError }}</span>
+              <button type="button" @click="retryThreadRead">
+                {{ t('common.retry') }}
+              </button>
+            </p>
+          </LoadFailure>
+          <LoadFailure
+            v-else-if="selectedRefreshError"
+            @retry="selectedThread && openThread(selectedThread)"
+          >
+            <p class="message-read-error" role="alert">
+              <span>{{ selectedRefreshError }}</span>
+              <button type="button" @click="selectedThread && openThread(selectedThread)">
+                {{ t('common.retry') }}
+              </button>
+            </p>
+          </LoadFailure>
           <InfiniteScrollTrigger
             v-if="
               !composingNew &&

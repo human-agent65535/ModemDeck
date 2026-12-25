@@ -6,6 +6,7 @@ import { ContactRound, Link2, UserPlus, X } from '@lucide/vue'
 import type { Contact, ContactInput } from '../api/types'
 import BaseAvatar from './BaseAvatar.vue'
 import ContactEditor from './ContactEditor.vue'
+import LoadFailure from './LoadFailure.vue'
 import OverlayDialog from './OverlayDialog.vue'
 import SearchField from './SearchField.vue'
 import { useContactDetails } from '../composables/useContactDetails'
@@ -183,12 +184,14 @@ async function addToContact(): Promise<void> {
     class="contact-number-actions"
     :class="{ 'is-compact': compact }"
   >
-    <p v-if="indexFailed" class="field-error" role="alert">
-      {{ contactIndexResource.error || t('contacts.loadFailed') }}
-    </p>
-    <button v-if="indexFailed" class="secondary-button" type="button" @click="loadContactIndex()">
-      {{ t('common.retry') }}
-    </button>
+    <LoadFailure v-if="indexFailed" @retry="loadContactIndex">
+      <p class="field-error" role="alert">
+        {{ contactIndexResource.error || t('contacts.loadFailed') }}
+      </p>
+      <button class="secondary-button" type="button" @click="loadContactIndex()">
+        {{ t('common.retry') }}
+      </button>
+    </LoadFailure>
     <RouterLink
       v-if="contactID"
       class="secondary-button"

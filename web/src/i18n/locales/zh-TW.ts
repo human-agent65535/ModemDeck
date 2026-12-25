@@ -170,7 +170,8 @@ export default {
     notificationsEnable: '啟用簡訊與來電通知',
     applicationUpdateReady: 'ModemDeck {version} 已就緒',
     applicationUpdateReadyDuringCall: 'ModemDeck {version} 已就緒 · 通話中',
-    refreshApplication: '重新整理'
+    refreshApplication: '重新整理',
+    disconnected: '與伺服器斷線，內容可能不是最新的'
   },
   incomingCallMode: {
     settings: '來電設定',
@@ -306,7 +307,8 @@ export default {
     setupFailed: '無法完成初始化',
     passwordChanged: '密碼已更新，請使用新密碼登入',
     sessionExpired: '登入狀態已失效，請重新登入',
-    checkFailed: '無法確認登入狀態',
+    unreachable: '連不上伺服器',
+    unreachableHint: '它可能正在重新啟動。恢復後，這裡會自動繼續。',
     invalidCredentials: '使用者名稱或密碼不正確',
     loginFailed: '登入失敗'
   },
@@ -905,7 +907,6 @@ export default {
     messageReady: '可簡訊',
     manageDevices: '管理裝置',
     loadingLines: '正在載入線路',
-    loadLinesFailed: '無法載入線路',
     noLines: '尚未發現線路',
     viewTraffic: '檢視流量',
     loadingTraffic: '正在載入流量',
@@ -1026,7 +1027,7 @@ export default {
     fileUnavailable: '錄音檔案不可用',
     loading: '正在載入錄音',
     forbidden: '無權檢視通話錄音',
-    loadFailed: '無法載入通話錄音',
+    loadFailed: '無法載入錄音',
     noMatches: '沒有匹配的錄音',
     empty: '還沒有通話錄音',
     back: '返回錄音',

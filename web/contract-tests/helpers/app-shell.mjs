@@ -42,7 +42,18 @@ export async function settle() {
   await nextTick()
 }
 
-export async function mountShell(t, path = '/', server = {}) {
+/** A request of the real client, to a server that gives this answer or none at all. */
+export async function request(answer) {
+  const { fetch } = globalThis
+  globalThis.fetch = async () => {
+    if (!answer) throw new TypeError('Failed to fetch')
+    return answer
+  }
+  try { await original.getAbout().catch(() => {}) } finally { globalThis.fetch = fetch }
+  await settle()
+}
+
+export async function mountShell(t, path = '/', server = {}, pages = {}) {
   const reset = () => { resetWorkspaceState(); resetFeedback() }
   reset()
   const events = { handlers: undefined }
@@ -54,7 +65,7 @@ export async function mountShell(t, path = '/', server = {}) {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     ['dashboard', '/'], ['contacts', '/contacts/:contactId?'], ['messages', '/messages/:threadRef?'], ['calls', '/calls'],
     ['recordings', '/recordings'], ['traffic', '/traffic'], ['settings', '/settings/:section?'], ['login', '/login']
-  ].map(([name, path]) => ({ name, path, component: { render: () => h('section', { class: `page-${name}` }) } })) })
+  ].map(([name, path]) => ({ name, path, component: pages[name] || { render: () => h('section') } })) })
   await router.push(path)
   const container = createTestNode()
   const renderer = createTestRenderer()
@@ -78,6 +89,16 @@ export async function mountShell(t, path = '/', server = {}) {
       await settle()
     },
     get title() { return page.document.title },
+    /** What the shell says above the page, if anything. */
+    get notice() {
+      const [bar] = byClass('server-notice')
+      return bar && bar.children.map(textOf).filter(Boolean).join(' ')
+    },
+    async press(label) {
+      const [button] = nodes(node => node.tag === 'button' && [textOf(node).trim(), node.props['aria-label']].includes(label))
+      button.props.onClick({})
+      await settle()
+    },
     async show(state) {
       page.document.visibilityState = state
       page.document.dispatch('visibilitychange')

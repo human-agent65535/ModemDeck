@@ -170,7 +170,8 @@ export default {
     notificationsEnable: 'Enable message and call notifications',
     applicationUpdateReady: 'ModemDeck {version} ready',
     applicationUpdateReadyDuringCall: 'ModemDeck {version} ready · In call',
-    refreshApplication: 'Refresh'
+    refreshApplication: 'Refresh',
+    disconnected: 'Disconnected from the server. What you see may be out of date.'
   },
   incomingCallMode: {
     settings: 'Incoming call settings',
@@ -306,7 +307,8 @@ export default {
     setupFailed: 'Unable to complete setup',
     passwordChanged: 'Password updated. Log in with your new password.',
     sessionExpired: 'Your session expired. Please log in again.',
-    checkFailed: 'Unable to check the login session',
+    unreachable: 'Can’t reach the server',
+    unreachableHint: 'It may be restarting. This page continues by itself once it is back.',
     invalidCredentials: 'The username or password is incorrect',
     loginFailed: 'Login failed'
   },
@@ -927,7 +929,6 @@ export default {
     messageReady: 'message ready',
     manageDevices: 'Manage devices',
     loadingLines: 'Loading lines',
-    loadLinesFailed: 'Unable to load lines',
     noLines: 'No lines found',
     viewTraffic: 'View traffic',
     loadingTraffic: 'Loading traffic',
@@ -1048,7 +1049,7 @@ export default {
     fileUnavailable: 'Recording file is unavailable',
     loading: 'Loading recordings',
     forbidden: 'You do not have access to call recordings',
-    loadFailed: 'Unable to load call recordings',
+    loadFailed: 'Unable to load recordings',
     noMatches: 'No matching recordings',
     empty: 'No call recordings yet',
     back: 'Back to recordings',

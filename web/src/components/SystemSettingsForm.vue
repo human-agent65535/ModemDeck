@@ -7,6 +7,7 @@ import { gateway } from '../api/client'
 import { useSettingsMutation } from '../composables/useSettingsMutation'
 import { setSystemLanguage, systemLanguage } from '../i18n'
 import { bootstrapResource, loadBootstrap } from '../state/workspace'
+import LoadFailure from './LoadFailure.vue'
 import SelectControl from './SelectControl.vue'
 import SettingsPreferenceRow from './settings/SettingsPreferenceRow.vue'
 import { userErrorMessage } from '../utils/errorMessage'
@@ -163,12 +164,13 @@ onMounted(() => {
       />
     </template>
     <template v-if="loadError || saveMutation.error.value" #feedback>
-      <p class="system-settings__feedback is-error" role="alert">
-        {{ loadError || saveMutation.error.value }}
-        <button v-if="!settings" type="button" @click="load">
-          {{ t('common.retry') }}
-        </button>
-      </p>
+      <LoadFailure v-if="loadError" @retry="load">
+        <p class="system-settings__feedback is-error" role="alert">
+          {{ loadError }}
+          <button type="button" @click="load">{{ t('common.retry') }}</button>
+        </p>
+      </LoadFailure>
+      <p v-else class="system-settings__feedback is-error" role="alert">{{ saveMutation.error.value }}</p>
     </template>
   </SettingsPreferenceRow>
 </template>

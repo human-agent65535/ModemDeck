@@ -9,6 +9,7 @@ import {
   updateDefaultRecording
 } from '../state/recording'
 import { LocalizedError, userErrorMessage } from '../utils/errorMessage'
+import LoadFailure from './LoadFailure.vue'
 import SettingsPreferenceRow from './settings/SettingsPreferenceRow.vue'
 
 const { t } = useI18n()
@@ -73,23 +74,24 @@ onMounted(() => {
         {{ t('recordingSettings.loading') }}
       </div>
 
-      <div
+      <LoadFailure
         v-else-if="
           recordingSettingsState.status === 'error' ||
           recordingSettingsState.status === 'forbidden'
         "
-        class="recording-settings__state recording-settings__state--error"
-        role="alert"
+        @retry="loadRecordingSettings(true)"
       >
-        <span>{{ recordingSettingsState.error }}</span>
-        <button
-          v-if="recordingSettingsState.status === 'error'"
-          type="button"
-          @click="loadRecordingSettings(true)"
-        >
-          {{ t('common.retry') }}
-        </button>
-      </div>
+        <div class="recording-settings__state recording-settings__state--error" role="alert">
+          <span>{{ recordingSettingsState.error }}</span>
+          <button
+            v-if="recordingSettingsState.status === 'error'"
+            type="button"
+            @click="loadRecordingSettings(true)"
+          >
+            {{ t('common.retry') }}
+          </button>
+        </div>
+      </LoadFailure>
 
       <label v-else class="recording-settings__control">
         <input

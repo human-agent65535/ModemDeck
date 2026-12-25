@@ -628,6 +628,9 @@ export async function refreshRecordingEntries(
       error,
       translate('runtime.callRecordingsLoadFailed')
     )
+    if (recordingCatalogState.status === 'idle') {
+      recordingCatalogState.status = errorResourceStatus(error)
+    }
     return null
   }
 }

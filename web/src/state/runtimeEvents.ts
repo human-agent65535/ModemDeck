@@ -1,5 +1,5 @@
 import { reactive, readonly } from 'vue'
-import { gateway } from '../api/client'
+import { gateway, setServerAnswerHandler } from '../api/client'
 import type { RuntimeState, UpdateOperation } from '../api/types'
 import { acceptRuntimeActiveCalls } from './call'
 import { refreshUnconfirmedDeviceConfigurations } from './deviceConfiguration'
@@ -11,8 +11,15 @@ import {
 } from './staleAssetRecovery'
 import { acceptRuntimeCommunicationState } from './workspace'
 
+// The stream breaks now and then and is back at once.
+const DISCONNECTED_AFTER_MS = 5_000
+
 const state = reactive({
   connected: false,
+  /** Without the server for longer than a moment. */
+  disconnected: false,
+  /** The last request found no server. */
+  unanswered: false,
   lastHeartbeatAt: '',
   lastObservedAt: '',
   epoch: '',
@@ -22,6 +29,7 @@ const state = reactive({
   lineIDSignature: ''
 })
 
+let disconnectTimer: ReturnType<typeof setTimeout> | undefined
 let closeStream: (() => void) | undefined
 let generation = 0
 let initialized = false
@@ -33,6 +41,27 @@ const updateOperationListeners = new Set<(operation: UpdateOperation) => void>()
 
 export const runtimeEventState = readonly(state)
 
+setServerAnswerHandler(answered => {
+  state.unanswered = !answered
+})
+
+function streamAnswered(): void {
+  clearTimeout(disconnectTimer)
+  disconnectTimer = undefined
+  state.connected = true
+  state.disconnected = false
+  state.unanswered = false
+}
+
+function streamSilent(): void {
+  state.connected = false
+  if (disconnectTimer !== undefined || state.disconnected) return
+  disconnectTimer = setTimeout(() => {
+    disconnectTimer = undefined
+    state.disconnected = true
+  }, DISCONNECTED_AFTER_MS)
+}
+
 export function acceptRuntimeState(runtime: RuntimeState): void {
   if (runtime.epoch === lastEpoch && runtime.revision < lastRevision) return
 
@@ -42,7 +71,7 @@ export function acceptRuntimeState(runtime: RuntimeState): void {
   initialized = true
   lastEpoch = runtime.epoch
   lastRevision = runtime.revision
-  state.connected = true
+  streamAnswered()
   state.lastObservedAt = runtime.observed_at
   state.epoch = runtime.epoch
   state.dataRevision = runtime.data_revision
@@ -80,12 +109,12 @@ function openRuntimeEvents(): void {
   closeStream = gateway.subscribeRuntimeEvents({
     onOpen: () => {
       if (currentGeneration !== generation) return
-      state.connected = true
+      streamAnswered()
       state.streamRevision += 1
     },
     onHeartbeat: observedAt => {
       if (currentGeneration !== generation) return
-      state.connected = true
+      streamAnswered()
       state.lastHeartbeatAt = observedAt
     },
     onState: runtime => {
@@ -104,13 +133,22 @@ function openRuntimeEvents(): void {
     },
     onError: () => {
       if (currentGeneration !== generation) return
-      state.connected = false
+      streamSilent()
     }
   }, monitoredUpdateOperationID)
 }
 
 export function initializeRuntimeEvents(): void {
   if (closeStream) return
+  streamSilent()
+  openRuntimeEvents()
+}
+
+/** Connects again now rather than at its next turn. */
+export function reconnectRuntimeEvents(): void {
+  if (!closeStream || state.connected) return
+  generation += 1
+  closeStream()
   openRuntimeEvents()
 }
 
@@ -147,7 +185,11 @@ export function shutdownRuntimeEvents(): void {
   lastEpoch = ''
   lastRevision = -1
   lastCommunication = ''
+  clearTimeout(disconnectTimer)
+  disconnectTimer = undefined
   state.connected = false
+  state.disconnected = false
+  state.unanswered = false
   state.lastHeartbeatAt = ''
   state.lastObservedAt = ''
   state.epoch = ''

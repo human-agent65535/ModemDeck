@@ -204,7 +204,7 @@ test('dashboard reports physical modem inventory separately from service readine
   )
   assert.match(
     dashboard,
-    /t\('dashboard\.moduleStatus'\)[\s\S]*\{\{ presentModules\.length \}\}[\s\S]*t\('device\.modules'\)/
+    /t\('dashboard\.moduleStatus'\)[\s\S]*\{\{ linesKnown \? presentModules\.length : UNKNOWN \}\}[\s\S]*t\('device\.modules'\)/
   )
   assert.doesNotMatch(dashboard, /attentionCount|dashboard\.attention/)
 })

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Download, LoaderCircle, RefreshCw, Trash2 } from '@lucide/vue'
+import LoadFailure from './LoadFailure.vue'
 import LoadingSkeletonBoundary from './skeletons/LoadingSkeletonBoundary.vue'
 import RecordingPlayer from './RecordingPlayer.vue'
 import SectionSkeleton from './skeletons/SectionSkeleton.vue'
@@ -104,22 +105,23 @@ watch(
           :rows="2"
         />
       </template>
-      <div
+      <LoadFailure
         v-if="current.status === 'error' || current.status === 'forbidden'"
-        class="recording-list__state recording-list__state--error"
-        role="alert"
+        @retry="loadCallRecordings(callId, true)"
       >
-        <span>{{ current.error }}</span>
-        <button
-          v-if="current.status === 'error'"
-          type="button"
-          :title="t('common.retry')"
-          :aria-label="t('recordings.reload')"
-          @click="loadCallRecordings(callId, true)"
-        >
-          <RefreshCw :size="16" />
-        </button>
-      </div>
+        <div class="recording-list__state recording-list__state--error" role="alert">
+          <span>{{ current.error }}</span>
+          <button
+            v-if="current.status === 'error'"
+            type="button"
+            :title="t('common.retry')"
+            :aria-label="t('recordings.reload')"
+            @click="loadCallRecordings(callId, true)"
+          >
+            <RefreshCw :size="16" />
+          </button>
+        </div>
+      </LoadFailure>
       <p v-else-if="current.data.length === 0" class="recording-list__empty">
         {{ t('recordings.emptyForCall') }}
       </p>

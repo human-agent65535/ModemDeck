@@ -99,6 +99,7 @@ import {
   servingBandLabel
 } from '../utils/radioAccess'
 import LineTag from './LineTag.vue'
+import LoadFailure from './LoadFailure.vue'
 import ModuleCard from './ModuleCard.vue'
 import SensitiveValue from './SensitiveValue.vue'
 import SelectControl from './SelectControl.vue'
@@ -1655,10 +1656,15 @@ onMounted(() => {
             <small>{{ t('device.loadingModule') }}</small>
           </span>
         </div>
-        <p v-if="selectedResource?.error" class="inline-error" role="alert">
-          <AlertCircle :size="16" />
-          {{ selectedResource.error }}
-        </p>
+        <LoadFailure
+          v-if="selectedResource?.error"
+          @retry="loadDeviceConfiguration(selectedLineID, true)"
+        >
+          <p class="inline-error" role="alert">
+            <AlertCircle :size="16" />
+            {{ selectedResource.error }}
+          </p>
+        </LoadFailure>
 
         <template v-if="activeTab === 'overview'">
           <section class="configuration-section">

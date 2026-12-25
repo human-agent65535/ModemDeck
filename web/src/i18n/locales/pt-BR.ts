@@ -170,7 +170,8 @@ export default {
     "notificationsEnable": "Ativar notificações de mensagens e chamadas",
     "applicationUpdateReady": "ModemDeck {version} pronto",
     "applicationUpdateReadyDuringCall": "ModemDeck {version} pronto · Chamada ativa",
-    "refreshApplication": "Atualizar"
+    "refreshApplication": "Atualizar",
+    "disconnected": "Sem conexão com o servidor. O conteúdo pode estar desatualizado."
   },
   "incomingCallMode": {
     "settings": "Configurações de chamadas recebidas",
@@ -306,7 +307,8 @@ export default {
     "setupFailed": "Não foi possível concluir a configuração",
     "passwordChanged": "Senha atualizada. Faça login com sua nova senha.",
     "sessionExpired": "Sua sessão expirou. Faça login novamente.",
-    "checkFailed": "Não foi possível verificar a sessão de login",
+    "unreachable": "Não foi possível conectar ao servidor",
+    "unreachableHint": "Ele pode estar reiniciando. Esta página continua sozinha quando ele voltar.",
     "invalidCredentials": "O nome de usuário ou senha está incorreto",
     "loginFailed": "Falha no login"
   },
@@ -891,7 +893,6 @@ export default {
     "messageReady": "mensagem pronta",
     "manageDevices": "Gerenciar dispositivos",
     "loadingLines": "Carregando linhas",
-    "loadLinesFailed": "Não foi possível carregar linhas",
     "noLines": "Nenhuma linha encontrada",
     "viewTraffic": "Ver tráfego",
     "loadingTraffic": "Carregando tráfego",
@@ -1012,7 +1013,7 @@ export default {
     "fileUnavailable": "O arquivo de gravação não está disponível",
     "loading": "Carregando gravações",
     "forbidden": "Você não tem acesso às gravações de chamadas",
-    "loadFailed": "Não foi possível carregar as gravações de chamadas",
+    "loadFailed": "Não foi possível carregar as gravações",
     "noMatches": "Nenhuma gravação correspondente",
     "empty": "Ainda não há gravações de chamadas",
     "back": "Voltar às gravações",

@@ -21,6 +21,7 @@ import InfiniteScrollTrigger from '../components/InfiniteScrollTrigger.vue'
 import LineSelector from '../components/LineSelector.vue'
 import LineTag from '../components/LineTag.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
+import LoadFailure from '../components/LoadFailure.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
 import RecentActivitySection from '../components/RecentActivitySection.vue'
 import RecordingList from '../components/RecordingList.vue'
@@ -44,7 +45,7 @@ import { useListSelection } from '../composables/useListSelection'
 import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
 import { messageComposeRoute } from '../router/messageRoute'
 import { requestConfirmation } from '../state/confirmation'
-import { callState } from '../state/call'
+import { callState, requestActiveCallRefresh } from '../state/call'
 import {
   loadRecordingEntries,
   forgetCallRecordings,
@@ -645,13 +646,14 @@ onBeforeUnmount(() => {
         <LoaderCircle class="spin" :size="14" />
         {{ t('calls.connecting') }}
       </div>
-      <div
+      <LoadFailure
         v-else-if="callState.syncStatus === 'error' || callState.syncStatus === 'forbidden'"
-        class="call-sync-status call-sync-status--error"
-        role="alert"
+        @retry="requestActiveCallRefresh"
       >
-        {{ callState.syncError }}
-      </div>
+        <div class="call-sync-status call-sync-status--error" role="alert">
+          {{ callState.syncError }}
+        </div>
+      </LoadFailure>
       <div
         v-if="callMutationError"
         class="call-sync-status call-sync-status--error"
