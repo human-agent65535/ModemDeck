@@ -1,0 +1,66 @@
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { gateway } from '../../src/api/client.ts'
+import { createFixtureGateway } from '../../src/api/fixture.ts'
+import { i18n } from '../../src/i18n/index.ts'
+import { resetRecordingState } from '../../src/state/recording.ts'
+import { resetWorkspaceState } from '../../src/state/workspace.ts'
+import { flushView } from './messages-view.mjs'
+import {
+  createTestNode, createTestRenderer, findNodes, hasClass, loadComponent, renderAllSlots, textOf
+} from './component-harness.mjs'
+
+// The lists of messages, calls, contacts, recordings and the home page with their real rows, over
+// the demo server. What stands beside a list is left out.
+const source = path => new URL(`../../src/${path}`, import.meta.url)
+const component = async (name, components) => loadComponent(source(`components/${name}.vue`), { components })
+const listeners = { addEventListener() {}, removeEventListener() {} }
+const globals = { window: listeners, document: { ...listeners, visibilityState: 'visible', hasFocus: () => true } }
+const LineTag = await component('LineTag')
+const components = {
+  '../components/LineTag.vue': LineTag,
+  '../components/MessageThreadListItem.vue': await component('MessageThreadListItem', { './LineTag.vue': LineTag }),
+  '../components/CallHistoryListItem.vue': await component('CallHistoryListItem', { './LineTag.vue': LineTag }),
+  '../components/SelectableListRow.vue': await component('SelectableListRow'),
+  '../components/SearchField.vue': await component('SearchField'),
+  '../components/skeletons/LoadingSkeletonBoundary.vue': {
+    props: { loading: Boolean },
+    setup: (props, { slots }) => () => props.loading ? slots.skeleton?.() : slots.default?.()
+  },
+  '../components/workspace/CommunicationListToolbar.vue': renderAllSlots,
+  '../components/workspace/WorkspaceListHeader.vue': await component('workspace/WorkspaceListHeader'),
+  '../components/workspace/WorkspaceMasterDetail.vue': {
+    inheritAttrs: false, setup: (_props, { slots }) => () => slots.list?.()
+  }
+}
+const views = Object.fromEntries(await Promise.all(Object.entries({
+  dashboard: 'DashboardView', messages: 'MessagesView', calls: 'CallsView', contacts: 'ContactsView',
+  recordings: 'RecordingsView'
+}).map(async ([name, view]) => [name, await loadComponent(source(`views/${view}.vue`), { components, globals })])))
+export const listPages = Object.keys(views)
+
+const original = { ...gateway }
+const reset = () => { resetWorkspaceState(); resetRecordingState() }
+
+export async function mountListPage(t, name, server = {}) {
+  reset()
+  Object.assign(gateway, createFixtureGateway(), server)
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    ['dashboard', '/'], ['contacts', '/contacts/:contactId?'], ['messages', '/messages/:threadRef?'], ['calls', '/calls'],
+    ['recordings', '/recordings']
+  ].map(([route, path]) => ({ name: route, path, component: {} })) })
+  await router.push({ name })
+  const container = createTestNode()
+  const app = createTestRenderer().createApp(views[name])
+  app.use(router)
+  app.use(i18n)
+  app.mount(container)
+  await flushView()
+  t.after(() => { app.unmount(); Object.assign(gateway, original); reset() })
+  const nodes = predicate => findNodes(container, predicate)
+  const rows = () => nodes(node => hasClass(node, 'selectable-list-row'))
+  return {
+    router, nodes,
+    /** What each row says. */
+    rows: () => rows().map(textOf)
+  }
+}
