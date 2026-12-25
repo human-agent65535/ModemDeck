@@ -1768,6 +1768,7 @@ final class CommunicationUXTests: XCTestCase {
         app.buttons["activity-call-uat-call-example"].tap()
         XCTAssertTrue(app.staticTexts["录音片段 1"].waitForExistence(timeout: 5))
         XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "Only an app that has left can come back")
         _ = try await fixture("/api/v1/calls/batch", body: ["action": "delete", "ids": ["uat-call-example"]], method: "PATCH")
         app.activate()
         if sideBySide(app) {
