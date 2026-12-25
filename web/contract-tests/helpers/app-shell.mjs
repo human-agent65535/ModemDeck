@@ -6,7 +6,7 @@ import { i18n } from '../../src/i18n/index.ts'
 import { resetFeedback } from '../../src/state/feedback.ts'
 import { resetNetworkState } from '../../src/state/network.ts'
 import { resetRecordingState } from '../../src/state/recording.ts'
-import { retryServer } from '../../src/state/serverNotice.ts'
+import { clearSession, login } from '../../src/state/session.ts'
 import { resetWorkspaceState } from '../../src/state/workspace.ts'
 import {
   createTestNode, createTestRenderer, findNodes, hasClass, loadComponent, textOf
@@ -68,16 +68,23 @@ export async function request(answer) {
   await settle()
 }
 
-export async function mountShell(t, path = '/', { streamOpen = true, ...server } = {}, pages = {}) {
-  // With nothing left to ask for, the round that the last page was waiting for comes to nothing.
+/** What the server says about somebody who is signed in. */
+export const session = role => ({
+  authenticated: true, setup_required: false, setup_code_required: false, user_id: `user-${role}`, username: role,
+  role, ios_pairing_enabled: false, allowed_line_ids: ['line-fixture-main'], csrf_token: 'token', language: 'en-US'
+})
+
+export async function mountShell(t, path = '/', { streamOpen = true, role = 'admin', ...server } = {}, pages = {}) {
   const reset = () => {
     for (const forget of [resetWorkspaceState, resetNetworkState, resetRecordingState, resetFeedback]) forget()
-    void retryServer()
   }
   reset()
   const events = { handlers: undefined }
   const demo = createFixtureGateway()
-  Object.assign(gateway, demo, {
+  demo.login = demo.getSession = async () => session(role)
+  Object.assign(gateway, demo)
+  await login(role, 'password')
+  Object.assign(gateway, {
     subscribeRuntimeEvents(handlers) {
       events.handlers = handlers
       if (streamOpen) handlers.onOpen()
@@ -97,7 +104,7 @@ export async function mountShell(t, path = '/', { streamOpen = true, ...server }
   app.use(i18n)
   app.mount(container)
   await settle()
-  t.after(() => { app.unmount(); Object.assign(gateway, original); reset() })
+  t.after(() => { app.unmount(); clearSession(); Object.assign(gateway, original); reset() })
   const nodes = predicate => [container, renderer.body].flatMap(root => findNodes(root, predicate))
   const byClass = name => nodes(node => hasClass(node, name))
   let revision = 0

@@ -13,16 +13,17 @@ const props = withDefaults(
     detail?: string
     retryable?: boolean
     loadingRows?: number
+    onRetry?: () => unknown
   }>(),
   {
     detail: '',
     retryable: false,
-    loadingRows: 5
+    loadingRows: 5,
+    onRetry: undefined
   }
 )
 
-const emit = defineEmits<{ retry: [] }>()
-const quiet = useLoadFailure(() => props.state === 'error', () => { if (props.retryable) emit('retry') })
+const quiet = useLoadFailure(() => props.state === 'error', () => props.retryable && props.onRetry?.())
 </script>
 
 <template>
@@ -40,7 +41,7 @@ const quiet = useLoadFailure(() => props.state === 'error', () => { if (props.re
     </span>
     <strong>{{ title }}</strong>
     <p v-if="detail">{{ detail }}</p>
-    <button v-if="state === 'error' && retryable" class="secondary-button" type="button" @click="emit('retry')">
+    <button v-if="state === 'error' && retryable" class="secondary-button" type="button" @click="onRetry?.()">
       {{ t('common.retry') }}
     </button>
     <div v-if="$slots.actions" class="state-panel__actions"><slot name="actions" /></div>

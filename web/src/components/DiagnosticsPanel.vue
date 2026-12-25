@@ -676,7 +676,7 @@ async function loadSnapshot(): Promise<void> {
   }
 }
 
-const snapshotFailureQuiet = useLoadFailure(() => snapshotState.value === 'error', loadSnapshot)
+const snapshotFailureQuiet = useLoadFailure(() => !snapshot.value && snapshotState.value !== 'forbidden', loadSnapshot)
 
 async function loadLogs(): Promise<void> {
   const generation = ++streamGeneration

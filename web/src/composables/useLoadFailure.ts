@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, watch, type ComputedRef } from 'vue'
-import { addFailure, removeFailure, serverNotice } from '../state/serverNotice'
+import { markFailure, serverNotice } from '../state/serverNotice'
 
 /**
  * For whatever says on a page that something could not be loaded. It is asked for again with the
@@ -7,7 +7,7 @@ import { addFailure, removeFailure, serverNotice } from '../state/serverNotice'
  */
 export function useLoadFailure(failed: () => boolean, retry: () => unknown): ComputedRef<boolean> {
   const ask = () => retry()
-  watch(failed, now => { if (now) addFailure(ask); else removeFailure(ask) }, { immediate: true })
-  onScopeDispose(() => removeFailure(ask))
+  watch(failed, now => markFailure(ask, now), { immediate: true })
+  onScopeDispose(() => markFailure(ask, false))
   return computed(() => failed() && Boolean(serverNotice.value))
 }
