@@ -4,7 +4,7 @@ import { nextTick, toRaw } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { gateway } from '../src/api/client.ts'
 import { i18n } from '../src/i18n/index.ts'
-import { resetWorkspaceState } from '../src/state/workspace.ts'
+import { callsResource, resetWorkspaceState } from '../src/state/workspace.ts'
 import { createTestNode, findNodes, hasClass, loadComponent, mountComponent, textOf } from './helpers/component-harness.mjs'
 
 const component = (name, options) => loadComponent(new URL(`../src/components/${name}.vue`, import.meta.url), options)
@@ -53,18 +53,27 @@ async function openSearch(t) {
   t.after(() => { view.unmount(); Object.assign(gateway, original); resetWorkspaceState() })
   const nodes = predicate => findNodes(view.container, predicate)
   const [field] = nodes(node => node.tag === 'input')
+  const [root] = nodes(node => hasClass(node, 'global-search'))
+  root.querySelector = selector => selector === 'input' ? field : null
   const options = () => nodes(node => node.props.role === 'option')
+  let returned = 0
+  field.focus = () => { returned += 1 }
   const focus = () => { happens(field, 'Focusin'); field.props.onFocus?.({ target: field }) }
   focus()
   await settle()
   return {
     router, field, options, opened,
+    /** The button that clears the text, and the panel with the results. */
+    clear: () => nodes(node => node.tag === 'button' && node.props['aria-label'] === i18n.global.t('common.clearSearch'))[0],
+    results: () => nodes(node => hasClass(node, 'global-search__panel'))[0],
+    /** How often the focus was put back into the field. */
+    get returned() { return returned },
     /** What the panel below the field says, if it is open. */
     panel: () => nodes(node => hasClass(node, 'global-search__panel')).map(textOf)[0],
     async type(value) { field.props.onInput({ target: { value } }); await settle() },
-    async press(key, event = {}) {
+    async press(key, event = {}, node = field) {
       let used = false
-      happens(field, 'Keydown', { key, preventDefault() { used = true }, stopPropagation() {}, ...event })
+      happens(node, 'Keydown', { key, preventDefault() { used = true }, stopPropagation() {}, ...event })
       await settle()
       return used
     },
@@ -115,6 +124,50 @@ test('the results go when the focus leaves the search, and come back with it', a
   await search.press('Escape')
   await search.type('ann')
   assert.ok(search.panel())
+})
+
+test('Escape closes the results from the button that clears the text too, which leads back to the field', async t => {
+  const search = await openSearch(t)
+  await search.type('lee')
+  assert.equal(await search.press('Escape', {}, search.clear()), true)
+  assert.equal(search.panel(), undefined)
+  assert.equal(search.field.props.value, 'lee')
+  // Enter there clears, and does not open a result.
+  await search.comeBack()
+  assert.equal(await search.press('Enter', {}, search.clear()), false)
+  assert.equal(search.router.currentRoute.value.path, '/')
+
+  search.clear().props.onClick()
+  await settle()
+  assert.equal(search.field.props.value, '')
+  assert.equal(search.returned, 1)
+})
+
+test('the results stay while somebody drags their scroll bar, and the field stays in use', async t => {
+  const search = await openSearch(t)
+  await search.type('lee')
+  const results = search.results()
+  // Some browsers do not scroll when the press is refused; the focus goes to the panel instead.
+  happens(results, 'Mousedown', { preventDefault() { assert.fail('the press is refused') } })
+  assert.equal(results.props.tabindex, '-1')
+  await search.focusMovesTo(results)
+  happens(results, 'Focusin')
+  await settle()
+  assert.ok(search.panel())
+  assert.equal(search.returned, 1)
+})
+
+test('one result stays marked when there are fewer than before', async t => {
+  const search = await openSearch(t)
+  await search.type('lee')
+  await search.press('ArrowUp')
+  assert.match(search.chosen()[0], /^Bea Lee(?!\+)/)
+  callsResource.data = []
+  await settle()
+  assert.match(search.chosen()[0], /See you/)
+  assert.deepEqual(search.readOut(), search.chosen())
+  await search.press('Enter')
+  assert.equal(search.router.currentRoute.value.name, 'messages')
 })
 
 test('the arrow keys walk through all results and Enter opens the one that is marked', async t => {

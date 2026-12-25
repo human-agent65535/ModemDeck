@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search, X } from '@lucide/vue'
 
@@ -27,12 +27,20 @@ const resolvedLabel = computed(() => props.label || t('common.search'))
 const emit = defineEmits<{
   'update:modelValue': [value: string]
 }>()
+const field = ref<HTMLInputElement | null>(null)
+
+// The button goes with the text, and would take the focus along.
+function clear(): void {
+  emit('update:modelValue', '')
+  field.value?.focus()
+}
 </script>
 
 <template>
   <label class="search-field">
     <Search :size="18" aria-hidden="true" />
     <input
+      ref="field"
       :value="modelValue"
       type="search"
       :placeholder="resolvedPlaceholder"
@@ -49,7 +57,7 @@ const emit = defineEmits<{
       type="button"
       :title="t('common.clear')"
       :aria-label="t('common.clearSearch')"
-      @click="emit('update:modelValue', '')"
+      @click="clear"
     >
       <X :size="16" />
     </button>

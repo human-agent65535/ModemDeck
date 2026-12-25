@@ -30,7 +30,7 @@ const { t } = useI18n()
 const root = ref<HTMLElement | null>(null)
 const query = ref('')
 const open = ref(false)
-const activeIndex = ref(0)
+const chosenIndex = ref(0)
 const listID = `global-search-${useId()}`
 
 const normalized = computed(() => communicationQuery(query.value))
@@ -101,6 +101,8 @@ const groups = computed(() =>
   ].filter(group => group.results.length > 0)
 )
 const results = computed(() => groups.value.flatMap(group => group.results))
+// There may be fewer by now.
+const activeIndex = computed(() => Math.min(chosenIndex.value, results.value.length - 1))
 const loading = computed(() =>
   [contactIndexResource, threadsResource, callsResource].some(resource => resource.status === 'loading')
 )
@@ -121,7 +123,7 @@ function show(): void {
 
 function type(value: string): void {
   query.value = value
-  activeIndex.value = 0
+  chosenIndex.value = 0
   show()
 }
 
@@ -147,21 +149,27 @@ function onKeydown(event: KeyboardEvent): void {
       return
     }
     const count = results.value.length
-    activeIndex.value = (activeIndex.value + (event.key === 'ArrowDown' ? 1 : count - 1)) % count
+    chosenIndex.value = (activeIndex.value + (event.key === 'ArrowDown' ? 1 : count - 1)) % count
     void nextTick(() => {
       root.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
     })
     return
   }
-  if (!panelOpen.value) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    open.value = false
-  } else if (event.key === 'Enter') {
+  if (event.key === 'Enter' && panelOpen.value) {
     event.preventDefault()
     const result = results.value[activeIndex.value]
     if (result) void go(result)
   }
+}
+
+function onEscape(event: KeyboardEvent): void {
+  if (isComposing(event) || !panelOpen.value) return
+  event.preventDefault()
+  open.value = false
+}
+
+function field(): HTMLInputElement | null | undefined {
+  return root.value?.querySelector('input')
 }
 
 const applePlatform = /mac|iphone|ipad/i.test(globalThis.navigator?.platform || '')
@@ -190,7 +198,7 @@ function onDocumentKeydown(event: KeyboardEvent): void {
     !event.altKey &&
     !editableTarget(event.target)
   if (!commandK && !slash) return
-  const input = root.value?.querySelector<HTMLInputElement>('input')
+  const input = field()
   // Hidden on phones, where the search field is not part of the header.
   if (!input || !input.offsetParent) return
   event.preventDefault()
@@ -203,7 +211,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
 </script>
 
 <template>
-  <div ref="root" class="global-search" @focusin="show" @focusout="onFocusout">
+  <div ref="root" class="global-search" @focusin="show" @focusout="onFocusout" @keydown.esc="onEscape">
     <SearchField
       :model-value="query"
       type="text"
@@ -223,8 +231,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
       @click="show"
       @keydown="onKeydown"
     />
-    <!-- Pressing on a result leaves the focus in the field; otherwise the panel would be gone first. -->
-    <div v-if="panelOpen" class="global-search__panel" @mousedown.prevent>
+    <!-- Whatever is pressed here, also the scroll bar, takes the focus and gives it back to the field. -->
+    <div v-if="panelOpen" class="global-search__panel" tabindex="-1" @focusin="field()?.focus()">
       <div v-if="results.length" :id="listID" role="listbox" :aria-label="t('shell.globalSearch')">
         <div v-for="group in groups" :key="group.label" role="group" :aria-label="group.label">
           <div class="global-search__group" aria-hidden="true">
@@ -240,7 +248,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
             role="option"
             tabindex="-1"
             :aria-selected="indexOf(result) === activeIndex"
-            @pointermove="activeIndex = indexOf(result)"
+            @pointermove="chosenIndex = indexOf(result)"
             @click="go(result)"
           >
             <span>{{ result.name }}</span>
