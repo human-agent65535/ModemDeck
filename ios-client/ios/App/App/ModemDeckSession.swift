@@ -2332,11 +2332,18 @@ final class ModemDeckMessageSearch: ObservableObject {
 
     @Published private(set) var found: [ModemDeckFoundMessage] = []
     @Published private(set) var searching = false
-    /// The last request had no answer: the one for this text or, if something was found, the one for more of it.
+    /// There was no answer, so nobody knows what there is.
     @Published private(set) var failed = false
+    /// What was found goes on, but the rest of it did not come.
+    @Published private(set) var moreFailed = false
     private let api: ModemDeckAPIClient
     private var request: Request?
+    /// What was found belongs to the request.
+    private var answered = false
     private var nextCursor = ""
+    private var loadingMore = false
+    /// Counts the searches: the answer to an earlier one may come after that to a later one, and does not count any more.
+    private var searches = 0
     var hasMore: Bool { !nextCursor.isEmpty }
 
     init(api: ModemDeckAPIClient) { self.api = api }
@@ -2344,53 +2351,66 @@ final class ModemDeckMessageSearch: ObservableObject {
     /// Runs in a task that ends when something else is typed or the page goes away. Nil ends the search. If the page is
     /// only back, what was found is still there.
     func find(_ next: Request?, after pause: Duration = .milliseconds(300)) async {
-        if next != request || searching || failed { await ask(next, after: pause) }
+        if next != request || searching || !answered { await ask(next, after: pause) }
     }
 
     func again() async { await ask(request, after: .zero) }
 
     private func ask(_ next: Request?, after pause: Duration) async {
+        searches += 1
+        let search = searches
+        if next != request { answered = false }
         request = next
-        nextCursor = ""
-        failed = false
         searching = next != nil
+        failed = false
+        moreFailed = false
+        loadingMore = false
         guard let next else {
-            found = []
+            clear()
             return
         }
         do {
             try await Task.sleep(for: pause)
             let page = try await api.searchMessages(next.text, lineID: next.lineID)
-            guard !Task.isCancelled, request == next else { return }
+            guard search == searches else { return }
+            answered = true
+            searching = false
             show(page, after: [])
         } catch {
-            guard !Task.isCancelled, request == next else { return }
-            found = []
-            failed = true
+            guard search == searches, !Task.isCancelled else { return }
             searching = false
+            // What was found for the same text is still worth more than nothing.
+            guard !answered else { return }
+            clear()
+            failed = true
         }
     }
 
     func more() async {
-        guard let request, hasMore, !searching else { return }
-        let cursor = nextCursor
-        searching = true
-        failed = false
+        guard let request, hasMore, !searching, !loadingMore else { return }
+        let search = searches
+        loadingMore = true
+        moreFailed = false
         do {
-            let page = try await api.searchMessages(request.text, lineID: request.lineID, cursor: cursor)
-            guard request == self.request, cursor == nextCursor else { return }
+            let page = try await api.searchMessages(request.text, lineID: request.lineID, cursor: nextCursor)
+            guard search == searches else { return }
+            loadingMore = false
             show(page, after: found)
         } catch {
-            guard request == self.request, cursor == nextCursor else { return }
-            failed = true
-            searching = false
+            guard search == searches else { return }
+            loadingMore = false
+            moreFailed = true
         }
     }
 
     private func show(_ page: ModemDeckFoundMessagesResponse, after previous: [ModemDeckFoundMessage]) {
         found = previous + page.messages
         nextCursor = page.meta.hasMore ? page.meta.nextCursor : ""
-        searching = false
+    }
+
+    private func clear() {
+        found = []
+        nextCursor = ""
     }
 }
 

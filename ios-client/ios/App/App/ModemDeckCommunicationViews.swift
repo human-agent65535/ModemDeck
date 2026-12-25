@@ -2111,9 +2111,9 @@ struct ModemDeckMessagesView: View {
     @ViewBuilder private var messageGroup: some View {
         let found = foundMessages
         if !found.isEmpty {
-            groupTitle(controller.text("短信", "Messages"), busy: search.searching && !search.hasMore)
+            groupTitle(controller.text("短信", "Messages"), busy: search.searching)
             ForEach(found) { foundRow($0) }
-            if search.failed {
+            if search.moreFailed {
                 searchFailed { await search.more() }
             } else if search.hasMore {
                 ProgressView()

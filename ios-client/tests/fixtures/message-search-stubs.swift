@@ -5,17 +5,21 @@ struct ModemDeckFoundMessage: Equatable { let id: Int64 }
 struct Meta { let hasMore: Bool; let nextCursor: String }
 struct ModemDeckFoundMessagesResponse { let messages: [ModemDeckFoundMessage]; let meta: Meta }
 
-/// The server finds the messages 1 to 5 for "停", two at a time, and none for anything else.
+/// The server finds these messages for "停", two at a time, and none for anything else.
 @MainActor final class ModemDeckAPIClient {
-    var asked: [String] = [], online = true
-    var answers = AsyncStream<Void>.makeStream(), holds = false
+    var asked: [String] = [], online = true, messages: [Int64] = [1, 2, 3, 4, 5]
+    /// Answers are on their way until the test lets them through, in any order.
+    var holds = false
+    private var held: [CheckedContinuation<Void, Never>] = []
+    func answer(_ index: Int = 0) { held.remove(at: index).resume() }
 
     func searchMessages(_ text: String, lineID: String, cursor: String = "") async throws -> ModemDeckFoundMessagesResponse {
         asked.append([text, lineID, cursor].filter { !$0.isEmpty }.joined(separator: " "))
-        if holds { for await _ in answers.stream { break } }
+        let all = text == "停" ? messages.drop { !cursor.isEmpty && String($0) != cursor } : []
+        if holds { await withCheckedContinuation { held.append($0) } }
         guard online else { throw URLError(.notConnectedToInternet) }
-        let start = Int64(cursor) ?? 1, all = text == "停" ? (start...5).map { ModemDeckFoundMessage(id: $0) } : []
-        return .init(messages: Array(all.prefix(2)), meta: .init(hasMore: all.count > 2, nextCursor: all.count > 2 ? String(start + 2) : ""))
+        return .init(messages: all.prefix(2).map { .init(id: $0) },
+                     meta: .init(hasMore: all.count > 2, nextCursor: all.dropFirst(2).first.map { String($0) } ?? ""))
     }
 }
 
@@ -26,7 +30,7 @@ struct ModemDeckFoundMessagesResponse { let messages: [ModemDeckFoundMessage]; l
     let ids: [Int64], note: String
     init(_ search: ModemDeckMessageSearch) {
         ids = search.found.map(\.id)
-        note = search.searching ? "searching" : search.failed ? "failed" : search.hasMore ? "more" : ids.isEmpty ? "none" : ""
+        note = search.searching ? "searching" : search.failed ? "failed" : search.moreFailed ? "more failed" : search.hasMore ? "more" : ids.isEmpty ? "none" : ""
     }
     init(_ ids: [Int64], _ note: String) { self.ids = ids; self.note = note }
     nonisolated var description: String { "\(ids) \(note)" }
@@ -68,7 +72,7 @@ struct ModemDeckFoundMessagesResponse { let messages: [ModemDeckFoundMessage]; l
         let next = type("停", lineID: "B")
         try? await Task.sleep(for: .milliseconds(60))
         check([1, 2, 3, 4, 5], "searching")
-        api.answers.continuation.yield()
+        api.answer()
         await next.value
         check([1, 2], "more")
         precondition(api.asked.last == "停 B")
@@ -78,8 +82,7 @@ struct ModemDeckFoundMessagesResponse { let messages: [ModemDeckFoundMessage]; l
         await settle()
         let other = type("水")
         try? await Task.sleep(for: .milliseconds(60))
-        api.answers.continuation.yield()
-        api.answers.continuation.yield()
+        api.answer(); api.answer()
         await more.value; await other.value
         check([], "none")
 
@@ -92,20 +95,48 @@ struct ModemDeckFoundMessagesResponse { let messages: [ModemDeckFoundMessage]; l
         check([1, 2], "more")
         api.online = false
         await search.more()
-        check([1, 2], "failed")
+        check([1, 2], "more failed")
+        // What was found is still there after one of the messages was opened, and nothing begins again.
+        let before = api.asked.count
+        await type("停").value
+        check([1, 2], "more failed")
+        // Nor does it go away when the list is pulled down without a connection.
+        await search.again()
+        check([1, 2], "more")
+        precondition(api.asked.count == before + 1)
         api.online = true
         await search.more()
         check([1, 2, 3, 4], "more")
+
+        // Asked twice for the same, only the last answer counts, whenever the first one comes.
+        for lost in [false, true] {
+            api.holds = true
+            let slow = type("停", lineID: "C")
+            try? await Task.sleep(for: .milliseconds(60))
+            api.messages = [9, 1, 2]
+            let quick = Task { await search.again() }
+            await settle()
+            api.answer(1)
+            await quick.value
+            check([9, 1], "more")
+            api.online = !lost
+            api.answer()
+            await slow.value
+            check([9, 1], "more")
+            api.holds = false; api.online = true; api.messages = [1, 2, 3, 4, 5]
+            await type("停").value
+        }
+        await search.more()
 
         // Left before the answer came, it goes on when the page is back.
         api.holds = true
         let left = type("停", lineID: "A")
         try? await Task.sleep(for: .milliseconds(60))
         left.cancel()
-        api.answers.continuation.yield()
+        api.online = false; api.answer()
         await left.value
         check([1, 2, 3, 4], "searching")
-        api.answers = AsyncStream<Void>.makeStream(); api.holds = false
+        api.holds = false; api.online = true
         await type("停", lineID: "A").value
         check([1, 2], "more")
 
