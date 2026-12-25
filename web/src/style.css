@@ -2198,22 +2198,6 @@ dd {
   }
 }
 
-.call-button--hangup {
-  background: var(--call-end);
-}
-
-.call-button--hangup:hover:not(:disabled) {
-  background: var(--call-end-strong);
-}
-
-.call-button--answer {
-  background: var(--call-answer);
-}
-
-.call-button--answer:hover:not(:disabled) {
-  background: var(--call-answer-strong);
-}
-
 .editor-form {
   display: flex;
   flex-direction: column;

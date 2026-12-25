@@ -1164,6 +1164,24 @@ onBeforeUnmount(() => {
   flex-basis: var(--keypad-action-primary-size);
 }
 
+.call-button--hangup,
+.call-button--answer {
+  color: #fff;
+  background: var(--call-end);
+}
+
+.call-button--hangup:hover:not(:disabled) {
+  background: var(--call-end-strong);
+}
+
+.call-button--answer {
+  background: var(--call-answer);
+}
+
+.call-button--answer:hover:not(:disabled) {
+  background: var(--call-answer-strong);
+}
+
 .call-button--answer:disabled {
   color: var(--accent);
   background: var(--accent-soft);
