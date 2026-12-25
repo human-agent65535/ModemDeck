@@ -10,9 +10,9 @@ PushKit, CallKit, and WSS/Opus call audio remain native platform services.
   Messages, Contacts, Calls, and Settings, in the system tab view: a tab bar on
   iPhone, a collapsible sidebar on iPad, and the system's vertical tab bar in
   iPhone Duo's status-bar column. Pages use system large titles, toolbars and
-  search; scenes at least 900 pt wide show list and detail side by side, with a
-  list column proportional to the width. Layout follows the scene size rather
-  than the device idiom.
+  search; scenes at least 900 pt wide show list and detail side by side, with
+  more room for the list in accessibility text sizes. Layout follows the scene
+  size rather than the device idiom.
 - Calls shares one list across All, Missed, and Recorded filters. Call details
   retain every recording segment; More → Manage recordings keeps independent
   recording search, favorites, playback and batch deletion available.

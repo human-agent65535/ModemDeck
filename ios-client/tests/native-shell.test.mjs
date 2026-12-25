@@ -733,7 +733,6 @@ test('native iPad communication workspaces mirror the Web list-detail geometry',
     source('ios/App/App/ModemDeckCallViews.swift')
   ])
 
-  assert.match(app, /static let padListWidth: CGFloat = 340/)
   assert.match(app, /static let splitWorkspaceMinimumWidth: CGFloat = 900/)
   // iPhone Duo's unfolded display is phone idiom, so layout follows the scene, not the device.
   assert.doesNotMatch(app, /userInterfaceIdiom|isPad/)
@@ -743,15 +742,12 @@ test('native iPad communication workspaces mirror the Web list-detail geometry',
   // Short stages keep every call control visible without scrolling.
   assert.match(calls, /let compact = available\.size\.height < ModemDeckCallStageLayout\.compactHeight/)
   assert.match(calls, /dynamicTypeSize\.isAccessibilitySize \? 2 : oneRow \? 4 : \(kinds\.count == 4 \? 2 : 3\)/)
-  // List columns are proportional to the screen, between a usable minimum and a readable maximum.
-  assert.match(app, /static func listColumnWidth\(forContentWidth width: CGFloat\) -> CGFloat \{\s*min\(400, max\(320, \(width \* 0\.36\)\.rounded\(\)\)\)/)
   assert.match(communication, /\.frame\(maxWidth: ModemDeckLayout\.readableContentWidth\)/)
   assert.ok((communication.match(/ModemDeckSplitColumns\(/g) || []).length >= 2)
   assert.ok(
     (communication.match(/showsBackButton: false/g) || []).length >= 2
   )
   assert.ok((calls.match(/ModemDeckSplitColumns\(/g) || []).length >= 2)
-  assert.match(app, /\.navigationSplitViewColumnWidth\(listWidth\)/)
   assert.ok((calls.match(/showsBackButton: false/g) || []).length >= 2)
 })
 

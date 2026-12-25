@@ -697,6 +697,22 @@ final class CommunicationUXTests: XCTestCase {
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: turned, object: app)], timeout: 8)
     }
 
+    /// Very large text gets more room beside the detail; with the standard sizes the list stays as wide as it was.
+    func testListIsWiderWithVeryLargeText() async throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (size, width) in [("L", 320), ("AccessibilityL", 480)] as [(String, CGFloat)] {
+            let app = try await launch(arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"])
+            await rotate(app, to: .landscapeLeft)
+            if app.buttons["ToggleSidebar"].firstMatch.exists { app.buttons["ToggleSidebar"].firstMatch.tap() }
+            section(app, "messages").tap()
+            let row = app.buttons["message-\(threadID)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertEqual(row.frame.width, width, "Text size \(size)")
+            capture("list-width-\(size)", app: app)
+        }
+    }
+
     func testChoosingSomeoneElseReplacesEverythingBesideTheList() async throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         let app = try await launch(configuration: ["secondContact": true])

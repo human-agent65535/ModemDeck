@@ -395,8 +395,6 @@ enum ModemDeckDateText {
 }
 
 enum ModemDeckLayout {
-    /// The list column's width before the shell has measured the screen.
-    static let padListWidth: CGFloat = 340
     /// Measured from the scene, not the device idiom: iPhone Duo's unfolded display reports the
     /// phone idiom, and its 951 pt wide scene fits the rail and two columns.
     static let splitWorkspaceMinimumWidth: CGFloat = 900
@@ -409,9 +407,10 @@ enum ModemDeckLayout {
     /// Comfortable reading width for conversations and forms on wide screens.
     static let readableContentWidth: CGFloat = 720
 
-    /// About 36% of the content width, kept between a usable minimum and a readable maximum.
-    static func listColumnWidth(forContentWidth width: CGFloat) -> CGFloat {
-        min(400, max(320, (width * 0.36).rounded()))
+    /// The list beside its detail. A line of very large text holds only a few characters, so it gets more room then.
+    static let listColumnWidth: CGFloat = 320
+    static func listColumnWidthForLargeText(sceneWidth: CGFloat) -> CGFloat {
+        min(480, max(listColumnWidth, (sceneWidth * 0.4).rounded()))
     }
     static let pageHorizontalPadding: CGFloat = 20
     static let pageHeaderHeight: CGFloat = 76
@@ -478,7 +477,7 @@ private struct ModemDeckRowsShowTimeOnlyKey: EnvironmentKey {
 }
 
 private struct ModemDeckListColumnWidthKey: EnvironmentKey {
-    static let defaultValue = ModemDeckLayout.padListWidth
+    static let defaultValue = ModemDeckLayout.listColumnWidth
 }
 
 private struct ModemDeckUsesSplitWorkspaceKey: EnvironmentKey {
@@ -507,7 +506,7 @@ extension EnvironmentValues {
         set { self[ModemDeckRowsShowTimeOnlyKey.self] = newValue }
     }
 
-    /// The list column's width beside a detail, proportional to the space available.
+    /// The list column's width beside a detail.
     var modemDeckListColumnWidth: CGFloat {
         get { self[ModemDeckListColumnWidthKey.self] }
         set { self[ModemDeckListColumnWidthKey.self] = newValue }
@@ -1075,6 +1074,7 @@ private struct ModemDeckSectionRoot: View {
 
 private struct ModemDeckAdaptiveShell: View {
     @ObservedObject var controller: ModemDeckSessionController
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         GeometryReader { geometry in
@@ -1090,9 +1090,9 @@ private struct ModemDeckAdaptiveShell: View {
                     \.modemDeckTitleDisplayMode,
                     sceneHeight < ModemDeckLayout.largeTitleMinimumHeight ? .inline : .large
                 )
-                .environment(\.modemDeckListColumnWidth, ModemDeckLayout.listColumnWidth(
-                    forContentWidth: geometry.size.width
-                ))
+                .environment(\.modemDeckListColumnWidth, dynamicTypeSize.isAccessibilitySize
+                    ? ModemDeckLayout.listColumnWidthForLargeText(sceneWidth: sceneWidth)
+                    : ModemDeckLayout.listColumnWidth)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -1354,9 +1354,10 @@ struct ModemDeckSplitColumns<ListColumn: View, DetailColumn: View>: View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             list()
                 .modifier(ModemDeckKeyboardSpace())
-                .navigationSplitViewColumnWidth(listWidth)
                 // The list column always shows; there is nothing for a sidebar toggle to hide.
                 .toolbar(removing: .sidebarToggle)
+                // Last: a width set before the toggle is removed does not reach the split view (iPadOS 27.3).
+                .navigationSplitViewColumnWidth(listWidth)
         } detail: {
             if let navigation {
                 ModemDeckSplitDetailStack(controller: controller, navigation: navigation) {
