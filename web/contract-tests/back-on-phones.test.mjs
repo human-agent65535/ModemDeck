@@ -76,6 +76,7 @@ async function openApp(t, { wide = false, pages, ...server } = {}) {
     ...shell,
     async open(path) { await shell.router.push(path); await settle() },
     async back(steps = 1) { tab.history.go(-steps); for (let i = 0; i < 4; i += 1) await settle() },
+    forward() { return this.back(-1) },
     /** What the address bar says; the application shows the page for it. */
     get at() {
       const url = tab.url()
@@ -240,6 +241,19 @@ test('in a wide window Back waits for the answer to an open question', async t =
     assert.equal(app.at, path)
   }
   assert.equal(text.value, '')
+})
+
+for (const wide of [false, true]) test(`Forward waits for the answer to an open question, ${wide ? 'in a wide window' : 'on a phone'}`, async t => {
+  const app = await openApp(t, { wide, pages: { settings: Draft } })
+  t.after(() => { text.value = '' })
+  for (const path of ['/messages', '/calls', '/settings/users']) await app.open(path)
+  text.value = 'half a name'
+  await app.back()
+  await app.forward()
+  assert.ok(confirmationState.request)
+  answerConfirmation(true)
+  await settle()
+  assert.equal(app.at, '/calls')
 })
 
 test('a dialog with something unsaved asks before Back closes it', async t => {

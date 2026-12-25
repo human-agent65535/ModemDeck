@@ -15,8 +15,8 @@ function closeTopmost(): boolean {
 }
 
 /**
- * On a phone, going back first closes what lies over the page, and the page stays. In any window it
- * stays as long as a question is open, as with the questions of a browser itself.
+ * On a phone, going back first closes what lies over the page, and the page stays. While a question is
+ * open, Back and Forward leave the page alone in any window, as with the questions of a browser itself.
  *
  * A browser tells of a step back when it has taken it. The router does not hear of this one, and the
  * history returns, just as the router itself undoes a step that a page has refused. Before the first
@@ -26,7 +26,8 @@ export function createPageHistory(): RouterHistory {
   const history = createWebHistory()
   const { listen } = history
   history.listen = callback => listen((to, from, info) => {
-    if (info.direction === 'back' && (closeTopmost() || confirmationState.request)) history.go(-info.delta, false)
+    const { direction, delta } = info
+    if ((direction === 'back' && closeTopmost()) || (direction && confirmationState.request)) history.go(-delta, false)
     else callback(to, from, info)
   })
   return history
