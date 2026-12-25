@@ -8,7 +8,7 @@ export type ConversationEntry = {
   content: string
   timestamp: string
   state: OutgoingState | 'delivered' | ''
-  /** The same text was sent again later, so nothing is left to do about this one. */
+  /** A later message with the same text makes up for this one, so nothing is left to do about it. */
   repeated: boolean
   message?: Message
   outgoing?: OutgoingMessage
@@ -39,10 +39,13 @@ export function conversationEntries(
       outgoing: message
     })
   }
-  const texts = new Set<string>()
+  // One that was not sent makes up only for others that were not sent either.
+  const sentLater = new Set<string>()
+  const failedLater = new Set<string>()
   return entries.reverse().map(entry => {
-    const repeated = texts.has(entry.content)
-    if (entry.direction === 'outgoing') texts.add(entry.content)
+    const failed = entry.state === 'failed'
+    const repeated = sentLater.has(entry.content) || (failed && failedLater.has(entry.content))
+    if (entry.direction === 'outgoing') (failed ? failedLater : sentLater).add(entry.content)
     return { ...entry, repeated }
   }).reverse()
 }

@@ -286,6 +286,38 @@ test('a failed message in the history can be sent again, until its text goes out
   assert.deepEqual(page.bubbles(), ['older | Not delivered', 'older | Sent'])
 })
 
+const outcomes = {
+  'was not delivered': [refused, 'on my way | Not delivered', 'Send again'],
+  'is not confirmed': [unavailable, 'on my way | Not confirmed', 'Retry'],
+  'may have been sent': [
+    () => new ApiError('outcome unknown', 409, 'request_indeterminate'), 'on my way | May have been sent', 'Send another'
+  ]
+}
+for (const [earlier, later, keeps] of [
+  ['is not confirmed', 'was not delivered', true],
+  ['may have been sent', 'was not delivered', true],
+  ['was not delivered', 'was not delivered', false],
+  ['was not delivered', 'is not confirmed', false],
+  ['is not confirmed', 'is not confirmed', false],
+  ['is not confirmed', 'may have been sent', false]
+]) {
+  test(`a message that ${earlier} ${keeps ? 'can still' : 'need not'} be repeated if a later one like it ${later}`, async t => {
+    const page = await mountMessagesView(t)
+    for (const [index, outcome] of [earlier, later].entries()) {
+      await page.send('on my way')
+      await reject(page.sends[index], outcomes[outcome][0]())
+    }
+    const [, state, button] = outcomes[earlier]
+    const [first, second] = sent(page)
+    assert.equal(first.replace(' The mobile network rejected this request.', ''), keeps ? `${state} ${button}` : state)
+    assert.ok(second.startsWith(`${outcomes[later][1]} ${outcomes[later][2]}`), second)
+
+    await page.send('on my way')
+    await complete(page.sends[2])
+    assert.ok(sent(page).every(text => !/Retry|Send/.test(text)), 'once it has gone out nothing is left to do')
+  })
+}
+
 test('nothing can be sent again from a line that is not there', async t => {
   const page = await mountMessagesView(t)
   await page.send('on my way')
