@@ -2799,6 +2799,66 @@ func TestRepeatedSendMessageRequestReachesTheModemOnce(t *testing.T) {
 	}
 }
 
+// departingClientAgent is asked to send while the page that asked for it goes away.
+type departingClientAgent struct {
+	*fakeAgent
+	clientLeaves context.CancelFunc
+}
+
+func (agent *departingClientAgent) SendMessage(
+	ctx context.Context,
+	request agentclient.SendMessageRequest,
+) (agentclient.CommandReceipt, error) {
+	agent.clientLeaves()
+	if err := ctx.Err(); err != nil {
+		return agentclient.CommandReceipt{}, err
+	}
+	return agent.fakeAgent.SendMessage(ctx, request)
+}
+
+func TestMessageIsSentToItsEndWhenThePageGoesAway(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.November, 12, 12, 0, 0, 0, time.UTC)
+	request, clientLeaves := context.WithCancel(context.Background())
+	agent := &departingClientAgent{fakeAgent: connectedAgent(now), clientLeaves: clientLeaves}
+	agent.messageResult = agentclient.CommandReceipt{
+		RequestID:  "request-page-gone",
+		ResourceID: "message-endpoint-page-gone",
+	}
+	repository := &fakeRepository{
+		snapshotResult: store.HardwareSnapshotResult{
+			LineIDsByEndpoint: map[string]string{"line-1": "line-stable"},
+		},
+	}
+	service, err := New(agent, repository, messageevents.NewBuffer(8))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	service.now = func() time.Time { return now }
+	if _, err := service.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh() error = %v", err)
+	}
+	input := SendMessageInput{
+		RequestID: "request-page-gone",
+		LineID:    "line-stable",
+		Number:    "+818012345678",
+		Text:      "on my way",
+	}
+
+	if _, err := service.SendMessage(request, input); err != nil {
+		t.Fatalf("SendMessage() error = %v, want the message sent although nobody waits for it", err)
+	}
+	if got := repository.messageInput.RequestID; got != input.RequestID {
+		t.Fatalf("stored request ID = %q, want %q, by which the page finds its message again", got, input.RequestID)
+	}
+	if _, err := service.SendMessage(context.Background(), input); err != nil {
+		t.Fatalf("SendMessage() after the page was loaded again: %v", err)
+	}
+	if len(agent.messageRequests) != 1 {
+		t.Fatalf("messages sent to the modem = %d, want 1", len(agent.messageRequests))
+	}
+}
+
 func TestCommandReplayErrorsAreSpecificToSendingMessages(t *testing.T) {
 	ctx := context.Background()
 	const requestID = "request-command-replay"
