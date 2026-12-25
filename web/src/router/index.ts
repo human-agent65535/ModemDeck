@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter } from 'vue-router'
 import AppShell from '../components/AppShell.vue'
 import { legacySettingsSectionDestination } from '../components/settings/settingsNavigation'
 import { ensureSession, sessionState } from '../state/session'
@@ -6,9 +6,10 @@ import {
   messageComposeContextFromReference,
   messageThreadKeyFromReference
 } from './messageRoute'
+import { createPageHistory } from './pageHistory'
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createPageHistory(),
   routes: [
     {
       path: '/login',

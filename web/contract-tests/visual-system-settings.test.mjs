@@ -154,7 +154,7 @@ test('the unsaved-changes guard asks before leaving, switching entries or closin
     assert.equal(router.currentRoute.value.fullPath, '/settings?entry=b')
   }
 
-  // What is opened over the form and closed with Back leaves it as it is.
+  // A step to the page that is open already does not leave the form.
   void router.push({ path: '/settings', query: { entry: 'b' }, force: true })
   await settle()
   assert.equal(confirmationState.request, null)

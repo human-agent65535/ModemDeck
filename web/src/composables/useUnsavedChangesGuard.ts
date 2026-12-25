@@ -23,7 +23,7 @@ export function useUnsavedChangesGuard(
   }
 
   onBeforeRouteLeave(confirmDiscard)
-  // Going back within the same page only closes what lay over it.
+  // Where two steps back are undone at once, the router hears of one to the page that is open.
   onBeforeRouteUpdate((to, from) => to.fullPath === from.fullPath || confirmDiscard())
 
   function onBeforeUnload(event: BeforeUnloadEvent): void {

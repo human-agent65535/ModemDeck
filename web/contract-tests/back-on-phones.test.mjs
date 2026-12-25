@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { nextTick } from 'vue'
-import { createWebHistory } from 'vue-router'
+import { h, nextTick, ref } from 'vue'
+import { useUnsavedChangesGuard } from '../src/composables/useUnsavedChangesGuard.ts'
+import { createPageHistory } from '../src/router/pageHistory.ts'
 import { callState } from '../src/state/call.ts'
-import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
+import { answerConfirmation, confirmationState, requestConfirmation } from '../src/state/confirmation.ts'
 import { registerOverlay, unregisterOverlay } from '../src/state/overlay.ts'
 import { closeDialer, openDialer, resetUIState, showCallSurface, uiState } from '../src/state/ui.ts'
 import { mountShell, settle } from './helpers/app-shell.mjs'
@@ -47,17 +48,26 @@ function openTab(t) {
   return { history, url: () => entries[at].url }
 }
 
-async function openApp(t, { wide = false } = {}) {
+const component = (name, components) => loadComponent(new URL(`../src/components/${name}.vue`, import.meta.url), {
+  components, globals: { document: { activeElement: null } }
+})
+const OverlayDialog = await component('OverlayDialog')
+const ConfirmationDialog = await component('ConfirmationDialog', { './OverlayDialog.vue': OverlayDialog })
+
+async function openApp(t, { wide = false, pages } = {}) {
   const tab = openTab(t)
   const { matchMedia } = window
   window.matchMedia = () => ({ matches: wide, addEventListener() {}, removeEventListener() {} })
   t.after(() => { window.matchMedia = matchMedia; callState.session = null; resetUIState() })
   resetUIState()
-  const shell = await mountShell(t, '/', { history: createWebHistory() })
+  const shell = await mountShell(t, '/', { history: createPageHistory() }, pages)
+  // Questions stand beside the shell.
+  const questions = mountComponent(ConfirmationDialog)
+  t.after(() => { answerConfirmation(false); questions.unmount() })
   return {
     ...shell,
     async open(path) { await shell.router.push(path); await settle() },
-    async back() { tab.history.go(-1); for (let i = 0; i < 4; i += 1) await settle() },
+    async back(steps = 1) { tab.history.go(-steps); for (let i = 0; i < 4; i += 1) await settle() },
     /** What the address bar says; the application shows the page for it. */
     get at() {
       const url = tab.url()
@@ -78,14 +88,63 @@ test('Back closes the dialer and leaves the page; the next one goes back', async
 
   await app.back()
   assert.equal(app.at, '/')
-  // Also on the first page, before which something else was open in this tab.
+  await app.back()
+  assert.equal(app.at, 'elsewhere')
+})
+
+test('several steps back at once close one thing as well, and the page stays', async t => {
+  const app = await openApp(t)
+  for (const path of ['/messages', '/calls', '/contacts']) await app.open(path)
+  openDialer()
+  await settle()
+  await app.back(2)
+  assert.equal(uiState.dialerOpen, false)
+  assert.equal(app.at, '/contacts')
+  await app.back(2)
+  assert.equal(app.at, '/messages')
+})
+
+/** A page whose text is not saved, which asks before that is lost. */
+const text = ref('')
+const Draft = { setup: () => { useUnsavedChangesGuard(() => Boolean(text.value), () => { text.value = '' }); return () => h('section') } }
+
+test('Back from a page with something unsaved asks, and then leaves it for the page before', async t => {
+  const app = await openApp(t, { pages: { settings: Draft } })
+  for (const path of ['/messages', '/settings/users']) await app.open(path)
+  text.value = 'half a name'
+  // Once more, while it asks, is no as well.
+  for (const no of [async () => { answerConfirmation(false); await settle() }, () => app.back()]) {
+    await app.back()
+    assert.ok(confirmationState.request)
+    await no()
+    assert.equal(confirmationState.request, null)
+    assert.equal(app.at, '/settings/users')
+    assert.equal(text.value, 'half a name')
+  }
+
+  await app.back()
+  answerConfirmation(true)
+  await settle()
+  assert.equal(text.value, '')
+  assert.equal(app.at, '/messages')
+  await app.back()
+  assert.equal(app.at, '/')
+})
+
+test('Back never returns to a conversation that was deleted', async t => {
+  const app = await openApp(t)
+  for (const path of ['/messages', '/messages/deleted']) await app.open(path)
+  const confirmed = requestConfirmation({ title: 'Delete this conversation?' })
+  await settle()
+  answerConfirmation(true)
+  assert.equal(await confirmed, true)
+  await app.router.replace('/messages')
+  await settle()
   openDialer()
   await settle()
   await app.back()
   assert.equal(uiState.dialerOpen, false)
-  assert.equal(app.at, '/')
-  await app.back()
-  assert.equal(app.at, 'elsewhere')
+  assert.equal(app.at, '/messages')
 })
 
 test('after something was closed by its own button, one Back leaves the page', async t => {
@@ -162,12 +221,8 @@ test('in a wide window Back goes back at once, whatever is open beside the page'
 
 test('a dialog with something unsaved asks before Back closes it', async t => {
   const { closeTopmostOverlay } = await import('../src/state/overlay.ts')
-  globalThis.document.activeElement = null
-  const Dialog = await loadComponent(new URL('../src/components/OverlayDialog.vue', import.meta.url), {
-    globals: { document: { activeElement: null } }
-  })
   const closes = []
-  const view = mountComponent(Dialog, { props: { open: true, guardClose: true, onClose: () => closes.push(true) } })
+  const view = mountComponent(OverlayDialog, { props: { open: true, guardClose: true, onClose: () => closes.push(true) } })
   t.after(view.unmount)
   for (const answer of [false, true]) {
     closeTopmostOverlay()

@@ -57,10 +57,9 @@ import { sessionState } from '../state/session'
 import {
   initializeApplicationVersionChecks
 } from '../state/staleAssetRecovery'
-import { closeTopmostOverlay, overlayOpen } from '../state/overlay'
-import { closeDialer, minimizeCallSurface, openDialer, showCallSurface, uiState } from '../state/ui'
+import { overlayOpen } from '../state/overlay'
+import { openDialer, showCallSurface, uiState } from '../state/ui'
 import { messageComposeRoute } from '../router/messageRoute'
-import { useBackCloses } from '../composables/useBackCloses'
 import { useContactIndexRefresh } from '../composables/useContactIndexRefresh'
 import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import {
@@ -96,13 +95,6 @@ const activeCallPresent = computed(() =>
 // The mobile call sheet is modal; the tab bar and dial button would compete with it.
 const callSheetOpen = computed(() => activeCallPresent.value && !uiState.callMinimized)
 const callPillVisible = computed(() => activeCallPresent.value && uiState.callMinimized)
-// On a phone each of these covers the page, a call also the dialogs, and those the dialer.
-useBackCloses(() => {
-  if (nonModalDialer.value) return undefined
-  if (callSheetOpen.value) return minimizeCallSurface
-  if (overlayOpen.value) return closeTopmostOverlay
-  return uiState.dialerOpen ? closeDialer : undefined
-})
 const incomingCallRinging = computed(
   () =>
     callTestSession.value?.phase === 'ringing' ||

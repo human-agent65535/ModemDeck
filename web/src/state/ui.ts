@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { NON_MODAL_DIALER_QUERY } from '../utils/breakpoints'
 
 export const uiState = reactive({
   dialerOpen: false,
@@ -44,6 +45,11 @@ export function showCallSurface(): void {
 export function minimizeCallSurface(): void {
   uiState.callMinimized = true
   uiState.dialerOpen = false
+}
+
+/** On a phone the dialer and a call lie over the page, elsewhere beside it. */
+export function panelsCoverPage(): boolean {
+  return !window.matchMedia(NON_MODAL_DIALER_QUERY).matches
 }
 
 export function resetUIState(): void {

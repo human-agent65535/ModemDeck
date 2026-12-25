@@ -45,15 +45,17 @@ test('message navigation keeps line identities and phone numbers out of URLs', (
 })
 
 test('the app uses clean history routes and a geometry-stable auth transition', async () => {
-  const [router, app, main, styles] = await Promise.all([
+  const [router, history, app, main, styles] = await Promise.all([
     source('../src/router/index.ts'),
+    source('../src/router/pageHistory.ts'),
     source('../src/App.vue'),
     source('../src/main.ts'),
     source('../src/style.css')
   ])
 
-  assert.match(router, /createWebHistory\(\)/)
-  assert.doesNotMatch(router, /createWebHashHistory/)
+  assert.match(router, /history: createPageHistory\(\)/)
+  assert.match(history, /createWebHistory\(\)/)
+  assert.doesNotMatch(router + history, /createWebHashHistory/)
   assert.match(router, /path: 'messages\/:threadRef\?'/)
   assert.match(app, /<Transition name="application-surface">/)
   assert.match(
