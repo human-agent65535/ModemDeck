@@ -647,11 +647,10 @@ struct ModemDeckRootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             callController.refreshFromCallKit()
-            Task {
-                await controller.refreshNotificationStatus()
-                controller.refreshMicrophoneStatus()
-                await controller.resume()
-            }
+            controller.refreshMicrophoneStatus()
+            Task { await controller.resume() }
+            // The system can take long to answer this, and what came in meanwhile must not wait for it.
+            Task { await controller.refreshNotificationStatus() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             controller.suspend()

@@ -260,7 +260,6 @@ final class ModemDeckSessionController: ObservableObject {
                 ModemDeckDiagnostics.shared.record(.app, "credential_removal_failed", error: error)
                 phase = .unpaired
                 connectionState = .offline
-                await refreshNotificationStatus()
                 return
             }
         }
@@ -268,7 +267,6 @@ final class ModemDeckSessionController: ObservableObject {
             guard let credential = try credentialStore.load() else {
                 phase = .unpaired
                 connectionState = .offline
-                await refreshNotificationStatus()
                 return
             }
             ModemDeckPushCoordinator.shared.configure(store: credentialStore)
@@ -305,8 +303,6 @@ final class ModemDeckSessionController: ObservableObject {
                 errorMessage = error.localizedDescription
             }
         }
-        await refreshNotificationStatus()
-        refreshMicrophoneStatus()
     }
 
     private func retryUnreadableCredential() async {
