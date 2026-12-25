@@ -17,7 +17,7 @@ bash -n "${hardware_dir}/tests/runtime-readonly-test.sh"
 bash -n "${hardware_dir}/tests/runtime-advanced-readonly-test.sh"
 
 grep -Fq \
-  'debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0' \
+  'debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979' \
   "${hardware_dir}/Dockerfile" \
   || fail "runtime is not pinned to the reviewed Debian trixie image"
 grep -Fq 'MODEMMANAGER_DEBIAN_VERSION=1.24.0-1+deb13u1' \

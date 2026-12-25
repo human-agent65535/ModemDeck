@@ -402,7 +402,7 @@ grep -Fq '/run/secrets/cloudflare_tunnel_token' \
     fail "cloudflared does not read its token from a Compose secret"
 grep -Fq '127.0.0.1:2000' "${test_root}/cloudflared.yml" ||
     fail "cloudflared readiness does not use the metrics endpoint"
-grep -Fq 'cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254' \
+grep -Fq 'cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4' \
     "${test_root}/cloudflared.yml" ||
     fail "cloudflared image is not pinned by digest"
 if grep -Fq 'ports:' "${test_root}/cloudflared.yml"; then
