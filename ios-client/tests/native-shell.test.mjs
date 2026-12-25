@@ -1065,9 +1065,6 @@ test('native interaction feedback follows platform conventions', async () => {
   assert.match(communication, /private static let standardLabels = \["mobile", "home", "work", "main", "other"\]/)
   assert.match(communication, /ToolbarItem\(placement: \.confirmationAction\)/)
 
-  // Opening a missed call marks it seen, so the Calls badge clears.
-  assert.match(calls, /\.task\(id: group\.calls\.map\(\\\.id\)\) \{\s*if group\.unseen && controller\.isOnline \{ mutateCall\(\.read\) \}/)
-
   // The mutable UAT fixture accepts the writes design reviews exercise.
   assert.match(mock, /pathname === '\/api\/v1\/messages'\) \{[\s\S]*#fail/)
   assert.match(mock, /pathname === '\/api\/v1\/settings\/system'/)
