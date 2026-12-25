@@ -453,7 +453,9 @@ struct ModemDeckDialerView: View {
     private var messageLineID: String? {
         draft.lineSelectionOverridden ? draft.selectedLineID : matchedContact?.preferredLineId
     }
-    private var dialTarget: ModemDeckDialTarget { normalizeModemDeckDialTarget(draft.number) }
+    /// Whoever is named beneath the number is the one to reach. Entered without its country, as it was saved, the number
+    /// would be somebody else's for a SIM of another country.
+    private var dialTarget: ModemDeckDialTarget { normalizeModemDeckDialTarget(matchedPhone?.destination ?? draft.number) }
     private var canMessage: Bool {
         !draft.number.isEmpty && dialTarget.error == .none && controller.isOnline &&
             controller.bootstrap?.capabilities.message == true
@@ -461,6 +463,8 @@ struct ModemDeckDialerView: View {
     private var matchedContact: ModemDeckContact? {
         contactsStore.contacts.modemDeckContact(id: nil, number: draft.number)
     }
+    /// Which of their numbers was entered.
+    private var matchedPhone: ModemDeckContactPhone? { matchedContact?.phone(for: draft.number) }
     private var canDial: Bool {
         dialTarget.error == .none && selectedLine != nil && controller.isOnline && callController.canStart
     }

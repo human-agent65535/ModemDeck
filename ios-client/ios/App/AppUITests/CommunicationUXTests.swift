@@ -1754,6 +1754,15 @@ final class CommunicationUXTests: XCTestCase {
         let filled = NSPredicate { _, _ in entry.value as? String == "+12025550177" }
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: filled, object: nil)], timeout: 5)
         capture("dialer-number-with-country", app: app)
+
+        // Entered as it was saved, it is still the person whose name shows who gets the message.
+        app.buttons["dial-delete"].press(forDuration: 4)
+        for key in "2025550177" { app.buttons["dial-key-\(key)"].tap() }
+        XCTAssertTrue(app.staticTexts["Neighbour"].waitForExistence(timeout: 5))
+        app.buttons["发短信"].firstMatch.tap()
+        XCTAssertTrue(app.textViews["短信内容"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["+12025550177"].exists)
+        capture("dialer-writes-with-country", app: app)
     }
 
     /// iPadOS floats a number pad over a phone number field, and the first tap beside the pad only closes it.

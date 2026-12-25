@@ -432,6 +432,20 @@ test('a line that was picked for a call or a message is never replaced by anothe
   })
 })
 
+test('whoever the dialer names is the one it calls, also from a SIM of another country', { skip: process.platform !== 'darwin' }, async () => {
+  const [api, calls] = await Promise.all(['ModemDeckAPI', 'ModemDeckCallViews']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  const dialer = calls.slice(calls.indexOf('struct ModemDeckDialerView:'))
+  await verify('dial-number-stubs.swift', [
+    ...['struct ModemDeckContactPhone:', 'struct ModemDeckContact:', 'extension Collection where Element == ModemDeckContact',
+      'enum ModemDeckPhoneIdentity'].map(marker => declaration(api, marker)),
+    ...['enum ModemDeckDialTargetError:', 'struct ModemDeckDialTarget', 'func normalizeModemDeckDialTarget('].map(marker => declaration(calls, marker))
+  ], {
+    '// INSERT_DIALER_METHODS': [...dialer.matchAll(/ {4}private var (matched\w+|dialTarget|canDial):/g)].map(([marker]) => marker.trim())
+      .concat('private func startCall()').map(marker => declaration(dialer, marker).replace('private ', '')).join('\n')
+  })
+})
+
 test('a new contact number starts in the country of the default line, and a refused one is found again', { skip: process.platform !== 'darwin' }, async () => {
   const api = await readFile(new URL('../ios/App/App/ModemDeckAPI.swift', import.meta.url), 'utf8')
   await verify('contact-number-stubs.swift', ['struct ModemDeckCapabilities:', 'struct ModemDeckLineCapabilities:', 'struct ModemDeckLine:',
