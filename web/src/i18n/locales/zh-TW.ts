@@ -1023,6 +1023,7 @@ export default {
     seek: '錄音播放位置',
     skipBack: '倒退 10 秒',
     skipForward: '快轉 10 秒',
+    fineSeek: '往下移，拖得更細',
     playbackSpeed: '播放速度 {rate}×',
     download: '下載錄音',
     delete: '刪除錄音',

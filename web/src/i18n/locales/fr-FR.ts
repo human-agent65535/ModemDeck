@@ -1009,6 +1009,7 @@ export default {
     "seek": "Position de lecture",
     "skipBack": "Reculer de 10 secondes",
     "skipForward": "Avancer de 10 secondes",
+    "fineSeek": "En bas : plus lent",
     "playbackSpeed": "Vitesse de lecture {rate}×",
     "download": "Télécharger l'enregistrement",
     "delete": "Supprimer l'enregistrement",

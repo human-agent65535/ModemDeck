@@ -1009,6 +1009,7 @@ export default {
     "seek": "録音の再生位置",
     "skipBack": "10 秒戻る",
     "skipForward": "10 秒進む",
+    "fineSeek": "下へ動かすと微調整",
     "playbackSpeed": "再生速度 {rate}×",
     "download": "録音をダウンロードする",
     "delete": "録音の削除",

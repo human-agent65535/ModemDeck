@@ -55,7 +55,7 @@ import {
 import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
 import { useListSelection } from '../composables/useListSelection'
-import { messageThreadReference } from '../router/messageRoute'
+import { messageThreadReference, type MessageComposeContext } from '../router/messageRoute'
 import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import { showError, showSuccess, withdrawFeedback } from '../state/feedback'
@@ -568,12 +568,8 @@ async function finishMessageComposer(threadKey: string): Promise<void> {
   composingMessage.value = false
 }
 
-function messageFromCall(request: {
-  number: string
-  name: string
-  contextLineKey: string
-}): void {
-  startMessage(request.number, request.name, request.contextLineKey)
+function messageFromCall({ recipient, name, lineKey }: MessageComposeContext): void {
+  startMessage(recipient, name, lineKey)
 }
 
 function createContact(): void {

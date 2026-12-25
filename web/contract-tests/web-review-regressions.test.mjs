@@ -125,12 +125,10 @@ test('every dialer request has a monotonic event revision even for the same numb
   closeDialer()
 })
 
-test('call-again and callback dial immediately while Enter submits the number field', async () => {
-  const calls = await source('../src/views/CallsView.vue')
+test('Enter submits the number field', async () => {
   const dialer = await source('../src/components/DialerPanel.vue')
   const suggest = await source('../src/components/ContactSuggestInput.vue')
 
-  assert.match(calls, /openDialerAndCall\(call\.remote_number, displayName\(call\), call\.line_id\)/)
   assert.match(dialer, /<ContactSuggestInput[\s\S]*?@submit="placeCall"/)
   assert.match(
     suggest,

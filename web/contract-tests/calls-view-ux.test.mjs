@@ -50,7 +50,7 @@ test('call detail keeps communication and contact actions in one shared compact 
 
   assert.match(
     calls,
-    /<WorkspaceDetailHeader>[\s\S]*?<template #actions>[\s\S]*?class="workspace-detail-command workspace-detail-command--primary"[\s\S]*?@click="callBack\(selected\)"[\s\S]*?class="workspace-detail-command"[\s\S]*?@click="sendMessage\(selected\)"/
+    /<WorkspaceDetailHeader>[\s\S]*?<template #actions>[\s\S]*?<template #primary>\s*<CallbackActions :call="selected" @message="sendMessage" \/>/
   )
   assert.match(
     calls,
@@ -69,15 +69,4 @@ test('call detail keeps communication and contact actions in one shared compact 
     detailHeader,
     /\.workspace-detail-header__actions \{[\s\S]*gap: var\(--detail-action-gap\);/
   )
-})
-
-test('outgoing call detail uses call-again copy', async () => {
-  const calls = await source()
-
-  assert.match(
-    calls,
-    /function callActionLabel\(call: CallRecord\)[\s\S]*?call\.direction === 'outgoing'[\s\S]*?t\('calls\.callAgain'\)/
-  )
-  assert.match(calls, /:title="dialUnavailable \|\| callActionLabel\(selected\)"/)
-  assert.match(calls, /<span>\{\{ callActionLabel\(selected\) \}\}<\/span>/)
 })

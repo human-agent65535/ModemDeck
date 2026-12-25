@@ -24,6 +24,7 @@ import StatePanel from '../components/StatePanel.vue'
 import SwipeActionRow from '../components/SwipeActionRow.vue'
 import LoadingSkeletonBoundary from '../components/skeletons/LoadingSkeletonBoundary.vue'
 import WorkspaceDetailSkeleton from '../components/skeletons/WorkspaceDetailSkeleton.vue'
+import CallbackActions from '../components/workspace/CallbackActions.vue'
 import CommunicationListToolbar from '../components/workspace/CommunicationListToolbar.vue'
 import FavoriteActionButton from '../components/workspace/FavoriteActionButton.vue'
 import WorkspaceDetailActions from '../components/workspace/WorkspaceDetailActions.vue'
@@ -37,6 +38,7 @@ import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
+import { messageComposeRoute } from '../router/messageRoute'
 import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import {
@@ -573,6 +575,12 @@ onBeforeUnmount(() => {
           </template>
           <template #actions>
             <WorkspaceDetailActions>
+              <template #primary>
+                <CallbackActions
+                  :call="selected.call"
+                  @message="router.push(messageComposeRoute($event))"
+                />
+              </template>
               <template #secondary>
                 <ContactNumberActions
                   :number="selected.call.remote_number"

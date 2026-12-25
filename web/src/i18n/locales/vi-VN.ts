@@ -1009,6 +1009,7 @@ export default {
     "seek": "Vị trí phát bản ghi",
     "skipBack": "Lùi 10 giây",
     "skipForward": "Tới 10 giây",
+    "fineSeek": "Kéo xuống: chậm hơn",
     "playbackSpeed": "Tốc độ phát {rate}×",
     "download": "Tải xuống bản ghi",
     "delete": "Xóa bản ghi",

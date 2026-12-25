@@ -1009,6 +1009,7 @@ export default {
     "seek": "Wiedergabeposition",
     "skipBack": "10 Sekunden zurück",
     "skipForward": "10 Sekunden vor",
+    "fineSeek": "Nach unten: langsamer",
     "playbackSpeed": "Wiedergabegeschwindigkeit {rate}×",
     "download": "Aufnahme herunterladen",
     "delete": "Aufnahme löschen",

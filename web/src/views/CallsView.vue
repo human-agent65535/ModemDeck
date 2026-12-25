@@ -6,7 +6,6 @@ import {
   LoaderCircle,
   Mail,
   MailOpen,
-  MessageSquareText,
   Phone,
   Star,
   Trash2
@@ -31,6 +30,7 @@ import StatePanel from '../components/StatePanel.vue'
 import SwipeActionRow from '../components/SwipeActionRow.vue'
 import LoadingSkeletonBoundary from '../components/skeletons/LoadingSkeletonBoundary.vue'
 import WorkspaceDetailSkeleton from '../components/skeletons/WorkspaceDetailSkeleton.vue'
+import CallbackActions from '../components/workspace/CallbackActions.vue'
 import CommunicationListToolbar from '../components/workspace/CommunicationListToolbar.vue'
 import FavoriteActionButton from '../components/workspace/FavoriteActionButton.vue'
 import WorkspaceDetailActions from '../components/workspace/WorkspaceDetailActions.vue'
@@ -43,7 +43,7 @@ import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
-import { messageComposeRoute } from '../router/messageRoute'
+import { messageComposeRoute, type MessageComposeContext } from '../router/messageRoute'
 import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import { callState, requestActiveCallRefresh } from '../state/call'
@@ -52,7 +52,6 @@ import {
   forgetCallRecordings,
   refreshRecordingWorkspace
 } from '../state/recording'
-import { openDialerAndCall } from '../state/ui'
 import {
   bootstrapResource,
   callsResource,
@@ -84,7 +83,6 @@ import {
   type CallRow
 } from '../utils/callRows'
 import { callOutcomeLabel, formatCompletedDuration, formatDateTime } from '../utils/format'
-import { isContactPhoneCandidate } from '../utils/communicationAddress'
 import { lineTagLine } from '../utils/lineIdentity'
 import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
 import { serverCodeMessage } from '../utils/errorMessage'
@@ -99,7 +97,7 @@ const props = withDefaults(
 )
 const emit = defineEmits<{
   close: []
-  message: [request: { number: string; name: string; contextLineKey: string }]
+  message: [to: MessageComposeContext]
 }>()
 
 const route = useRoute()
@@ -187,9 +185,6 @@ const selectedRow = computed(() => {
   return rows.value.find(named) ?? callRows(callsResource.data).find(named)
 })
 const selected = computed(() => selectedRow.value?.[0])
-const selectedIsContactable = computed(() =>
-  Boolean(selected.value && isContactPhoneCandidate(selected.value.remote_number))
-)
 const selectedContactID = computed(() => selected.value && callContactID(selected.value))
 
 function callContactID(call: CallRecord): string | undefined {
@@ -263,11 +258,6 @@ function displayName(call: CallRecord): string {
 
 function callDisplayNumber(call: CallRecord): string {
   return displayPhoneNumber(call.remote_number, call.line_id)
-}
-
-function actionLineKey(call: CallRecord): string {
-  const line = lines.value.find(candidate => lineKey(candidate) === call.line_id)
-  return line ? call.line_id : ''
 }
 
 function selectCall(row: CallRow): void {
@@ -378,41 +368,9 @@ async function batchDelete(): Promise<void> {
   batchBusy.value = false
 }
 
-function callBack(call: CallRecord): void {
-  if (dialUnavailable.value || !isContactPhoneCandidate(call.remote_number)) return
-  openDialerAndCall(call.remote_number, displayName(call), call.line_id)
-}
-
-function callActionLabel(call: CallRecord): string {
-  return call.direction === 'outgoing'
-    ? t('calls.callAgain')
-    : t('dashboard.callBack')
-}
-
-function callActionAriaLabel(call: CallRecord): string {
-  return call.direction === 'outgoing'
-    ? t('calls.callAgainName', { name: displayName(call) })
-    : t('calls.callBackName', { name: displayName(call) })
-}
-
-function sendMessage(call: CallRecord): void {
-  if (messageUnavailable.value || !isContactPhoneCandidate(call.remote_number)) return
-  const selectedLineKey = actionLineKey(call)
-  if (embedded.value) {
-    emit('message', {
-      number: call.remote_number,
-      name: displayName(call),
-      contextLineKey: selectedLineKey
-    })
-    return
-  }
-  void router.push(
-    messageComposeRoute({
-      recipient: call.remote_number,
-      name: displayName(call),
-      lineKey: selectedLineKey
-    })
-  )
+function sendMessage(to: MessageComposeContext): void {
+  if (embedded.value) emit('message', to)
+  else void router.push(messageComposeRoute(to))
 }
 
 // Selection is cleared by the filter watch below when this resets the filter.
@@ -781,30 +739,7 @@ onBeforeUnmount(() => {
           <template #actions>
             <WorkspaceDetailActions>
               <template #primary>
-                <button
-                  v-if="selectedIsContactable"
-                  class="workspace-detail-command workspace-detail-command--primary"
-                  type="button"
-                  :disabled="Boolean(dialUnavailable)"
-                  :title="dialUnavailable || callActionLabel(selected)"
-                  :aria-label="callActionAriaLabel(selected)"
-                  @click="callBack(selected)"
-                >
-                  <Phone :size="17" />
-                  <span>{{ callActionLabel(selected) }}</span>
-                </button>
-                <button
-                  v-if="selectedIsContactable"
-                  class="workspace-detail-command"
-                  type="button"
-                  :disabled="Boolean(messageUnavailable)"
-                  :title="messageUnavailable || t('messages.sendMessage')"
-                  :aria-label="t('calls.messageName', { name: displayName(selected) })"
-                  @click="sendMessage(selected)"
-                >
-                  <MessageSquareText :size="17" />
-                  <span>{{ t('dashboard.message') }}</span>
-                </button>
+                <CallbackActions :call="selected" @message="sendMessage" />
               </template>
               <template #secondary>
                 <ContactNumberActions

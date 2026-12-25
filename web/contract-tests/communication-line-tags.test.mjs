@@ -117,13 +117,6 @@ test('call rows and call detail identify the original line', async () => {
     source,
     /<ContactHeaderIdentity[\s\S]*?:line="lineTagLine\(lineForKey\(selected\.line_id\), selected\.line_id\)"[\s\S]*?:line-fallback="lineFallbackFor\(selected\.line_id\)"/
   )
-  assert.match(source, /function actionLineKey\(call: CallRecord\)/)
-  assert.match(
-    source,
-    /lines\.value\.find\(candidate => lineKey\(candidate\) === call\.line_id\)/
-  )
-  assert.match(source, /openDialerAndCall\(call\.remote_number, displayName\(call\), call\.line_id\)/)
-  assert.match(source, /const selectedLineKey = actionLineKey\(call\)/)
   assert.doesNotMatch(source, /call\.device_id/)
 })
 

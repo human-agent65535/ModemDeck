@@ -1045,6 +1045,7 @@ export default {
     seek: 'Recording position',
     skipBack: 'Back 10 seconds',
     skipForward: 'Forward 10 seconds',
+    fineSeek: 'Move down: slower',
     playbackSpeed: 'Playback speed {rate}×',
     download: 'Download recording',
     delete: 'Delete recording',
