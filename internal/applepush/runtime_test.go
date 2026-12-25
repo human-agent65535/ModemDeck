@@ -274,7 +274,7 @@ func TestRuntimeBuildsDurableAlertAndVoIPPayloads(t *testing.T) {
 	call := exampleDelivery(now, store.NotificationIncomingCall, store.IOSPushTokenVoIP)
 	call.EventKey = "incoming-call:call-example"
 	call.ResourceID = "call-example"
-	call.Body = "Example Contact"
+	call.ContactName = "Example Contact"
 	for _, delivery := range []store.ApplePushDelivery{sms, call} {
 		repository.add(delivery, store.NotificationPending, now)
 		if !runtime.deliverOutboxEntry(context.Background(), delivery) {
