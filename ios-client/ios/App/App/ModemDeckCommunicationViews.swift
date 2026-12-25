@@ -2877,7 +2877,7 @@ private struct ModemDeckMessageComposer: View {
         .padding(.vertical, ModemDeckSpacing.xs)
         .frame(maxWidth: ModemDeckLayout.readableContentWidth)
         .frame(maxWidth: .infinity)
-        .background(.bar)
+        .background { Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom) }
         .overlay(alignment: .top) { ModemDeckHairline() }
     }
 }

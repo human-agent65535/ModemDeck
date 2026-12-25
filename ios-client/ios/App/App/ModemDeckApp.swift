@@ -740,14 +740,15 @@ extension View {
 
 /// Only a keyboard at the bottom edge takes space from a page. iPadOS 27.3 also gives space to one that
 /// floats and, after typing and then turning the iPad, when it announces a keyboard of height zero, to
-/// the one that is gone: pages ended in a blank block, with the composer or the call above it.
+/// the one that is gone: pages ended in a blank block, with the composer or the call above it. In a tab that was hidden
+/// meanwhile, that keyboard still covers the space below the home indicator, so the color of the page ignores both.
 struct ModemDeckKeyboardSpace: ViewModifier {
     @Environment(\.modemDeckKeyboardUndocked) private var keyboardUndocked
 
     func body(content: Content) -> some View {
         content
             .ignoresSafeArea(.keyboard, edges: keyboardUndocked ? .bottom : [])
-            .background(Color.mdBackground)
+            .background { Color.mdBackground.ignoresSafeArea() }
     }
 }
 
