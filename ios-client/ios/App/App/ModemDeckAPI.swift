@@ -631,6 +631,8 @@ struct ModemDeckMessageThread: Codable, Identifiable, Hashable {
         return name.isEmpty ? peer : name
     }
     var lastDelivery: ModemDeckDelivery? { lastDeliveryStatus.flatMap(ModemDeckDelivery.init) }
+    /// Whether the server has it.
+    var listed: Bool { lastMessageId > 0 }
 }
 
 struct ModemDeckMessage: Codable, Identifiable, Hashable {

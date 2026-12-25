@@ -2089,10 +2089,19 @@ struct ModemDeckOutgoingMessage: Identifiable, Equatable, Codable {
 }
 
 extension [ModemDeckMessageThread] {
-    /// The latest conversation first, each ending with its last message, whether or not that went out.
+    /// The latest conversation first, each ending with its last message, whether or not that went out. The
+    /// server lists a conversation only once a message was sent in it, so until then it stands for itself.
     func ending(with outbox: [ModemDeckOutgoingMessage]) -> [ModemDeckMessageThread] {
         guard !outbox.isEmpty else { return self }
-        return map { thread in
+        var threads = self
+        for outgoing in outbox where !threads.contains(where: { outgoing.belongs(toLine: $0.lineId, peer: $0.peer) }) {
+            threads.append(ModemDeckMessageThread(
+                key: "\(outgoing.lineID):\(outgoing.peer)", lineId: outgoing.lineID, peer: outgoing.peer, contactId: nil,
+                contactName: nil, lastMessageId: 0, lastTimestamp: "", lastContent: nil, lastDeliveryStatus: nil,
+                unreadCount: 0, firstUnreadMessageId: nil, markedUnread: false, favorite: false
+            ))
+        }
+        return threads.map { thread in
             guard let last = outbox.last(where: {
                 $0.belongs(toLine: thread.lineId, peer: thread.peer) && $0.follows(thread.lastMessageId)
             }) else { return thread }

@@ -198,8 +198,10 @@ enum ModemDeckDateText {
         precondition(askedAgain.bubble == .failed, "refused for certain, so it did not go out")
     }
 
-    static func outgoing(_ content: String, _ state: ModemDeckOutgoingMessage.State, after: Int64?, at time: String = "2026-12-25T12:00:00Z") -> ModemDeckOutgoingMessage {
-        ModemDeckOutgoingMessage(id: ModemDeckOutgoingMessage.newAttempt(), requestID: "r", lineID: "line", peer: "+86 130 0000 0102", content: content, state: state,
+    static func outgoing(
+        _ content: String, _ state: ModemDeckOutgoingMessage.State, after: Int64?, at time: String = "2026-12-25T12:00:00Z", to peer: String = "+86 130 0000 0102"
+    ) -> ModemDeckOutgoingMessage {
+        ModemDeckOutgoingMessage(id: ModemDeckOutgoingMessage.newAttempt(), requestID: "r", lineID: "line", peer: peer, content: content, state: state,
                                  mayHaveBeenSent: false, triedAt: ModemDeckDateText.date(time), after: after)
     }
 
@@ -256,5 +258,9 @@ enum ModemDeckDateText {
         precondition(reads([outgoing("c", .unconfirmed, after: 9)]).first == "c unconfirmed")
         precondition(reads([outgoing("c", failed, after: 7)]) == ["new ", "old submitted", "bounced failed"], "a newer message ends the conversation")
         precondition(reads([outgoing("c", failed, after: 9), outgoing("d", failed, after: 9)]).first == "d failed")
+        // The first message to a number: the server lists no conversation yet, so this app does.
+        let first = [outgoing("e", failed, after: 9, to: "+8613000000199"), outgoing("f", .unconfirmed, after: 9, to: "+8613000000199")]
+        precondition(reads(first) == ["f unconfirmed", "new ", "old submitted", "bounced failed"], "\(reads(first))")
+        precondition(threads.ending(with: first).map(\.listed) == [false, true, true, true])
     }
 }

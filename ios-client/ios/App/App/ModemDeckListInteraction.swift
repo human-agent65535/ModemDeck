@@ -138,6 +138,13 @@ struct ModemDeckRouteContent: View {
     }
 }
 
+extension ModemDeckMessageThread {
+    private var unlistedRoute: ModemDeckRoute { .writeTo(number: peer, contactID: nil, lineID: lineId) }
+    var route: ModemDeckRoute { listed ? .message(id) : unlistedRoute }
+    /// The page opened before its first message was sent goes on to show the conversation.
+    func isOpen(in selection: ModemDeckRoute?) -> Bool { selection == route || selection == unlistedRoute }
+}
+
 struct ModemDeckContextAction: Identifiable {
     let title: String
     let icon: String
@@ -156,6 +163,8 @@ struct ModemDeckListRow<Content: View>: View {
     var selecting = false
     var selected = false
     var enabled = true
+    /// Whether the server has the item. One that it does not have can only be opened.
+    var listed = true
     var unread: Bool? = nil
     var favorite = false
     var accessibilityID = ""
@@ -171,13 +180,14 @@ struct ModemDeckListRow<Content: View>: View {
     @State private var errorMessage = ""
 
     private var unavailable: Bool { !controller.isOnline || !enabled || busy }
+    private var offersActions: Bool { listed && !selecting }
     private var readTitle: String {
         unread == true ? controller.text("标为已读", "Mark Read") : controller.text("标为未读", "Mark Unread")
     }
     private var readIcon: String { unread == true ? "envelope.open" : "envelope.badge" }
 
     private var menuActions: [ModemDeckContextAction] {
-        guard !selecting else { return [] }
+        guard offersActions else { return [] }
         var actions: [ModemDeckContextAction] = []
         if let toggleRead {
             actions.append(.init(title: readTitle, icon: readIcon, disabled: unavailable) { perform(toggleRead) })
@@ -218,10 +228,10 @@ struct ModemDeckListRow<Content: View>: View {
             }
             .buttonStyle(.plain)
             .modifier(ModemDeckSelectionGesture(
-                action: beginSelection, enabled: enabled && !busy && !selecting,
+                action: beginSelection, enabled: enabled && !busy && offersActions,
                 title: controller.text("选择此项", "Select item")
             ))
-            .disabled(!enabled || busy)
+            .disabled(!enabled || busy || (selecting && !listed))
             .accessibilityIdentifier(accessibilityID)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityValue([
@@ -233,14 +243,14 @@ struct ModemDeckListRow<Content: View>: View {
         }
         .background(selected ? Color.mdSelected : Color.mdBackground)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if !selecting, let toggleRead {
+            if offersActions, let toggleRead {
                 Button { perform(toggleRead) } label: { Label(readTitle, systemImage: readIcon) }
                     .tint(.mdAccent)
                     .disabled(unavailable)
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if !selecting {
+            if offersActions {
                 // No destructive role here: native rows must not disappear
                 // until the user confirms and the server accepts deletion.
                 Button { confirmingDelete = true } label: {
