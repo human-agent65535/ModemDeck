@@ -1212,10 +1212,9 @@ struct ModemDeckCallsView: View {
             done: endCallSelection
         ) {
             // Copy stays in place and only enables for a single item, so the bar never reflows.
-            ModemDeckBatchCopyMenu(controller: controller, items: selected.count == 1 ? selected.first.map { call in [
-                    .init(label: controller.text("复制联系人", "Copy Contact"), value: displayName(for: call)),
-                    .init(label: controller.text("复制号码", "Copy Number"), value: call.remoteNumber)
-            ] } ?? [] : [])
+            ModemDeckBatchCopyMenu(controller: controller, items: selected.count == 1 ? selected.first.map { call in
+                controller.callCopyItems(name: displayName(for: call), number: call.remoteNumber)
+            } ?? [] : [])
             // Read state applies to missed calls; it stays in the bar, disabled for other calls.
             ModemDeckBatchActionButton(
                 title: missed.isEmpty || missedHasUnread
@@ -1313,6 +1312,16 @@ private func modemDeckCallDeletionMessage(
         )
 }
 
+extension ModemDeckSessionController {
+    /// What there is to copy about the other side of a call: nothing if the number was hidden.
+    func callCopyItems(name: String, number: String) -> [ModemDeckCopyItem] {
+        number.isEmpty ? [] : [
+            ModemDeckCopyItem(label: text("复制联系人", "Copy Contact"), value: name),
+            ModemDeckCopyItem(label: text("复制号码", "Copy Number"), value: number)
+        ]
+    }
+}
+
 struct ModemDeckCallRecordRow: View {
     let call: ModemDeckCallRecord
     var contact: ModemDeckContact? = nil
@@ -1365,8 +1374,8 @@ struct ModemDeckCallRecordRow: View {
                     Image(systemName: directionIcon)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(call.missed ? .mdDanger : .mdMuted)
-                    // An unknown caller's number is already the title; say what kind of call it was.
-                    Text(displayName == call.remoteNumber ? directionText : call.remoteNumber)
+                    // Without a contact the number is already the title, if there is one; say what kind of call it was.
+                    Text(call.remoteNumber.isEmpty || displayName == call.remoteNumber ? directionText : call.remoteNumber)
                         .font(.footnote)
                         .foregroundColor(.mdMuted)
                         .lineLimit(1)
@@ -1387,16 +1396,7 @@ struct ModemDeckCallRecordRow: View {
         .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
         .frame(minHeight: ModemDeckLayout.listRowMinHeight)
         .contentShape(Rectangle())
-        .modemDeckCopyMenu([
-            ModemDeckCopyItem(
-                label: controller.text("复制联系人", "Copy Contact"),
-                value: displayName
-            ),
-            ModemDeckCopyItem(
-                label: controller.text("复制号码", "Copy Number"),
-                value: call.remoteNumber
-            )
-        ], actions: contextActions)
+        .modemDeckCopyMenu(controller.callCopyItems(name: displayName, number: call.remoteNumber), actions: contextActions)
     }
 
     private var directionIcon: String { call.outcomeIcon }
@@ -1639,10 +1639,9 @@ struct ModemDeckRecordingsView: View {
             done: endRecordingSelection
         ) {
             // Copy stays in place and only enables for a single item, so the bar never reflows.
-            ModemDeckBatchCopyMenu(controller: controller, items: selected.count == 1 ? selected.first.map { recording in [
-                    .init(label: controller.text("复制联系人", "Copy Contact"), value: displayName(for: recording)),
-                    .init(label: controller.text("复制号码", "Copy Number"), value: recording.call.remoteNumber)
-            ] } ?? [] : [])
+            ModemDeckBatchCopyMenu(controller: controller, items: selected.count == 1 ? selected.first.map { recording in
+                controller.callCopyItems(name: displayName(for: recording), number: recording.call.remoteNumber)
+            } ?? [] : [])
             ModemDeckBatchActionButton(
                 title: allFavorite
                     ? controller.text("取消收藏", "Unfavorite")
@@ -1704,6 +1703,16 @@ struct ModemDeckRecordingsView: View {
 private extension ModemDeckRecordingSegment {
     var endedEarly: Bool {
         status == "ready" && failureCode?.isEmpty == false
+    }
+
+    /// Why it cannot be played.
+    func unplayableText(_ text: (String, String) -> String) -> String {
+        switch status {
+        case "pending": return text("等待录音", "Waiting to Record")
+        case "recording": return text("录音中", "Recording")
+        case "failed": return text("录音失败", "Recording Failed")
+        default: return text("不可播放", "Unavailable")
+        }
     }
 }
 
@@ -1789,16 +1798,7 @@ struct ModemDeckRecordingRow: View {
         .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
         .frame(minHeight: ModemDeckLayout.listRowMinHeight)
         .contentShape(Rectangle())
-        .modemDeckCopyMenu([
-            ModemDeckCopyItem(
-                label: controller.text("复制联系人", "Copy Contact"),
-                value: displayName
-            ),
-            ModemDeckCopyItem(
-                label: controller.text("复制号码", "Copy Number"),
-                value: recording.call.remoteNumber
-            )
-        ], actions: contextActions)
+        .modemDeckCopyMenu(controller.callCopyItems(name: displayName, number: recording.call.remoteNumber), actions: contextActions)
     }
 }
 
@@ -1862,6 +1862,44 @@ private struct ModemDeckDetailAction: View {
                 .stroke(prominent ? Color.clear : Color.mdBorder, lineWidth: ModemDeckStroke.thin)
         )
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Calls or writes to the other side of a call. A hidden number cannot be reached.
+private struct ModemDeckReachBackButtons: View {
+    @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject var callController: ModemDeckCallController
+    let name: String
+    let number: String
+    let contactID: String?
+    let lineID: String
+
+    var body: some View {
+        if !number.isEmpty {
+            HStack(spacing: 10) {
+                Button {
+                    Task { await controller.startCall(lineID: lineID, number: number, displayName: name) }
+                } label: {
+                    ModemDeckDetailAction(
+                        title: controller.text("呼叫", "Call"),
+                        icon: "phone.fill",
+                        prominent: true,
+                        busy: callController.busy
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
+
+                NavigationLink(value: ModemDeckRoute.writeTo(number: number, contactID: contactID, lineID: lineID)) {
+                    ModemDeckDetailAction(
+                        title: controller.text("短信", "Message"),
+                        icon: "message.fill"
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!controller.isOnline)
+            }
+        }
     }
 }
 
@@ -1934,16 +1972,7 @@ struct ModemDeckCallDetailView: View {
                 backTitle: controller.text("返回通话", "Back to calls"),
                 moreActionsTitle: controller.text("更多操作", "More actions"),
                 actions: callHeaderActions,
-                copyItems: [
-                    ModemDeckCopyItem(
-                        label: controller.text("复制联系人", "Copy Contact"),
-                        value: displayName
-                    ),
-                    ModemDeckCopyItem(
-                        label: controller.text("复制号码", "Copy Number"),
-                        value: call.remoteNumber
-                    )
-                ]
+                copyItems: controller.callCopyItems(name: displayName, number: call.remoteNumber)
             )
 
             if !mutationError.isEmpty {
@@ -1954,29 +1983,10 @@ struct ModemDeckCallDetailView: View {
 
             ScrollView {
                 VStack(spacing: 18) {
-                    HStack(spacing: 10) {
-                        Button { startCall() } label: {
-                            ModemDeckDetailAction(
-                                title: controller.text("呼叫", "Call"),
-                                icon: "phone.fill",
-                                prominent: true,
-                                busy: callController.busy
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
-
-                        NavigationLink(value: ModemDeckRoute.writeTo(
-                            number: call.remoteNumber, contactID: call.contactId, lineID: call.lineId
-                        )) {
-                            ModemDeckDetailAction(
-                                title: controller.text("短信", "Message"),
-                                icon: "message.fill"
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!controller.isOnline)
-                    }
+                    ModemDeckReachBackButtons(
+                        controller: controller, callController: callController, name: displayName,
+                        number: call.remoteNumber, contactID: call.contactId, lineID: call.lineId
+                    )
 
                     ModemDeckDetailCard(title: controller.text("通话详情", "Call Details")) {
                         ModemDeckValueRow(
@@ -2007,7 +2017,7 @@ struct ModemDeckCallDetailView: View {
                             ModemDeckRowDivider()
                             ModemDeckValueRow(
                                 title: controller.text("失败原因", "Failure"),
-                                value: failure,
+                                value: ModemDeckAPIError.callFailure(code: failure),
                                 icon: "exclamationmark.triangle",
                                 valueColor: .mdDanger
                             )
@@ -2112,10 +2122,6 @@ struct ModemDeckCallDetailView: View {
     private var directionText: String { call.outcomeText(controller.text) }
 
     private var directionIcon: String { call.outcomeIcon }
-
-    private func startCall() {
-        Task { await controller.startCall(lineID: call.lineId, number: call.remoteNumber, displayName: displayName) }
-    }
 
     private func mutateCall(_ action: ModemDeckCallBatchAction) {
         guard controller.isOnline, !mutationBusy else { return }
@@ -2333,16 +2339,7 @@ struct ModemDeckRecordingDetailView: View {
                 backTitle: controller.text("返回录音", "Back to recordings"),
                 moreActionsTitle: controller.text("更多操作", "More actions"),
                 actions: recordingHeaderActions,
-                copyItems: [
-                    ModemDeckCopyItem(
-                        label: controller.text("复制联系人", "Copy Contact"),
-                        value: displayName
-                    ),
-                    ModemDeckCopyItem(
-                        label: controller.text("复制号码", "Copy Number"),
-                        value: recording.call.remoteNumber
-                    )
-                ]
+                copyItems: controller.callCopyItems(name: displayName, number: recording.call.remoteNumber)
             )
 
             if !mutationError.isEmpty {
@@ -2367,29 +2364,10 @@ struct ModemDeckRecordingDetailView: View {
                         ModemDeckInlineError(message: player.errorMessage)
                     }
 
-                    HStack(spacing: 10) {
-                        Button { startCall() } label: {
-                            ModemDeckDetailAction(
-                                title: controller.text("呼叫", "Call"),
-                                icon: "phone.fill",
-                                prominent: true,
-                                busy: callController.busy
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
-
-                        NavigationLink(value: ModemDeckRoute.writeTo(
-                            number: recording.call.remoteNumber, contactID: recording.call.contactId, lineID: recording.call.lineId
-                        )) {
-                            ModemDeckDetailAction(
-                                title: controller.text("短信", "Message"),
-                                icon: "message.fill"
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!controller.isOnline)
-                    }
+                    ModemDeckReachBackButtons(
+                        controller: controller, callController: callController, name: displayName,
+                        number: recording.call.remoteNumber, contactID: recording.call.contactId, lineID: recording.call.lineId
+                    )
 
                     ModemDeckDetailCard(title: controller.text("录音详情", "Recording Details")) {
                         ModemDeckValueRow(
@@ -2423,7 +2401,7 @@ struct ModemDeckRecordingDetailView: View {
                             title: controller.text("状态", "Status"),
                             value: recording.playable
                                 ? controller.text("可播放", "Playable")
-                                : recording.segment.status,
+                                : recording.segment.unplayableText(controller.text),
                             icon: recording.playable ? "checkmark.circle" : "exclamationmark.circle",
                             valueColor: recording.playable ? .mdAccent : .mdDanger
                         )
@@ -2468,12 +2446,6 @@ struct ModemDeckRecordingDetailView: View {
                 destructive: true
             ) { confirmDelete = true }
         ]
-    }
-
-    private func startCall() {
-        Task {
-            await controller.startCall(lineID: recording.call.lineId, number: recording.call.remoteNumber, displayName: displayName)
-        }
     }
 
     private func toggleFavorite() {
@@ -2564,7 +2536,7 @@ struct ModemDeckMiniCallBar: View {
     private var endedCall: ModemDeckEndedCall? { callController.endedCall?.id == call.callID ? callController.endedCall : nil }
     private var isLive: Bool { endedCall == nil && !callController.ending && call.state == "active" }
     private var activeDate: Date? { call.activeAt.flatMap { ModemDeckDateText.date($0) } }
-    private var name: String { call.displayName.isEmpty ? call.remoteNumber : call.displayName }
+    private var name: String { modemDeckCallName(call.displayName, number: call.remoteNumber) }
     private var line: ModemDeckLine? { modemDeckCallLine(call, in: controller.bootstrap) }
 
     private var endLabel: String {
@@ -2738,8 +2710,7 @@ struct ModemDeckActiveCallView: View {
     }
 
     private var displayName: String {
-        if !call.displayName.isEmpty { return call.displayName }
-        return contact?.displayName ?? call.remoteNumber
+        modemDeckCallName(call.displayName.isEmpty ? contact?.displayName : call.displayName, number: call.remoteNumber)
     }
 
     private var canAnswer: Bool {
@@ -2959,7 +2930,7 @@ struct ModemDeckActiveCallView: View {
                 .overlay(Circle().stroke(Color.mdBorder, lineWidth: ModemDeckStroke.regular))
                 .accessibilityHidden(true)
         } else {
-            let known = contact != nil || (!call.displayName.isEmpty && call.displayName != call.remoteNumber)
+            let known = contact != nil || showsNumber
             ModemDeckAvatar(
                 name: displayName,
                 avatarSource: contact?.avatar,

@@ -1502,9 +1502,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
             return
         }
 
-        let number = stringValue(call["remote_number"]) ??
-            stringValue(call["number"]) ??
-            ModemDeckErrorLanguage.text("未知号码", "Unknown number")
+        let number = stringValue(call["remote_number"]) ?? stringValue(call["number"]) ?? ""
         let lineID = stringValue(call["line_id"]) ?? ""
         let displayName = stringValue(call["display_name"]) ?? number
         let isTestCall = booleanValue(call["test_call"])
@@ -1750,9 +1748,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
     }
 
     private func callUpdate(from call: [AnyHashable: Any]) -> CXCallUpdate {
-        let number = stringValue(call["remote_number"]) ??
-            stringValue(call["number"]) ??
-            ModemDeckErrorLanguage.text("未知号码", "Unknown number")
+        let number = stringValue(call["remote_number"]) ?? stringValue(call["number"]) ?? ""
         let displayName = stringValue(call["display_name"]) ?? number
         return Self.callUpdate(
             number: number, displayName: displayName, testCall: booleanValue(call["test_call"])
@@ -1763,8 +1759,9 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
     /// audio call that cannot be held or merged; a test call has no keypad and no phone number.
     private static func callUpdate(number: String, displayName: String, testCall: Bool) -> CXCallUpdate {
         let update = CXCallUpdate()
-        update.remoteHandle = CXHandle(type: testCall ? .generic : .phoneNumber, value: number)
-        update.localizedCallerName = displayName
+        // A hidden number leaves nothing to call back, so the system gets no handle for it.
+        if !number.isEmpty { update.remoteHandle = CXHandle(type: testCall ? .generic : .phoneNumber, value: number) }
+        update.localizedCallerName = modemDeckCallName(displayName, number: number)
         update.hasVideo = false
         update.supportsHolding = false
         update.supportsGrouping = false

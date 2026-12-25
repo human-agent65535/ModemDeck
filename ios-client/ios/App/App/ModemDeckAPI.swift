@@ -47,6 +47,11 @@ enum ModemDeckAPIError: LocalizedError {
         }
     }
 
+    /// Why a call failed, told from the code that is kept with it.
+    static func callFailure(code: String) -> String {
+        knownMessage(code: code) ?? ModemDeckErrorLanguage.text("通话失败", "Call failed")
+    }
+
     private static func knownMessage(code: String) -> String? {
         let text = ModemDeckErrorLanguage.text
         switch code {
@@ -656,6 +661,13 @@ struct ModemDeckUnreadSummary: Codable, Equatable {
     )
 }
 
+/// How a call names the other side: the contact, else the number, else that the number was hidden.
+func modemDeckCallName(_ contactName: String?, number: String) -> String {
+    let name = contactName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !name.isEmpty { return name }
+    return number.isEmpty ? ModemDeckErrorLanguage.text("未知号码", "Unknown number") : number
+}
+
 struct ModemDeckCallRecord: Codable, Identifiable, Hashable {
     let id: String
     let lineId: String
@@ -674,10 +686,7 @@ struct ModemDeckCallRecord: Codable, Identifiable, Hashable {
     /// from servers and cached records that predate the field.
     var doNotDisturb: Bool? = nil
 
-    var displayName: String {
-        let name = contactName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? remoteNumber : name
-    }
+    var displayName: String { modemDeckCallName(contactName, number: remoteNumber) }
 
     /// An incoming call nobody was rung for because do-not-disturb applied.
     var screened: Bool { doNotDisturb == true && direction == "incoming" && durationSeconds == 0 }
@@ -709,10 +718,7 @@ struct ModemDeckRecordingCall: Codable, Identifiable, Hashable {
     let missed: Bool
     let failureCode: String?
 
-    var displayName: String {
-        let name = contactName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? remoteNumber : name
-    }
+    var displayName: String { modemDeckCallName(contactName, number: remoteNumber) }
 }
 
 struct ModemDeckCallPreparation: Decodable {

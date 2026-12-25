@@ -655,6 +655,11 @@ async function fixtureWrite(request, response, pathname) {
     if (body.role) role = body.role
     if (typeof body.doNotDisturb === 'boolean') Object.assign(callSettings, { receive_calls: !body.doNotDisturb, revision: callSettings.revision + 1 })
     if (body.shortUnreadThread) Object.assign(threads[1], { unread_count: 1, first_unread_message_id: 31 })
+    if (body.hiddenCall) {
+      for (const call of [calls[0], recordings[0].call]) {
+        Object.assign(call, { remote_number: '', contact_id: null, contact_name: null, failure_code: 'busy' })
+      }
+    }
     if (Number.isInteger(body.firstUnreadMessageID) && body.firstUnreadMessageID >= 1 && body.firstUnreadMessageID <= 30) {
       threads[0].first_unread_message_id = body.firstUnreadMessageID
       threads[0].unread_count = messages.filter(message => message.id >= body.firstUnreadMessageID && message.type === 1).length

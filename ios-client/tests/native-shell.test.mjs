@@ -1007,7 +1007,7 @@ test('native layouts adapt to the space and text size instead of clipping', asyn
   assert.match(app, /ToolbarItem\(placement: \.topBarLeading\) \{\s*ModemDeckSettingsButton/)
 
   // Unknown callers are named once, missed calls use the missed glyph, labels are localized.
-  assert.match(calls, /displayName == call\.remoteNumber \? directionText : call\.remoteNumber/)
+  assert.match(calls, /call\.remoteNumber\.isEmpty \|\| displayName == call\.remoteNumber \? directionText : call\.remoteNumber/)
   assert.doesNotMatch(calls, /if call\.missed \{ return "phone\.down\.fill" \}/)
   assert.match(app, /func phoneLabelText\(_ label: String\) -> String/)
 })

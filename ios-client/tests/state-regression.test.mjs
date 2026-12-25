@@ -416,6 +416,16 @@ test('a new contact number starts in the country of the default line, and a refu
     'enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:'].map(marker => declaration(api, marker)))
 })
 
+test('a call from a hidden number says so and leaves nothing to copy, and a failed call says so in words', { skip: process.platform !== 'darwin' }, async () => {
+  const [api, calls] = await Promise.all(['ModemDeckAPI', 'ModemDeckCallViews']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  await verify('call-name-stubs.swift', [
+    ...['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:', 'func modemDeckCallName(',
+      'struct ModemDeckCallRecord:', 'struct ModemDeckRecordingCall:'].map(marker => declaration(api, marker)),
+    declaration(calls, 'extension ModemDeckSessionController')
+  ])
+})
+
 test('opened call and recording details resolve updates through their existing collection owner', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckCallViews.swift', import.meta.url), 'utf8')
   await verify('runtime-detail-stubs.swift', [
