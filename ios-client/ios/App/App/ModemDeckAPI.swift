@@ -565,6 +565,13 @@ enum ModemDeckPhoneIdentity {
         return written
     }
 
+    /// Whether a contact can have it. The server takes whole numbers only, not service codes or the names some senders show.
+    static func canBeSaved(_ value: String) -> Bool {
+        let written = compact(value.trimmingCharacters(in: .whitespacesAndNewlines))
+        let digits = written.first == "+" ? String(written.dropFirst()) : written
+        return (7...15).contains(digits.count) && digits.allSatisfy(isASCIIDigit) && (written == digits || digits.first != "0")
+    }
+
     /// Whether a typed number and a conversation's peer are the same party: by their
     /// canonical form when both have one, otherwise by the numbers without separators.
     static func sameThreadPeer(_ number: String, _ peer: String) -> Bool {

@@ -940,6 +940,7 @@ private struct ModemDeckContactPhoneEditorDraft: Identifiable, Equatable {
     var primary: Bool
 }
 
+/// A contact to be changed, or a new one. `number` is one that it does not have yet.
 struct ModemDeckContactEditor: View {
     @ObservedObject var controller: ModemDeckSessionController
     let contact: ModemDeckContact?
@@ -962,6 +963,7 @@ struct ModemDeckContactEditor: View {
     init(
         controller: ModemDeckSessionController,
         contact: ModemDeckContact?,
+        number: String = "",
         onSaved: @escaping (ModemDeckContact) -> Void
     ) {
         self.controller = controller
@@ -972,7 +974,7 @@ struct ModemDeckContactEditor: View {
         _favorite = State(initialValue: contact?.favorite ?? false)
         _preferredLineID = State(initialValue: contact?.preferredLineId ?? "")
         _notes = State(initialValue: contact?.notes ?? "")
-        _phones = State(initialValue: contact?.phones.map {
+        var phones = contact?.phones.map {
             ModemDeckContactPhoneEditorDraft(
                 serverID: $0.id,
                 label: $0.label,
@@ -980,15 +982,17 @@ struct ModemDeckContactEditor: View {
                 region: $0.region ?? "",
                 primary: $0.primary
             )
-        } ?? [
-            ModemDeckContactPhoneEditorDraft(
+        } ?? []
+        if contact == nil || !number.isEmpty {
+            phones.append(ModemDeckContactPhoneEditorDraft(
                 serverID: nil,
                 label: "mobile",
-                number: "",
+                number: number,
                 region: controller.bootstrap?.homeCountry ?? "",
-                primary: true
-            )
-        ])
+                primary: phones.isEmpty
+            ))
+        }
+        _phones = State(initialValue: phones)
     }
 
     private var valid: Bool {
@@ -1398,6 +1402,7 @@ struct ModemDeckDirectMessageView: View {
                 contactBound: contactBound,
                 backTitle: controller.text("返回", "Back"),
                 moreActionsTitle: controller.text("更多操作", "More actions"),
+                actions: controller.savingActions(for: number, saved: contactBound, navigation: navigation),
                 copyItems: [
                     ModemDeckCopyItem(
                         label: controller.text("复制联系人", "Copy Contact"),
@@ -2283,6 +2288,7 @@ struct ModemDeckConversationView: View {
     let onDeleted: (String) -> Void
     @StateObject private var store: ModemDeckConversationStore
     @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.modemDeckNavigation) private var navigation
     @State private var timestampPan: CGFloat = 0
     @StateObject private var draft: ModemDeckMessageDraft
     @State private var favorite: Bool
@@ -2707,7 +2713,7 @@ struct ModemDeckConversationView: View {
     }
 
     private var threadHeaderActions: [ModemDeckHeaderAction] {
-        [
+        controller.savingActions(for: thread.peer, saved: contactBound, navigation: navigation) + [
             ModemDeckHeaderAction(
                 id: "call",
                 icon: "phone.fill",

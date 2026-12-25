@@ -321,6 +321,9 @@ test('phone identity keeps the contact, conversation, avatar and import rules ap
   check(P.importKey("+86 (138) 0013-8000"), "+8613800138000")
   check(P.importKey("٨٦١٣٨"), "٨٦١٣٨")
   check(P.importKey("ext. abc"), "")
+  // Saving: what the server takes for a contact, as on the Web. A service code or the name of a sender is none.
+  for number in ["+86 138 0013 8000", "138-0013-8000", "008613800138000", "5550177"] { precondition(P.canBeSaved(number), number) }
+  for number in ["", "10086", "955888", "UAT-SERVICE", "+0123456789", "1234567890123456", "+1 202+555 0177"] { precondition(!P.canBeSaved(number), number) }
   print("phone identity cases passed")
 } }`)
   assert.match(stdout, /phone identity cases passed/)

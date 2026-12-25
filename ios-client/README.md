@@ -22,8 +22,11 @@ PushKit, CallKit, and WSS/Opus call audio remain native platform services.
   in view above the list. Line, favorite and call-direction filters share a
   menu with an active count and Clear Filters; queries survive tab changes.
 - Long-press a contact, message, call or recording to select it and begin batch
-  operations. Copy remains available for one selected item, and More provides
+  operations. Copy remains available for one selected item, as do calling and
+  writing back in Calls, and More provides
   an accessible selection alternative. Row swipes pause during selection.
+- The page of a call, a recording or a conversation offers to save a number that
+  nobody saved yet, as a new contact or into one that is there.
 - The native dialer sheet retains its number and line when collapsed and shows
   the default recording policy as a small status label. While connecting or
   ringing, the call surface shows the prepared recording choice as read-only

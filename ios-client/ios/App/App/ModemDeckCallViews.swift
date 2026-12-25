@@ -1064,10 +1064,14 @@ struct ModemDeckCallsView: View {
 
     @ViewBuilder
     private var callDetail: some View {
-        if case .call(let id) = selectedRoute, let group = filter.group(of: id, in: store) {
-            ModemDeckCallDetailView(
-                group: group, controller: controller, contact: contact(for: group.latest), showsBackButton: false
-            )
+        if case .call(let id) = selectedRoute {
+            if let group = filter.group(of: id, in: store) {
+                ModemDeckCallDetailView(
+                    group: group, controller: controller, contact: contact(for: group.latest), showsBackButton: false
+                )
+            }
+        } else if let selectedRoute {
+            ModemDeckRouteContent(route: selectedRoute, controller: controller, showsBackButton: false)
         } else {
             ModemDeckStateView(
                 icon: "tray",
@@ -1201,10 +1205,17 @@ struct ModemDeckCallsView: View {
             selectAll: { selectedIDs.modemDeckToggleAll(groups.map(\.id)) },
             done: endCallSelection
         ) {
-            // Copy stays in place and only enables for a single item, so the bar never reflows.
-            ModemDeckBatchCopyMenu(controller: controller, items: rows.count == 1 ? rows.first.map { group in
-                controller.callCopyItems(name: displayName(for: group.latest), number: group.latest.remoteNumber)
-            } ?? [] : [])
+            // What is for one row only stays in place and is disabled for several, so the bar never reflows.
+            let call = rows.count == 1 ? rows[0].latest : nil
+            ForEach(controller.reachActions(for: call, name: call.map(displayName(for:)) ?? "", navigation: navigation)) { action in
+                ModemDeckBatchActionButton(title: action.title, icon: action.icon, disabled: action.disabled || batchBusy) {
+                    endCallSelection()
+                    action.perform()
+                }
+            }
+            ModemDeckBatchCopyMenu(controller: controller, items: call.map {
+                controller.callCopyItems(name: displayName(for: $0), number: $0.remoteNumber)
+            } ?? [])
             // Read state applies to missed calls; it stays in the bar, disabled for other calls.
             ModemDeckBatchActionButton(
                 title: missed.isEmpty || missedHasUnread
@@ -1307,6 +1318,84 @@ extension ModemDeckSessionController {
     }
 }
 
+extension ModemDeckSessionController {
+    /// Calling and writing to the other side of a call right from its list, over the line of the call. Both are disabled
+    /// without a call and for a hidden number, which cannot be reached.
+    func reachActions(for call: ModemDeckCallRecord?, name: String, navigation: ModemDeckSectionNavigation?) -> [ModemDeckContextAction] {
+        let number = call?.remoteNumber ?? "", unreachable = number.isEmpty || !isOnline
+        return [
+            ModemDeckContextAction(
+                title: text("呼叫", "Call"), icon: "phone", disabled: unreachable || voiceDialLines.isEmpty || callController.busy
+            ) { Task { await self.startCall(lineID: call?.lineId, number: number, displayName: name) } },
+            ModemDeckContextAction(title: text("发短信", "Send Message"), icon: "message", disabled: unreachable) {
+                navigation?.open(.writeTo(number: number, contactID: call?.contactId, lineID: call?.lineId))
+            }
+        ]
+    }
+
+    /// Making a contact of a number that is nobody's yet, or putting it into one that is there.
+    func savingActions(for number: String, saved: Bool, navigation: ModemDeckSectionNavigation?) -> [ModemDeckHeaderAction] {
+        guard let navigation, !saved, ModemDeckPhoneIdentity.canBeSaved(number) else { return [] }
+        return [
+            ModemDeckHeaderAction(
+                id: "new-contact", icon: "person.badge.plus", title: text("新建联系人", "New Contact"), disabled: !isOnline
+            ) { navigation.form = .contact(nil, number: number) },
+            ModemDeckHeaderAction(
+                id: "add-to-contact", icon: "person.crop.circle.badge.plus", title: text("加入已有联系人", "Add to Existing Contact"),
+                disabled: !isOnline
+            ) { navigation.form = .addNumber(number) }
+        ]
+    }
+}
+
+/// Whose number it is. Whoever is chosen opens with the number added, to be looked at and saved.
+struct ModemDeckAddNumberView: View {
+    @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject private var store: ModemDeckContactsStore
+    let number: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var contact: ModemDeckContact?
+    @State private var query = ""
+
+    init(controller: ModemDeckSessionController, number: String) {
+        self.controller = controller
+        store = controller.contactsStore
+        self.number = number
+    }
+
+    var body: some View {
+        if let contact {
+            ModemDeckContactEditor(controller: controller, contact: contact, number: number) { _ in }
+        } else {
+            NavigationStack {
+                List(store.contacts.modemDeckFound(by: query)) { contact in
+                    Button { self.contact = contact } label: {
+                        HStack(spacing: ModemDeckLayout.listAvatarTextSpacing) {
+                            ModemDeckAvatar(name: contact.displayName, avatarSource: contact.avatar, size: ModemDeckLayout.controlVisualSize)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(contact.displayName).foregroundColor(.mdText)
+                                Text(contact.primaryPhone?.displayNumber ?? "").font(.footnote).foregroundColor(.mdMuted)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.controlHitSize, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("add-number-\(contact.id)")
+                }
+                .searchable(text: $query, prompt: controller.text("搜索姓名或号码", "Search name or number"))
+                .navigationTitle(controller.text("加入已有联系人", "Add to Existing Contact"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(controller.text("取消", "Cancel")) { dismiss() }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct ModemDeckCallRecordRow: View {
     let group: ModemDeckCallGroup
     var contact: ModemDeckContact? = nil
@@ -1314,6 +1403,7 @@ struct ModemDeckCallRecordRow: View {
     var recorded = false
     var contextActions: [ModemDeckContextAction] = []
     @Environment(\.modemDeckRowsShowTimeOnly) private var rowsShowTimeOnly
+    @Environment(\.modemDeckNavigation) private var navigation
 
     private var call: ModemDeckCallRecord { group.latest }
 
@@ -1370,7 +1460,11 @@ struct ModemDeckCallRecordRow: View {
         .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
         .frame(minHeight: ModemDeckLayout.listRowMinHeight)
         .contentShape(Rectangle())
-        .modemDeckCopyMenu(controller.callCopyItems(name: displayName, number: call.remoteNumber), actions: contextActions)
+        .modemDeckCopyMenu(
+            controller.callCopyItems(name: displayName, number: call.remoteNumber),
+            first: call.remoteNumber.isEmpty ? [] : controller.reachActions(for: call, name: displayName, navigation: navigation),
+            actions: contextActions
+        )
     }
 
     private var showsNumber: Bool { !call.remoteNumber.isEmpty && displayName != call.remoteNumber }
@@ -1869,6 +1963,7 @@ struct ModemDeckCallDetailView: View {
     let contact: ModemDeckContact?
     let showsBackButton: Bool
     @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.modemDeckNavigation) private var navigation
     @State private var mutationBusy = false
     @State private var mutationError = ""
     @State private var confirmDelete = false
@@ -2021,7 +2116,7 @@ struct ModemDeckCallDetailView: View {
     }
 
     private var callHeaderActions: [ModemDeckHeaderAction] {
-        var items: [ModemDeckHeaderAction] = []
+        var items = controller.savingActions(for: call.remoteNumber, saved: contactBound, navigation: navigation)
         if call.missed {
             items.append(ModemDeckHeaderAction(
                 id: "read",
@@ -2221,6 +2316,7 @@ struct ModemDeckRecordingDetailView: View {
     let onDeleted: (String) -> Void
     @ObservedObject private var player: ModemDeckRecordingPlayer
     @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.modemDeckNavigation) private var navigation
     @State private var favorite: Bool
     @State private var mutationBusy = false
     @State private var mutationError = ""
@@ -2359,7 +2455,7 @@ struct ModemDeckRecordingDetailView: View {
     }
 
     private var recordingHeaderActions: [ModemDeckHeaderAction] {
-        [
+        controller.savingActions(for: recording.call.remoteNumber, saved: contactBound, navigation: navigation) + [
             ModemDeckHeaderAction(
                 id: "favorite",
                 icon: favorite ? "star.fill" : "star",

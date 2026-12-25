@@ -181,6 +181,7 @@ struct ModemDeckCopyItem: Identifiable, Hashable {
 }
 
 private struct ModemDeckCopyMenuModifier: ViewModifier {
+    let first: [ModemDeckContextAction]
     let items: [ModemDeckCopyItem]
     let actions: [ModemDeckContextAction]
     @Environment(\.modemDeckAllowsContextMenu) private var allowsContextMenu
@@ -189,14 +190,19 @@ private struct ModemDeckCopyMenuModifier: ViewModifier {
     func body(content: Content) -> some View {
         if !allowsContextMenu {
             content.accessibilityActions {
+                ForEach(first.filter { !$0.disabled }) { action in
+                    Button(action.title, action: action.perform)
+                }
                 ForEach(items) { item in
                     Button(item.label) { UIPasteboard.general.string = item.value }
                 }
             }
-        } else if items.isEmpty && actions.isEmpty {
+        } else if first.isEmpty && items.isEmpty && actions.isEmpty {
             content
         } else {
             content.contextMenu {
+                buttons(first)
+                if !first.isEmpty { Divider() }
                 ForEach(items) { item in
                     Button {
                         UIPasteboard.general.string = item.value
@@ -205,20 +211,27 @@ private struct ModemDeckCopyMenuModifier: ViewModifier {
                     }
                 }
                 if !items.isEmpty && !actions.isEmpty { Divider() }
-                ForEach(actions) { action in
-                    Button(role: action.destructive ? .destructive : nil, action: action.perform) {
-                        Label(action.title, systemImage: action.icon)
-                    }
-                    .disabled(action.disabled)
-                }
+                buttons(actions)
             }
+        }
+    }
+
+    private func buttons(_ actions: [ModemDeckContextAction]) -> some View {
+        ForEach(actions) { action in
+            Button(role: action.destructive ? .destructive : nil, action: action.perform) {
+                Label(action.title, systemImage: action.icon)
+            }
+            .disabled(action.disabled)
         }
     }
 }
 
 extension View {
-    func modemDeckCopyMenu(_ items: [ModemDeckCopyItem], actions: [ModemDeckContextAction] = []) -> some View {
-        modifier(ModemDeckCopyMenuModifier(items: items.filter { !$0.value.isEmpty }, actions: actions))
+    /// What a long press offers: `first`, then what can be copied, then the other actions.
+    func modemDeckCopyMenu(
+        _ items: [ModemDeckCopyItem], first: [ModemDeckContextAction] = [], actions: [ModemDeckContextAction] = []
+    ) -> some View {
+        modifier(ModemDeckCopyMenuModifier(first: first, items: items.filter { !$0.value.isEmpty }, actions: actions))
     }
 }
 
@@ -896,13 +909,16 @@ enum ModemDeckSection: String, CaseIterable, Identifiable {
 /// A form a section shows over its pages.
 enum ModemDeckSectionForm: Identifiable {
     case newMessage(recipient: String)
-    /// Nil makes a new contact.
-    case contact(ModemDeckContact?)
+    /// Nil makes a new contact, with this number in it.
+    case contact(ModemDeckContact?, number: String = "")
+    /// Puts a number into one of the contacts.
+    case addNumber(String)
 
     var id: String {
         switch self {
         case .newMessage(let recipient): return "new-message-\(recipient)"
-        case .contact(let contact): return "contact-\(contact?.id ?? "")"
+        case .contact(let contact, let number): return "contact-\(contact?.id ?? "")-\(number)"
+        case .addNumber(let number): return "add-number-\(number)"
         }
     }
 }
@@ -1058,10 +1074,12 @@ private struct ModemDeckSectionRoot: View {
             case .newMessage(let recipient):
                 ModemDeckNewMessageView(controller: controller, recipient: recipient)
                     .modifier(ModemDeckKeyboardSpace())
-            case .contact(let contact):
-                ModemDeckContactEditor(controller: controller, contact: contact) { saved in
-                    if contact == nil, usesSplitWorkspace { navigation.open(.contact(saved.id)) }
+            case .contact(let contact, let number):
+                ModemDeckContactEditor(controller: controller, contact: contact, number: number) { saved in
+                    if section == .contacts, contact == nil, usesSplitWorkspace { navigation.open(.contact(saved.id)) }
                 }
+            case .addNumber(let number):
+                ModemDeckAddNumberView(controller: controller, number: number)
             }
         }
     }

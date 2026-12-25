@@ -1192,7 +1192,7 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(call.label.hasPrefix("未知号码"), call.label)
         call.press(forDuration: 1)
         XCTAssertTrue(app.buttons["收藏"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.buttons["复制号码"].exists || app.buttons["复制联系人"].exists)
+        XCTAssertFalse(["复制号码", "复制联系人", "呼叫", "发短信"].contains { app.buttons[$0].exists })
         capture("hidden-number-menu", app: app)
         app.buttons["收藏"].tap()
 
@@ -1215,6 +1215,98 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["可播放"].waitForExistence(timeout: 5))
         XCTAssertFalse(reach().contains { $0.exists })
         capture("hidden-number-recording", app: app)
+    }
+
+    /// From the call of a number that nobody saved, it becomes a contact or joins one, without being copied by hand.
+    func testUnknownNumberIsSavedFromItsCall() async throws {
+        let app = try await launch(configuration: ["secondContact": true])
+        let more = app.buttons["detail-more-actions"].firstMatch
+        func openMenu(of row: XCUIElement) {
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.tap()
+            XCTAssertTrue(more.waitForExistence(timeout: 5))
+            more.tap()
+            XCTAssertTrue(app.buttons["收藏"].waitForExistence(timeout: 3))
+        }
+        section(app, "calls").tap()
+        let stranger = app.buttons["call-uat-call-missed"], other = app.buttons["call-uat-call-screened"]
+        openMenu(of: stranger)
+        capture("save-number-menu", app: app)
+        app.buttons["新建联系人"].firstMatch.tap()
+        let name = app.textFields["姓名"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["电话号码"].value as? String, "+1 202 555 0103")
+        name.tap()
+        name.typeText("Neighbour")
+        capture("save-number-new", app: app)
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.navigationBars.staticTexts["Neighbour"].waitForExistence(timeout: 5), "The open call says who it was")
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5))
+        more.tap()
+        XCTAssertTrue(app.buttons["收藏"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["新建联系人"].exists || app.buttons["加入已有联系人"].exists, "It is saved now")
+        app.buttons["收藏"].tap()
+        if !sideBySide(app) { backButton(app).tap() }
+
+        openMenu(of: other)
+        app.buttons["加入已有联系人"].tap()
+        let example = app.buttons["add-number-uat-contact-example"], second = app.buttons["add-number-uat-contact-second"]
+        XCTAssertTrue(example.waitForExistence(timeout: 5) && second.exists)
+        let search = app.searchFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索姓名或号码")).firstMatch
+        search.tap()
+        search.typeText("0102")
+        XCTAssertTrue(example.waitForNonExistence(timeout: 3))
+        capture("save-number-choose", app: app)
+        second.tap()
+        let numbers = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "电话号码"))
+        XCTAssertTrue(numbers.element(boundBy: 1).waitForExistence(timeout: 5))
+        XCTAssertEqual((0..<2).map { numbers.element(boundBy: $0).value as? String }, ["+1 202 555 0102", "+1 202 555 0104"])
+        capture("save-number-added", app: app)
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.navigationBars.staticTexts["第二个测试联系人"].waitForExistence(timeout: 5))
+        let contacts = (try await fixture("/__uat/state"))["contacts"] as? [[String: Any]] ?? []
+        let phones = contacts.first { $0["id"] as? String == "uat-contact-second" }?["phones"] as? [[String: Any]] ?? []
+        XCTAssertEqual(phones.map { $0["primary"] as? Bool }, [true, false], "The number it had stays the first one")
+        if !sideBySide(app) { backButton(app).tap() }
+
+        // The name of a sender is no number.
+        section(app, "messages").tap()
+        openMenu(of: app.buttons["message-uat-line-a:UAT-SERVICE"])
+        XCTAssertFalse(app.buttons["新建联系人"].exists || app.buttons["加入已有联系人"].exists)
+        app.buttons["收藏"].tap()
+    }
+
+    /// Whoever called is called or written back to right from the list: in Recents from the menu, in Calls from the bar.
+    func testCallsAreReturnedFromTheList() async throws {
+        let app = try await launch()
+        let recent = app.buttons["activity-call-uat-call-missed"], composer = app.textViews["短信内容"]
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        recent.press(forDuration: 1)
+        let call = app.buttons["呼叫"].firstMatch, write = app.buttons["发短信"].firstMatch
+        XCTAssertTrue(call.waitForExistence(timeout: 3) && call.isEnabled)
+        XCTAssertLessThan(call.frame.minY, app.buttons["复制号码"].firstMatch.frame.minY, "What is done most comes first")
+        capture("reach-from-recents", app: app)
+        write.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars.staticTexts["+1 202 555 0103"].exists)
+        if !sideBySide(app) { backButton(app).tap() }
+
+        section(app, "calls").tap()
+        let missed = app.buttons["call-uat-call-missed"], other = app.buttons["call-uat-call-example"]
+        XCTAssertTrue(missed.waitForExistence(timeout: 5))
+        missed.press(forDuration: 0.65)
+        XCTAssertTrue(app.staticTexts["已选择 1 项"].waitForExistence(timeout: 3))
+        XCTAssertTrue(call.isEnabled && write.isEnabled)
+        capture("reach-from-calls", app: app)
+        other.tap()
+        XCTAssertTrue(app.staticTexts["已选择 2 项"].waitForExistence(timeout: 3))
+        XCTAssertFalse(call.isEnabled || write.isEnabled, "Only one can be called")
+        other.tap()
+        write.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars.staticTexts["+1 202 555 0103"].exists)
+        XCTAssertFalse(app.staticTexts["已选择 1 项"].exists)
+        capture("reach-from-calls-message", app: app)
     }
 
     /// A new message that is not sent yet is still there when the form is opened again.
