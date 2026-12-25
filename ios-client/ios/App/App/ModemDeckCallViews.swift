@@ -1095,7 +1095,7 @@ struct ModemDeckCallsView: View {
         if case .call(let id) = selectedRoute {
             if let group = filter.group(of: id, in: store) {
                 ModemDeckCallDetailView(
-                    group: group, controller: controller, contact: contact(for: group.latest), showsBackButton: false
+                    route: .call(id), group: group, controller: controller, contact: contact(for: group.latest), showsBackButton: false
                 )
             }
         } else if let selectedRoute {
@@ -1991,6 +1991,7 @@ private struct ModemDeckReachBackButtons: View {
 
 /// The page of a row of a list of calls: one call, or the missed ones that share the row.
 struct ModemDeckCallDetailView: View {
+    let route: ModemDeckRoute
     let group: ModemDeckCallGroup
     @ObservedObject var controller: ModemDeckSessionController
     @ObservedObject private var store: ModemDeckCallsStore
@@ -2003,7 +2004,8 @@ struct ModemDeckCallDetailView: View {
     @State private var mutationError = ""
     @State private var confirmDelete = false
 
-    init(group: ModemDeckCallGroup, controller: ModemDeckSessionController, contact: ModemDeckContact?, showsBackButton: Bool) {
+    init(route: ModemDeckRoute, group: ModemDeckCallGroup, controller: ModemDeckSessionController, contact: ModemDeckContact?, showsBackButton: Bool) {
+        self.route = route
         self.group = group
         self.controller = controller
         _store = ObservedObject(wrappedValue: controller.callsStore)
@@ -2134,9 +2136,12 @@ struct ModemDeckCallDetailView: View {
             .background(Color.mdBackground)
         }
         .modemDeckPageNotices(controller)
-        // Opening missed calls has seen them, as in Phone; the Calls badge clears with it. So has one more that joins them here.
-        .task(id: group.calls.map(\.id)) {
-            if group.unseen && controller.isOnline { mutateCall(.read) }
+        // Opening missed calls has seen them, as in Phone; the Calls badge clears with it. So has one more that comes in
+        // meanwhile. Marked as unread after that, they stay so.
+        .task(id: store.calls) {
+            guard controller.isOnline, let navigation else { return }
+            let new = navigation.unknown(Set(store.calls.map(\.id)), on: route)
+            if group.calls.contains(where: { $0.unseen && new.contains($0.id) }) { mutateCall(.read) }
         }
         .alert(
             controller.text("删除通话记录？", "Delete Call Record?"),

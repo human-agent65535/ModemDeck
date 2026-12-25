@@ -937,6 +937,7 @@ final class ModemDeckSectionNavigation: ObservableObject {
         didSet {
             pausePlayback(except: path.last)
             players = players.filter { path.contains(.recording($0.key)) }
+            known = known.filter { path.contains($0.key) }
         }
     }
     @Published var form: ModemDeckSectionForm?
@@ -944,6 +945,8 @@ final class ModemDeckSectionNavigation: ObservableObject {
     let callsFilter = ModemDeckCallsFilter()
     /// A recording plays on through a layout change, which rebuilds the view of its page.
     private var players: [String: ModemDeckRecordingPlayer] = [:]
+    /// The calls that were there when an open page was last looked at.
+    private var known: [ModemDeckRoute: Set<String>] = [:]
     /// Bumped when the user leaves this section, so its open swipe actions close while it is hidden.
     @Published var swipeResetRevision = 0
 
@@ -973,6 +976,12 @@ final class ModemDeckSectionNavigation: ObservableObject {
     func closeRecordings() {
         guard let index = path.lastIndex(of: .recordings) else { return }
         path.removeSubrange(index...)
+    }
+
+    /// Which of these calls are new to a page that is looked at: all of them when it opens, later those that came in. To
+    /// come back from a page over it, to turn the device or to narrow the list does not open it again.
+    func unknown(_ calls: Set<String>, on page: ModemDeckRoute) -> Set<String> {
+        calls.subtracting(known.updateValue(calls, forKey: page) ?? [])
     }
 
     func player(for recording: ModemDeckRecording, api: ModemDeckAPIClient) -> ModemDeckRecordingPlayer {

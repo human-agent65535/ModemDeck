@@ -105,7 +105,7 @@ struct ModemDeckRouteContent: View {
         case .call(let id):
             if let group = navigation?.callsFilter.group(of: id, in: calls) {
                 ModemDeckCallDetailView(
-                    group: group, controller: controller,
+                    route: route, group: group, controller: controller,
                     contact: contacts.contacts.modemDeckContact(id: group.latest.contactId, number: group.latest.remoteNumber),
                     showsBackButton: showsBackButton
                 )

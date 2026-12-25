@@ -706,6 +706,7 @@ async function fixtureWrite(request, response, pathname) {
       }
       calls.push(at('uat-missed-third', 2), at('uat-missed-second', 1),
         at('uat-called-back', -4, { direction: 'outgoing', missed: false, read: true, duration_seconds: 20 }), at('uat-missed-before', -6))
+      announceChange()
     }
     if (body.hiddenCall) {
       for (const call of [calls[0], recordings[0].call]) {

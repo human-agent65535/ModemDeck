@@ -66,6 +66,20 @@ struct ModemDeckRecording {
         navigation.closeSelection()
         precondition(navigation.path.isEmpty)
 
+        // Opening a page looks at every call on it, and staying at those that come in. Whatever covers the page or draws it
+        // anew does not open it again.
+        navigation.open(.call("m1"))
+        precondition(navigation.unknown(["m1", "other"], on: .call("m1")) == ["m1", "other"])
+        precondition(navigation.unknown(["m1", "other"], on: .call("m1")).isEmpty)
+        navigation.path.append(write)
+        navigation.path.removeLast()
+        precondition(navigation.unknown(["m1", "other"], on: .call("m1")).isEmpty, "a page over it was closed")
+        precondition(navigation.unknown(["m2", "m1", "other"], on: .call("m1")) == ["m2"], "one more came in")
+        navigation.open(.call("other"))
+        navigation.open(.call("m1"))
+        precondition(navigation.unknown(["m2", "m1", "other"], on: .call("m1")).contains("m1"), "opened once more")
+        navigation.closeSelection()
+
         // Only the recording in front plays. One with something over it waits where it was stopped.
         navigation.path = [.call("a"), .recording("a1")]
         play("a1")

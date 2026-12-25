@@ -1198,6 +1198,42 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertEqual(Set(left.compactMap { $0["id"] as? String }), ["uat-call-example", "uat-called-back", "uat-call-screened"])
     }
 
+    /// Opening missed calls has seen them. Marked as unread, they stay so while the page is open, whatever covers it or
+    /// narrows the list, until one more comes in.
+    func testMissedCallsMarkedAsUnreadStaySo() async throws {
+        let app = try await launch()
+        func unread() async throws -> Int {
+            let calls = (try await fixture("/__uat/state"))["calls"] as? [[String: Any]] ?? []
+            return calls.filter { $0["missed"] as? Bool == true && $0["read"] as? Bool == false }.count
+        }
+        func wait(for count: Int, _ message: String) async throws {
+            for _ in 0..<20 where try await unread() != count { try await Task.sleep(nanoseconds: 250_000_000) }
+            let now = try await unread()
+            XCTAssertEqual(now, count, message)
+        }
+        section(app, "calls").tap()
+        app.buttons["未接"].firstMatch.tap()
+        let missed = app.buttons["call-uat-call-missed"], more = app.buttons["detail-more-actions"].firstMatch
+        XCTAssertTrue(missed.waitForExistence(timeout: 5))
+        missed.tap()
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        try await wait(for: 0, "Opening it has seen it")
+        more.tap()
+        app.buttons["标为未读"].firstMatch.tap()
+        try await wait(for: 1, "Marked as unread")
+        contentButton(app, "短信").tap()
+        XCTAssertTrue(app.textViews["短信内容"].waitForExistence(timeout: 5))
+        backButton(app).tap()
+        XCTAssertTrue(contentButton(app, "短信").waitForExistence(timeout: 5))
+        if sideBySide(app) { app.buttons["全部"].firstMatch.tap() }
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        try await wait(for: 1, "Coming back to the page does not open it again")
+
+        _ = try await fixture("/__uat/configure", body: ["missedAgain": true])
+        try await wait(for: 0, "One more that comes in while the page is open has been seen")
+        capture("missed-again-while-open", app: app)
+    }
+
     /// A caller can hide the number. Such a call is listed like any other, but nothing offers to reach it.
     func testCallFromAHiddenNumberCannotBeReached() async throws {
         let app = try await launch(configuration: ["hiddenCall": true])
