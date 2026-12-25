@@ -825,6 +825,7 @@ export default {
     "sendAnotherMessage": "Tin nhắn này có thể đã được gửi đi. Nếu gửi thêm, người nhận có thể nhận được hai tin.",
     "writeAgain": "Sửa",
     "deleteUnsentTitle": "Xóa tin nhắn này?",
+    "draft": "Bản nháp:",
     "filter": "Bộ lọc đọc tin nhắn",
     "unread": "Chưa đọc",
     "read": "Đọc",

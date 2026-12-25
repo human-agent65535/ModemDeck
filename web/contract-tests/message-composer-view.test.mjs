@@ -130,6 +130,30 @@ test('a reply belongs to its conversation, and a message that arrives does not m
   assert.equal(c.input.value, 'B draft')
 })
 
+test('a reply that was only begun shows in the list once its conversation is left', async t => {
+  const c = await mountMessagesView(t)
+  await c.write('half a sent')
+  assert.equal(c.preview('A'), 'older', 'it is being written beside the list')
+  await c.open('B')
+  assert.match(c.preview('A'), /^Draft:\s*half a sent$/)
+  c.unmount(); await c.mount()
+  assert.match(c.preview('A'), /^Draft:\s*half a sent$/, 'after another page')
+
+  await c.open('A')
+  await c.write('  ')
+  await c.open('B')
+  assert.equal(c.preview('A'), 'older')
+})
+
+test('a message that was not delivered comes before a reply that was only begun', async t => {
+  const c = await mountMessagesView(t)
+  await c.send('on my way')
+  c.sends[0].reject(refused())
+  await c.write('half a sent')
+  await c.open('B')
+  assert.match(c.preview('A'), /^Not delivered\s*on my way$/)
+})
+
 test('an unfinished new message stays until it is sent or cancelled', async t => {
   resetFeedback(); t.after(resetFeedback)
   const c = await mountMessagesView(t)

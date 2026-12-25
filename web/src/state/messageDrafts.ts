@@ -1,4 +1,4 @@
-import { reactive, watch } from 'vue'
+import { reactive, shallowReactive, watch } from 'vue'
 import type { MessageComposeContext } from '../router/messageRoute'
 import { isAuthenticated } from './session'
 
@@ -22,7 +22,7 @@ export type Draft = {
 /**
  * Drafts belong to the session, not to the page showing them: leaving it must not lose the text.
  */
-export const threadDrafts = new Map<string, Draft>()
+export const threadDrafts = shallowReactive(new Map<string, Draft>())
 export const composeDrafts = new Map<string, Draft>()
 let nextID = 0
 

@@ -854,6 +854,7 @@ export default {
     sendAnotherMessage: 'This message may already have gone out. If you send another one, it may arrive twice.',
     writeAgain: 'Edit',
     deleteUnsentTitle: 'Delete this message?',
+    draft: 'Draft:',
     filter: 'Message read filter',
     unread: 'Unread',
     read: 'Read',

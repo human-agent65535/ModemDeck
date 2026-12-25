@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { MessageThread } from '../api/types'
+import { threadDrafts } from '../state/messageDrafts'
 import { lastOutgoing } from '../state/outgoingMessages'
 import type { LineTagLine } from '../utils/lineIdentity'
 import { formatRelativeDate } from '../utils/format'
@@ -44,7 +45,11 @@ const state = computed(() => {
   if (outgoing.value) return outgoing.value.state === 'sent' ? '' : outgoing.value.state
   return props.thread.last_delivery_status === 'failed' ? 'failed' : ''
 })
-const content = computed(() => outgoing.value?.input.content ?? props.thread.last_content)
+// What is being written in the open conversation stands beside the list already.
+const draft = computed(() =>
+  props.selected || state.value ? '' : threadDrafts.get(props.thread.key)?.text.trim() || ''
+)
+const content = computed(() => draft.value || (outgoing.value?.input.content ?? props.thread.last_content))
 const timestamp = computed(() => outgoing.value?.triedAt ?? props.thread.last_timestamp)
 </script>
 
@@ -86,7 +91,10 @@ const timestamp = computed(() => outgoing.value?.triedAt ?? props.thread.last_ti
         <span v-if="state" class="message-thread-state" :class="`is-${state}`">
           {{ t(`messages.${state}`) }}
         </span>
-        <small>{{ content || t('messages.noText') }}</small>
+        <small>
+          <template v-if="draft"><span class="message-thread-draft">{{ t('messages.draft') }}</span>{{ ' ' }}</template
+          >{{ content || t('messages.noText') }}
+        </small>
       </span>
     </span>
     <ListItemStatusRail
@@ -152,6 +160,11 @@ const timestamp = computed(() => outgoing.value?.triedAt ?? props.thread.last_ti
 
 .message-thread-state.is-failed {
   color: var(--danger);
+  font-weight: var(--weight-medium);
+}
+
+.message-thread-draft {
+  color: var(--accent-strong);
   font-weight: var(--weight-medium);
 }
 

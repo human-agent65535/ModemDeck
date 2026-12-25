@@ -8,7 +8,7 @@ import { i18n } from '../src/i18n/index.ts'
 import { messageThreadRoute } from '../src/router/messageRoute.ts'
 import { shutdownRuntimeEvents } from '../src/state/runtimeEvents.ts'
 import { loadThreads, resetWorkspaceState } from '../src/state/workspace.ts'
-import { findNodes, loadComponent, mountComponent } from './helpers/component-harness.mjs'
+import { findNodes, loadComponent, mountComponent, textOf } from './helpers/component-harness.mjs'
 
 const renderAllSlots = {
   inheritAttrs: false,
@@ -64,7 +64,7 @@ test('a message without text says so in the conversation and wherever it is prev
   })
   const notice = i18n.global.t('messages.noText')
   const shown = (view, tag) => findNodes(view.container, node => node.tag === tag)
-    .filter(node => node.text === notice).length
+    .filter(node => textOf(node) === notice).length
 
   await loadThreads(true)
   const messages = mountComponent(await loadComponent(source('views/MessagesView.vue'), {
