@@ -148,6 +148,25 @@ test('writing to the same person anew is not cut short by a message that went ou
   assert.equal(page.recipient, '+12025550189')
 })
 
+test('a new message to the same person that was only begun stays when the list has the last one', async t => {
+  const page = await mountMessagesView(t)
+  await page.press('New message')
+  await page.address('+12025550189')
+  await page.send('nice to meet you')
+  const { listThreads } = gateway
+  gateway.listThreads = async () => { throw new ApiError('gateway', 502, 'network') }
+  await complete(page.sends[0])
+  page.unmount()
+  await page.mount()
+  await page.press('New message')
+  await page.address('+12025550189')
+  await page.write('one more')
+  gateway.listThreads = listThreads
+  await refreshThreads(); await flushView()
+  assert.equal(page.recipient, '+12025550189')
+  assert.equal(page.input.value, 'one more')
+})
+
 test('a new message from another line starts a conversation of its own', async t => {
   const page = await mountMessagesView(t)
   const [, second] = bootstrapResource.data.lines

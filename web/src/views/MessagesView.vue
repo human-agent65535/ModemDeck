@@ -888,7 +888,8 @@ const stopShowing = showOutgoing({
   conversation: () =>
     route.name === (embedded.value ? 'dashboard' : 'messages') ? conversation.value : '',
   sent: thread => {
-    if (!composingNew.value) return
+    // One that was only begun stays, also to the same person.
+    if (!composingNew.value || !composer.sentTo.value) return
     composer.enterThread(thread.key)
     if (embedded.value) emit('sent', thread.key)
     else void router.replace(messageThreadRoute(thread.key, messageFilterQuery()))
