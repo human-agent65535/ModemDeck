@@ -37,6 +37,7 @@ import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
+import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import {
   deleteRecording,
@@ -71,7 +72,6 @@ import {
   recordingStatusLabel
 } from '../utils/format'
 import { lineTagLine } from '../utils/lineIdentity'
-import { userErrorMessage } from '../utils/errorMessage'
 
 const RECORDING_SEARCH_DEBOUNCE_MS = 250
 
@@ -83,7 +83,6 @@ const lineFilterKey = ref('all')
 const favoriteOnly = ref(route.query.favorite === '1')
 const deletingRecordingID = ref('')
 const favoritePendingCallID = ref('')
-const deleteError = ref('')
 const batchBusy = ref(false)
 const selection = useListSelection<RecordingEntry>(recording => recording.id)
 const selecting = selection.active
@@ -191,9 +190,8 @@ function setFavoriteFilter(value: boolean): void {
 async function toggleRecordingFavorite(recording: RecordingEntry): Promise<void> {
   if (favoritePendingCallID.value) return
   favoritePendingCallID.value = recording.call_id
-  deleteError.value = ''
   const favorite = !recording.favorite
-  try {
+  await attempt(`recording-favorite:${recording.id}`, t('common.favoriteFailed'), async () => {
     await setRecordingsFavorite([recording], favorite)
     if (!favorite && favoriteOnly.value && selectedID.value === recording.id) {
       await router.replace({
@@ -201,12 +199,8 @@ async function toggleRecordingFavorite(recording: RecordingEntry): Promise<void>
         query: { favorite: '1' }
       })
     }
-  } catch (error) {
-    deleteError.value =
-      userErrorMessage(error, t('common.favoriteFailed'))
-  } finally {
-    favoritePendingCallID.value = ''
-  }
+  })
+  favoritePendingCallID.value = ''
 }
 
 async function removeRecording(recording: RecordingEntry): Promise<void> {
@@ -220,18 +214,13 @@ async function removeRecording(recording: RecordingEntry): Promise<void> {
   })
   if (!confirmed) return
   deletingRecordingID.value = recording.id
-  deleteError.value = ''
-  try {
+  await attempt(`recording-delete:${recording.id}`, t('recordings.deleteFailed'), async () => {
     await deleteRecording(recording.call_id, recording.id)
     if (selectedID.value === recording.id) {
       await router.replace({ name: 'recordings' })
     }
-  } catch (error) {
-    deleteError.value =
-      userErrorMessage(error, t('recordings.deleteFailed'))
-  } finally {
-    deletingRecordingID.value = ''
-  }
+  })
+  deletingRecordingID.value = ''
 }
 
 async function batchDelete(): Promise<void> {
@@ -245,28 +234,22 @@ async function batchDelete(): Promise<void> {
   })
   if (!confirmed) return
   batchBusy.value = true
-  deleteError.value = ''
-  try {
+  await attempt('recordings-delete', t('recordings.deleteFailed'), async () => {
     const deleted = new Set(recordings.map(recording => recording.id))
     await deleteRecordings(recordings)
     if (deleted.has(selectedID.value)) {
       await router.replace({ name: 'recordings' })
     }
     selection.exit()
-  } catch (error) {
-    deleteError.value =
-      userErrorMessage(error, t('recordings.deleteFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+  })
+  batchBusy.value = false
 }
 
 async function batchSetFavorite(favorite: boolean): Promise<void> {
   const recordings = batchRecordings.value
   if (batchBusy.value || recordings.length === 0) return
   batchBusy.value = true
-  deleteError.value = ''
-  try {
+  await attempt('recordings-favorite', t('common.favoriteFailed'), async () => {
     await setRecordingsFavorite(recordings, favorite)
     if (!favorite && favoriteOnly.value) {
       if (recordings.some(recording => recording.id === selectedID.value)) {
@@ -277,12 +260,8 @@ async function batchSetFavorite(favorite: boolean): Promise<void> {
       }
       selection.clear()
     }
-  } catch (error) {
-    deleteError.value =
-      userErrorMessage(error, t('common.favoriteFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+  })
+  batchBusy.value = false
 }
 
 const recordingSearch = useDebouncedCallback((value: string) => {
@@ -397,9 +376,6 @@ onBeforeUnmount(() => {
           />
         </template>
       </CommunicationListToolbar>
-      <p v-if="deleteError" class="field-error recording-delete-error" role="alert">
-        {{ deleteError }}
-      </p>
 
       <LoadingSkeletonBoundary
         :loading="initialLoading || recordingCatalogState.status === 'loading'"
@@ -796,10 +772,6 @@ onBeforeUnmount(() => {
 
 .recording-call-link:hover {
   text-decoration: underline;
-}
-
-.recording-delete-error {
-  margin: 0 16px 8px;
 }
 
 

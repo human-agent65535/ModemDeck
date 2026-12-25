@@ -69,7 +69,7 @@ test('missed call filter preserves unread state until one call detail is opened'
   )
   assert.match(
     calls,
-    /async function acknowledgeMissedCall[\s\S]*?await markMissedCallRead\(call\)/
+    /function acknowledgeMissedCall\([\s\S]*?markMissedCallRead\(call\)/
   )
   assert.match(workspace, /gateway\.updateCalls\(read \? 'read' : 'unread', ids\)/)
   assert.match(workspace, /if \(selected\.has\(call\.id\) && call\.missed\) call\.read = read/)

@@ -54,8 +54,9 @@ import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
 import { useListSelection } from '../composables/useListSelection'
 import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
 import { messageThreadReference } from '../router/messageRoute'
+import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
-import { showSuccess } from '../state/feedback'
+import { showError, showSuccess, withdrawFeedback } from '../state/feedback'
 import { selectDeviceConfiguration } from '../state/deviceConfiguration'
 import { loadNetwork, networkState } from '../state/network'
 import { deleteConversations } from '../state/outgoingMessages'
@@ -117,7 +118,7 @@ import {
 } from '../utils/operatorNetwork'
 import { primaryPhone, primaryPhoneDestination } from '../utils/format'
 import { lineTagLine } from '../utils/lineIdentity'
-import { userErrorMessage } from '../utils/errorMessage'
+import { LocalizedError, userErrorMessage } from '../utils/errorMessage'
 
 const route = useRoute()
 const router = useRouter()
@@ -148,7 +149,6 @@ const messageUnavailable = computed(() => capabilityReason('message'))
 const contactEditorOpen = ref(false)
 const contactSaving = ref(false)
 const contactEditorError = ref('')
-const activityMutationError = ref('')
 const deletingActivityKey = ref('')
 const batchBusy = ref(false)
 const selection = useListSelection<CommunicationActivity>(activity => activity.key)
@@ -323,47 +323,36 @@ function activityIsUnread(activity: CommunicationActivity): boolean {
     : activity.call.missed && !activity.call.read
 }
 
-async function markActivityRead(activity: CommunicationActivity): Promise<void> {
-  activityMutationError.value = ''
-  if (activity.kind === 'message') {
-    const marked = await markThreadRead(activity.thread)
-    if (!marked) {
-      activityMutationError.value =
-        threadReadErrors[activity.thread.key] || t('runtime.requestFailed')
-    }
-    return
-  }
+/** What an action is about, under the same name as on the page of messages or of calls. */
+function aboutActivity(action: 'read' | 'delete', activity: CommunicationActivity): string {
+  return activity.kind === 'message'
+    ? `thread-${action}:${activity.thread.key}`
+    : `call-${action}:${activity.call.id}`
+}
 
-  try {
-    await markMissedCallRead(activity.call)
-  } catch (error) {
-    activityMutationError.value = t('calls.markReadFailed', {
-      error: failureMessage(error)
-    })
+async function markActivityRead(activity: CommunicationActivity): Promise<void> {
+  if (activity.kind === 'call') await markMissedCallRead(activity.call)
+  else if (!(await markThreadRead(activity.thread))) {
+    throw new LocalizedError(threadReadErrors[activity.thread.key])
   }
 }
 
 async function markActivityUnread(activity: CommunicationActivity): Promise<void> {
-  activityMutationError.value = ''
-  try {
-    if (selectionKey.value === activity.key) {
-      await router.replace({ name: 'dashboard' })
-    }
-    if (activity.kind === 'message') {
-      await markThreadsUnread([activity.thread])
-    } else {
-      await markMissedCallUnread(activity.call)
-    }
-  } catch (error) {
-    activityMutationError.value =
-      userErrorMessage(error, t('runtime.requestFailed'))
+  if (selectionKey.value === activity.key) {
+    await router.replace({ name: 'dashboard' })
+  }
+  if (activity.kind === 'message') {
+    await markThreadsUnread([activity.thread])
+  } else {
+    await markMissedCallUnread(activity.call)
   }
 }
 
-function toggleActivityRead(activity: CommunicationActivity): Promise<void> {
+function toggleActivityRead(activity: CommunicationActivity): Promise<boolean> {
+  const about = aboutActivity('read', activity)
   return activityIsUnread(activity)
-    ? markActivityRead(activity)
-    : markActivityUnread(activity)
+    ? attempt(about, t('common.markRead'), () => markActivityRead(activity))
+    : attempt(about, t('common.markUnread'), () => markActivityUnread(activity))
 }
 
 async function removeActivity(activity: CommunicationActivity): Promise<void> {
@@ -390,8 +379,8 @@ async function removeActivity(activity: CommunicationActivity): Promise<void> {
   if (!confirmed) return
 
   deletingActivityKey.value = activity.key
-  activityMutationError.value = ''
-  try {
+  const failure = activity.kind === 'message' ? t('messages.deleteFailed') : t('calls.deleteFailed')
+  await attempt(aboutActivity('delete', activity), failure, async () => {
     if (activity.kind === 'message') {
       await deleteConversations([activity.thread])
     } else {
@@ -401,14 +390,8 @@ async function removeActivity(activity: CommunicationActivity): Promise<void> {
     if (selectionKey.value === activity.key) {
       await router.replace({ name: 'dashboard' })
     }
-  } catch (error) {
-    activityMutationError.value = userErrorMessage(
-      error,
-      activity.kind === 'message' ? t('messages.deleteFailed') : t('calls.deleteFailed')
-    )
-  } finally {
-    deletingActivityKey.value = ''
-  }
+  })
+  deletingActivityKey.value = ''
 }
 
 async function batchSetRead(read: boolean): Promise<void> {
@@ -418,8 +401,7 @@ async function batchSetRead(read: boolean): Promise<void> {
   const calls = batchMissedCallActivities.value.map(activity => activity.call)
   if (threads.length === 0 && calls.length === 0) return
   batchBusy.value = true
-  activityMutationError.value = ''
-  try {
+  await attempt('activities-read', read ? t('common.markRead') : t('common.markUnread'), async () => {
     if (!read && selected.some(activity => activity.key === selectionKey.value)) {
       await router.replace({ name: 'dashboard' })
     }
@@ -427,20 +409,15 @@ async function batchSetRead(read: boolean): Promise<void> {
       read ? markThreadsRead(threads) : markThreadsUnread(threads),
       updateMissedCallsReadState(calls, read)
     ])
-  } catch (error) {
-    activityMutationError.value =
-      userErrorMessage(error, t('runtime.requestFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+  })
+  batchBusy.value = false
 }
 
 async function batchSetFavorite(favorite: boolean): Promise<void> {
   if (batchBusy.value || batchActivities.value.length === 0) return
   batchBusy.value = true
-  activityMutationError.value = ''
-  try {
-    await Promise.all([
+  await attempt('activities-favorite', t('common.favoriteFailed'), () =>
+    Promise.all([
       setThreadsFavorite(
         batchMessageActivities.value.map(activity => activity.thread),
         favorite
@@ -450,12 +427,8 @@ async function batchSetFavorite(favorite: boolean): Promise<void> {
         favorite
       )
     ])
-  } catch (error) {
-    activityMutationError.value =
-      userErrorMessage(error, t('common.favoriteFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+  )
+  batchBusy.value = false
 }
 
 async function batchDelete(): Promise<void> {
@@ -494,7 +467,6 @@ async function batchDelete(): Promise<void> {
   })
   if (!confirmed) return
   batchBusy.value = true
-  activityMutationError.value = ''
   try {
     const [threadResult, callResult] = await Promise.allSettled([
       deleteConversations(threads),
@@ -524,10 +496,12 @@ async function batchDelete(): Promise<void> {
     const partial =
       failures.length === 1 && threads.length > 0 && calls.length > 0
     if (failures.length) {
-      activityMutationError.value = [
+      showError([
         ...failures,
         ...(partial ? [t('dashboard.deleteOthersSucceeded')] : [])
-      ].join(t('common.listSeparator'))
+      ].join(t('common.listSeparator')), 'activities-delete')
+    } else {
+      withdrawFeedback('activities-delete')
     }
     const deletedKeys = new Set(
       selected
@@ -753,10 +727,6 @@ onMounted(() => {
           :title="t('dashboard.noActivities')"
         />
         <div v-else class="item-list dashboard-activity-list">
-        <div v-if="activityMutationError" class="dashboard-inline-error" role="alert">
-          <AlertCircle :size="15" />
-          <span>{{ activityMutationError }}</span>
-        </div>
         <LoadFailure v-if="activityErrors.length > 0" :forbidden="!activityRetryable" @retry="retryActivities">
           <div class="dashboard-inline-error" role="alert">
             <AlertCircle :size="15" />

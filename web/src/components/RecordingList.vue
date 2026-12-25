@@ -11,6 +11,7 @@ import {
   loadCallRecordings,
   recordingListState
 } from '../state/recording'
+import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import {
   formatBytes,
@@ -18,14 +19,12 @@ import {
   formatDateTime,
   recordingStatusLabel
 } from '../utils/format'
-import { userErrorMessage } from '../utils/errorMessage'
 
 const { t } = useI18n()
 const props = defineProps<{
   callId: string
 }>()
 const deletingID = ref('')
-const deleteError = ref('')
 
 const current = computed(() =>
   recordingListState.callID === props.callId
@@ -60,15 +59,10 @@ async function removeRecording(recordingID: string): Promise<void> {
   })
   if (!confirmed) return
   deletingID.value = recordingID
-  deleteError.value = ''
-  try {
-    await deleteRecording(props.callId, recordingID)
-  } catch (error) {
-    deleteError.value =
-      userErrorMessage(error, t('recordings.deleteFailed'))
-  } finally {
-    deletingID.value = ''
-  }
+  await attempt(`recording-delete:${recordingID}`, t('recordings.deleteFailed'), () =>
+    deleteRecording(props.callId, recordingID)
+  )
+  deletingID.value = ''
 }
 
 watch(
@@ -83,7 +77,7 @@ watch(
 <template>
   <!-- A call without recordings shows no empty Recordings block. -->
   <section
-    v-if="current.status !== 'ready' || current.data.length > 0 || deleteError"
+    v-if="current.status !== 'ready' || current.data.length > 0"
     class="recording-list"
     aria-labelledby="call-recordings-title"
   >
@@ -92,9 +86,6 @@ watch(
       <span v-if="current.status === 'ready'">{{ current.data.length }}</span>
     </header>
 
-    <p v-if="deleteError" class="recording-list__state recording-list__state--error">
-      {{ deleteError }}
-    </p>
     <LoadingSkeletonBoundary
       :loading="current.status === 'loading' || current.status === 'idle'"
     >

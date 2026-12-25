@@ -43,6 +43,7 @@ import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
 import { messageComposeRoute } from '../router/messageRoute'
+import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import { showSuccess } from '../state/feedback'
 import { openDialer } from '../state/ui'
@@ -80,9 +81,7 @@ const editing = ref<Contact | undefined>()
 const saving = ref(false)
 const editorError = ref('')
 const deleting = ref(false)
-const deleteError = ref('')
 const favoritePending = ref(false)
-const favoriteError = ref('')
 const batchBusy = ref(false)
 const selection = useListSelection<Contact>(contact => contact.id)
 const selecting = selection.active
@@ -182,18 +181,13 @@ async function remove(contact: Contact): Promise<void> {
   })
   if (!confirmed) return
   deleting.value = true
-  deleteError.value = ''
-  try {
+  await attempt(`contact-delete:${contact.id}`, t('contacts.deleteFailed'), async () => {
     await deleteContact(contact)
     if (selectedId.value === contact.id) {
       await router.replace({ name: 'contacts' })
     }
-  } catch (error) {
-    deleteError.value =
-      userErrorMessage(error, t('contacts.deleteFailed'))
-  } finally {
-    deleting.value = false
-  }
+  })
+  deleting.value = false
 }
 
 async function batchDelete(): Promise<void> {
@@ -207,37 +201,27 @@ async function batchDelete(): Promise<void> {
   })
   if (!confirmed) return
   batchBusy.value = true
-  deleteError.value = ''
-  try {
+  await attempt('contacts-delete', t('contacts.deleteFailed'), async () => {
     const deleted = new Set(contacts.map(contact => contact.id))
     await deleteContacts(contacts)
     if (deleted.has(selectedId.value)) {
       await router.replace({ name: 'contacts' })
     }
     selection.exit()
-  } catch (error) {
-    deleteError.value =
-      userErrorMessage(error, t('contacts.deleteFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+  })
+  batchBusy.value = false
 }
 
 async function toggleFavorite(contact: Contact): Promise<void> {
   if (favoritePending.value) return
   favoritePending.value = true
-  favoriteError.value = ''
-  try {
-    await saveContact(
+  await attempt(`contact-favorite:${contact.id}`, t('common.favoriteFailed'), () =>
+    saveContact(
       contactInputFromContact(contact, { favorite: !contact.favorite }),
       contact.id
     )
-  } catch (error) {
-    favoriteError.value =
-      userErrorMessage(error, t('contacts.favoriteSaveFailed'))
-  } finally {
-    favoritePending.value = false
-  }
+  )
+  favoritePending.value = false
 }
 
 function call(contact: Contact, number: string): void {
@@ -316,9 +300,6 @@ onMounted(() => {
           <SearchField v-model="search" :placeholder="t('common.search')" />
         </template>
       </CommunicationListToolbar>
-      <p v-if="deleteError" class="field-error contact-delete-error" role="alert">
-        {{ deleteError }}
-      </p>
 
       <LoadingSkeletonBoundary
         :loading="initialLoading || contactsResource.status === 'loading'"
@@ -523,7 +504,6 @@ onMounted(() => {
         </WorkspaceDetailHeader>
 
         <div class="contact-detail">
-          <p v-if="favoriteError" class="field-error" role="alert">{{ favoriteError }}</p>
           <section class="detail-section">
             <h3>{{ t('contacts.phoneNumbers') }}</h3>
             <div v-for="phone in selected.phones" :key="phone.id" class="phone-detail-row">
@@ -631,10 +611,6 @@ onMounted(() => {
 .contact-favorite-mark {
   flex: 0 0 auto;
   color: var(--favorite);
-}
-
-.contact-delete-error {
-  margin: 0 16px 8px;
 }
 
 </style>

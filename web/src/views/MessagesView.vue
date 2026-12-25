@@ -52,6 +52,7 @@ import {
   messageThreadRoute,
   type MessageComposeContext
 } from '../router/messageRoute'
+import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import {
   conversationOf,
@@ -118,7 +119,7 @@ import {
   canAcknowledgeMessageThread,
   messageViewportIsAtBottom
 } from './messages/messageReadVisibility'
-import { userErrorMessage } from '../utils/errorMessage'
+import { LocalizedError } from '../utils/errorMessage'
 import { smsLength } from '../utils/smsSegments'
 
 type MessageReadFilter = 'all' | 'unread' | 'read'
@@ -190,7 +191,6 @@ const draftLength = computed(() => smsLength(draft.value))
 const draftLengthVisible = computed(
   () => draftLength.value.segments > 1 || draftLength.value.units >= draftLength.value.limit - 40
 )
-const threadDeleteError = ref('')
 const deletingThreadKey = ref('')
 const messagesViewport = ref<HTMLElement | null>(null)
 const messagesEnd = ref<HTMLElement | null>(null)
@@ -667,10 +667,15 @@ async function markThreadUnreadInView(thread: MessageThread): Promise<void> {
   }
 }
 
-function toggleThreadRead(thread: MessageThread): Promise<boolean | void> {
-  if (!threadIsUnread(thread)) return markThreadUnreadInView(thread)
+function toggleThreadRead(thread: MessageThread): Promise<boolean> {
+  const about = `thread-read:${thread.key}`
+  if (!threadIsUnread(thread)) {
+    return attempt(about, t('common.markUnread'), () => markThreadUnreadInView(thread))
+  }
   keepInUnreadFilter(thread)
-  return markThreadRead(thread)
+  return attempt(about, t('common.markRead'), async () => {
+    if (!(await markThreadRead(thread))) throw new LocalizedError(threadReadErrors[thread.key])
+  })
 }
 
 function retryThreadRead(): void {
@@ -695,78 +700,59 @@ async function removeThread(thread: MessageThread): Promise<void> {
   })
   if (!confirmed) return
   deletingThreadKey.value = thread.key
-  threadDeleteError.value = ''
-  try {
+  await attempt(`thread-delete:${thread.key}`, t('messages.deleteFailed'), async () => {
     await deleteConversations([thread])
     if (selectedKey.value === thread.key) {
       if (embedded.value) emit('close')
       else await router.replace({ name: 'messages', query: messageFilterQuery() })
     }
-  } catch (error) {
-    threadDeleteError.value =
-      userErrorMessage(error, t('messages.deleteFailed'))
-  } finally {
-    deletingThreadKey.value = ''
-  }
+  })
+  deletingThreadKey.value = ''
 }
 
 async function toggleFavorite(thread: MessageThread): Promise<void> {
   if (favoritePendingKey.value) return
   favoritePendingKey.value = thread.key
-  threadDeleteError.value = ''
-  try {
-    await setThreadsFavorite([thread], !thread.favorite)
-  } catch (error) {
-    threadDeleteError.value =
-      userErrorMessage(error, t('messages.favoriteFailed'))
-  } finally {
-    favoritePendingKey.value = ''
-  }
+  await attempt(`thread-favorite:${thread.key}`, t('common.favoriteFailed'), () =>
+    setThreadsFavorite([thread], !thread.favorite)
+  )
+  favoritePendingKey.value = ''
 }
 
 async function batchSetRead(read: boolean): Promise<void> {
   if (batchBusy.value || batchThreads.value.length === 0) return
   batchBusy.value = true
-  threadDeleteError.value = ''
-  try {
-    if (read) await markThreadsRead(batchThreads.value)
-    else {
-      const insertedManualKeys: string[] = []
-      for (const thread of batchThreads.value) {
-        if (!manuallyUnreadThreadKeys.value.has(thread.key)) {
-          insertedManualKeys.push(thread.key)
-        }
-        manuallyUnreadThreadKeys.value.add(thread.key)
-      }
-      try {
-        await markThreadsUnread(batchThreads.value)
-      } catch (error) {
-        for (const key of insertedManualKeys) {
-          manuallyUnreadThreadKeys.value.delete(key)
-        }
-        throw error
-      }
+  await attempt('threads-read', read ? t('common.markRead') : t('common.markUnread'), async () => {
+    if (read) {
+      await markThreadsRead(batchThreads.value)
+      return
     }
-  } catch (error) {
-    threadDeleteError.value =
-      userErrorMessage(error, t('runtime.requestFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+    const insertedManualKeys: string[] = []
+    for (const thread of batchThreads.value) {
+      if (!manuallyUnreadThreadKeys.value.has(thread.key)) {
+        insertedManualKeys.push(thread.key)
+      }
+      manuallyUnreadThreadKeys.value.add(thread.key)
+    }
+    try {
+      await markThreadsUnread(batchThreads.value)
+    } catch (error) {
+      for (const key of insertedManualKeys) {
+        manuallyUnreadThreadKeys.value.delete(key)
+      }
+      throw error
+    }
+  })
+  batchBusy.value = false
 }
 
 async function batchSetFavorite(favorite: boolean): Promise<void> {
   if (batchBusy.value || batchThreads.value.length === 0) return
   batchBusy.value = true
-  threadDeleteError.value = ''
-  try {
-    await setThreadsFavorite(batchThreads.value, favorite)
-  } catch (error) {
-    threadDeleteError.value =
-      userErrorMessage(error, t('messages.favoriteFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+  await attempt('threads-favorite', t('common.favoriteFailed'), () =>
+    setThreadsFavorite(batchThreads.value, favorite)
+  )
+  batchBusy.value = false
 }
 
 async function batchDelete(): Promise<void> {
@@ -780,20 +766,15 @@ async function batchDelete(): Promise<void> {
   })
   if (!confirmed) return
   batchBusy.value = true
-  threadDeleteError.value = ''
-  try {
+  await attempt('threads-delete', t('messages.deleteFailed'), async () => {
     const deletedKeys = new Set(threads.map(thread => thread.key))
     await deleteConversations(threads)
     if (deletedKeys.has(selectedKey.value)) {
       await router.replace({ name: 'messages', query: messageFilterQuery() })
     }
     selection.exit()
-  } catch (error) {
-    threadDeleteError.value =
-      userErrorMessage(error, t('messages.deleteFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+  })
+  batchBusy.value = false
 }
 
 function toggleSelectionMode(): void {
@@ -1070,9 +1051,8 @@ onBeforeUnmount(() => {
           />
         </template>
       </CommunicationListToolbar>
-      <p v-if="threadDeleteError" class="field-error pane-error" role="alert">{{ threadDeleteError }}</p>
       <LoadFailure
-        v-else-if="threadsResource.status === 'ready' && threadsResource.error"
+        v-if="threadsResource.status === 'ready' && threadsResource.error"
         @retry="refreshThreads"
       >
         <p class="field-error pane-error" role="alert">{{ threadsResource.error }}</p>

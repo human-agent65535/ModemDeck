@@ -44,6 +44,7 @@ import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
 import { messageComposeRoute } from '../router/messageRoute'
+import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
 import { callState, requestActiveCallRefresh } from '../state/call'
 import {
@@ -82,7 +83,7 @@ import { callOutcomeLabel, formatCompletedDuration, formatDateTime } from '../ut
 import { isContactPhoneCandidate } from '../utils/communicationAddress'
 import { lineTagLine } from '../utils/lineIdentity'
 import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
-import { serverCodeMessage, userErrorMessage } from '../utils/errorMessage'
+import { serverCodeMessage } from '../utils/errorMessage'
 
 const props = withDefaults(
   defineProps<{
@@ -108,7 +109,6 @@ const lineFilterKey = ref('all')
 const favoriteOnly = ref(
   !props.embeddedCallId && route.query.favorite === '1'
 )
-const callMutationError = ref('')
 const deletingCallID = ref('')
 const favoritePendingCallID = ref('')
 const batchBusy = ref(false)
@@ -275,32 +275,21 @@ function selectCall(call: CallRecord): void {
     .then(() => acknowledgeSelectedMissedCall())
 }
 
-async function acknowledgeMissedCall(call: CallRecord): Promise<void> {
-  callMutationError.value = ''
-  try {
-    await markMissedCallRead(call)
-  } catch (error) {
-    callMutationError.value = t('calls.markReadFailed', {
-      error: userErrorMessage(error, t('runtime.requestFailed'))
-    })
-  }
+function acknowledgeMissedCall(call: CallRecord): Promise<boolean> {
+  return attempt(`call-read:${call.id}`, t('common.markRead'), () => markMissedCallRead(call))
 }
 
-async function markMissedCallUnreadInView(call: CallRecord): Promise<void> {
-  callMutationError.value = ''
+async function markMissedCallUnreadInView(call: CallRecord): Promise<boolean> {
   const alreadyManual = manuallyUnreadCallIDs.value.has(call.id)
   manuallyUnreadCallIDs.value.add(call.id)
-  try {
-    await markMissedCallUnread(call)
-  } catch (error) {
-    if (!alreadyManual) manuallyUnreadCallIDs.value.delete(call.id)
-    callMutationError.value = t('calls.markUnreadFailed', {
-      error: userErrorMessage(error, t('runtime.requestFailed'))
-    })
-  }
+  const marked = await attempt(`call-read:${call.id}`, t('common.markUnread'), () =>
+    markMissedCallUnread(call)
+  )
+  if (!marked && !alreadyManual) manuallyUnreadCallIDs.value.delete(call.id)
+  return marked
 }
 
-function toggleMissedCallRead(call: CallRecord): Promise<void> {
+function toggleMissedCallRead(call: CallRecord): Promise<boolean> {
   return call.read
     ? markMissedCallUnreadInView(call)
     : acknowledgeMissedCall(call)
@@ -309,19 +298,14 @@ function toggleMissedCallRead(call: CallRecord): Promise<void> {
 async function toggleCallFavorite(call: CallRecord): Promise<void> {
   if (favoritePendingCallID.value) return
   favoritePendingCallID.value = call.id
-  callMutationError.value = ''
   const favorite = !call.favorite
-  try {
+  await attempt(`call-favorite:${call.id}`, t('common.favoriteFailed'), async () => {
     await setCallsFavorite([call], favorite)
     if (!favorite && favoriteOnly.value && selectedId.value === call.id) {
       await router.replace({ name: 'calls', query: callFilterQuery() })
     }
-  } catch (error) {
-    callMutationError.value =
-      userErrorMessage(error, t('common.favoriteFailed'))
-  } finally {
-    favoritePendingCallID.value = ''
-  }
+  })
+  favoritePendingCallID.value = ''
 }
 
 async function removeCall(call: CallRecord): Promise<void> {
@@ -335,27 +319,21 @@ async function removeCall(call: CallRecord): Promise<void> {
   })
   if (!confirmed) return
   deletingCallID.value = call.id
-  callMutationError.value = ''
-  try {
+  await attempt(`call-delete:${call.id}`, t('calls.deleteFailed'), async () => {
     await deleteCall(call)
     forgetCallRecordings(call.id)
     if (selectedId.value === call.id) {
       if (embedded.value) emit('close')
       else await router.replace({ name: 'calls', query: callFilterQuery() })
     }
-  } catch (error) {
-    callMutationError.value =
-      userErrorMessage(error, t('calls.deleteFailed'))
-  } finally {
-    deletingCallID.value = ''
-  }
+  })
+  deletingCallID.value = ''
 }
 
 async function batchSetRead(read: boolean): Promise<void> {
   const calls = batchMissedCalls.value
   if (batchBusy.value || calls.length === 0) return
   batchBusy.value = true
-  callMutationError.value = ''
   const insertedManualIDs: string[] = []
   if (!read) {
     for (const call of calls) {
@@ -363,31 +341,19 @@ async function batchSetRead(read: boolean): Promise<void> {
       manuallyUnreadCallIDs.value.add(call.id)
     }
   }
-  try {
-    await updateMissedCallsReadState(calls, read)
-    if (read) {
-      for (const call of calls) manuallyUnreadCallIDs.value.delete(call.id)
-    }
-  } catch (error) {
-    for (const id of insertedManualIDs) manuallyUnreadCallIDs.value.delete(id)
-    callMutationError.value = read
-      ? t('calls.markReadFailed', {
-          error: userErrorMessage(error, t('runtime.requestFailed'))
-        })
-      : t('calls.markUnreadFailed', {
-          error: userErrorMessage(error, t('runtime.requestFailed'))
-        })
-  } finally {
-    batchBusy.value = false
-  }
+  const marked = await attempt('calls-read', read ? t('common.markRead') : t('common.markUnread'), () =>
+    updateMissedCallsReadState(calls, read)
+  )
+  const outdated = marked ? (read ? calls.map(call => call.id) : []) : insertedManualIDs
+  for (const id of outdated) manuallyUnreadCallIDs.value.delete(id)
+  batchBusy.value = false
 }
 
 async function batchSetFavorite(favorite: boolean): Promise<void> {
   const calls = batchCalls.value
   if (batchBusy.value || calls.length === 0) return
   batchBusy.value = true
-  callMutationError.value = ''
-  try {
+  await attempt('calls-favorite', t('common.favoriteFailed'), async () => {
     await setCallsFavorite(calls, favorite)
     if (!favorite && favoriteOnly.value) {
       if (calls.some(call => call.id === selectedId.value)) {
@@ -395,12 +361,8 @@ async function batchSetFavorite(favorite: boolean): Promise<void> {
       }
       selection.clear()
     }
-  } catch (error) {
-    callMutationError.value =
-      userErrorMessage(error, t('common.favoriteFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+  })
+  batchBusy.value = false
 }
 
 async function batchDelete(): Promise<void> {
@@ -416,8 +378,7 @@ async function batchDelete(): Promise<void> {
   })
   if (!confirmed) return
   batchBusy.value = true
-  callMutationError.value = ''
-  try {
+  await attempt('calls-delete', t('calls.deleteFailed'), async () => {
     const deleted = new Set(calls.map(call => call.id))
     await deleteCalls(calls)
     for (const call of calls) forgetCallRecordings(call.id)
@@ -425,12 +386,8 @@ async function batchDelete(): Promise<void> {
       await router.replace({ name: 'calls', query: callFilterQuery() })
     }
     selection.exit()
-  } catch (error) {
-    callMutationError.value =
-      userErrorMessage(error, t('calls.deleteFailed'))
-  } finally {
-    batchBusy.value = false
-  }
+  })
+  batchBusy.value = false
 }
 
 function callBack(call: CallRecord): void {
@@ -655,13 +612,6 @@ onBeforeUnmount(() => {
           {{ callState.syncError }}
         </div>
       </LoadFailure>
-      <div
-        v-if="callMutationError"
-        class="call-sync-status call-sync-status--error"
-        role="alert"
-      >
-        {{ callMutationError }}
-      </div>
 
       <LoadingSkeletonBoundary
         :loading="initialLoading || callsResource.status === 'loading'"
