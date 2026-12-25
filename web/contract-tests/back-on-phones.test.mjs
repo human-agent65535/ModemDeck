@@ -227,16 +227,19 @@ test('in a wide window Back goes back at once, whatever is open beside the page'
   assert.equal(app.at, '/')
 })
 
-test('in a wide window Back takes a question along, as a no', async t => {
-  const app = await openApp(t, { wide: true })
-  for (const path of ['/messages', '/messages/m_1']) await app.open(path)
-  const answers = []
-  void requestConfirmation({ title: 'Delete this conversation?' }).then(answer => answers.push(answer))
-  await settle()
-  await app.back()
-  assert.equal(app.at, '/messages')
-  assert.equal(confirmationState.request, null)
-  assert.deepEqual(answers, [false])
+test('in a wide window Back waits for the answer to an open question', async t => {
+  const app = await openApp(t, { wide: true, pages: { settings: Draft } })
+  t.after(() => { text.value = '' })
+  for (const path of ['/messages', '/calls', '/settings/users']) await app.open(path)
+  text.value = 'half a name'
+  for (const [answer, path] of [[false, '/settings/users'], [true, '/calls']]) {
+    // As with a double click.
+    for (let click = 0; click < 2; click += 1) await app.back()
+    answerConfirmation(answer)
+    await settle()
+    assert.equal(app.at, path)
+  }
+  assert.equal(text.value, '')
 })
 
 test('a dialog with something unsaved asks before Back closes it', async t => {
@@ -359,6 +362,18 @@ test('in a wide window a notification leaves the dialer and a call beside the pa
   await app.pressMessage('wide')
   assert.match(app.at, /^\/messages\/m_/)
   assert.deepEqual([uiState.dialerOpen, uiState.callMinimized], [true, false])
+})
+
+test('the notification of a message takes an open question along, as a no', async t => {
+  const app = await openNotified(t)
+  await app.open('/calls')
+  const answers = []
+  void requestConfirmation({ title: 'Delete this call?' }).then(answer => answers.push(answer))
+  await settle()
+  await app.pressMessage('during a question')
+  assert.match(app.at, /^\/messages\/m_/)
+  assert.equal(confirmationState.request, null)
+  assert.deepEqual(answers, [false])
 })
 
 test('whoever is asked about going back and presses a notification is asked about that instead', async t => {

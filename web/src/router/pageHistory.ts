@@ -1,5 +1,6 @@
 import { createWebHistory, type RouterHistory } from 'vue-router'
 import { presentedCallSession } from '../state/callTestRuntime'
+import { confirmationState } from '../state/confirmation'
 import { closeTopmostOverlay, overlayOpen } from '../state/overlay'
 import { closeDialer, minimizeCallSurface, panelsCoverPage, uiState } from '../state/ui'
 
@@ -14,7 +15,8 @@ function closeTopmost(): boolean {
 }
 
 /**
- * On a phone, going back first closes what lies over the page, and the page stays.
+ * On a phone, going back first closes what lies over the page, and the page stays. In any window it
+ * stays as long as a question is open, as with the questions of a browser itself.
  *
  * A browser tells of a step back when it has taken it. The router does not hear of this one, and the
  * history returns, just as the router itself undoes a step that a page has refused. Before the first
@@ -24,7 +26,7 @@ export function createPageHistory(): RouterHistory {
   const history = createWebHistory()
   const { listen } = history
   history.listen = callback => listen((to, from, info) => {
-    if (info.direction === 'back' && closeTopmost()) history.go(-info.delta, false)
+    if (info.direction === 'back' && (closeTopmost() || confirmationState.request)) history.go(-info.delta, false)
     else callback(to, from, info)
   })
   return history
