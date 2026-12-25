@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -121,5 +122,20 @@ func TestResetAdminPasswordWithoutAnAdministrator(t *testing.T) {
 	}
 	if output.Len() > 0 {
 		t.Fatalf("the command printed %q without changing anything", output.String())
+	}
+}
+
+func TestMistypedCommandDoesNotStartAServer(t *testing.T) {
+	const command = "reset-admin-pasword"
+	if os.Getenv("MODEMDECK_TEST_MAIN") != "" {
+		os.Args = []string{"modemdeck", command}
+		main()
+		return
+	}
+	run := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+	run.Env = append(os.Environ(), "MODEMDECK_TEST_MAIN=1", "MODEMDECK_DATABASE_PATH="+filepath.Join(t.TempDir(), "modemdeck.db"))
+	output, err := run.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), command) {
+		t.Fatalf("the server does not refuse %q (%v):\n%s", command, err, output)
 	}
 }

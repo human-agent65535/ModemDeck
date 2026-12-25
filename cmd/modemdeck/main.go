@@ -85,6 +85,10 @@ func main() {
 		"mark authentication cookies for the Cloudflare HTTPS client",
 	)
 	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "modemdeck: unknown command %q\n", flag.Arg(0))
+		os.Exit(2)
+	}
 
 	settingsSecrets, err := secretbox.OpenFile(*settingsKeyFile)
 	if err != nil {
