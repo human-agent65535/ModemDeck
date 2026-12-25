@@ -27,7 +27,9 @@ sudo ./install.sh
 
 默认安装使用发布镜像；从当前源码构建时使用 `sudo ./install.sh --git`，之后重跑也从源码构建，
 改回发布镜像用 `sudo ./install.sh --release`。
-安装完成后，在宿主机打开 `https://localhost:7577` 并创建管理员。
+安装完成后，在宿主机打开 `https://localhost:7577` 并创建管理员；要填的设置码在
+`secrets/setup-code` 里（用 `sudo cat secrets/setup-code` 看）。忘了管理员密码，在宿主机运行
+`sudo docker exec modemdeck-api modemdeck reset-admin-password`，会打印一个新密码。
 正式部署建议使用 [Releases](https://github.com/human-agent65535/ModemDeck/releases)
 中的稳定版本。advanced 模式、远程访问、Cloudflare Tunnel、证书和升级见
 [部署说明](deploy/README.md)。
@@ -242,7 +244,9 @@ build the current checkout. Later runs then build it too;
 When installation finishes, open `https://localhost:7577` on the host and
 create the administrator account. Quick Start asks for the one-time setup code
 that the installer wrote to `secrets/setup-code` (read it with
-`sudo cat secrets/setup-code`). For production, use a stable version from
+`sudo cat secrets/setup-code`). If the administrator password is lost, run
+`sudo docker exec modemdeck-api modemdeck reset-admin-password` on the host; it
+prints a new one. For production, use a stable version from
 [Releases](https://github.com/human-agent65535/ModemDeck/releases). Advanced
 mode, remote access, Cloudflare Tunnel, certificates, and upgrades are
 covered in the [deployment guide](deploy/README.md).

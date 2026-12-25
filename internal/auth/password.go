@@ -81,6 +81,25 @@ func hashPassword(password string, random io.Reader) (string, error) {
 	return encodePasswordHash(salt, key), nil
 }
 
+// newReadablePassword returns 80 random bits as characters that are hard to
+// confuse, in groups of four.
+func newReadablePassword(random io.Reader) (string, error) {
+	const characters = "abcdefghijkmnpqrstuvwxyz23456789"
+
+	value := make([]byte, 16)
+	if _, err := io.ReadFull(random, value); err != nil {
+		return "", err
+	}
+	var password strings.Builder
+	for index, part := range value {
+		if index > 0 && index%4 == 0 {
+			password.WriteByte('-')
+		}
+		password.WriteByte(characters[int(part)%len(characters)])
+	}
+	return password.String(), nil
+}
+
 func encodePasswordHash(salt, key []byte) string {
 	return fmt.Sprintf(
 		"$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",

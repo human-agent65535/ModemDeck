@@ -29,7 +29,19 @@ exists; if `MODEMDECK_SETUP_CODE_FILE` is unset or the file is missing or
 shorter than 16 characters, Quick Start is refused (`setup_code_not_configured`)
 until the installer is re-run. A deployment that already has an administrator
 does not need the file. Later visits use the normal login screen. Changing the administrator
-password under **Settings > System** revokes all existing login sessions.
+password under **Settings > Security** revokes all existing login sessions.
+
+If the administrator password is lost, run this on the host while ModemDeck is
+running:
+
+```sh
+sudo docker exec modemdeck-api modemdeck reset-admin-password
+```
+
+It prints a new password. As after any password change, all logins of that
+account end and its iPhones and iPads have to be paired again. Other accounts
+are not affected; the administrator resets their passwords under
+**Settings > Users**.
 
 `install.sh` creates `.env`, secrets, application data, and root-only installer
 state at runtime. They are machine-local and must not be committed.

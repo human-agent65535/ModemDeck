@@ -45,6 +45,13 @@ const hostAgentRequestTimeout = 15 * time.Second
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == resetAdminPasswordCommand {
+		if err := resetAdminPassword(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "modemdeck: "+err.Error())
+			os.Exit(1)
+		}
+		return
+	}
 	logBuffer := diagnostics.NewLogBuffer(diagnostics.DefaultLogCapacity)
 	logger := slog.New(logBuffer.Handler(slog.NewJSONHandler(os.Stdout, nil)))
 	secureCookiesDefault, err := environmentBool("MODEMDECK_SECURE_COOKIES", true)
@@ -57,7 +64,7 @@ func main() {
 		environmentOrDefault("MODEMDECK_LISTEN_ADDRESS", ":8080"),
 		"HTTP listen address",
 	)
-	databasePath := flag.String("database", database.DefaultPath, "ModemDeck SQLite database path")
+	databasePath := databasePathFlag(flag.CommandLine)
 	agentSocketPath := flag.String("agent-socket", environmentOrDefault("MODEMDECK_AGENT_SOCKET", "/run/modemdeck/agent.sock"), "ModemDeck host agent Unix socket")
 	settingsKeyFile := flag.String("settings-key-file", os.Getenv("MODEMDECK_SETTINGS_KEY_FILE"), "path to the 32-byte settings encryption key")
 	setupCodeFile := flag.String("setup-code-file", os.Getenv("MODEMDECK_SETUP_CODE_FILE"), "path to the one-time first administrator setup code")
@@ -501,6 +508,14 @@ func run(
 		runErr = errors.Join(runErr, err)
 	}
 	return runErr
+}
+
+func databasePathFlag(flags *flag.FlagSet) *string {
+	return flags.String(
+		"database",
+		environmentOrDefault("MODEMDECK_DATABASE_PATH", database.DefaultPath),
+		"ModemDeck SQLite database path",
+	)
 }
 
 func environmentOrDefault(name, fallback string) string {

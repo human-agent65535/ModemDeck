@@ -315,13 +315,39 @@ func (s *Service) ChangePassword(ctx context.Context, currentPassword, newPasswo
 	if !matches {
 		return newError(op, CodeInvalidCredentials, nil)
 	}
-	replacement, err := hashPassword(newPassword, s.random)
+	return s.replacePassword(ctx, op, credentials, newPassword)
+}
+
+// ResetAdminPassword replaces the password that the administrator forgot with a
+// random one. It has the same consequences as ChangePassword.
+func (s *Service) ResetAdminPassword(ctx context.Context) (username, password string, err error) {
+	const op = "reset admin password"
+
+	credentials, found, err := s.repository.UserCredentialsByID(ctx, InitialAdminUserID)
+	if err != nil {
+		return "", "", repositoryError(op, err)
+	}
+	if !found {
+		return "", "", newError(op, CodeNotConfigured, nil)
+	}
+	password, err = newReadablePassword(s.random)
+	if err != nil {
+		return "", "", newError(op, CodeRandomSource, err)
+	}
+	if err := s.replacePassword(ctx, op, credentials, password); err != nil {
+		return "", "", err
+	}
+	return credentials.Username, password, nil
+}
+
+func (s *Service) replacePassword(ctx context.Context, op string, credentials UserCredentials, password string) error {
+	replacement, err := hashPassword(password, s.random)
 	if err != nil {
 		return err
 	}
 	replaced, err := s.repository.ReplaceUserPasswordHashIfCurrentAndRevokeSessions(
 		ctx,
-		principal.UserID,
+		credentials.ID,
 		credentials.PasswordHash,
 		replacement,
 	)

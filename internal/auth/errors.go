@@ -10,6 +10,7 @@ const (
 	CodeRepositoryRequired       ErrorCode = "repository_required"
 	CodeUsernameInvalid          ErrorCode = "username_invalid"
 	CodeAlreadyConfigured        ErrorCode = "already_configured"
+	CodeNotConfigured            ErrorCode = "not_configured"
 	CodePasswordRequired         ErrorCode = "password_required"
 	CodePasswordTooShort         ErrorCode = "password_too_short"
 	CodePasswordTooLong          ErrorCode = "password_too_long"
@@ -67,6 +68,7 @@ var (
 	ErrRepositoryRequired       = &Error{Code: CodeRepositoryRequired}
 	ErrUsernameInvalid          = &Error{Code: CodeUsernameInvalid}
 	ErrAlreadyConfigured        = &Error{Code: CodeAlreadyConfigured}
+	ErrNotConfigured            = &Error{Code: CodeNotConfigured}
 	ErrPasswordRequired         = &Error{Code: CodePasswordRequired}
 	ErrPasswordTooShort         = &Error{Code: CodePasswordTooShort}
 	ErrPasswordTooLong          = &Error{Code: CodePasswordTooLong}
