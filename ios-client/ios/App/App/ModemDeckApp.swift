@@ -1919,9 +1919,9 @@ struct ModemDeckCollectionHeader<Actions: View>: View {
     }
 }
 
-/// The search drawer below the bar. A short scene opens the drawer only while searching,
-/// from the header's search button; the system's minimized toolbar search overflows the
-/// list column of a split view.
+/// The search drawer below the bar, in view as soon as a page opens. A short scene opens it only
+/// while searching, from the header's search button; the system's minimized toolbar search
+/// overflows the list column of a split view.
 private struct ModemDeckCollectionSearch: ViewModifier {
     @Binding var query: String
     let prompt: String
@@ -1937,7 +1937,7 @@ private struct ModemDeckCollectionSearch: ViewModifier {
                 .searchable(
                     text: $query,
                     isPresented: $presented,
-                    placement: .navigationBarDrawer(displayMode: minimized ? .always : .automatic),
+                    placement: .navigationBarDrawer(displayMode: .always),
                     prompt: prompt
                 )
                 .onChange(of: presented) { _, active in
