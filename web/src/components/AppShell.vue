@@ -24,7 +24,6 @@ import { callTestSession, initializeCallTestRuntime, shutdownCallTestRuntime } f
 import {
   callState,
   initializeCallRuntime,
-  occupiedLineIDs,
   shutdownCallRuntime
 } from '../state/call'
 import {
@@ -55,6 +54,7 @@ import { sessionState } from '../state/session'
 import {
   initializeApplicationVersionChecks
 } from '../state/staleAssetRecovery'
+import { overlayOpen } from '../state/overlay'
 import { openDialer, showCallSurface, uiState } from '../state/ui'
 import { messageComposeRoute } from '../router/messageRoute'
 import { useContactIndexRefresh } from '../composables/useContactIndexRefresh'
@@ -81,12 +81,12 @@ useContactIndexRefresh()
 const permanentDialer = ref(false)
 const nonModalDialer = ref(false)
 const mobileMoreOpen = ref(false)
-const occupiedLineCount = computed(() => occupiedLineIDs().size)
 const activeCallPresent = computed(() =>
   Boolean(callTestSession.value || callState.session)
 )
 // The mobile call sheet is modal; the tab bar and dial button would compete with it.
 const callSheetOpen = computed(() => activeCallPresent.value && !uiState.callMinimized)
+const callPillVisible = computed(() => activeCallPresent.value && uiState.callMinimized)
 const incomingCallRinging = computed(
   () =>
     callTestSession.value?.phase === 'ringing' ||
@@ -289,7 +289,8 @@ function onShellKeydown(event: KeyboardEvent): void {
     event.preventDefault()
     return
   }
-  if (editableTarget(event.target) || document.querySelector('[aria-modal="true"]')) return
+  // On a phone the dialer is a modal sheet of its own.
+  if (editableTarget(event.target) || overlayOpen.value || document.querySelector('[aria-modal="true"]')) return
   if (event.key === '?') {
     shortcutsOpen.value = true
   } else if (event.key.toLowerCase() === 'c' && !event.shiftKey && !capabilityReason('message')) {
@@ -550,12 +551,8 @@ onBeforeUnmount(() => {
             <BellOff v-else :size="19" />
           </button>
           <AudioSettingsMenu />
-          <ActiveCallPill
-            v-if="activeCallPresent && uiState.callMinimized"
-            :ringing="incomingCallRinging"
-          />
           <button
-            v-else
+            v-if="!callPillVisible"
             class="icon-button shell-dialer-toggle"
             type="button"
             :title="t('shell.openDialer')"
@@ -671,13 +668,6 @@ onBeforeUnmount(() => {
             aria-hidden="true"
           />
           <PhoneCall :size="23" />
-          <span
-            v-if="occupiedLineCount > 0"
-            class="mobile-nav__call-count"
-            aria-hidden="true"
-          >
-            {{ occupiedLineCount }}
-          </span>
         </span>
         <span class="mobile-nav__label">{{ t('shell.mobileCall') }}</span>
       </button>
@@ -716,31 +706,13 @@ onBeforeUnmount(() => {
     <DialerPanel :permanent="permanentDialer"
       :non-modal="nonModalDialer"
     />
+    <ActiveCallPill v-if="callPillVisible" :ringing="incomingCallRinging" />
   </div>
 </template>
 
 <style scoped>
 .mobile-nav__dial-icon {
   position: relative;
-}
-
-.mobile-nav__call-count {
-  position: absolute;
-  top: -7px;
-  right: -10px;
-  display: inline-flex;
-  min-width: 18px;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
-  padding: 0 4px;
-  color: var(--on-accent);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-strong);
-  line-height: 1;
-  background: var(--danger);
-  border: 2px solid var(--surface);
-  border-radius: var(--radius-sm);
 }
 
 @media (max-width: 640px) {

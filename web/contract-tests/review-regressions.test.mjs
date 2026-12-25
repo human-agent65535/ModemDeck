@@ -89,11 +89,11 @@ test('Escape is consumed by the inner selector and an already handled key never 
   listbox.onOptionKeydown(event, 0)
   assert.equal(listbox.open.value, false)
   assert.equal(event.stopped, true)
-  const parent = evaluate(functions('components/OverlayDialog.vue', ['onKeydown']), {
+  const parent = evaluate(functions('components/OverlayDialog.vue', ['onEscape']), {
     overlayID: 'dialog', overlayIsTopmost: () => true, props: { closeOnEscape: true },
     emit() { assert.fail('outer editor must remain open') }
   })
-  parent.onKeydown(event)
+  parent.onEscape(event)
   // Both select-style controls use this one behaviour.
   for (const file of ['LineSelector.vue', 'SelectControl.vue']) {
     assert.match(readFileSync(new URL('../src/components/' + file, import.meta.url), 'utf8'), /useListbox</)

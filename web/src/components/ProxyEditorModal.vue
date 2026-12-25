@@ -365,10 +365,6 @@ watch(
 }
 
 @media (max-width: 560px) {
-  .proxy-modal {
-    max-height: calc(100dvh - var(--mobile-nav-height) - 8px);
-  }
-
   .proxy-fields-row,
   .proxy-fields-row.is-even {
     grid-template-columns: minmax(0, 1fr);

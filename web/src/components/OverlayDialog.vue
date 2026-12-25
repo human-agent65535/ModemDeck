@@ -50,10 +50,9 @@ const surface = ref<HTMLElement | null>(null)
 let previousFocus: HTMLElement | null = null
 let registered = false
 
-function focusableElements(): HTMLElement[] {
-  if (!surface.value) return []
+function firstFocusable(parent: HTMLElement): HTMLElement | undefined {
   return Array.from(
-    surface.value.querySelectorAll<HTMLElement>(
+    parent.querySelectorAll<HTMLElement>(
       [
         'a[href]',
         'button:not([disabled])',
@@ -63,7 +62,7 @@ function focusableElements(): HTMLElement[] {
         '[tabindex]:not([tabindex="-1"])'
       ].join(', ')
     )
-  ).filter(element => !element.hidden && element.getClientRects().length > 0)
+  ).find(element => !element.hidden && element.getClientRects().length > 0)
 }
 
 function focusInitialControl(): void {
@@ -74,7 +73,7 @@ function focusInitialControl(): void {
   const target =
     requested ||
     surface.value.querySelector<HTMLElement>('[data-overlay-initial]') ||
-    focusableElements()[0] ||
+    firstFocusable(surface.value) ||
     surface.value
   target.focus()
 }
@@ -89,32 +88,11 @@ async function closeUnlessGuarded(): Promise<void> {
   emit('close')
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (!overlayIsTopmost(overlayID)) return
-  if (event.key === 'Escape' && props.closeOnEscape && !event.defaultPrevented) {
-    event.preventDefault()
-    event.stopPropagation()
-    void closeUnlessGuarded()
-    return
-  }
-  if (event.key !== 'Tab') return
-
-  const elements = focusableElements()
-  const first = elements[0]
-  const last = elements[elements.length - 1]
-  if (!first || !last) {
-    event.preventDefault()
-    surface.value?.focus()
-    return
-  }
-  const active = document.activeElement
-  if (event.shiftKey && (active === first || active === surface.value)) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && active === last) {
-    event.preventDefault()
-    first.focus()
-  }
+function onEscape(event: KeyboardEvent): void {
+  if (!props.closeOnEscape || event.defaultPrevented || !overlayIsTopmost(overlayID)) return
+  event.preventDefault()
+  event.stopPropagation()
+  void closeUnlessGuarded()
 }
 
 watch(
@@ -159,6 +137,7 @@ onBeforeUnmount(() => {
           `overlay-backdrop--${layer}`
         ]"
         role="presentation"
+        :inert="!overlayIsTopmost(overlayID)"
         @mousedown.self="closeOnBackdrop && requestClose()"
       >
         <section
@@ -170,12 +149,11 @@ onBeforeUnmount(() => {
             surfaceClass
           ]"
           :role="role"
-          aria-modal="true"
           :aria-label="label || undefined"
           :aria-labelledby="labelledby || undefined"
           :aria-describedby="describedby || undefined"
           tabindex="-1"
-          @keydown="onKeydown"
+          @keydown.esc="onEscape"
         >
           <slot />
         </section>
@@ -186,15 +164,22 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .overlay-backdrop {
+  --overlay-top: max(var(--space-5), var(--call-pill-room));
+
   position: fixed;
   z-index: var(--layer-dialog);
   inset: 0;
   display: grid;
-  padding: var(--space-5);
+  padding:
+    var(--overlay-top)
+    calc(var(--space-5) + var(--call-panel-room))
+    var(--space-5)
+    var(--space-5);
   overflow: hidden;
   place-items: center;
   background: var(--scrim);
   backdrop-filter: blur(1.5px);
+  transition: padding var(--motion-slow) var(--ease-emphasized);
 }
 
 .overlay-backdrop--critical {
@@ -202,8 +187,10 @@ onBeforeUnmount(() => {
 }
 
 .overlay-dialog {
+  display: flex;
   width: min(100%, var(--overlay-width));
-  max-height: calc(100dvh - (var(--space-5) * 2));
+  max-height: calc(100dvh - var(--overlay-top) - var(--space-5));
+  flex-direction: column;
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -259,7 +246,7 @@ onBeforeUnmount(() => {
 
   .overlay-dialog--responsive-sheet {
     width: 100%;
-    max-height: calc(100dvh - var(--mobile-nav-height));
+    max-height: calc(100dvh - var(--mobile-nav-height) - var(--call-pill-room));
     border-right: 0;
     border-bottom: 0;
     border-left: 0;
@@ -273,6 +260,7 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .overlay-backdrop,
   .overlay-enter-active,
   .overlay-leave-active,
   .overlay-enter-active .overlay-dialog,

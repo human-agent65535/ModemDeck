@@ -35,7 +35,7 @@ test('the shell offers a skip link, labelled landmarks, page titles and search s
   assert.match(field, /<kbd v-if="shortcut && !modelValue" class="search-field__shortcut" aria-hidden="true">/)
 })
 
-test('a minimized call stays visible in the header and live calls are not shown as errors', async () => {
+test('a minimized call stays visible at every width and live calls are not shown as errors', async () => {
   const [shell, pill, dialer, styles] = await Promise.all([
     source('../src/components/AppShell.vue'),
     source('../src/components/ActiveCallPill.vue'),
@@ -43,12 +43,14 @@ test('a minimized call stays visible in the header and live calls are not shown 
     source('../src/style.css')
   ])
 
-  assert.match(shell, /<ActiveCallPill\s*v-if="activeCallPresent && uiState\.callMinimized"\s*:ringing="incomingCallRinging"/)
+  assert.match(shell, /const callPillVisible = computed\(\(\) => activeCallPresent\.value && uiState\.callMinimized\)/)
+  assert.match(shell, /<ActiveCallPill\s*v-if="callPillVisible"\s*:ringing="incomingCallRinging"/)
   assert.match(pill, /@click="showCallSurface\(\)"/)
   assert.match(pill, /color: var\(--success\);/)
-  // The pill appears exactly where the dialer is not docked beside the content.
-  assert.match(styles, /\.shell-header \.shell-dialer-toggle,\s*\.shell-header \.active-call-pill \{\s*display: none;/)
-  assert.match(styles, /@media \(max-width: 1479px\) \{[\s\S]*?\.shell-header \.active-call-pill \{\s*display: inline-flex;/)
+  assert.doesNotMatch(pill + styles, /\.active-call-pill \{[^}]*display: none;/)
+  // The header leaves the pill its place: beside its buttons, or above them on a phone.
+  assert.match(styles, /:root:has\(\.active-call-pill\) \.shell-header \{\s*padding-right: calc\([^;]*--call-pill-width/)
+  assert.match(styles, /--shell-header-top: max\([^;]*var\(--call-pill-room\)\);/)
   assert.match(dialer, /\.dialer-active-calls--busy \{\s*color: var\(--success\);\s*background: var\(--success-soft\);/)
 })
 

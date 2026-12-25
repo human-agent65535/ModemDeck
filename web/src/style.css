@@ -165,10 +165,10 @@
   --layer-dialer-nonmodal: 65;
   --layer-popover: 80;
   --layer-drawer: 100;
-  /* Call drawer: above an ordinary drawer, below dialogs. */
-  --layer-call-drawer: 105;
   --layer-dialog: 120;
   --layer-critical: 180;
+  /* A call can be answered and ended whatever dialog is open. */
+  --layer-call: 200;
   --layer-feedback: 220;
   --motion-fast: 90ms;
   --motion-base: 160ms;
@@ -201,6 +201,12 @@
   --mobile-nav-height: calc(
     var(--mobile-nav-content-height) + env(safe-area-inset-bottom)
   );
+  --shell-header-inset: var(--space-6);
+  /* What a call keeps clear at the top for its pill, and of dialogs at the side for its panel. */
+  --call-pill-room: 0px;
+  --call-panel-room: 0px;
+  --call-pill-width: 240px;
+  --call-pill-height: 36px;
   color-scheme: light;
   font-family:
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
@@ -208,6 +214,10 @@
   color: var(--text);
   background: var(--background);
   font-synthesis: none;
+}
+
+:root:has(.active-call-pill) {
+  --call-pill-room: calc(var(--header-height) - var(--space-2));
 }
 
 /*
@@ -624,7 +634,7 @@ strong {
   min-width: 0;
   align-items: center;
   gap: 14px;
-  padding: 0 24px;
+  padding: 0 var(--shell-header-inset);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -662,8 +672,7 @@ strong {
   margin-left: auto;
 }
 
-.shell-header .shell-dialer-toggle,
-.shell-header .active-call-pill {
+.shell-header .shell-dialer-toggle {
   display: none;
 }
 
@@ -2429,19 +2438,8 @@ dd {
   background: var(--call-answer-strong);
 }
 
-.editor-dialog {
-  width: min(620px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
-  overflow: hidden;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow);
-}
-
 .editor-form {
   display: flex;
-  max-height: calc(100dvh - 94px);
   flex-direction: column;
   gap: 18px;
   padding: 18px;
@@ -3337,7 +3335,22 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
   display: none;
 }
 
+@media (min-width: 641px) {
+  :root:has(.active-call-pill) .shell-header {
+    padding-right: calc(var(--shell-header-inset) + var(--call-pill-width) + var(--space-2));
+  }
+
+  /* A dialog that would get narrower than 480px stays partly below the panel instead. */
+  :root:has(.dialer-panel--call) {
+    --call-panel-room: min(calc(420px + var(--space-5)), calc(100vw - 520px));
+  }
+}
+
 @media (min-width: 1480px) {
+  :root:has(.dialer-panel--call) {
+    --call-panel-room: var(--dialer-width);
+  }
+
   .route-stage {
     margin-right: var(--dialer-width);
   }
@@ -3351,19 +3364,18 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
     width: var(--dialer-width);
     overflow: hidden;
   }
-
-  .app-shell .dialer-host--permanent .dialer-panel--permanent {
-    height: calc(100dvh - var(--header-height));
-  }
-
 }
 
 /* Tablet and narrow desktop: the rail stays, two columns share the width and the header
    keeps every control by dropping secondary labels (each control keeps its accessible name). */
 @media (min-width: 641px) and (max-width: 1100px) {
+  :root {
+    --shell-header-inset: var(--space-4);
+    --call-pill-width: 200px;
+  }
+
   .shell-header {
     gap: var(--space-2);
-    padding: 0 var(--space-4);
   }
 
   .global-search {
@@ -3390,15 +3402,18 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
   .shell-header .shell-dialer-toggle {
     display: inline-grid;
   }
-
-  .shell-header .active-call-pill {
-    display: inline-flex;
-  }
 }
 
 @media (max-width: 640px) {
   :root {
     --detail-action-size: var(--touch-target);
+    --shell-header-inset: var(--space-3);
+    --shell-header-top: max(calc(var(--space-2) + env(safe-area-inset-top)), var(--call-pill-room));
+    --call-pill-height: 40px;
+  }
+
+  :root:has(.active-call-pill) {
+    --call-pill-room: calc(52px + env(safe-area-inset-top));
   }
 
   .pane-search {
@@ -3429,7 +3444,7 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
   .shell-header {
     min-height: calc(56px + env(safe-area-inset-top));
     gap: 10px;
-    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    padding: var(--shell-header-top) var(--shell-header-inset) var(--space-2);
   }
 
   .mobile-brand {
@@ -3455,8 +3470,7 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
   }
 
   .fixture-badge,
-  .shell-header .shell-dialer-toggle,
-  .shell-header .active-call-pill {
+  .shell-header .shell-dialer-toggle {
     display: none;
   }
 
