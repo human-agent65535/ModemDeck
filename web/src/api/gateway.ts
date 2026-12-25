@@ -80,6 +80,7 @@ import type {
   UpdateMemberInput,
   UpdateSystemSettingsInput,
   UpdateNetworkSelectionInput,
+  UnreadSummary,
   UpdateProxyInput,
   UpdateTLSSettingsInput,
   USSDCommandInput,
@@ -146,6 +147,7 @@ export interface ModemDeckGateway {
     handlers: RuntimeEventStreamHandlers,
     updateOperationID?: string
   ): () => void
+  getUnreadSummary(): Promise<UnreadSummary>
   markThreadRead(input: MessageReadThroughInput): Promise<void>
   updateMessageThreads(
     action: MessageThreadAction,

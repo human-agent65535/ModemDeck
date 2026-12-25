@@ -25,6 +25,7 @@ import type {
   SendMessageInput,
   TelegramUnit,
   TelegramUnitInput,
+  UnreadSummary,
   UpdateLineLabelInput
 } from '../api/types'
 import { ApiError } from '../api/types'
@@ -81,6 +82,7 @@ export const searchableContactIndex = computed(() =>
 const contactsByID = computed(() => new Map(contactIndexResource.data.map(contact => [contact.id, contact])))
 export const threadsResource = resource<MessageThread[]>([])
 export const callsResource = resource<CallRecord[]>([])
+export const unreadSummaryResource = resource<UnreadSummary | null>(null)
 export const devicesResource = resource<Device[]>([])
 export const telegramResource = resource<TelegramUnit[]>([])
 export const messageResources = reactive<Record<string, Resource<Message[]>>>({})
@@ -112,6 +114,7 @@ let bootstrapRefresh: Promise<BootstrapResponse | null> | undefined
 let devicesRefresh: Promise<Device[] | null> | undefined
 let callsRefreshRequest: Promise<CallRecord[] | null> | undefined
 let missedCallsReadRequest: Promise<void> | undefined
+let unreadSummaryRequests = 0
 const messageLoads = new Map<string, Promise<Message[] | null>>()
 const messageRefreshes = new Map<string, Promise<Message[] | null>>()
 const arrivalTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -879,9 +882,14 @@ export function markMissedCallsRead(): Promise<void> {
   return missedCallsReadRequest
 }
 
-/** Missed calls not yet seen, as counted by the dashboard and the attention snapshot. */
-export function unreadMissedCallCount(calls: readonly CallRecord[]): number {
-  return calls.filter(call => call.missed && !call.read).length
+export function refreshUnreadSummary(): Promise<UnreadSummary | null> {
+  const request = (unreadSummaryRequests += 1)
+  return refreshResource(
+    unreadSummaryResource,
+    () => gateway.getUnreadSummary(),
+    // It may have been counted before the change that the newer request is about.
+    () => request !== unreadSummaryRequests
+  )
 }
 
 export function callCanHaveReadState(call: CallRecord): boolean {
@@ -1215,18 +1223,19 @@ function commitPendingIncomingMessageArrivals(
 
 async function refreshResource<T>(
   target: Resource<T>,
-  loader: () => Promise<T>
+  loader: () => Promise<T>,
+  superseded: () => boolean = () => false
 ): Promise<T | null> {
   const generation = workspaceGeneration
   try {
     const data = await loader()
-    if (generation !== workspaceGeneration) return null
+    if (generation !== workspaceGeneration || superseded()) return null
     target.data = data
     target.status = 'ready'
     target.error = ''
     return data
   } catch (error) {
-    if (generation !== workspaceGeneration) return null
+    if (generation !== workspaceGeneration || superseded()) return null
     target.error = errorText(error)
     if (target.status === 'idle') target.status = 'error'
     return null
@@ -1235,9 +1244,11 @@ async function refreshResource<T>(
 
 export function resetWorkspaceState(): void {
   workspaceGeneration += 1
-  bootstrapResource.status = 'idle'
-  bootstrapResource.data = null
-  bootstrapResource.error = ''
+  for (const target of [bootstrapResource, unreadSummaryResource]) {
+    target.status = 'idle'
+    target.data = null
+    target.error = ''
+  }
   for (const target of [
     contactIndexResource,
     contactsResource,

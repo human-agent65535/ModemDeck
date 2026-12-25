@@ -1,12 +1,6 @@
 import { translate } from '../i18n'
 import { showFeedback } from './feedback'
-import {
-  callsResource,
-  refreshCalls,
-  refreshThreads,
-  threadsResource,
-  unreadMissedCallCount
-} from './workspace'
+import { refreshCalls, refreshThreads, refreshUnreadSummary, unreadSummaryResource } from './workspace'
 
 type VisibilityTarget = Pick<
   Document,
@@ -27,17 +21,8 @@ type ForegroundCommunicationOptions = {
 
 export function currentCommunicationAttention(): CommunicationAttentionSnapshot {
   return {
-    unreadMessages:
-      threadsResource.status === 'ready'
-        ? threadsResource.data.reduce(
-            (total, thread) => total + Math.max(0, thread.unread_count),
-            0
-          )
-        : undefined,
-    missedCalls:
-      callsResource.status === 'ready'
-        ? unreadMissedCallCount(callsResource.data)
-        : undefined
+    unreadMessages: unreadSummaryResource.data?.messages,
+    missedCalls: unreadSummaryResource.data?.missed_calls
   }
 }
 
@@ -81,7 +66,7 @@ export function initializeForegroundCommunicationRefresh(
   const snapshot = options.snapshot || currentCommunicationAttention
   const refresh =
     options.refresh ||
-    (() => Promise.all([refreshThreads(), refreshCalls()]))
+    (() => Promise.all([refreshUnreadSummary(), refreshThreads(), refreshCalls()]))
   const notify =
     options.notify ||
     (message => {

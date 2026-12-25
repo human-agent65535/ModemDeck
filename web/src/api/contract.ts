@@ -91,6 +91,7 @@ import type {
   UpdateMemberInput,
   UpdateSystemSettingsInput,
   UpdateNetworkSelectionInput,
+  UnreadSummary,
   UpdateProxyInput,
   UpdateTLSSettingsInput,
   UserAccount
@@ -722,6 +723,14 @@ export function callRecordPath(id: string): string {
   const callID = id.trim()
   if (!callID) throw new Error('call id 不能为空')
   return `${communicationPaths.calls}/${encodeURIComponent(callID)}`
+}
+
+export function parseUnreadSummary(value: unknown): UnreadSummary {
+  const source = objectValue(value, 'unread_summary')
+  return {
+    messages: requiredNonNegativeInteger(source, 'unread_summary', 'messages'),
+    missed_calls: requiredNonNegativeInteger(source, 'unread_summary', 'missed_calls')
+  }
 }
 
 export function missedCallReadPath(id: string): string {

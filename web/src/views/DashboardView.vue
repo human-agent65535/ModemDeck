@@ -98,13 +98,14 @@ import {
   refreshCalls,
   refreshContacts,
   refreshThreads,
+  refreshUnreadSummary,
   saveContact,
   setCallsFavorite,
   setThreadsFavorite,
   threadReadErrors,
   threadIsUnread,
   threadsResource,
-  unreadMissedCallCount,
+  unreadSummaryResource,
   updateMissedCallsReadState
 } from '../state/workspace'
 import {
@@ -161,14 +162,8 @@ useDurablePageRefresh(
   ]),
   { enabled: () => route.name === 'dashboard' }
 )
-const unreadMessages = computed(() =>
-  threadsResource.data.reduce(
-    (total, thread) =>
-      total + Math.max(thread.unread_count, thread.marked_unread ? 1 : 0),
-    0
-  )
-)
-const missedCalls = computed(() => unreadMissedCallCount(callsResource.data))
+const unreadMessages = computed(() => unreadSummaryResource.data?.messages ?? 0)
+const missedCalls = computed(() => unreadSummaryResource.data?.missed_calls ?? 0)
 // Communication metrics only: monthly traffic already has its own section below.
 const callsToday = computed(() => {
   const today = new Date().toDateString()
@@ -648,6 +643,7 @@ function retryActivities(): void {
 function loadDashboard(): void {
   void waitForInitialLoad([
     () => loadBootstrap(),
+    () => refreshUnreadSummary(),
     () => refreshCalls(),
     () => refreshThreads(),
     () => refreshContacts(),

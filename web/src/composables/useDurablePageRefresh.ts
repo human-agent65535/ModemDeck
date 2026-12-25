@@ -11,6 +11,8 @@ type DurablePageRefreshOptions = {
   documentTarget?: VisibilityTarget
   includeFirstWatermark?: boolean
   refreshOnForeground?: boolean
+  /** For what still shows while the page does not, such as the title of the tab. */
+  whileHidden?: boolean
   additionalSignals?: WatchSource<string | number>[]
 }
 
@@ -27,7 +29,7 @@ export function useDurablePageRefresh(
 
   const active = (): boolean =>
     options.enabled?.() !== false &&
-    (!documentTarget || documentTarget.visibilityState === 'visible')
+    (options.whileHidden || !documentTarget || documentTarget.visibilityState === 'visible')
 
   const request = (): Promise<void> => {
     if (stopped) return Promise.resolve()
