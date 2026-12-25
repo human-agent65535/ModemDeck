@@ -293,7 +293,6 @@ function openPasswordDialog(): void {
 }
 
 function closePasswordDialog(): void {
-  if (passwordResetting.value) return
   passwordDialogOpen.value = false
   resetPassword.value = ''
   passwordResetError.value = ''
@@ -745,6 +744,7 @@ onMounted(() => {
     size="small"
     :label="t('users.setPassword')"
     initial-focus='input[autocomplete="new-password"]'
+    :busy="passwordResetting"
     @close="closePasswordDialog"
   >
     <div class="user-password-dialog">

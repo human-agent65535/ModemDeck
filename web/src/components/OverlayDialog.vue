@@ -18,10 +18,10 @@ const props = withDefaults(
     placement?: 'center' | 'responsive-sheet'
     layer?: 'dialog' | 'critical'
     initialFocus?: string
-    closeOnBackdrop?: boolean
-    closeOnEscape?: boolean
     /** Something in it is not saved: whatever would close it asks first. */
     guardClose?: boolean
+    /** It is being saved: nothing closes it, nor leaves its page, before that is done. */
+    busy?: boolean
     surfaceClass?: string
     /** alertdialog for confirmations that interrupt the user's task. */
     role?: 'dialog' | 'alertdialog'
@@ -34,9 +34,8 @@ const props = withDefaults(
     placement: 'responsive-sheet',
     layer: 'dialog',
     initialFocus: '',
-    closeOnBackdrop: true,
-    closeOnEscape: true,
     guardClose: false,
+    busy: false,
     surfaceClass: '',
     role: 'dialog'
   }
@@ -97,7 +96,7 @@ function requestClose(): void {
 
 /** For Escape, a click beside the dialog, going back and a change of page alike. */
 async function close(): Promise<boolean> {
-  if (props.guardClose && !(await requestDiscardConfirmation())) return false
+  if (props.busy || (props.guardClose && !(await requestDiscardConfirmation()))) return false
   emit('close')
   return true
 }
@@ -105,7 +104,7 @@ async function close(): Promise<boolean> {
 useUnloadGuard(() => props.open && props.guardClose)
 
 function onEscape(event: KeyboardEvent): void {
-  if (!props.closeOnEscape || event.defaultPrevented || !overlayIsTopmost(overlayID)) return
+  if (event.defaultPrevented || !overlayIsTopmost(overlayID)) return
   event.preventDefault()
   event.stopPropagation()
   void close()
@@ -154,7 +153,7 @@ onBeforeUnmount(() => {
         ]"
         role="presentation"
         :inert="!overlayIsTopmost(overlayID)"
-        @mousedown.self="closeOnBackdrop && requestClose()"
+        @mousedown.self="requestClose"
       >
         <section
           ref="surface"

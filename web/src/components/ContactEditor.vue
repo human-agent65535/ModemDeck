@@ -147,6 +147,7 @@ function submit(): void {
     :label="contact ? t('contacts.edit') : t('contacts.new')"
     initial-focus='input[autocomplete="name"]'
     :guard-close="dirty"
+    :busy="saving"
     @close="emit('close')"
   >
     <header class="tool-header">
@@ -156,6 +157,7 @@ function submit(): void {
         type="button"
         :title="t('common.close')"
         :aria-label="t('common.close')"
+        :disabled="saving"
         @click="emit('close')"
       >
         <X :size="19" />
@@ -260,7 +262,7 @@ function submit(): void {
 
       <p v-if="error" class="field-error" role="alert">{{ error }}</p>
       <footer class="dialog-actions">
-        <button class="secondary-button" type="button" @click="emit('close')">
+        <button class="secondary-button" type="button" :disabled="saving" @click="emit('close')">
           {{ t('common.cancel') }}
         </button>
         <button class="primary-button" type="submit" :disabled="!valid || saving">

@@ -363,7 +363,8 @@ watch(
   }
 )
 
-// A page takes its dialogs with it. One in which something is not saved asks first.
+// A page takes its dialogs with it. One in which something is not saved asks first, and one that is
+// being saved keeps the page: there it shows whether that failed.
 onBeforeRouteUpdate((to, from) => to.fullPath === from.fullPath || closeOverlays())
 
 const retrying = ref(false)

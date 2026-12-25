@@ -8,7 +8,7 @@ import { answerConfirmation, confirmationState, requestConfirmation } from '../s
 import { registerOverlay, unregisterOverlay } from '../src/state/overlay.ts'
 import { closeDialer, minimizeCallSurface, openDialer, resetUIState, showCallSurface, uiState } from '../src/state/ui.ts'
 import { mountShell, settle } from './helpers/app-shell.mjs'
-import { loadComponent, mountComponent } from './helpers/component-harness.mjs'
+import { loadComponent, mountComponent, renderAllSlots, textOf } from './helpers/component-harness.mjs'
 
 // The history of a browser tab in which something else was open before. As in a browser, going
 // back takes effect a moment later, and what one listener starts goes on before the next is told.
@@ -51,6 +51,14 @@ function openTab(t) {
 const component = (name, components) => loadComponent(new URL(`../src/components/${name}.vue`, import.meta.url), {
   components, globals: { document: { activeElement: null } }
 })
+/** Writes into the first text field that `which` holds for. */
+async function write(app, which, text) {
+  const [field] = app.nodes(node => node.tag === 'input' && which(node))
+  field.value = text
+  field.dispatchEvent({ type: 'input', target: field })
+  await settle()
+}
+const isName = node => node.props.autocomplete === 'name'
 const OverlayDialog = await component('OverlayDialog')
 const ConfirmationDialog = await component('ConfirmationDialog', { './OverlayDialog.vue': OverlayDialog })
 
@@ -363,15 +371,10 @@ async function editContact(t, path, { open = openApp, ...options } = {}) {
   for (const step of [path].flat()) await app.open(step)
   editing.value = true
   await settle()
-  const field = () => app.nodes(node => node.tag === 'input' && node.props.autocomplete === 'name')[0]
   return Object.assign(app, {
-    async write(text) {
-      field().value = text
-      field().dispatchEvent({ type: 'input', target: field() })
-      await settle()
-    },
+    write: text => write(app, isName, text),
     /** What is written in the editor, as long as it is there. */
-    written: () => field()?.value,
+    written: () => app.nodes(isName)[0]?.value,
     /** Whether the browser asks before it closes the tab. */
     closingAsks() {
       let asks = false
@@ -426,4 +429,90 @@ test('the notification of a message asks before it leads away from a contact tha
   answerConfirmation(true)
   await settle()
   assert.match(app.at, /^\/messages\/m_/)
+})
+
+const form = (name, components = {}) => component(name, { './OverlayDialog.vue': OverlayDialog, ...components })
+const NumberActions = await form('ContactNumberActions', { './ContactEditor.vue': await form('ContactEditor') })
+const Users = await form('UserSettingsPanel', { './settings/SettingsMasterDetail.vue': await component('settings/SettingsMasterDetail') })
+const ProxyEditor = await form('ProxyEditorModal')
+const calls = { name: 'calls', path: '/calls', page: { setup: () => () => h(NumberActions, { number: '+12025550177' }) } }
+const saving = ref(false)
+/** Every dialog that saves something, and how it is opened and filled in. */
+const dialogsThatSave = {
+  'a new contact': { ...calls, request: 'createContact', async fill(app) {
+    await app.press('New contact')
+    await write(app, isName, 'Dad')
+  } },
+  'the number of a contact': { ...calls, request: 'updateContact', async fill(app) {
+    await app.press('Add to existing contact')
+    app.nodes(node => node.props.role === 'option')[0].props.onClick()
+  } },
+  'a password': { name: 'settings', path: '/settings/users', page: Users, request: 'setMemberPassword', async fill(app) {
+    app.byClass('user-row').at(-1).props.onClick()
+    await settle()
+    await app.press('Set password')
+    await write(app, node => node.props.autocomplete === 'new-password', 'long enough for a member')
+  } },
+  'a proxy': {
+    name: 'traffic', path: '/traffic',
+    page: { setup: () => () => h(ProxyEditor, { open: true, lines: [], initialLineId: 'line-1', busy: saving.value, onSave() { saving.value = true } }) },
+    fill: app => write(app, node => node.props.placeholder === '127.0.0.1', '10.0.0.8')
+  }
+}
+
+for (const [what, { name, path, page, request, fill }] of Object.entries(dialogsThatSave)) {
+  for (const wide of [false, true]) {
+    test(`nothing closes the dialog or asks while ${what} is being saved, ${wide ? 'in a wide window' : 'on a phone'}`, async t => {
+      const noAnswer = request && { [request]: () => new Promise(() => {}) }
+      const app = await openApp(t, { wide, pages: { [name]: page }, ...noAnswer })
+      t.after(() => { saving.value = false })
+      for (const step of ['/messages', path]) await app.open(step)
+      await fill(app)
+      await settle()
+      const { at } = app
+      const dialog = () => app.nodes(node => node.props.role === 'dialog')[0]
+      const inDialog = predicate => app.nodes(node => predicate(node) && dialog().contains(node))
+      inDialog(node => node.tag === 'form')[0].props.onSubmit({ preventDefault() {} })
+      await settle()
+
+      const ways = {
+        Escape: () => dialog().props.onKeydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} }),
+        'a click beside it': () => dialog().parent.props.onMousedown({ target: dialog().parent, currentTarget: dialog().parent }),
+        Back: () => app.back()
+      }
+      for (const [way, leave] of Object.entries(ways)) {
+        await leave()
+        await settle()
+        assert.equal(confirmationState.request, null, way)
+        assert.ok(dialog(), way)
+        assert.equal(app.at, at, way)
+      }
+      for (const label of ['Close', 'Cancel']) {
+        const [button] = inDialog(node => node.tag === 'button' && [textOf(node).trim(), node.props['aria-label']].includes(label))
+        assert.equal(button.props.disabled, true, label)
+      }
+    })
+  }
+}
+
+test('a contact that has been saved is shown on its page', async t => {
+  const Contacts = await loadComponent(new URL('../src/views/ContactsView.vue', import.meta.url), {
+    components: {
+      '../components/ContactEditor.vue': await form('ContactEditor'),
+      '../components/workspace/WorkspaceListHeader.vue': renderAllSlots,
+      '../components/workspace/WorkspaceMasterDetail.vue': renderAllSlots
+    }
+  })
+  const app = await openApp(t, {
+    pages: { contacts: Contacts },
+    createContact: async input => ({ ...input, id: 'c-1', revision: 1, phones: input.phones.map(phone => ({ ...phone, id: 'p-1' })) })
+  })
+  await app.open('/contacts')
+  await app.press('New contact')
+  await write(app, isName, 'Dad')
+  await write(app, node => node.props.type === 'tel', '+12025550177')
+  app.nodes(node => node.tag === 'form')[0].props.onSubmit({ preventDefault() {} })
+  await settle()
+  assert.equal(app.at, '/contacts/c-1')
+  assert.deepEqual(app.nodes(isName), [])
 })

@@ -184,7 +184,6 @@ function openEdit(proxy: ProxyInstance): void {
 }
 
 function closeEditor(): void {
-  if (networkState.busyID) return
   editorOpen.value = false
   editorProxy.value = undefined
 }

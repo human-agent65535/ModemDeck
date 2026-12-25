@@ -67,10 +67,6 @@ function resetForm(): void {
   initialForm.value = JSON.stringify(form)
 }
 
-function close(): void {
-  if (!props.busy) emit('close')
-}
-
 function submit(): void {
   const username = form.username.trim()
   const password = form.password
@@ -140,7 +136,8 @@ watch(
     :describedby="visibleError ? 'proxy-editor-error' : undefined"
     initial-focus='button[aria-haspopup="listbox"]:not([disabled])'
     :guard-close="dirty"
-    @close="close"
+    :busy="busy"
+    @close="emit('close')"
   >
     <div class="proxy-modal">
       <header>
@@ -151,7 +148,7 @@ watch(
           :title="t('common.close')"
           :aria-label="t('common.close')"
           :disabled="busy"
-          @click="close"
+          @click="emit('close')"
         >
           <X :size="19" />
         </button>
@@ -247,7 +244,7 @@ watch(
       </p>
 
       <footer>
-        <button class="secondary-button" type="button" :disabled="busy" @click="close">
+        <button class="secondary-button" type="button" :disabled="busy" @click="emit('close')">
           {{ t('common.cancel') }}
         </button>
         <button

@@ -90,8 +90,7 @@ test('Escape is consumed by the inner selector and an already handled key never 
   assert.equal(listbox.open.value, false)
   assert.equal(event.stopped, true)
   const parent = evaluate(functions('components/OverlayDialog.vue', ['onEscape']), {
-    overlayID: 'dialog', overlayIsTopmost: () => true, props: { closeOnEscape: true },
-    emit() { assert.fail('outer editor must remain open') }
+    overlayID: 'dialog', overlayIsTopmost: () => true, close() { assert.fail('outer editor must remain open') }
   })
   parent.onEscape(event)
   // Both select-style controls use this one behaviour.

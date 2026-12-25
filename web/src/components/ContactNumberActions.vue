@@ -102,13 +102,11 @@ watch(numberIsContactable, contactable => {
 }, { immediate: true })
 
 function closeCreate(): void {
-  if (saving.value) return
   createOpen.value = false
   error.value = ''
 }
 
 function closeAdd(): void {
-  if (saving.value) return
   addOpen.value = false
   search.value = ''
   selectedContactID.value = ''
@@ -250,6 +248,7 @@ async function addToContact(): Promise<void> {
     surface-class="quick-contact-dialog"
     :label="t('contacts.addExisting')"
     initial-focus='input[type="search"]'
+    :busy="saving"
     @close="closeAdd"
   >
     <div class="quick-contact-dialog">
