@@ -337,7 +337,7 @@ test('WebSocket pending frame capacity counts actual packets rather than worst-c
   assert.equal(t.recovered.length, 1)
 })
 
-test('PLC-only reception cannot clear the recovery budget without real shared-core output', () => {
+test('PLC-only reception cannot clear the recovery budget without real shared-core output', async () => {
   let cleared = 0
   const runtime = { stableSince: 0, lastSentAt: 2000, lastReceivedAt: 2000, sentFrames: 100, receivedFrames: 100,
     realOutputSamples: 0, lastRealRenderUs: 0, pendingWrites: [], recoveryAttempts: 4 }
@@ -353,7 +353,7 @@ test('PLC-only reception cannot clear the recovery budget without real shared-co
 
 const workletSource = readFileSync(new URL('../src/state/callAudio.worklet.ts', import.meta.url), 'utf8').replace(/^import .*\n/gm, '')
 const workletCode = ts.transpileModule(workletSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
-function worklet(rate = 48000, createCore = createAudioCore) {
+async function worklet(rate = 48000, createCore = createAudioCore) {
   let Processor
   const messages = []
   const context = vm.createContext({ URL, preparationMedia: undefined, logPreparation() {}, settlePreparationMedia() {}, sampleRate: rate, currentTime: 0, createAudioCore: createCore, Float32Array, Uint8Array, BigInt,
@@ -361,7 +361,8 @@ function worklet(rate = 48000, createCore = createAudioCore) {
     registerProcessor: (_name, value) => { Processor = value } })
   vm.runInContext(workletCode, context)
   const p = new Processor({ processorOptions: { wasmBinary } })
-  p.port.onmessage({ data: { type: 'activate', epoch: 1, nowUs: 0, contextTime: 0, sequence: 0 } })
+  await new Promise(resolve => setImmediate(resolve))
+  p.port.onmessage?.({ data: { type: 'activate', epoch: 1, nowUs: 0, contextTime: 0, sequence: 0 } })
   let frames = 0
   return { p, context, messages, rate,
     post(data) { p.port.onmessage({ data: { epoch: 1, ...data } }) },
@@ -390,8 +391,8 @@ function worklet(rate = 48000, createCore = createAudioCore) {
   }
 }
 
-function encodedTone(count) {
-  const m = createAudioCore({ wasmBinary, print() {}, printErr() {} })
+async function encodedTone(count) {
+  const m = await createAudioCore({ wasmBinary, print() {}, printErr() {} })
   const encoder = m._md_opus_encoder_create(48000, 1)
   const pcm = m._malloc(960 * 4), out = m._malloc(1275)
   const packets = []
@@ -404,9 +405,9 @@ function encodedTone(count) {
   m._md_opus_encoder_destroy(encoder); m._free(pcm); m._free(out)
   return packets
 }
-const tonePackets = encodedTone(1000)
-function replay(delay = () => 0, { wrap = false, quantum = 128, seconds = 12 } = {}) {
-  const w = worklet()
+const tonePackets = await encodedTone(1000)
+async function replay(delay = () => 0, { wrap = false, quantum = 128, seconds = 12 } = {}) {
+  const w = await worklet()
   let previousArrival = 0
   const events = tonePackets.slice(0, seconds * 50 - 25).map((payload, i) => {
     const batch = Math.floor(i / 5)
@@ -442,10 +443,10 @@ function replay(delay = () => 0, { wrap = false, quantum = 128, seconds = 12 } =
   return { stats, energy, tailMissing, tailConcealed: tailEnd - tailStart }
 }
 
-test('actual production worklet uses one real NetEq/Opus WASM at native48k with10ms remainder only', () => {
+test('actual production worklet uses one real NetEq/Opus WASM at native48k with10ms remainder only', async () => {
   const captureBlocks = [], encoderRates = []
-  const w = worklet(48000, options => {
-    const core = createAudioCore(options)
+  const w = await worklet(48000, async options => {
+    const core = await createAudioCore(options)
     const create = core._md_opus_encoder_create, encode = core._md_opus_encode_float
     core._md_opus_encoder_create = (rate, channels) => { encoderRates.push(rate); return create(rate, channels) }
     core._md_opus_encode_float = (encoder, input, frames, output, capacity) => {
@@ -488,10 +489,10 @@ test('actual production worklet uses one real NetEq/Opus WASM at native48k with1
   w.dispose()
 })
 
-test('actual receiver recovers after one41–150ms delay without permanent missing PCM or overflow', () => {
-  const baseline = replay()
+test('actual receiver recovers after one41–150ms delay without permanent missing PCM or overflow', async () => {
+  const baseline = await replay()
   for (const delay of [41, 60, 100, 150]) {
-    const result = replay(batch => batch === 4 ? delay : 0)
+    const result = await replay(batch => batch === 4 ? delay : 0)
     assert.ok(result.energy > baseline.energy * .9, `${delay}ms: useful tail audio remains continuous`)
     assert.equal(result.tailMissing, baseline.tailMissing)
     assert.ok(result.tailConcealed <= baseline.tailConcealed + 480, `${delay}ms: no persistent PLC in healthy tail`)
@@ -500,24 +501,24 @@ test('actual receiver recovers after one41–150ms delay without permanent missi
   }
 })
 
-test('actual receiver adapts alternating100ms and sustained phase changes; TCP stalls do not fail the transport', () => {
+test('actual receiver adapts alternating100ms and sustained phase changes; TCP stalls do not fail the transport', async () => {
   for (const delay of [b => b % 2 ? 100 : 0, b => b >= 4 ? 100 : 0,
     b => b >= 4 ? -20 : 0, b => b >= 4 ? -100 : 0, b => (b * 7919) % 101,
     b => b >= 4 && b < 9 ? 500 - (b - 4) * 100 : 0,
     b => b >= 4 && b < 19 ? 1500 - (b - 4) * 100 : 0]) {
-    const result = replay(delay)
+    const result = await replay(delay)
     assert.ok(result.energy > 1000, 'healthy tail resumes after the disturbance')
     assert.equal(result.stats.received, 575)
     assert.ok(result.stats.targetDelay >= 40 && result.stats.targetDelay <= 200)
   }
 })
 
-test('standard48k RTP wrap and sequence wrap preserve complete receiver output statistics', () => {
-  assert.deepEqual(replay(() => 0, { wrap: true }), replay())
+test('standard48k RTP wrap and sequence wrap preserve complete receiver output statistics', async () => {
+  assert.deepEqual(await replay(() => 0, { wrap: true }), await replay())
 })
 
-test('arrival before the latest render remains a real late packet; stale device epochs cannot insert', () => {
-  const w = worklet()
+test('arrival before the latest render remains a real late packet; stale device epochs cannot insert', async () => {
+  const w = await worklet()
   for (let i = 0; i < 40; i++) { w.render(); w.messages.splice(0).forEach(m => { if (m.type === 'encoded') w.post({ type: 'ack' }) }) }
   w.post({ type: 'packet', payload: tonePackets[0], sequence: 0, timestamp: 0, nowUs: 50000 })
   w.render()
@@ -530,22 +531,29 @@ test('arrival before the latest render remains a real late packet; stale device 
   w.dispose()
 })
 
-test('only resource exhaustion stops actual sender or ingress; bounded capacity is from the shared ABI', () => {
-  const w = worklet()
+test('an audio core that cannot start says so instead of leaving the call without sound', async () => {
+  const w = await worklet(48000, async () => { throw new Error('no memory for the audio core') })
+  assert.deepEqual(w.messages.map(message => message.type), ['error'])
+  assert.match(w.messages[0].message, /no memory for the audio core/)
+  assert.equal(w.messages[0].epoch, 0)
+})
+
+test('only resource exhaustion stops actual sender or ingress; bounded capacity is from the shared ABI', async () => {
+  const w = await worklet()
   for (let i = 0; i < 760; i++) w.render()
   assert.equal(w.messages.filter(m => m.type === 'encoded').length, 100)
   assert.ok(w.messages.some(m => m.type === 'error' && m.message.includes('backpressure')))
   w.dispose()
-  const r = worklet()
+  const r = await worklet()
   for (let seq = 0; seq < 201; seq++) r.post({ type: 'packet', payload: tonePackets[seq], sequence: seq, timestamp: seq * 320, nowUs: 0 })
   assert.equal(r.messages.filter(m => m.type === 'received').length, 200)
   assert.ok(r.messages.some(m => m.type === 'error' && m.message.includes('backpressure')))
   r.dispose()
 })
 
-test('shared receiver rejects non-negotiated stereo and40ms Opus before NetEq insertion', () => {
+test('shared receiver rejects non-negotiated stereo and40ms Opus before NetEq insertion', async () => {
   for (const [channels, frames] of [[2, 320], [1, 640]]) {
-    const w = worklet(), m = w.p.core
+    const w = await worklet(), m = w.p.core
     const encoder = m._md_opus_encoder_create(16000, channels)
     const input = m._malloc(frames * channels * 4), output = m._malloc(1275)
     m.HEAPF32.fill(.1, input >> 2, (input >> 2) + frames * channels)
@@ -561,8 +569,8 @@ test('shared receiver rejects non-negotiated stereo and40ms Opus before NetEq in
 })
 
 
-test('ringback uses the existing Worklet renderer and stops at active phase or early media', () => {
-  const w = worklet()
+test('ringback uses the existing Worklet renderer and stops at active phase or early media', async () => {
+  const w = await worklet()
   w.post({ type: 'ringback', enabled: true })
   const ringing = w.render()
   assert.ok(ringing.some(sample => Math.abs(sample) > .01))
@@ -590,8 +598,8 @@ test('outgoing readiness requires actual encoding, uplink acknowledgement, and r
   ctx.callMediaState.playbackBlocked=false;ctx.settlePreparationMedia();assert.equal(resolved,1)
 })
 
-test('hardware silence does not suppress local ringback', () => {
-  const w=worklet();w.post({type:'ringback',enabled:true})
+test('hardware silence does not suppress local ringback', async () => {
+  const w=await worklet();w.post({type:'ringback',enabled:true})
   w.post({type:'packet',payload:new Uint8Array([0xf8,0xff,0xfe]),sequence:0,timestamp:0,nowUs:0})
   for(let i=0;i<12;i++) w.render()
   assert.equal(w.p.earlyMedia,false)
@@ -615,8 +623,8 @@ test('ringing-out and active preserve prepared socket owner and update only rend
 })
 
 
-test('diagnostic capture meter follows real Worklet input and settles to silence', () => {
-  const w = worklet()
+test('diagnostic capture meter follows real Worklet input and settles to silence', async () => {
+  const w = await worklet()
   for (let i = 0; i < 80; i++) w.render(128, true)
   const voice = w.messages.filter(message => message.type === 'health').at(-1)
   assert.ok(voice.captureRMS > .20 && voice.captureRMS < .22)

@@ -102,8 +102,9 @@ not establish realtime deadlines, device acoustics or production call quality.
 
 The production build also executes the emitted Worklet ES module and its actual
 WASM in a scope without `self`, `location`, `URL`, `performance` or shared memory,
-matching the verified WebKit AudioWorklet globals. The synchronous official
-`wasmBinary` + `locateFile` entry initializes during processor setup; it performs
-no fetch or compilation in `process`. The separate browser page exercises the
+matching the verified WebKit AudioWorklet globals. The official `wasmBinary` +
+`locateFile` entry compiles during processor setup and hands the module over in a
+promise; until then the processor is not ready. It performs no fetch or compilation
+in `process`. The separate browser page exercises the
 same emitted assets with a real OfflineAudioContext. Neither offline check
 establishes realtime deadline or microphone acoustic performance.

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
-export const compilerImage = 'emscripten/emsdk:4.0.10@sha256:90b757eb11fa9a0e3ce4d2d9f76d932a56018e4accc37b5a28b2783751e60eb7'
+export const compilerImage = 'emscripten/emsdk:7.0.5@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1'
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 export async function sourceFingerprint(root) {
   const paths = ['third_party/audio/upstream.json', 'scripts/build-audio-core.mjs', 'scripts/audio-core/sources.mjs']

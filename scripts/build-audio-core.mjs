@@ -17,8 +17,7 @@ async function verify() {
     throw new Error('Audio sources/artifacts changed; run make audio-core and commit all three outputs')
   }
   const { default: createAudioCore } = await import(pathToFileURL(path.join(outputDirectory, 'audioCore.mjs')))
-  const core = createAudioCore({ wasmBinary: wasm })
-  if (core && typeof core.then === 'function') throw new Error('AudioWorklet requires synchronous initialized Wasm')
+  const core = await createAudioCore({ wasmBinary: wasm })
   if (core.HEAPU8.buffer.byteLength !== 33554432) throw new Error('Unexpected audio memory budget')
   if (typeof SharedArrayBuffer !== 'undefined' && core.HEAPU8.buffer instanceof SharedArrayBuffer) throw new Error('Audio core must work without cross-origin isolation')
   const receiver = core._md_neteq_create(16000)

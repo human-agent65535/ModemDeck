@@ -1,9 +1,9 @@
 {
   "schema": 2,
-  "compiler": "emscripten/emsdk:4.0.10@sha256:90b757eb11fa9a0e3ce4d2d9f76d932a56018e4accc37b5a28b2783751e60eb7",
-  "source_sha256": "8944e127e629ff8737bb0ac581e8f78a503e18c0e0233061847c8013081df7dc",
-  "wasm_sha256": "acef9c250a58f4202fa8a1c0a1a3215c208a71f74b3c8b4fc04a12d081a4db2e",
-  "glue_sha256": "798529c01f7dbab3b8d308a18d40e58ecdcb655d189ddcc9401c96cad1f20c3c",
+  "compiler": "emscripten/emsdk:7.0.5@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1",
+  "source_sha256": "7f2a7fdc0ad6d09f444c3af9ab267adcc8f5275177aa180c7c98cbbc4d162240",
+  "wasm_sha256": "681c40cfb7a91d54c75ed7c8cfc457954709fbb46561d8b4985ea67bba347640",
+  "glue_sha256": "22427a312daa0ab9e037555d5870e48c6c58407df8096bec7edaaca0a62ca1b7",
   "memory_bytes": 33554432,
   "threads": false
 }

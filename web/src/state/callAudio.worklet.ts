@@ -23,15 +23,15 @@ type AudioMessage = {
 // One rendering owner runs the real shared NetEq receiver and Opus encoder.
 // Only transport packets cross MessagePort; there is no second PCM jitter queue.
 class CallAudioProcessor extends AudioWorkletProcessor {
-  private readonly core: AudioCoreModule
+  private core!: AudioCoreModule
   private receiver = 0
   private encoder = 0
-  private readonly input: number
-  private readonly encoded: number
-  private readonly output: number
-  private readonly packet: number
-  private readonly stats: number
-  private readonly statsView: DataView
+  private input = 0
+  private encoded = 0
+  private output = 0
+  private packet = 0
+  private stats = 0
+  private statsView!: DataView
   private ringback = false
   private ringbackStart = 0
   private earlyMedia = false
@@ -50,10 +50,15 @@ class CallAudioProcessor extends AudioWorkletProcessor {
 
   constructor(options: AudioWorkletNodeOptions) {
     super()
-    // The supported synchronous wasmBinary entry compiles during setup. No
-    // fetch, compile, allocation of PCM blocks or decoder creation in process.
     if (sampleRate !== 48000) throw new Error('Call audio requires a 48 kHz AudioContext')
-    this.core = createAudioCore({ locateFile: name => name, wasmBinary: options.processorOptions.wasmBinary as ArrayBuffer, print() {}, printErr() {} })
+    // The module is compiled right here, but handed over in a promise. Until then nothing is active. No
+    // fetch, compile, allocation of PCM blocks or decoder creation in process.
+    createAudioCore({ locateFile: name => name, wasmBinary: options.processorOptions.wasmBinary as ArrayBuffer, print() {}, printErr() {} })
+      .then(core => this.start(core)).catch(error => this.fail(error))
+  }
+
+  private start(core: AudioCoreModule): void {
+    this.core = core
     this.input = this.core._malloc(960 * 4)
     this.encoded = this.core._malloc(1275)
     this.output = this.core._malloc(2048 * 4)

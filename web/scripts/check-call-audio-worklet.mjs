@@ -30,6 +30,7 @@ const module = new vm.SourceTextModule(asset.source, { context,
 await module.link(() => { throw new Error('Unexpected external production worklet import') })
 await module.evaluate()
 const processor = new Processor({ processorOptions: { wasmBinary } })
+await new Promise(resolve => setImmediate(resolve))
 assert.equal(messages[0]?.type, 'ready')
 assert.equal(messages[0].shared, false)
 processor.port.onmessage({ data: { type: 'activate', epoch: 1, nowUs: 0, contextTime: 0, sequence: 0 } })

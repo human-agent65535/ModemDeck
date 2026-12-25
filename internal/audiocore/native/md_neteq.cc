@@ -17,6 +17,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <utility>
 using namespace webrtc;
 class MonoOpusFactory : public AudioDecoderFactory {
 public:
@@ -148,7 +149,10 @@ extern "C" md_neteq *md_neteq_create(int rate) {
   if (rate != 8000 && rate != 16000 && rate != 48000)
     return nullptr;
   try {
-    LogMessage::LogToDebug(LS_NONE);
+    // Takes effect once in a process; later calls change nothing.
+    LoggingConfig silent;
+    silent.set_debug_severity(LS_NONE);
+    InitializeLogging(std::move(silent));
     return new md_neteq(rate);
   } catch (...) {
     return nullptr;

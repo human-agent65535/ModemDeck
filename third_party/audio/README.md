@@ -9,17 +9,18 @@ an auditable source distribution. Upstream algorithms are not patched.
 
 | Component | Official revision |
 | --- | --- |
-| WebRTC | `df21b0a5548fd4631d39fb723d16ead30144c4b2` |
-| Chromium third_party snapshot | `8a83e63525b495aa7f35648a3b4b676279deb864` |
-| Abseil | `7f008af1930f59d869a816795ac5d445e3628e4d` |
-| Opus | `55513e81d8f606bd75d0ff773d2144e5f2a732f5` |
+| WebRTC | `af168e84bf68c2224eb4646cb142d0552276cf8e` |
+| Chromium third_party snapshot | `25b02f67ef06630fe75ed7aac886333f3e48099e` |
+| Abseil | `a6a88630c7d0613aa8d4d8bd55455d1530326d40` |
+| Opus 1.6.1 | `22244de5a79bd1d6d623c32e72bf1954b56235be` |
 
 WebRTC files come from https://webrtc.googlesource.com/src/ at the recorded
-revision. Abseil and Opus come from the matching Chromium third_party snapshot,
-whose DEPS pins the revisions above. Nine Opus build-description files omitted
-by Chromium's source subset (`*_headers.mk`, `*_sources.mk`, `Makefile.am`)
-come from https://github.com/xiph/opus at that same Opus revision. The registered
-field-trials header is generated with the pinned upstream `field_trials.py`.
+revision, the head of the branch for Chrome 160. Abseil comes from the matching
+Chromium third_party snapshot. Opus comes from https://github.com/xiph/opus at the
+revision which that snapshot names: Chromium keeps only part of its sources, without
+the build description, and changes the text of an assertion and the AVX2 code, which
+is not built here. The registered field-trials header is generated with the pinned
+upstream `field_trials.py`.
 
 `internal/audiocore/native/sources.cmake` lists the compiled WebRTC units; CMake
 adds the upstream stdlib task-queue factory and implementation. No mock DSP,

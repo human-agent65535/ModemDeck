@@ -1,7 +1,7 @@
 SHELL := /bin/sh
 
 GO_IMAGE ?= golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
-ROOT_TOOLCHAIN_IMAGE ?= modemdeck-root-toolchain:go1.27.5-neteq-df21b0a
+ROOT_TOOLCHAIN_IMAGE ?= modemdeck-root-toolchain:go1.27.5-neteq-af168e8
 ROOT_TOOLCHAIN_TARGET ?= go-toolchain
 NODE_IMAGE ?= node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
