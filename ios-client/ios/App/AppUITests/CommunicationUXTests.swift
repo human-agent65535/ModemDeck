@@ -883,6 +883,19 @@ final class CommunicationUXTests: XCTestCase {
         capture("notices-pushed-beside-list", app: app)
     }
 
+    func testShortConversationStartsAtTheTopDuringACall() async throws {
+        let app = try await launch(callSurface: true)
+        XCTAssertTrue(app.buttons["call-collapse"].waitForExistence(timeout: 12))
+        app.buttons["call-collapse"].tap()
+        XCTAssertTrue(app.buttons["call-restore"].waitForExistence(timeout: 4))
+        section(app, "messages").tap()
+        app.buttons["message-uat-line-a:UAT-SERVICE"].tap()
+        let only = app.staticTexts["未绑定发送方 UAT 消息。"]
+        XCTAssertTrue(only.waitForExistence(timeout: 5))
+        XCTAssertLessThan(only.frame.minY, app.navigationBars.firstMatch.frame.maxY + 100, "The message floats in the page")
+        capture("short-conversation-during-call", app: app)
+    }
+
     func testContactBatchDeleteKeepsItsOriginalSelection() async throws {
         let app = try await launch(configuration: ["secondContact": true, "contactDeleteDelayMS": 8000])
         section(app, "contacts").tap()
@@ -1064,7 +1077,7 @@ final class CommunicationUXTests: XCTestCase {
         let latest = app.staticTexts["第 3 条未读 UAT 消息。"]
         XCTAssertTrue(latest.waitForExistence(timeout: 5))
         XCTAssertTrue(latest.isHittable, "A read conversation must initially show its latest message")
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if sideBySide(app) {
             section(app, "home").tap()
             section(app, "messages").tap()
         } else {
@@ -1075,7 +1088,7 @@ final class CommunicationUXTests: XCTestCase {
         _ = try await fixture("/__uat/configure", body: ["messageReadDelayMS": 4000])
         let state = try await fixture("/__uat/state")
         let before = state["messageReadsCompleted"] as? Int ?? 0
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if sideBySide(app) {
             section(app, "home").tap()
             section(app, "messages").tap()
         } else {
