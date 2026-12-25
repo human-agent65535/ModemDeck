@@ -2840,10 +2840,20 @@ private struct ModemDeckDraftWriter: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {}
 
     private static func field(beside view: UIView) -> UITextView? {
-        func field(in view: UIView) -> UITextView? {
-            view as? UITextView ?? view.subviews.lazy.compactMap(field).first
+        var ancestor = view.superview
+        while let current = ancestor {
+            if let field = field(in: current) { return field }
+            ancestor = current.superview
         }
-        return sequence(first: view, next: \.superview).lazy.compactMap(field).first
+        return nil
+    }
+
+    private static func field(in view: UIView) -> UITextView? {
+        if let field = view as? UITextView { return field }
+        for subview in view.subviews {
+            if let field = field(in: subview) { return field }
+        }
+        return nil
     }
 }
 

@@ -901,6 +901,8 @@ final class CommunicationUXTests: XCTestCase {
     /// what was sent does not stay in it, as the next message would then start with it.
     func testComposerFollowsTheAppAfterTheChineseKeyboardConfirmsLetters() async throws {
         let app = try await launch(configuration: ["bouncedReply": true], arguments: ["-AppleLanguages", "(zh-Hans)"])
+        defer { XCUIDevice.shared.orientation = .portrait }
+        if UIDevice.current.userInterfaceIdiom == .pad { await rotate(app, to: .landscapeLeft) }
         section(app, "messages").tap()
         app.buttons["message-\(threadID)"].tap()
         let empty = app.textFields["短信内容"]
@@ -911,13 +913,21 @@ final class CommunicationUXTests: XCTestCase {
             if confirm { app.keyboards.buttons["确认"].tap() }
         }
         // Sent before they are confirmed, the letters must leave the keyboard as well.
+        var letters: [TimeInterval] = [], sends: [TimeInterval] = []
         for (word, confirm) in [("wifi", true), ("vpn", true), ("ok", true), ("wo", false), ("sim", true)] {
+            let typing = Date()
             type(word, confirm: confirm)
+            letters.append(Date().timeIntervalSince(typing) / Double(word.count + (confirm ? 1 : 0)))
+            let sending = Date(), bubble = app.staticTexts[word]
             app.buttons["发送"].tap()
-            XCTAssertTrue(app.staticTexts[word].waitForExistence(timeout: 5), word)
-            XCTAssertTrue(empty.waitForExistence(timeout: 3), "\(word) stays in the field")
+            // `waitForExistence` looks only once a second.
+            while !(bubble.exists && empty.exists), Date().timeIntervalSince(sending) < 8 {}
+            sends.append(Date().timeIntervalSince(sending))
+            XCTAssertTrue(bubble.exists, word)
+            XCTAssertTrue(empty.exists, "\(word) stays in the field")
             XCTAssertTrue(app.keyboards.firstMatch.exists)
         }
+        XCTAssertLessThan(sends.min()!, letters.min()! + 1, "Sending holds up the app")
         capture("chinese-keyboard-sent", app: app)
 
         // A message that did not go out is taken back before what is typed.
