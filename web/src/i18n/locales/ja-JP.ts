@@ -907,6 +907,8 @@ export default {
     "messageContact": "メッセージ {name}",
     "callBack": "折り返し電話する",
     "message": "メッセージ",
+    "messageReceived": "メッセージを受信",
+    "messageSent": "メッセージを送信",
     "callDetails": "通話詳細",
     "direction": "方向",
     "missedCall": "不在着信",

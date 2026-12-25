@@ -40,8 +40,11 @@ const activities = computed(() => {
 })
 
 function title(activity: CommunicationActivity): string {
-  if (activity.kind === 'message') return t('dashboard.message')
-  return callOutcomeLabel(activity.call)
+  if (activity.kind !== 'message') return callOutcomeLabel(activity.call)
+  const { last_type: type, last_delivery_status: status } = activity.thread
+  if (type === 1) return t('dashboard.messageReceived')
+  if (type !== 2) return t('shell.messages')
+  return [t('dashboard.messageSent'), status === 'failed' && t('messages.failed')].filter(Boolean).join(' · ')
 }
 
 function detail(activity: CommunicationActivity): string {

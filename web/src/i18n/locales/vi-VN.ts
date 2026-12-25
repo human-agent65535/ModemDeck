@@ -907,6 +907,8 @@ export default {
     "messageContact": "Tin nhắn {name}",
     "callBack": "Gọi lại",
     "message": "Tin nhắn",
+    "messageReceived": "Đã nhận tin nhắn",
+    "messageSent": "Đã gửi tin nhắn",
     "callDetails": "Chi tiết cuộc gọi",
     "direction": "Hướng",
     "missedCall": "Cuộc gọi nhỡ",

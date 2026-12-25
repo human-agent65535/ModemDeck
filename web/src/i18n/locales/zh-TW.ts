@@ -921,6 +921,8 @@ export default {
     messageContact: '給 {name} 發簡訊',
     callBack: '回撥',
     message: '發簡訊',
+    messageReceived: '收到簡訊',
+    messageSent: '發出簡訊',
     callDetails: '通話詳情',
     direction: '方向',
     missedCall: '未接來電',

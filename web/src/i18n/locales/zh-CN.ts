@@ -921,6 +921,8 @@ export default {
     messageContact: '给 {name} 发短信',
     callBack: '回拨',
     message: '发短信',
+    messageReceived: '收到短信',
+    messageSent: '发出短信',
     callDetails: '通话详情',
     direction: '方向',
     missedCall: '未接来电',
