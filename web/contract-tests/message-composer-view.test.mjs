@@ -5,7 +5,7 @@ import { ApiError } from '../src/api/types.ts'
 import { messageComposeRoute, messageThreadRoute } from '../src/router/messageRoute.ts'
 import { gateway } from '../src/api/client.ts'
 import { feedbackState, resetFeedback } from '../src/state/feedback.ts'
-import { bootstrapResource, refreshThreads, refreshMessages } from '../src/state/workspace.ts'
+import { bootstrapResource, refreshMessages, refreshMessageWorkspace, refreshThreads } from '../src/state/workspace.ts'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
 
 const refused = () => new ApiError('network rejected', 422, 'network_rejected')
@@ -35,15 +35,19 @@ test('a thread refresh preserves its reading position and does not reopen the co
   assert.equal(c.viewport.scrollTop, 1000)
 })
 
+/** As in a browser, nothing scrolls past its end, also when there is less to scroll than before. */
+function boundScrolling(viewport) {
+  let position = 0
+  Object.defineProperty(viewport, 'scrollTop', {
+    get: () => position = Math.min(position, viewport.scrollHeight - viewport.clientHeight),
+    set: value => { position = value }
+  })
+}
+
 test('the last message stays in sight while the room for the messages shrinks, unless older ones are read', async t => {
   const c = await mountMessagesView(t)
   const { viewport } = c
-  let position = 0
-  // Nothing scrolls past its end.
-  Object.defineProperty(viewport, 'scrollTop', {
-    get: () => position,
-    set: value => { position = Math.min(value, viewport.scrollHeight - viewport.clientHeight) }
-  })
+  boundScrolling(viewport)
   viewport.scrollTop = viewport.scrollHeight
   c.state.onMessagesScroll()
   assert.equal(viewport.scrollTop, 800)
@@ -53,6 +57,56 @@ test('the last message stays in sight while the room for the messages shrinks, u
   c.readOlder()
   await c.resize(200)
   assert.equal(viewport.scrollTop, 100)
+})
+
+test('a letter more in a reply of several lines moves nothing, though the field is measured anew', async t => {
+  const c = await mountMessagesView(t)
+  const { input, viewport } = c
+  boundScrolling(viewport)
+  // For as long as the field is measured, the messages have its room as well.
+  let height = '120px'
+  Object.defineProperty(input.style, 'height', {
+    get: () => height,
+    set(value) { height = value; viewport.clientHeight = value === 'auto' ? 278 : 200; void viewport.scrollTop }
+  })
+  viewport.scrollTop = viewport.scrollHeight
+  c.state.onMessagesScroll()
+  assert.equal(viewport.scrollTop, 800)
+  await c.write('a fourth line, and a letter')
+  assert.equal(viewport.scrollTop, 800)
+  c.state.onMessagesScroll()
+  viewport.scrollHeight = 1060
+  c.messages.get(c.threads[0].peer).push({ ...c.messages.get(c.threads[0].peer)[0], id: '9', content: 'newer' })
+  await refreshMessages(c.threads[0]); await flushView()
+  assert.equal(viewport.scrollTop, 860)
+})
+
+test('whoever sees the last message because there is more room follows the next, and has read what is there', async t => {
+  const c = await mountMessagesView(t)
+  const { viewport, threads: [thread] } = c
+  const reads = []
+  gateway.markThreadRead = async input => { reads.push(input.through_message_id) }
+  const receive = async id => {
+    viewport.scrollHeight += 60
+    Object.assign(thread, {
+      last_message_id: id, unread_count: thread.unread_count + 1, first_unread_message_id: thread.first_unread_message_id || id
+    })
+    c.messages.get(thread.peer).push({ ...c.messages.get(thread.peer)[0], id, direction: 'incoming', content: `text ${id}` })
+    await refreshMessageWorkspace('A'); await flushView()
+  }
+  boundScrolling(viewport)
+  viewport.scrollTop = 740
+  c.state.onMessagesScroll()
+  await receive('11')
+  assert.equal(viewport.scrollTop, 740)
+  assert.deepEqual(reads, [])
+
+  // A draft of several lines is gone.
+  await c.resize(320)
+  assert.deepEqual(reads, ['11'])
+  await receive('12')
+  assert.equal(viewport.scrollTop, 800)
+  assert.deepEqual(reads, ['11', '12'])
 })
 
 test('a reply belongs to its conversation, and a message that arrives does not move a reader', async t => {

@@ -619,6 +619,10 @@ async function acknowledgeSelectedThreadRead(retry = false): Promise<void> {
 function onMessagesScroll(): void {
   // Moved by a new size, not by somebody: the observer of the size deals with it.
   if (messagesViewport.value && sizeOf(messagesViewport.value) !== viewportSize) return
+  followMessageViewport()
+}
+
+function followMessageViewport(): void {
   updateMessageViewportPosition()
   if (viewportAtBottom.value) void acknowledgeSelectedThreadRead()
 }
@@ -889,6 +893,8 @@ function resizeComposer(): void {
   const nextHeight = Math.min(Math.max(input.scrollHeight, 42), maxHeight)
   input.style.height = `${nextHeight}px`
   input.style.overflowY = input.scrollHeight > maxHeight ? 'auto' : 'hidden'
+  // While the field was measured, the messages had its room as well and may have moved into it.
+  if (viewportAtBottom.value) scrollMessageViewportToEnd()
 }
 
 function handleComposerKeydown(event: KeyboardEvent): void {
@@ -949,14 +955,15 @@ watch(draft, () => {
   void nextTick(resizeComposer)
 })
 
-// Whoever is at the last message stays there when the messages get less room, or wrap
-// otherwise: below a longer reply, or beside a call.
+// When the messages get more or less room, or wrap otherwise, below a reply or beside a call,
+// whoever is at the last one stays there, and whoever sees it only now is there from now on.
 let viewportSize = ''
 const sizeOf = ({ clientWidth, clientHeight }: HTMLElement): string => `${clientWidth}x${clientHeight}`
 const viewportResizing = new ResizeObserver(() => {
   if (!messagesViewport.value) return
   viewportSize = sizeOf(messagesViewport.value)
   if (viewportAtBottom.value) scrollMessageViewportToEnd()
+  else followMessageViewport()
 })
 watch(messagesViewport, viewport => {
   viewportResizing.disconnect()
