@@ -5,7 +5,7 @@ import { gateway } from '../src/api/client.ts'
 import { answerConfirmation, confirmationState } from '../src/state/confirmation.ts'
 import { feedbackState, resetFeedback } from '../src/state/feedback.ts'
 import { login, logout } from '../src/state/session.ts'
-import { bootstrapResource, refreshContactIndex, refreshMessageWorkspace } from '../src/state/workspace.ts'
+import { bootstrapResource, refreshContactIndex, refreshMessageWorkspace, refreshThreads } from '../src/state/workspace.ts'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
 
 const unavailable = () => new ApiError('host agent is unavailable', 503, 'communications_unavailable')
@@ -94,6 +94,80 @@ test('a new message shows on its own page, which becomes the conversation once i
   assert.equal(page.input.value, 'are you around?')
   showHistory({ items: page.messages.get('+12025550189'), meta: page.meta }); await flushView()
   assert.deepEqual(page.bubbles(), ['nice to meet you | Sent'])
+})
+
+test('a new message becomes the conversation also if the list of conversations has it only later', async t => {
+  const page = await mountMessagesView(t)
+  await page.press('New message')
+  await page.address('+12025550189')
+  await page.send('nice to meet you')
+  const { listThreads } = gateway
+  gateway.listThreads = async () => { throw new ApiError('gateway', 502, 'network') }
+  await complete(page.sends[0])
+  assert.equal(page.recipient, '+12025550189')
+  assert.deepEqual(page.bubbles(), ['nice to meet you | Sent'])
+
+  await page.write('are you around?')
+  gateway.listThreads = listThreads
+  let showHistory
+  page.network.loadMessages = () => new Promise(resolve => { showHistory = resolve })
+  await refreshThreads(); await flushView()
+  assert.equal(page.recipient, undefined, 'the page is the conversation now')
+  assert.equal(page.state.selectedThread.peer, '+12025550189')
+  assert.deepEqual(page.bubbles(), ['nice to meet you | Sent'], 'the message stays while its conversation loads')
+  assert.equal(page.input.value, 'are you around?')
+  showHistory({ items: page.messages.get('+12025550189'), meta: page.meta }); await flushView()
+  assert.deepEqual(page.bubbles(), ['nice to meet you | Sent'])
+})
+
+test('a page for a new message to somebody else stays when the conversation of the last one appears', async t => {
+  const page = await mountMessagesView(t)
+  await page.press('New message')
+  await page.address('+12025550189')
+  await page.send('nice to meet you')
+  const { listThreads } = gateway
+  gateway.listThreads = async () => { throw new ApiError('gateway', 502, 'network') }
+  await complete(page.sends[0])
+  await page.address('+12025550177')
+  gateway.listThreads = listThreads
+  await refreshThreads(); await flushView()
+  assert.equal(page.recipient, '+12025550177')
+})
+
+test('writing to the same person anew is not cut short by a message that went out after its page was left', async t => {
+  const page = await mountMessagesView(t)
+  await page.press('New message')
+  await page.address('+12025550189')
+  await page.send('nice to meet you')
+  page.unmount()
+  await complete(page.sends[0])
+  await page.mount()
+  await page.press('New message')
+  await page.address('+12025550189')
+  await refreshThreads(); await flushView()
+  assert.equal(page.recipient, '+12025550189')
+})
+
+test('a new message from another line starts a conversation of its own', async t => {
+  const page = await mountMessagesView(t)
+  const [, second] = bootstrapResource.data.lines
+  await page.press('New message')
+  await page.address('+12025550101')
+  page.state.selectedLineKey = second.id
+  page.state.changeSendingLine()
+  await flushView()
+  await page.send('this is my other number')
+  // Meanwhile somebody writes to the first line again, which puts its conversation on top.
+  const { listThreads } = gateway
+  gateway.listThreads = async () => {
+    const list = await listThreads()
+    return { ...list, items: list.items.sort((left, right) => left.key.localeCompare(right.key)) }
+  }
+  await complete(page.sends[0])
+  assert.deepEqual(
+    [page.state.selectedThread.peer, page.state.selectedThread.line_id], ['+12025550101', second.id]
+  )
+  assert.equal(page.requests.at(-1).line_id, second.id)
 })
 
 test('a new message to somebody with a conversation joins it, and an unfinished reply is kept', async t => {

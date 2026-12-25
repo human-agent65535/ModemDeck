@@ -1519,36 +1519,29 @@ export async function deleteContacts(contacts: Contact[]): Promise<void> {
   void refreshContactIndex()
 }
 
-function findThreadForSentMessage(
-  threads: MessageThread[],
-  input: SendMessageInput,
-  sent: Message
-): MessageThread | undefined {
-  const lineID = sent.line_id || input.line_id
-  return threads.find(
+/** Shows a message that was sent in its conversation, if that is in the list already. */
+export function showSentMessage(sent: Message): MessageThread | undefined {
+  const conversation = threadsResource.data.find(
     thread =>
-      thread.line_id === lineID &&
+      thread.line_id === sent.line_id &&
       normalizedPhoneIdentity(thread.peer) === normalizedPhoneIdentity(sent.peer)
   )
+  if (!conversation) return undefined
+  const target = messagesFor(conversation.key)
+  if (!target.data.some(message => message.id === sent.id)) {
+    target.data = [...target.data, sent]
+  }
+  target.status = 'ready'
+  return conversation
 }
 
-export async function sendMessage(
-  input: SendMessageInput
-): Promise<{ message: Message; thread?: MessageThread }> {
+export async function sendMessage(input: SendMessageInput): Promise<Message> {
   const sent = await gateway.sendMessage(input)
   playOutgoingMessageSound()
   // A refresh already in flight may not know the message yet.
   if (threadsRefresh) await threadsRefresh
-  const threads = await refreshThreads()
-  const thread = findThreadForSentMessage(threads || threadsResource.data, input, sent)
-  if (thread) {
-    const target = messagesFor(thread.key)
-    if (!target.data.some(message => message.id === sent.id)) {
-      target.data = [...target.data, sent]
-    }
-    target.status = 'ready'
-  }
-  return { message: sent, thread }
+  await refreshThreads()
+  return sent
 }
 
 export async function saveTelegramUnit(

@@ -16,7 +16,9 @@ import {
   lineForKey,
   messageIDAtLeast,
   newestKnownMessageID,
-  sendMessage
+  sendMessage,
+  showSentMessage,
+  threadsResource
 } from './workspace'
 
 /**
@@ -43,6 +45,8 @@ export type OutgoingMessage = {
   triedAt: string
   /** The newest message known when it was last tried. It stands right after that one. */
   after: string
+  /** What the server made of it, until the list has its conversation. */
+  sent?: Message
 }
 
 type ConversationView = {
@@ -153,12 +157,11 @@ async function deliver(message: OutgoingMessage): Promise<void> {
   message.after = newestKnownMessageID()
   for (let resent = false; ; resent = true) {
     try {
-      const { thread } = await sendMessage(message.input)
+      const sent = await sendMessage(message.input)
       if (!messages.value.includes(message)) return
       message.state = 'sent'
-      if (!thread) return
-      forget(item => item === message)
-      for (const view of views) if (view.conversation() === message.conversation) view.sent(thread)
+      message.sent = sent
+      handOver()
       return
     } catch (error) {
       if (!messages.value.includes(message)) return
@@ -172,6 +175,17 @@ async function deliver(message: OutgoingMessage): Promise<void> {
     }
   }
 }
+
+/** What was sent belongs to its conversation, as soon as that is in the list. */
+function handOver(): void {
+  for (const message of [...messages.value]) {
+    const thread = message.sent && showSentMessage(message.sent)
+    if (!thread) continue
+    forget(item => item === message)
+    for (const view of views) if (view.conversation() === message.conversation) view.sent(thread)
+  }
+}
+watch(() => threadsResource.data, handOver)
 
 type MessageSendFailure = 'failed' | 'pending' | 'indeterminate' | 'uncertain' | 'conflict' | 'rejected'
 
