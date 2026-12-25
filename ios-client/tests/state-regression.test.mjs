@@ -153,12 +153,12 @@ test('a phone is paired, disconnected and signed out completely, and only when i
 
 test('activity snapshot preserves all historical rows, date ordering and stable identities', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckHomeView.swift', import.meta.url), 'utf8')
-  // Timestamps are read with the app's shared ISO 8601 parser.
+  // Timestamps are read as everywhere in the app.
   const app = await readFile(new URL('../ios/App/App/ModemDeckApp.swift', import.meta.url), 'utf8')
   await verify('activity-stubs.swift', ['private enum ModemDeckActivityItem:',
     'private struct ModemDeckActivitySource:', 'private struct ModemDeckActivityDay:',
     'private struct ModemDeckActivitySnapshot'].map(marker => declaration(source, marker))
-    .concat(declaration(app, 'struct ModemDeckISO8601Parser')))
+    .concat(declaration(app, 'enum ModemDeckDateText')))
 })
 
 

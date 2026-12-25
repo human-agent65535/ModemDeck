@@ -180,7 +180,7 @@ test('shared date text accepts both timestamp forms and keeps each screen\'s dur
 }, async () => {
   const app = await productSource('ModemDeckApp.swift')
   const stdout = await runSwiftHelper('date-text', [
-    swiftDeclaration(app, 'struct ModemDeckISO8601Parser'), swiftDeclaration(app, 'enum ModemDeckDateText')
+    swiftDeclaration(app, 'enum ModemDeckDateText')
   ], `@main struct Main { static func main() {
   func check(_ actual: String, _ expected: String) { precondition(actual == expected, "\\(actual) != \\(expected)") }
   // Every form any former copy accepted: with or without fractional seconds, Z or an offset.
@@ -188,10 +188,15 @@ test('shared date text accepts both timestamp forms and keeps each screen\'s dur
   precondition(ModemDeckDateText.date("2025-11-12T03:04:05Z") == second)
   precondition(ModemDeckDateText.date("2025-11-12T12:04:05+09:00") == second)
   precondition(ModemDeckDateText.date("2025-11-12T03:04:05.250Z") == second.addingTimeInterval(0.25))
-  precondition(ModemDeckISO8601Parser().date("2025-11-12T03:04:05.250Z") == second.addingTimeInterval(0.25))
+  precondition(ModemDeckDateText.date("2025-11-12T12:04:05.250000+09:00") == second.addingTimeInterval(0.25))
   for rejected in ["", "2025-11-12", "2025-11-12 03:04:05", "garbage"] {
     precondition(ModemDeckDateText.date(rejected) == nil, rejected)
   }
+  // A conversation is put in order on the main thread, every time it is opened, refreshed or written in.
+  let conversation = (0..<600).map { ModemDeckDateText.timestamp(second.addingTimeInterval(Double(($0 * 7_919) % 600) * 60), fractionalSeconds: false) }
+  let started = Date()
+  let ordered = conversation.sorted { ModemDeckDateText.date($0)! < ModemDeckDateText.date($1)! }
+  precondition(ordered == conversation.sorted() && Date().timeIntervalSince(started) < 0.25, "\\(Date().timeIntervalSince(started)) seconds")
   // Written timestamps: the call state payload keeps milliseconds, the UAT fixture does not.
   let written = Date(timeIntervalSince1970: 1_700_000_000.25)
   check(ModemDeckDateText.timestamp(written, fractionalSeconds: true), "2023-11-14T22:13:20.250Z")
@@ -219,7 +224,7 @@ test('a conversation says when its messages came without a swipe', {
 }, async () => {
   const app = await productSource('ModemDeckApp.swift')
   const stdout = await runSwiftHelper('message-headings', [
-    swiftDeclaration(app, 'struct ModemDeckISO8601Parser'), swiftDeclaration(app, 'enum ModemDeckDateText')
+    swiftDeclaration(app, 'enum ModemDeckDateText')
   ], `@main struct Main { static func main() {
   let calendar = Calendar.current
   func moment(_ day: Date, _ hour: Int, _ minute: Int) -> String {
