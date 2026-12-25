@@ -87,7 +87,7 @@ func (api *API) telegramCollection(response http.ResponseWriter, request *http.R
 	}
 }
 
-func (api *API) telegramResource(response http.ResponseWriter, request *http.Request, id string) {
+func (api *API) telegramResource(response http.ResponseWriter, request *http.Request, id, action string) {
 	if api.telegram == nil {
 		writeError(
 			response,
@@ -96,6 +96,12 @@ func (api *API) telegramResource(response http.ResponseWriter, request *http.Req
 			"Telegram settings are unavailable",
 			"",
 		)
+		return
+	}
+	if action == "test" {
+		api.postOnly(response, request, func(response http.ResponseWriter, request *http.Request) {
+			api.sendTelegramTestMessage(response, request, id)
+		})
 		return
 	}
 	switch request.Method {
@@ -149,6 +155,18 @@ func (api *API) telegramResource(response http.ResponseWriter, request *http.Req
 	}
 }
 
+func (api *API) sendTelegramTestMessage(response http.ResponseWriter, request *http.Request, id string) {
+	if !api.requireTelegramUnitAccess(response, request, id) {
+		return
+	}
+	if err := api.telegram.SendTestMessage(request.Context(), id); err != nil {
+		api.writeTelegramSettingsError(response, request, "send Telegram test message", err)
+		return
+	}
+	response.Header().Set("Cache-Control", "no-store")
+	response.WriteHeader(http.StatusNoContent)
+}
+
 func telegramUnitsVisibleToPrincipal(
 	request *http.Request,
 	units []telegramsettings.Unit,
@@ -189,16 +207,17 @@ func (api *API) requireTelegramUnitAccess(
 	return false
 }
 
-func telegramResourceID(path string) (string, bool) {
-	const prefix = "/api/v1/settings/telegram/"
-	if !strings.HasPrefix(path, prefix) {
-		return "", false
+func telegramResourcePath(path string) (id, action string, ok bool) {
+	rest, ok := strings.CutPrefix(path, "/api/v1/settings/telegram/")
+	if !ok {
+		return "", "", false
 	}
-	id := strings.TrimSpace(strings.TrimPrefix(path, prefix))
-	if id == "" || strings.Contains(id, "/") || len(id) > maxIdentifierLength {
-		return "", false
+	id, action, hasAction := strings.Cut(rest, "/")
+	id = strings.TrimSpace(id)
+	if id == "" || len(id) > maxIdentifierLength || hasAction && action != "test" {
+		return "", "", false
 	}
-	return id, true
+	return id, action, true
 }
 
 func (api *API) writeTelegramSettingsError(
@@ -216,6 +235,24 @@ func (api *API) writeTelegramSettingsError(
 			writeError(response, http.StatusNotFound, "not_found", settingsError.Message, settingsError.Field)
 		case telegramsettings.CodeConflict:
 			writeError(response, http.StatusConflict, "conflict", settingsError.Message, settingsError.Field)
+		case telegramsettings.CodeTokenInvalid,
+			telegramsettings.CodeChatNotStarted,
+			telegramsettings.CodeChatNotFound:
+			writeError(
+				response,
+				http.StatusUnprocessableEntity,
+				string(settingsError.Code),
+				settingsError.Message,
+				settingsError.Field,
+			)
+		case telegramsettings.CodeUnreachable:
+			writeError(
+				response,
+				http.StatusServiceUnavailable,
+				string(settingsError.Code),
+				settingsError.Message,
+				settingsError.Field,
+			)
 		case telegramsettings.CodeUnavailable:
 			writeError(
 				response,

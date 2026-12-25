@@ -87,6 +87,7 @@ type Service struct {
 	secrets    SecretBox
 	random     io.Reader
 	changes    chan struct{}
+	newBot     func(token string) (telegram.BotAPI, error)
 }
 
 func New(repository Repository, secrets SecretBox) (*Service, error) {
@@ -101,6 +102,9 @@ func New(repository Repository, secrets SecretBox) (*Service, error) {
 		secrets:    secrets,
 		random:     rand.Reader,
 		changes:    make(chan struct{}, 1),
+		newBot: func(token string) (telegram.BotAPI, error) {
+			return telegram.NewClient(token, telegram.ClientOptions{})
+		},
 	}, nil
 }
 

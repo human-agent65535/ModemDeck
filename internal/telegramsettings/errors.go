@@ -15,6 +15,12 @@ const (
 	CodeConflict        ErrorCode = "conflict"
 	CodeUnavailable     ErrorCode = "unavailable"
 	CodeInternal        ErrorCode = "internal"
+
+	// Why a test message did not arrive.
+	CodeTokenInvalid   ErrorCode = "telegram_token_invalid"
+	CodeChatNotStarted ErrorCode = "telegram_chat_not_started"
+	CodeChatNotFound   ErrorCode = "telegram_chat_not_found"
+	CodeUnreachable    ErrorCode = "telegram_unreachable"
 )
 
 type Error struct {

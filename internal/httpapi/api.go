@@ -226,6 +226,7 @@ type TelegramSettingsService interface {
 	Create(context.Context, telegramsettings.CreateInput) (telegramsettings.Unit, error)
 	Update(context.Context, string, telegramsettings.UpdateInput) (telegramsettings.Unit, error)
 	Delete(context.Context, string, int64) error
+	SendTestMessage(context.Context, string) error
 	NotifyAccessChanged()
 }
 
@@ -629,8 +630,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 			api.callRecordResource(response, request, resource)
 			return
 		}
-		if id, ok := telegramResourceID(request.URL.Path); ok {
-			api.telegramResource(response, request, id)
+		if id, action, ok := telegramResourcePath(request.URL.Path); ok {
+			api.telegramResource(response, request, id, action)
 			return
 		}
 		if id, ok := proxyResourceID(request.URL.Path); ok {

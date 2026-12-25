@@ -23,6 +23,8 @@ type fakeTelegramSettings struct {
 	deleteID            string
 	deleteRev           int64
 	deleteError         error
+	testedID            string
+	testError           error
 	accessNotifications int
 }
 
@@ -58,6 +60,11 @@ func (settings *fakeTelegramSettings) Delete(_ context.Context, id string, revis
 	settings.deleteID = id
 	settings.deleteRev = revision
 	return settings.deleteError
+}
+
+func (settings *fakeTelegramSettings) SendTestMessage(_ context.Context, id string) error {
+	settings.testedID = id
+	return settings.testError
 }
 
 func (settings *fakeTelegramSettings) NotifyAccessChanged() {
@@ -321,4 +328,44 @@ func TestTelegramSettingsMembersManageOnlyTheirOwnBots(t *testing.T) {
 		),
 	)
 	assertAPIError(t, deniedDelete, http.StatusNotFound, "not_found")
+}
+
+func TestTelegramTestMessage(t *testing.T) {
+	t.Parallel()
+
+	settings := &fakeTelegramSettings{units: []telegramsettings.Unit{
+		{ID: "own-bot", AssignedUserID: "member-1"},
+		{ID: "other-bot", AssignedUserID: "member-2"},
+	}}
+	api, err := New(&fakeRepository{}, Options{
+		TelegramSettings: settings,
+		testPrincipal:    auth.Principal{UserID: "member-1", Role: auth.RoleMember},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, id string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		api.ServeHTTP(response, httptest.NewRequest(method, "/api/v1/settings/telegram/"+id+"/test", nil))
+		return response
+	}
+
+	if response := send(http.MethodPost, "own-bot"); response.Code != http.StatusNoContent || settings.testedID != "own-bot" {
+		t.Fatalf("status = %d, tested %q; body = %s", response.Code, settings.testedID, response.Body)
+	}
+	assertAPIError(t, send(http.MethodPost, "other-bot"), http.StatusNotFound, "not_found")
+	assertAPIError(t, send(http.MethodGet, "own-bot"), http.StatusMethodNotAllowed, "method_not_allowed")
+	if settings.testedID != "own-bot" {
+		t.Fatalf("a member could test the bot of somebody else: %q", settings.testedID)
+	}
+
+	for code, status := range map[telegramsettings.ErrorCode]int{
+		telegramsettings.CodeTokenInvalid:   http.StatusUnprocessableEntity,
+		telegramsettings.CodeChatNotStarted: http.StatusUnprocessableEntity,
+		telegramsettings.CodeChatNotFound:   http.StatusUnprocessableEntity,
+		telegramsettings.CodeUnreachable:    http.StatusServiceUnavailable,
+	} {
+		settings.testError = &telegramsettings.Error{Code: code, Message: "Not delivered"}
+		assertAPIError(t, send(http.MethodPost, "own-bot"), status, string(code))
+	}
 }
