@@ -1765,6 +1765,19 @@ final class CommunicationUXTests: XCTestCase {
         capture("dialer-writes-with-country", app: app)
     }
 
+    /// A sender saved as a contact is written to from the dialer in the conversation that is there, not on an empty page.
+    func testDialerWritesInTheConversationThatIsThere() async throws {
+        let app = try await launch(configuration: ["savedSender": true])
+        app.buttons["拨号"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["dial-key-1"].waitForExistence(timeout: 5))
+        for key in "10690000005" { app.buttons["dial-key-\(key)"].tap() }
+        XCTAssertTrue(app.staticTexts["UAT 银行"].waitForExistence(timeout: 5))
+        app.buttons["发短信"].firstMatch.tap()
+        let received = NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "收到", "UAT 账单已出")
+        XCTAssertTrue(app.descendants(matching: .any).matching(received).firstMatch.waitForExistence(timeout: 5))
+        capture("dialer-conversation-of-a-sender", app: app)
+    }
+
     /// iPadOS floats a number pad over a phone number field, and the first tap beside the pad only closes it.
     private func closeNumberPad(_ app: XCUIApplication) {
         let beside = app.otherElements["PopoverDismissRegion"].firstMatch

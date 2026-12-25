@@ -557,6 +557,7 @@ struct ModemDeckDialerView: View {
             NavigationStack {
                 ModemDeckDirectMessageView(
                     number: dialTarget.normalized,
+                    phone: matchedPhone,
                     displayName: matchedContact?.displayName ?? draft.number,
                     avatarSource: matchedContact?.avatar,
                     contactBound: matchedContact != nil,
