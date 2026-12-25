@@ -17,27 +17,32 @@ import (
 
 type messageActions struct {
 	Content string         `json:"content"`
+	Code    string         `json:"code"`
 	Links   []smstext.Link `json:"links"`
 }
 
-func (message messageActions) hosts() []string {
-	hosts := []string{}
-	for _, link := range message.Links {
-		hosts = append(hosts, link.Host)
+// offers lists what a person can copy or open.
+func (message messageActions) offers() []string {
+	offers := []string{}
+	if message.Code != "" {
+		offers = append(offers, message.Code)
 	}
-	return hosts
+	for _, link := range message.Links {
+		offers = append(offers, link.Host)
+	}
+	return offers
 }
 
 func TestMessagesTellWhatCanBeDoneWithTheirText(t *testing.T) {
 	t.Parallel()
 	home := newHousehold(t)
 	home.receive(t, home.shared, bank,
-		"账单已出，点击 t.cn/A6x 查看",
-		">我看 https://example.com/bill 和 www.example.org 就行",
+		"【某某银行】请查看验证码 482913，详情 t.cn/A6x",
+		">我看到了，验证码是 739104，也可以看 https://example.com/bill 和 www.example.org",
 		"请查看")
 	want := map[string][]string{
-		"账单已出，点击 t.cn/A6x 查看":                              {"t.cn"},
-		"我看 https://example.com/bill 和 www.example.org 就行": {"example.com", "www.example.org"},
+		"【某某银行】请查看验证码 482913，详情 t.cn/A6x":                                  {"482913", "t.cn"},
+		"我看到了，验证码是 739104，也可以看 https://example.com/bill 和 www.example.org": {"example.com", "www.example.org"},
 		"请查看": {},
 	}
 	for _, path := range []string{
@@ -52,8 +57,8 @@ func TestMessagesTellWhatCanBeDoneWithTheirText(t *testing.T) {
 			t.Fatalf("GET %s returned %d messages, want %d", path, len(page.Messages), len(want))
 		}
 		for _, message := range page.Messages {
-			if got := message.hosts(); !slices.Equal(got, want[message.Content]) {
-				t.Errorf("GET %s: links of %q = %q, want %q", path, message.Content, got, want[message.Content])
+			if got := message.offers(); !slices.Equal(got, want[message.Content]) {
+				t.Errorf("GET %s: %q offers %q, want %q", path, message.Content, got, want[message.Content])
 			}
 		}
 	}
@@ -61,7 +66,7 @@ func TestMessagesTellWhatCanBeDoneWithTheirText(t *testing.T) {
 
 func TestSentAndArrivingMessagesTellWhatCanBeDoneWithTheirText(t *testing.T) {
 	t.Parallel()
-	const text = "Track it at https://example.com/t/12"
+	const text = "Your code is 482913, enter it at https://example.com/t/12"
 	events := messageevents.NewBuffer(8)
 	api, err := New(&fakeRepository{}, Options{
 		MessageEvents: events,
@@ -85,8 +90,8 @@ func TestSentAndArrivingMessagesTellWhatCanBeDoneWithTheirText(t *testing.T) {
 	if err := json.Unmarshal(sent.Body.Bytes(), &answer); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := answer.Message.hosts(), []string{"example.com"}; !slices.Equal(got, want) {
-		t.Fatalf("links of the sent message = %q, want %q: %s", got, want, sent.Body)
+	if got, want := answer.Message.offers(), []string{"example.com"}; !slices.Equal(got, want) {
+		t.Fatalf("the sent message offers %q, want %q: %s", got, want, sent.Body)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -107,7 +112,7 @@ func TestSentAndArrivingMessagesTellWhatCanBeDoneWithTheirText(t *testing.T) {
 	if err := json.Unmarshal([]byte(data), &arrived); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := arrived.hosts(), []string{"example.com"}; !slices.Equal(got, want) {
-		t.Fatalf("links of the arriving message = %q, want %q: %s", got, want, data)
+	if got, want := arrived.offers(), []string{"482913", "example.com"}; !slices.Equal(got, want) {
+		t.Fatalf("the arriving message offers %q, want %q: %s", got, want, data)
 	}
 }

@@ -90,6 +90,7 @@ func incomingMessageEvent(event messageevents.IncomingSMS) incomingMessageEventR
 		LineID:     event.LineID,
 		Peer:       event.Peer,
 		Content:    event.Content,
+		Code:       smstext.Code(event.Content),
 		Links:      smstext.Links(event.Content),
 		Timestamp:  event.Timestamp,
 		ObservedAt: event.ObservedAt,

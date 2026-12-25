@@ -34,12 +34,13 @@ var plainLetters = func() map[rune]string {
 func Fold(text string) string {
 	folded := make([]byte, 0, len(text))
 	for _, character := range text {
-		folded = appendFolded(folded, character)
+		folded = AppendFolded(folded, character)
 	}
 	return string(folded)
 }
 
-func appendFolded(folded []byte, character rune) []byte {
+// AppendFolded adds one more character to a folded text.
+func AppendFolded(folded []byte, character rune) []byte {
 	switch {
 	case 'A' <= character && character <= 'Z':
 		return append(folded, byte(character-'A'+'a'))
@@ -88,7 +89,7 @@ func Find(text, foldedQuery string) Excerpt {
 	// origins holds, for each byte of folded, where its character starts in text.
 	origins := make([]int, 0, len(text))
 	for index, character := range text {
-		folded = appendFolded(folded, character)
+		folded = AppendFolded(folded, character)
 		for len(origins) < len(folded) {
 			origins = append(origins, index)
 		}

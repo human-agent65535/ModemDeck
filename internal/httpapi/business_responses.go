@@ -14,6 +14,7 @@ type incomingMessageEventResponse struct {
 	LineID     string         `json:"line_id"`
 	Peer       string         `json:"peer"`
 	Content    string         `json:"content"`
+	Code       string         `json:"code,omitempty"`
 	Links      []smstext.Link `json:"links,omitempty"`
 	Timestamp  string         `json:"timestamp"`
 	ObservedAt time.Time      `json:"observed_at"`
@@ -150,6 +151,7 @@ type messageResponseItem struct {
 	Sender         string                      `json:"sender,omitempty"`
 	Recipient      string                      `json:"recipient,omitempty"`
 	Content        string                      `json:"content"`
+	Code           string                      `json:"code,omitempty"`
 	Links          []smstext.Link              `json:"links,omitempty"`
 	Type           int64                       `json:"type"`
 	Status         int64                       `json:"status"`
@@ -162,6 +164,10 @@ type messageResponseItem struct {
 }
 
 func messageResponseItemFromStore(message store.Message) messageResponseItem {
+	code := ""
+	if message.Direction == "incoming" {
+		code = smstext.Code(message.Content)
+	}
 	return messageResponseItem{
 		ID:             message.ID,
 		RequestID:      message.RequestID,
@@ -171,6 +177,7 @@ func messageResponseItemFromStore(message store.Message) messageResponseItem {
 		Sender:         message.Sender,
 		Recipient:      message.Recipient,
 		Content:        message.Content,
+		Code:           code,
 		Links:          smstext.Links(message.Content),
 		Type:           message.Type,
 		Status:         message.Status,
