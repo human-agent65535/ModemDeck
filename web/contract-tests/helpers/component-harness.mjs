@@ -12,11 +12,9 @@ globalThis.ShadowRoot ??= class {}
 // and `getRootNode` follow the parent chain like their DOM counterparts.
 function createTestNode(fields) {
   const listeners = new Map()
-  return {
-    children: [],
+  const node = {
     props: {},
     style: {},
-    parent: null,
     addEventListener(type, listener) {
       if (!listeners.has(type)) listeners.set(type, new Set())
       listeners.get(type).add(listener)
@@ -46,6 +44,12 @@ function createTestNode(fields) {
     },
     ...fields
   }
+  // Every node leads to the whole page. A failed `assert.equal` prints both sides in full, so an
+  // enumerable link would make it write the page out over and over until memory runs out.
+  return Object.defineProperties(node, {
+    children: { value: node.children ?? [], writable: true },
+    parent: { value: null, writable: true }
+  })
 }
 
 // A renderer over test nodes, so components run their real setup, template
