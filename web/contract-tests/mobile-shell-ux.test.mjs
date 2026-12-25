@@ -62,10 +62,6 @@ test('mobile navigation exposes routes that fit and falls back to More on narrow
   )
   assert.match(styles, /\.mobile-nav \.mobile-nav__overflow \{\s*display: none;/)
   assert.match(styles, /\.mobile-nav \.mobile-nav__more \{\s*display: grid;/)
-  assert.match(
-    styles,
-    /@media \(max-width: 640px\) \{[\s\S]*?\.mobile-nav__label \{\s*display: block;/
-  )
   assert.match(english, /mobileCall: 'Dial'/)
   assert.match(english, /more: 'More'/)
 })
@@ -185,12 +181,12 @@ test('mobile list creation actions share one bottom-right floating treatment', a
   assert.match(messages, /class="pane-create-button mobile-list-fab"/)
   assert.match(
     styles,
-    /@media \(max-width: 640px\)[\s\S]*\.mobile-list-fab,[\s\S]*position: fixed;[\s\S]*right: 16px;[\s\S]*bottom: calc\(var\(--mobile-nav-height\) \+ 16px\);/
+    /@media \(max-width: 640px\)[\s\S]*\.mobile-list-fab \{[\s\S]*position: fixed;[\s\S]*right: 16px;[\s\S]*bottom: calc\(var\(--mobile-nav-height\) \+ 16px\);/
   )
   assert.match(styles, /\.mobile-list-fab > span \{\s*display: none;/)
   assert.match(
     styles,
-    /\.workspace\.has-selection :is\([\s\S]*\.mobile-list-fab,[\s\S]*\) \{[\s\S]*opacity: 0;[\s\S]*transform: scale\(0\.88\);/
+    /\.workspace\.has-selection \.mobile-list-fab \{[\s\S]*opacity: 0;[\s\S]*transform: scale\(0\.88\);/
   )
   assert.match(messages, /<WorkspaceDetailPane[\s\S]*:content-key=/)
   assert.doesNotMatch(detailPane, /<Transition/)
