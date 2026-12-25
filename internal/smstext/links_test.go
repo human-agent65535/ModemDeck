@@ -22,6 +22,7 @@ func TestLinks(t *testing.T) {
 		{"HTTPS://WWW.EXAMPLE.COM/Path", []Link{{Text: "HTTPS://WWW.EXAMPLE.COM/Path", URL: "https://www.example.com/Path", Host: "www.example.com"}}},
 		{"https://example.jp/abcへアクセスしてください", []Link{{Text: "https://example.jp/abc", Host: "example.jp"}}},
 		{"http://example.com:8080/x#top", []Link{{Text: "http://example.com:8080/x#top", Host: "example.com"}}},
+		{"https://example.com:65535/x", []Link{{Text: "https://example.com:65535/x", Host: "example.com"}}},
 		{"Router: http://192.0.2.7/setup", []Link{{Text: "http://192.0.2.7/setup", Host: "192.0.2.7"}}},
 		{"取件 https://example.com/a，投诉 https://example.org/b。", []Link{
 			{Text: "https://example.com/a", Host: "example.com"}, {Text: "https://example.org/b", Host: "example.org"},
@@ -54,6 +55,8 @@ func TestLinks(t *testing.T) {
 		{"请登录 10086.cn 或 example.com 办理", nil},
 		{"e.g./i.e., St.Gallen/Zürich, node.js/express", nil},
 		{"https:// 之后没有内容，http://查询 也没有，http://localhost/x 打不开", nil},
+		{"See www.example.com:use code 1234", nil},
+		{"https://example.com:99999/path https://example.com:0/ https://example.com:80:443/", nil},
 	} {
 		got := Links(test.text)
 		want := slices.Clone(test.want)

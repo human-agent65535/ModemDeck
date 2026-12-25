@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -110,6 +111,9 @@ func parseLink(text string) (Link, bool) {
 		return Link{}, false
 	}
 	if hasPort {
+		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+			return Link{}, false
+		}
 		port = ":" + port
 	}
 	return Link{
