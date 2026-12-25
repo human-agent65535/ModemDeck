@@ -225,7 +225,6 @@ test('call media release requires its owner token', () => {
 test('message payload keeps only the finalized wire fields', () => {
   assert.deepEqual(
     createMessagePayload({
-      thread_key: 'local-thread-key',
       request_id: 'request-message-1',
       line_id: 'line-main',
       to: '+818012345678',

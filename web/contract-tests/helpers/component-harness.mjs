@@ -1,8 +1,12 @@
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import ts from 'typescript'
-import { compileScript, parse } from 'vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 import { createRenderer, h, toRaw } from 'vue'
+
+// Vue asks which document a text field is in while it changes the text.
+globalThis.Document ??= class {}
+globalThis.ShadowRoot ??= class {}
 
 // Nodes are plain objects: props and listeners are recorded, and `contains`
 // and `getRootNode` follow the parent chain like their DOM counterparts.
@@ -45,15 +49,18 @@ function createTestNode(fields) {
 }
 
 // A renderer over test nodes, so components run their real setup, template
-// and lifecycle without a browser. Dialogs render into `body`.
-export function createTestRenderer() {
+// and lifecycle without a browser. Dialogs render into `body`. Every element gets
+// the `layout`, sizes that a browser would have measured.
+export function createTestRenderer(layout = {}) {
   const body = createTestNode({ tag: 'body' })
   const renderer = createRenderer({
     querySelector: selector => selector === 'body' ? body : null,
-    createElement: tag => createTestNode({ tag }),
+    createElement: tag => createTestNode({ tag, ...layout }),
     createText: text => createTestNode({ text }),
-    createComment: text => createTestNode({ text }),
+    createComment: text => createTestNode({ comment: text }),
     insert(child, parent, anchor) {
+      // Like in the DOM, a node that is inserted elsewhere moves.
+      if (child.parent) child.parent.children = child.parent.children.filter(item => item !== child)
       child.parent = parent
       const index = anchor ? parent.children.indexOf(anchor) : -1
       if (index >= 0) parent.children.splice(index, 0, child)
@@ -82,6 +89,11 @@ export function findNodes(root, predicate, found = []) {
   return found
 }
 
+/** The text a person reads in a node, like `textContent`. */
+export function textOf(target) {
+  return [target.text || '', ...(target.children || []).map(textOf)].join('')
+}
+
 export function hasClass(target, name) {
   return String(target.props?.class || '').split(/\s+/).includes(name)
 }
@@ -104,18 +116,15 @@ export function withSetup(composable, { plugins = [] } = {}) {
 // a wrapper stays transparent; icon components render nothing.
 const passThrough = { inheritAttrs: false, setup: (_props, { slots }) => () => slots.default?.() }
 
-/**
- * Compiles a production SFC (script setup and template) into a component.
- * `globals` supplies browser objects the setup reads, such as `document`.
- */
-export async function loadComponent(url, { globals = {}, components = {} } = {}) {
-  const { descriptor } = parse(await readFile(url, 'utf8'))
-  const script = compileScript(descriptor, {
-    id: url.pathname,
-    inlineTemplate: true,
-    genDefaultAs: '__component'
-  }).content
-  const ast = ts.createSourceFile('component.ts', script, ts.ScriptTarget.Latest, true)
+/** Renders every slot, where a wrapper's named slots matter to the test. */
+export const renderAllSlots = {
+  inheritAttrs: false,
+  setup: (_props, { slots }) => () => h('div', Object.values(slots).map(slot => slot()))
+}
+
+/** Runs a compiled module and returns its `result`; imports resolve as described above. */
+async function evaluateModule(code, result, url, { globals = {}, components = {} }) {
+  const ast = ts.createSourceFile('component.ts', code, ts.ScriptTarget.Latest, true)
   const bindings = { ...globals }
   for (const node of ast.statements.filter(ts.isImportDeclaration)) {
     const clause = node.importClause
@@ -134,14 +143,39 @@ export async function loadComponent(url, { globals = {}, components = {} } = {})
   }
   const body = ast.statements
     .filter(node => !ts.isImportDeclaration(node))
-    .map(node => node.getText(ast))
+    .map(node => node.getText(ast).replace(/^export /, ''))
     .join('\n')
   return vm.runInNewContext(
     `${ts.transpileModule(body, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-    }).outputText}\n__component`,
+    }).outputText}\n${result}`,
     bindings
   )
+}
+
+/**
+ * Compiles a production SFC (script setup and template) into a component.
+ * `globals` supplies browser objects the setup reads, such as `document`.
+ * `exposeSetup` keeps the script's bindings readable as the instance's `setupState`.
+ */
+export async function loadComponent(url, { exposeSetup = false, ...options } = {}) {
+  const { descriptor } = parse(await readFile(url, 'utf8'))
+  const script = compileScript(descriptor, {
+    id: url.pathname,
+    inlineTemplate: !exposeSetup,
+    genDefaultAs: '__component'
+  })
+  const component = await evaluateModule(script.content, '__component', url, options)
+  if (exposeSetup) {
+    const template = compileTemplate({
+      id: url.pathname,
+      filename: url.pathname,
+      source: descriptor.template.content,
+      compilerOptions: { bindingMetadata: script.bindings }
+    })
+    component.render = await evaluateModule(template.code, 'render', url, options)
+  }
+  return component
 }
 
 export function mountComponent(component, { slots = {}, props = {}, plugins = [] } = {}) {

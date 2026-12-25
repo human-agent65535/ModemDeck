@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  LoaderCircle,
+  CircleAlert,
   Mail,
   MailOpen,
   MessageSquare,
@@ -43,10 +43,7 @@ import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
 import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
-import {
-  messageSendFailure,
-  useMessageComposer
-} from '../composables/useMessageComposer'
+import { useMessageComposer } from '../composables/useMessageComposer'
 import {
   messageComposeContextFromReference,
   messageComposeRoute,
@@ -55,8 +52,17 @@ import {
   type MessageComposeContext
 } from '../router/messageRoute'
 import { requestConfirmation } from '../state/confirmation'
-import { showError } from '../state/feedback'
-import type { MessageComposerPresentation } from '../state/messageDrafts'
+import {
+  conversationOf,
+  deleteConversations,
+  forgetListedOutgoing,
+  outgoingIn,
+  resendOutgoing,
+  sendOutgoing,
+  showOutgoing,
+  takeBackOutgoing,
+  type OutgoingMessage
+} from '../state/outgoingMessages'
 import { openDialer } from '../state/ui'
 import { phoneDestination } from '../utils/format'
 import {
@@ -72,8 +78,6 @@ import {
   contactIDForRecord,
   contactIndexEntry,
   defaultLineID,
-  deleteMessageThread,
-  deleteMessageThreads,
   displayPhoneNumber,
   lineFallbackFor,
   lineForKey,
@@ -93,11 +97,11 @@ import {
   messagePaginationFor,
   recentIncomingMessageIDs,
   recentIncomingThreadKeys,
+  refreshMessages,
   refreshMessageWorkspace,
   resetMissingLineFilter,
   resolveCommunicationTarget,
   setThreadsFavorite,
-  sendMessage,
   threadReadErrors,
   threadIsUnread,
   threadsPagination,
@@ -106,11 +110,8 @@ import {
 import { formatMessageDay, formatMessageTime } from '../utils/format'
 import { lineTagLine } from '../utils/lineIdentity'
 import { communicationQuery, matchesCommunicationQuery } from '../utils/communicationSearch'
-import {
-  findRecipientThread,
-  messageReturnRoute,
-  messageThreadUsesLine
-} from './messages/messageFlow'
+import { conversationEntries, type ConversationEntry } from './messages/conversation'
+import { messageReturnRoute, messageThreadUsesLine } from './messages/messageFlow'
 import {
   canAcknowledgeMessageThread,
   messageViewportIsAtBottom
@@ -138,7 +139,7 @@ const props = withDefaults(
 )
 const emit = defineEmits<{
   close: []
-  sent: [threadKey?: string]
+  sent: [threadKey: string]
 }>()
 
 const route = useRoute()
@@ -168,8 +169,7 @@ const composeContextLineKey = composer.contextLineKey
 const recipientSourceLineID = composer.recipientSourceLineID
 const lineSelectionOverridden = composer.lineChosen
 const resolvedComposeTarget = computed(() => {
-  const retained = composer.retainedInput.value
-  if (retained) return { lineID: retained.line_id, number: retained.to }
+  if (composer.sentTo.value) return composer.sentTo.value
   const { line, number } = resolveCommunicationTarget('message', {
     contextKey: composeContextLineKey.value,
     preferredLineID: selectedRecipientPreferredLineID.value,
@@ -188,8 +188,6 @@ const draftLength = computed(() => smsLength(draft.value))
 const draftLengthVisible = computed(
   () => draftLength.value.segments > 1 || draftLength.value.units >= draftLength.value.limit - 40
 )
-const sending = composer.sending
-const sendError = composer.error
 const threadDeleteError = ref('')
 const deletingThreadKey = ref('')
 const messagesViewport = ref<HTMLElement | null>(null)
@@ -227,22 +225,18 @@ const selectedThread = computed(() =>
 const currentMessages = computed(() =>
   selectedKey.value ? messagesFor(selectedKey.value) : null
 )
-// A day separator precedes the first message of each calendar day.
-const messageDayBreaks = computed(() => {
-  const breaks: Record<string, string> = {}
-  let previousDay = ''
-  for (const message of currentMessages.value?.data || []) {
-    const day = new Date(message.timestamp).toDateString()
-    if (day !== previousDay) breaks[message.id] = formatMessageDay(message.timestamp)
-    previousDay = day
-  }
-  return breaks
-})
 const currentMessagePagination = computed(() =>
   selectedThread.value ? messagePaginationFor(selectedThread.value.key) : null
 )
+// A new message and the conversation it opens share their page, and so the field being typed in.
+const pageKey = computed(() =>
+  !initialLoading.value && (composingNew.value || selectedThread.value) ? composer.draftID.value : null
+)
 const selectedReadError = computed(() =>
   selectedThread.value ? threadReadErrors[selectedThread.value.key] || '' : ''
+)
+const selectedRefreshError = computed(() =>
+  currentMessages.value?.status === 'ready' ? currentMessages.value.error : ''
 )
 const lines = computed(() => bootstrapResource.data?.lines || [])
 const selectedLine = computed(() => lines.value.find(line => lineKey(line) === selectedLineKey.value))
@@ -253,18 +247,6 @@ const activeLine = computed(() =>
       ? attachedLineForKey(selectedThread.value.line_id)
       : undefined
 )
-const existingRecipientThread = computed(() =>
-  composingNew.value
-    ? findRecipientThread(threadsResource.data, composeRecipient.value, activeLine.value)
-    : undefined
-)
-const replyThreadKey = computed(() => {
-  if (composer.retainedInput.value) return composer.retainedInput.value.thread_key
-  const line = activeLine.value
-  const thread = composingNew.value ? existingRecipientThread.value : selectedThread.value
-  if (!thread || !line) return undefined
-  return messageThreadUsesLine(thread, line) ? thread.key : undefined
-})
 const messageUnavailable = computed(() => capabilityReason('message'))
 const messageWriteUnavailable = computed(() =>
   threadsResource.status === 'forbidden'
@@ -318,7 +300,36 @@ const selectedThreadIsOneWay = computed(() =>
 )
 const activeContactID = computed(() => selectedThread.value ? threadContactID(selectedThread.value) : undefined)
 const activeLineID = computed(() => (activeLine.value ? lineKey(activeLine.value) : ''))
-const sendDisabledReason = computed(() => {
+const conversation = computed(() => {
+  if (composingNew.value) return conversationOf(activeLineID.value, activeRecipient.value)
+  const thread = selectedThread.value
+  return thread ? conversationOf(thread.line_id, thread.peer) : ''
+})
+const existingRecipientThread = computed(() =>
+  composingNew.value
+    ? threadsResource.data.find(
+        thread => conversationOf(thread.line_id, thread.peer) === conversation.value
+      )
+    : undefined
+)
+const entries = computed(() =>
+  conversationEntries(
+    composingNew.value ? [] : currentMessages.value?.data || [],
+    outgoingIn(conversation.value)
+  )
+)
+// A day separator precedes the first message of each calendar day.
+const messageDayBreaks = computed(() => {
+  const breaks: Record<string, string> = {}
+  let previousDay = ''
+  for (const entry of entries.value) {
+    const day = new Date(entry.timestamp).toDateString()
+    if (day !== previousDay) breaks[entry.key] = formatMessageDay(entry.timestamp)
+    previousDay = day
+  }
+  return breaks
+})
+const sendUnavailable = computed(() => {
   if (messageWriteUnavailable.value) return messageWriteUnavailable.value
   if (selectedThreadIsOneWay.value) return t('messages.senderDoesNotAcceptReplies')
   if (!activeRecipient.value) return t('messages.selectRecipient')
@@ -326,9 +337,11 @@ const sendDisabledReason = computed(() => {
   if (lineSupports(activeLine.value, 'message') === false) {
     return t('messages.lineUnsupported')
   }
-  if (!draft.value.trim()) return t('messages.enterMessage')
   return ''
 })
+const sendDisabledReason = computed(
+  () => sendUnavailable.value || (draft.value.trim() ? '' : t('messages.enterMessage'))
+)
 
 let composeReturnThreadKey = ''
 
@@ -455,7 +468,7 @@ watch(
     }
     composer.openThread(messageThreadKeyFromReference(route.params.threadRef))
   },
-  { immediate: true, flush: 'sync' }
+  { immediate: true }
 )
 
 watch(
@@ -512,15 +525,19 @@ watch(
 
 watch(
   () => currentMessages.value?.data,
-  (messages, previousMessages) => {
-    if (!messages || messages === previousMessages) return
-    const followLatest =
-      viewportAtBottom.value && messageDocumentIsReadable()
-    void reconcileRenderedMessages(followLatest)
+  messages => {
+    if (messages) forgetListedOutgoing(messages)
   }
 )
 
-function scrollToEnd(presentation: MessageComposerPresentation): void {
+watch(entries, () => {
+  const followLatest =
+    viewportAtBottom.value && messageDocumentIsReadable()
+  void reconcileRenderedMessages(followLatest)
+})
+
+function scrollToEnd(): void {
+  const presentation = composer.presentation()
   void nextTick(() => {
     if (!composer.isCurrent(presentation)) return
     scrollMessageViewportToEnd()
@@ -562,11 +579,12 @@ async function reconcileRenderedMessages(followLatest: boolean): Promise<void> {
 async function openThread(thread: MessageThread): Promise<void> {
   // A cached conversation is only a rendering optimization. Reopening a
   // thread always reads the database so hidden caches never need invalidation
-  // state of their own.
+  // state of their own. What is cached stays on the screen meanwhile.
   const presentation = composer.presentation()
-  const messages = await loadMessages(thread, true)
-  if (!messages || composingNew.value || selectedKey.value !== thread.key ||
-    !composer.isCurrent(presentation)) return
+  const cached = messagesFor(thread.key).status === 'ready'
+  if (cached) scrollToEnd()
+  const messages = await (cached ? refreshMessages(thread) : loadMessages(thread, true))
+  if (!messages || !composer.isCurrent(presentation)) return
 
   await nextTick()
   if (!composer.isCurrent(presentation)) return
@@ -675,12 +693,11 @@ async function removeThread(thread: MessageThread): Promise<void> {
   deletingThreadKey.value = thread.key
   threadDeleteError.value = ''
   try {
-    await deleteMessageThread(thread)
+    await deleteConversations([thread])
     if (selectedKey.value === thread.key) {
       if (embedded.value) emit('close')
       else await router.replace({ name: 'messages', query: messageFilterQuery() })
     }
-    composer.forgetThread(thread.key)
   } catch (error) {
     threadDeleteError.value =
       userErrorMessage(error, t('messages.deleteFailed'))
@@ -762,11 +779,10 @@ async function batchDelete(): Promise<void> {
   threadDeleteError.value = ''
   try {
     const deletedKeys = new Set(threads.map(thread => thread.key))
-    await deleteMessageThreads(threads)
+    await deleteConversations(threads)
     if (deletedKeys.has(selectedKey.value)) {
       await router.replace({ name: 'messages', query: messageFilterQuery() })
     }
-    for (const key of deletedKeys) composer.forgetThread(key)
     selection.exit()
   } catch (error) {
     threadDeleteError.value =
@@ -826,62 +842,56 @@ function changeSendingLine(): void {
   if (composingNew.value) lineSelectionOverridden.value = true
 }
 
-async function submit(): Promise<void> {
+function submit(): void {
   syncComposeLine()
-  if (sendDisabledReason.value || sending.value) return
-  const replyKey = replyThreadKey.value
-  let send = composer.beginSend({
-    thread_key: replyKey,
-    line_id: activeLineID.value,
-    to: activeRecipient.value
-  })
-  if (!send) return
-  let result: Awaited<ReturnType<typeof sendMessage>>
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      result = await sendMessage(send.input)
-      break
-    } catch (error) {
-      const failure = messageSendFailure(error)
-      if (failure === 'failed' && attempt === 0) {
-        const retry = composer.retrySend(send)
-        if (retry) {
-          send = retry
-          continue
-        }
-      }
-      const message = failure === 'submitted'
-        ? t('messages.sendAlreadySubmitted')
-        : userErrorMessage(error, t('messages.sendFailed'))
-      if (composer.fail(send, message, failure)) return
-      showError(t('messages.sendFailedElsewhere', {
-        name: communicationPeerName(
-          { number: send.input.to, lineID: send.input.line_id },
-          CONTACT_NAME_FIRST
-        ),
-        text: send.input.content,
-        error: failure === 'uncertain' ? t('messages.sendAlreadySubmitted') : message
-      }))
-      return
-    }
+  if (sendDisabledReason.value) return
+  const content = draft.value.trim()
+  draft.value = ''
+  if (composingNew.value) {
+    composer.sentTo.value = { lineID: activeLineID.value, number: activeRecipient.value }
   }
-  if (!composer.succeed(send)) return
-  const sentThread = result.thread
-  if (props.embeddedCompose) {
-    emit('sent', sentThread?.key)
-    return
-  }
-  if (sentThread && (composingNew.value || sentThread.key !== replyKey)) {
-    // Activate the destination before navigation can suspend: any next input
-    // already belongs to that conversation. The route reuses this same draft.
-    composer.openThread(sentThread.key)
-    await router.replace(
-      messageThreadRoute(sentThread.key, messageFilterQuery())
-    )
-    return
-  }
-  scrollToEnd(send)
+  send(content)
 }
+
+function send(content: string): void {
+  sendOutgoing({ line_id: activeLineID.value, to: activeRecipient.value, content })
+  scrollToEnd()
+}
+
+async function sendAgain(entry: ConversationEntry): Promise<void> {
+  const message = entry.outgoing
+  if (!message) {
+    send(entry.content)
+    return
+  }
+  if (message.state === 'possiblySent') {
+    const confirmed = await requestConfirmation({
+      title: t('messages.sendAnotherTitle'),
+      message: t('messages.sendAnotherMessage'),
+      confirmLabel: t('messages.sendAnother')
+    })
+    if (!confirmed) return
+  }
+  resendOutgoing(message)
+  scrollToEnd()
+}
+
+function writeAgain(message: OutgoingMessage): void {
+  draft.value = [takeBackOutgoing(message), draft.value].filter(text => text.trim()).join('\n')
+  composerInput.value?.focus()
+}
+
+const stopShowing = showOutgoing({
+  // A page that is being left shows nothing any more.
+  conversation: () =>
+    route.name === (embedded.value ? 'dashboard' : 'messages') ? conversation.value : '',
+  sent: thread => {
+    if (!composingNew.value) return
+    composer.enterThread(thread.key)
+    if (embedded.value) emit('sent', thread.key)
+    else void router.replace(messageThreadRoute(thread.key, messageFilterQuery()))
+  }
+})
 
 function resizeComposer(): void {
   const input = composerInput.value
@@ -904,7 +914,7 @@ function handleComposerKeydown(event: KeyboardEvent): void {
   ) return
 
   event.preventDefault()
-  void submit()
+  submit()
 }
 
 function callCurrent(): void {
@@ -920,11 +930,14 @@ function callCurrent(): void {
   )
 }
 
-function statusLabel(status: 'submitted' | 'delivered' | 'failed' | ''): string {
-  if (status === 'submitted') return t('messages.submitted')
-  if (status === 'delivered') return t('messages.delivered')
-  if (status === 'failed') return t('messages.sendFailed')
-  return ''
+// What is not known to have been sent says so below the bubble, with what can be done about it.
+function isUnsent({ state }: ConversationEntry): boolean {
+  return state === 'failed' || state === 'unconfirmed' || state === 'possiblySent'
+}
+
+function sendAgainLabel({ state }: ConversationEntry): string {
+  if (state === 'unconfirmed') return t('common.retry')
+  return state === 'possiblySent' ? t('messages.sendAnother') : t('messages.sendAgain')
 }
 
 onMounted(() => {
@@ -951,6 +964,7 @@ watch(draft, () => {
 })
 
 onBeforeUnmount(() => {
+  stopShowing()
   composer.dispose()
   window.removeEventListener('focus', onMessageWindowFocus)
   document.removeEventListener(
@@ -1223,13 +1237,7 @@ onBeforeUnmount(() => {
     <template #detail>
       <WorkspaceDetailPane
         class="conversation-pane"
-        :content-key="
-          initialLoading
-            ? null
-            : composingNew
-              ? 'compose'
-              : selectedThread?.key
-        "
+        :content-key="pageKey"
       >
         <WorkspaceDetailHeader>
           <template v-if="composingNew" #leading>
@@ -1339,6 +1347,12 @@ onBeforeUnmount(() => {
               {{ t('common.retry') }}
             </button>
           </p>
+          <p v-else-if="selectedRefreshError" class="message-read-error" role="alert">
+            <span>{{ selectedRefreshError }}</span>
+            <button type="button" @click="selectedThread && openThread(selectedThread)">
+              {{ t('common.retry') }}
+            </button>
+          </p>
           <InfiniteScrollTrigger
             v-if="
               !composingNew &&
@@ -1372,51 +1386,66 @@ onBeforeUnmount(() => {
               retryable
               @retry="selectedThread && openThread(selectedThread)"
             />
+            <div v-else-if="entries.length > 0" class="message-stack">
+              <template v-for="entry in entries" :key="entry.key">
+                <div v-if="messageDayBreaks[entry.key]" class="message-day" role="separator">
+                  <span>{{ messageDayBreaks[entry.key] }}</span>
+                </div>
+                <div
+                  class="message-row"
+                  :class="[
+                    `message-row--${entry.direction}`,
+                    { 'is-arriving': entry.message && recentIncomingMessageIDs[entry.message.id] }
+                  ]"
+                >
+                  <div class="message-bubble">
+                    <p :class="{ 'is-empty': !entry.content }">{{ entry.content || t('messages.noText') }}</p>
+                    <span class="num">
+                      {{ formatMessageTime(entry.timestamp) }}
+                      <template v-if="entry.state && !isUnsent(entry)">
+                        · {{ t(`messages.${entry.state}`) }}
+                      </template>
+                    </span>
+                  </div>
+                  <div v-if="isUnsent(entry)" class="message-unsent" :class="`is-${entry.state}`">
+                    <!-- What has just stopped is read out; what the history holds is not. -->
+                    <span class="message-unsent__state" :role="entry.outgoing ? 'alert' : undefined">
+                      <CircleAlert :size="14" aria-hidden="true" />
+                      {{ t(`messages.${entry.state}`) }}
+                    </span>
+                    <template v-if="!entry.repeated && !sendUnavailable">
+                      <span aria-hidden="true">·</span>
+                      <button type="button" @click="sendAgain(entry)">{{ sendAgainLabel(entry) }}</button>
+                      <template v-if="entry.outgoing?.state === 'failed'">
+                        <span aria-hidden="true">·</span>
+                        <button type="button" @click="writeAgain(entry.outgoing)">
+                          {{ t('messages.writeAgain') }}
+                        </button>
+                      </template>
+                    </template>
+                  </div>
+                  <small v-if="entry.outgoing?.reason" class="message-unsent__reason">
+                    {{ entry.outgoing.reason }}
+                  </small>
+                </div>
+              </template>
+            </div>
             <StatePanel
-              v-else-if="!composingNew && currentMessages?.status === 'ready' && currentMessages.data.length === 0"
+              v-else-if="!composingNew && currentMessages?.status === 'ready'"
               state="empty"
               :title="t('messages.conversationEmpty')"
             />
-            <div v-else-if="!composingNew" class="message-stack">
-            <template v-for="message in currentMessages?.data || []" :key="message.id">
-            <div v-if="messageDayBreaks[message.id]" class="message-day" role="separator">
-              <span>{{ messageDayBreaks[message.id] }}</span>
-            </div>
-            <div
-              class="message-row"
-              :class="[
-                `message-row--${message.direction}`,
-                { 'is-arriving': recentIncomingMessageIDs[message.id] }
-              ]"
-            >
-              <div class="message-bubble">
-                <p :class="{ 'is-empty': !message.content }">{{ message.content || t('messages.noText') }}</p>
-                <span class="num">
-                  {{ formatMessageTime(message.timestamp) }}
-                  <template
-                    v-if="
-                      message.direction === 'outgoing' &&
-                      statusLabel(message.delivery_status)
-                    "
-                  >
-                    · {{ statusLabel(message.delivery_status) }}
-                  </template>
-                </span>
-              </div>
-            </div>
-            </template>
-            </div>
-            <div v-else class="new-message-empty">
-            <MessageSquarePlus :size="30" />
-            <strong>{{ t('dashboard.newMessage') }}</strong>
-            <button
-              v-if="existingRecipientThread"
-              class="existing-thread-button"
-              type="button"
-              @click="viewExistingRecipientThread"
-            >
-              {{ t('messages.viewExistingConversation') }}
-            </button>
+            <div v-else-if="composingNew" class="new-message-empty">
+              <MessageSquarePlus :size="30" />
+              <strong>{{ t('dashboard.newMessage') }}</strong>
+              <button
+                v-if="existingRecipientThread"
+                class="existing-thread-button"
+                type="button"
+                @click="viewExistingRecipientThread"
+              >
+                {{ t('messages.viewExistingConversation') }}
+              </button>
             </div>
           </LoadingSkeletonBoundary>
           <div ref="messagesEnd" />
@@ -1435,16 +1464,17 @@ onBeforeUnmount(() => {
               @input="resizeComposer"
               @keydown="handleComposerKeydown"
             />
+            <!-- Without taking the focus: the next message can be written at once. -->
             <button
               class="send-button"
               type="button"
-              :disabled="Boolean(sendDisabledReason) || sending"
+              :disabled="Boolean(sendDisabledReason)"
               :title="sendDisabledReason || t('messages.send')"
               :aria-label="t('messages.send')"
+              @mousedown.prevent
               @click="submit"
             >
-              <LoaderCircle v-if="sending" class="spin" :size="19" />
-              <Send v-else :size="19" />
+              <Send :size="19" />
             </button>
           </div>
           <div
@@ -1478,7 +1508,6 @@ onBeforeUnmount(() => {
           <p v-if="messageWriteUnavailable" class="unavailable-note">
             {{ messageWriteUnavailable }}
           </p>
-          <p v-else-if="sendError" class="field-error">{{ sendError }}</p>
         </footer>
         <footer v-else class="message-composer message-composer--readonly">
           <p class="unavailable-note">{{ t('messages.senderDoesNotAcceptReplies') }}</p>
@@ -1542,6 +1571,172 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
+.messages-scroll {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  padding: 20px clamp(18px, 4vw, 56px);
+  overflow-y: auto;
+  background: var(--surface-canvas);
+}
+
+.message-stack {
+  display: flex;
+  width: 100%;
+  max-width: var(--content-editor-max);
+  margin-top: auto;
+  margin-inline: auto;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.message-day {
+  display: flex;
+  justify-content: center;
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+.message-day span {
+  padding: 3px 10px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  background: var(--control-muted);
+  border-radius: var(--radius-pill);
+}
+
+/* Bubbles from the same side group tightly; a side change opens a gap. */
+.message-row--incoming + .message-row--outgoing,
+.message-row--outgoing + .message-row--incoming {
+  margin-top: var(--space-2);
+}
+
+.message-row {
+  display: flex;
+  flex-direction: column;
+}
+
+.message-row--incoming {
+  align-items: flex-start;
+}
+
+.message-row--outgoing {
+  align-items: flex-end;
+}
+
+.message-bubble {
+  max-width: min(75%, 560px);
+  padding: 8px 12px 6px;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-1);
+}
+
+.message-row--outgoing .message-bubble {
+  color: var(--on-accent);
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.message-row--incoming + .message-row--incoming .message-bubble {
+  border-top-left-radius: 6px;
+}
+
+.message-row--incoming:has(+ .message-row--incoming) .message-bubble {
+  border-bottom-left-radius: 6px;
+}
+
+.message-row--outgoing + .message-row--outgoing .message-bubble {
+  border-top-right-radius: 6px;
+}
+
+.message-row--outgoing:has(+ .message-row--outgoing) .message-bubble {
+  border-bottom-right-radius: 6px;
+}
+
+.message-bubble p {
+  overflow-wrap: anywhere;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  white-space: pre-wrap;
+}
+
+.message-bubble p.is-empty {
+  color: var(--muted);
+}
+
+.message-bubble span {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  text-align: right;
+}
+
+.message-row--outgoing .message-bubble span {
+  color: color-mix(in srgb, var(--on-accent) 90%, transparent);
+}
+
+.new-message-empty {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--faint);
+  font-size: var(--text-sm);
+}
+
+/* What was not sent is said outside the bubble, which looks like any other. */
+.message-unsent {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 var(--space-1);
+  padding-inline: var(--space-1);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.message-unsent.is-unconfirmed,
+.message-unsent.is-possiblySent {
+  color: var(--warning-strong);
+}
+
+.message-unsent__state {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.message-unsent button {
+  min-height: 28px;
+  padding: 0 2px;
+  color: inherit;
+  font-weight: var(--weight-strong);
+  background: transparent;
+  border-radius: var(--radius-xs);
+}
+
+.message-unsent button:hover {
+  text-decoration: underline;
+}
+
+.message-unsent__reason {
+  max-width: min(75%, 560px);
+  padding-inline: var(--space-1);
+  margin-bottom: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+
 .message-row.is-arriving {
   animation: incoming-message calc(var(--motion-slow) * 2) var(--ease-standard);
 }
@@ -1556,6 +1751,24 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .message-row.is-arriving {
     animation: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .messages-scroll {
+    padding: 14px 12px;
+  }
+
+  .message-bubble,
+  .message-unsent__reason {
+    max-width: 86%;
+  }
+}
+
+@media (max-width: 640px) {
+  .message-unsent button {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
   }
 }
 

@@ -46,6 +46,33 @@ test('an open conversation acknowledges a new message only once it shows it', as
   assert.equal(unreadCount('A'), 0)
 })
 
+test('an opened conversation shows its end before it counts as read', async t => {
+  const view = await mountMessagesView(t)
+  const reads = []
+  gateway.markThreadRead = async input => {
+    reads.push([input.through_message_id, view.viewport.scrollTop, view.bubbles().at(-1)])
+  }
+  receive(view, 1, '10')
+  await refreshThreads()
+  await view.open('B')
+  assert.deepEqual(reads, [['10', view.viewport.scrollHeight, 'text 10']])
+
+  await view.open('A')
+  Object.assign(view.threads[1], { unread_count: 0, first_unread_message_id: undefined })
+  receive(view, 1, '11')
+  await refreshThreads()
+  let finishLoading
+  view.network.loadMessages = () => new Promise(resolve => { finishLoading = resolve })
+  await view.open('B')
+  assert.deepEqual(
+    [view.bubbles().at(-1), view.viewport.scrollTop], ['text 10', view.viewport.scrollHeight],
+    'what is known shows at once'
+  )
+  assert.equal(reads.length, 1)
+  finishLoading({ items: view.messages.get(view.threads[1].peer), meta: view.meta }); await flushView()
+  assert.deepEqual(reads[1], ['11', view.viewport.scrollHeight, 'text 11'])
+})
+
 test('a conversation read under the unread filter stays listed until the filter changes', async t => {
   const view = await mountMessagesView(t)
   const listed = () => view.state.filteredThreads.map(thread => thread.key)

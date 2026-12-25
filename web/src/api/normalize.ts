@@ -10,6 +10,7 @@ import type {
   DeviceSIM,
   LineSummary,
   Message,
+  MessageDeliveryStatus,
   MessageThread,
   Page,
   PageMeta,
@@ -223,9 +224,18 @@ export function parseContactResponse(value: unknown): Contact {
   return parseContact(source.contact)
 }
 
+function deliveryStatusValue(source: JsonRecord, path: string, key: string): MessageDeliveryStatus {
+  const value = stringValue(source, key)
+  if (value !== '' && value !== 'submitted' && value !== 'delivered' && value !== 'failed') {
+    throw new Error(`${path}.${key} 未知：${value}`)
+  }
+  return value
+}
+
 export function parseThread(value: unknown): MessageThread {
   const source = objectValue(value, 'thread')
   const peer = requiredString(source, 'thread', 'peer')
+  const lastType = numberValue(source, 'last_type')
   return {
     key: requiredString(source, 'thread', 'key'),
     line_id: requiredString(source, 'thread', 'line_id'),
@@ -235,6 +245,8 @@ export function parseThread(value: unknown): MessageThread {
     last_message_id: requiredString(source, 'thread', 'last_message_id'),
     last_timestamp: stringValue(source, 'last_timestamp'),
     last_content: stringValue(source, 'last_content') || undefined,
+    last_type: lastType === 1 || lastType === 2 ? lastType : undefined,
+    last_delivery_status: deliveryStatusValue(source, 'thread', 'last_delivery_status'),
     unread_count: Math.max(0, numberValue(source, 'unread_count')),
     first_unread_message_id: stringValue(source, 'first_unread_message_id') || undefined,
     marked_unread: requiredBoolean(source, 'thread', 'marked_unread'),
@@ -250,19 +262,9 @@ export function parseMessage(value: unknown): Message {
   const source = objectValue(value, 'message')
   const type = numberValue(source, 'type')
   if (type !== 1 && type !== 2) throw new Error(`message.type 未知：${type}`)
-  const reportedDeliveryStatus = stringValue(source, 'delivery_status')
-  const deliveryStatus =
-    reportedDeliveryStatus || (type === 2 ? 'submitted' : '')
-  if (
-    deliveryStatus !== '' &&
-    deliveryStatus !== 'submitted' &&
-    deliveryStatus !== 'delivered' &&
-    deliveryStatus !== 'failed'
-  ) {
-    throw new Error(`message.delivery_status 未知：${deliveryStatus}`)
-  }
   return {
     id: requiredString(source, 'message', 'id'),
+    request_id: stringValue(source, 'request_id') || undefined,
     line_id: requiredString(source, 'message', 'line_id'),
     peer: requiredString(source, 'message', 'peer'),
     direction: type === 1 ? 'incoming' : 'outgoing',
@@ -270,7 +272,8 @@ export function parseMessage(value: unknown): Message {
     timestamp: stringValue(source, 'timestamp'),
     type,
     status: numberValue(source, 'status'),
-    delivery_status: deliveryStatus
+    delivery_status:
+      deliveryStatusValue(source, 'message', 'delivery_status') || (type === 2 ? 'submitted' : '')
   }
 }
 

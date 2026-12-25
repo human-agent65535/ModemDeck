@@ -88,13 +88,10 @@ test('dashboard new-contact action opens the shared editor in place', () => {
 test('dashboard reuses message and call detail surfaces in the middle pane', () => {
   assert.match(dashboard, /import CallsView from/)
   assert.match(dashboard, /import MessagesView from/)
+  // A new message and the conversation it opens are one page, which keeps the field being typed in.
   assert.match(
     dashboard,
-    /<MessagesView[\s\S]*v-if="composingMessage"[\s\S]*embedded-compose/
-  )
-  assert.match(
-    dashboard,
-    /<MessagesView[\s\S]*v-else-if="selectedThread"[\s\S]*:embedded-thread-key="selectedThread\.key"/
+    /<MessagesView\s+v-if="composingMessage \|\| selectedThread"\s+:embedded-compose="composingMessage"/
   )
   assert.match(
     dashboard,

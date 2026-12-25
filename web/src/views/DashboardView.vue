@@ -56,6 +56,7 @@ import { requestConfirmation } from '../state/confirmation'
 import { showSuccess } from '../state/feedback'
 import { selectDeviceConfiguration } from '../state/deviceConfiguration'
 import { loadNetwork, networkState } from '../state/network'
+import { deleteConversations } from '../state/outgoingMessages'
 import {
   forgetCallRecordings,
   refreshRecordingWorkspace
@@ -74,8 +75,6 @@ import {
   defaultLineID,
   deleteCall,
   deleteCalls,
-  deleteMessageThread,
-  deleteMessageThreads,
   devicesResource,
   displayPhoneNumber,
   displayModuleLines,
@@ -392,7 +391,7 @@ async function removeActivity(activity: CommunicationActivity): Promise<void> {
   activityMutationError.value = ''
   try {
     if (activity.kind === 'message') {
-      await deleteMessageThread(activity.thread)
+      await deleteConversations([activity.thread])
     } else {
       await deleteCall(activity.call)
       forgetCallRecordings(activity.call.id)
@@ -496,7 +495,7 @@ async function batchDelete(): Promise<void> {
   activityMutationError.value = ''
   try {
     const [threadResult, callResult] = await Promise.allSettled([
-      deleteMessageThreads(threads),
+      deleteConversations(threads),
       deleteCalls(calls)
     ])
     if (callResult.status === 'fulfilled') {
@@ -599,19 +598,17 @@ function composeMessage(): void {
   startMessage('')
 }
 
-function closeMessageComposer(): void {
-  composingMessage.value = false
+function closeMessages(): void {
+  if (composingMessage.value) composingMessage.value = false
+  else backToList()
 }
 
-function finishMessageComposer(threadKey?: string): void {
+async function finishMessageComposer(threadKey: string): Promise<void> {
+  await router.replace({
+    name: 'dashboard',
+    query: { item: `message:${messageThreadReference(threadKey)}` }
+  })
   composingMessage.value = false
-  void loadThreads(true)
-  if (threadKey) {
-    void router.replace({
-      name: 'dashboard',
-      query: { item: `message:${messageThreadReference(threadKey)}` }
-    })
-  }
 }
 
 function messageFromCall(request: {
@@ -905,19 +902,14 @@ onMounted(() => {
 
       <template v-else>
         <MessagesView
-          v-if="composingMessage"
-          embedded-compose
+          v-if="composingMessage || selectedThread"
+          :embedded-compose="composingMessage"
+          :embedded-thread-key="composingMessage ? '' : selectedThread?.key"
           :initial-recipient="messageComposeRecipient"
           :initial-recipient-name="messageComposeRecipientName"
           :context-line-key="messageComposeLineKey"
-          @close="closeMessageComposer"
+          @close="closeMessages"
           @sent="finishMessageComposer"
-        />
-
-        <MessagesView
-          v-else-if="selectedThread"
-          :embedded-thread-key="selectedThread.key"
-          @close="backToList"
         />
 
         <CallsView

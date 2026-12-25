@@ -92,42 +92,15 @@ test('message viewport accepts a small bottom rounding tolerance', () => {
   )
 })
 
-test('Messages view renders and positions a conversation before acknowledging it', async () => {
+test('Messages view acknowledges what is on the screen, and never a conversation marked unread', async () => {
   const source = await readFile(
     new URL('../src/views/MessagesView.vue', import.meta.url),
     'utf8'
   )
-  const openStart = source.indexOf('async function openThread(')
-  const openEnd = source.indexOf(
-    'async function acknowledgeSelectedThreadRead(',
-    openStart
-  )
-  const openThread = source.slice(openStart, openEnd)
-  const loadIndex = openThread.indexOf(
-    'const messages = await loadMessages(thread, true)'
-  )
-  const renderIndex = openThread.indexOf('await nextTick()', loadIndex)
-  const scrollIndex = openThread.indexOf(
-    'scrollMessageViewportToEnd()',
-    renderIndex
-  )
-  const markIndex = openThread.indexOf(
-    'await acknowledgeSelectedThreadRead(true)',
-    scrollIndex
-  )
-
-  assert.ok(loadIndex >= 0)
-  assert.ok(renderIndex > loadIndex)
-  assert.ok(scrollIndex > renderIndex)
-  assert.ok(markIndex > loadIndex)
-  assert.ok(markIndex > scrollIndex)
-  assert.match(source, /selectedKey\.value !== thread\.key/)
   assert.match(source, /document\.visibilityState === 'visible'/)
   assert.match(source, /document\.hasFocus\(\)/)
   assert.match(source, /messageViewportIsAtBottom\(viewport\)/)
   assert.match(source, /@scroll="onMessagesScroll"/)
-  assert.doesNotMatch(source, /attemptedReadKey/)
-  assert.doesNotMatch(source, /openedThreadKey/)
   assert.match(source, /retryThreadRead/)
   assert.match(source, /selectedReadError/)
   assert.match(

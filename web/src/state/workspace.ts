@@ -1054,6 +1054,16 @@ function newestMessageID(threadKey: string, atLeast: string): string {
   return newest
 }
 
+/** Of all messages, in any conversation, those known now have at most this ID and later ones a higher one. */
+export function newestKnownMessageID(): string {
+  let newest = '0'
+  for (const thread of threadsResource.data) {
+    if (!messageIDAtLeast(newest, thread.last_message_id)) newest = thread.last_message_id
+    newest = newestMessageID(thread.key, newest)
+  }
+  return newest
+}
+
 /**
  * Marking read covers only messages this client has shown: the thread row's
  * latest message and any loaded conversation message. A message that arrives
@@ -1173,7 +1183,7 @@ function commitPendingIncomingThreadArrivals(
   }
 }
 
-function messageIDAtLeast(current: string, expected: string): boolean {
+export function messageIDAtLeast(current: string, expected: string): boolean {
   try {
     return BigInt(current) >= BigInt(expected)
   } catch {
@@ -1403,10 +1413,6 @@ async function updateMessageThreadsState(
       thread.favorite = action === 'favorite'
     }
   }
-}
-
-export async function deleteMessageThread(thread: MessageThread): Promise<void> {
-  await deleteMessageThreads([thread])
 }
 
 export async function deleteMessageThreads(threads: MessageThread[]): Promise<void> {

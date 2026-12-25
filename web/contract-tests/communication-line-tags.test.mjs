@@ -179,7 +179,7 @@ test('dashboard recent activity retains line identity and delegates detail surfa
   )
   assert.match(
     source,
-    /<MessagesView[\s\S]*?:embedded-thread-key="selectedThread\.key"/
+    /<MessagesView[\s\S]*?:embedded-thread-key="composingMessage \? '' : selectedThread\?\.key"/
   )
   assert.match(
     source,
