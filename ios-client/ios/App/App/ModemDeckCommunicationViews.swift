@@ -300,6 +300,7 @@ struct ModemDeckContactRow: View {
                     .font(.subheadline)
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundColor(.mdFavorite)
+                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)

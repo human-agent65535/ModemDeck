@@ -1357,7 +1357,7 @@ struct ModemDeckCallRecordRow: View {
                 time: Text(rowsShowTimeOnly
                     ? controller.timeOfDayText(call.startedAt)
                     : controller.compactDateText(call.startedAt)),
-                line: line, recorded: recorded, favorite: call.favorite
+                line: line, recorded: recorded ? controller.text("有录音", "Recorded") : nil, favorite: call.favorite
             ) {
                 Text(displayName)
                     .font(.subheadline.weight(.semibold))
@@ -1367,8 +1367,10 @@ struct ModemDeckCallRecordRow: View {
                     Image(systemName: directionIcon)
                         .font(.caption2.weight(.semibold))
                         .foregroundColor(call.missed ? .mdDanger : .mdMuted)
+                        .accessibilityLabel(directionText)
+                        .accessibilityHidden(!showsNumber)
                     // Without a contact the number is already the title, if there is one; say what kind of call it was.
-                    Text(call.remoteNumber.isEmpty || displayName == call.remoteNumber ? directionText : call.remoteNumber)
+                    Text(showsNumber ? call.remoteNumber : directionText)
                         .font(.footnote)
                         .foregroundColor(.mdMuted)
                 }
@@ -1379,6 +1381,8 @@ struct ModemDeckCallRecordRow: View {
         .contentShape(Rectangle())
         .modemDeckCopyMenu(controller.callCopyItems(name: displayName, number: call.remoteNumber), actions: contextActions)
     }
+
+    private var showsNumber: Bool { !call.remoteNumber.isEmpty && displayName != call.remoteNumber }
 
     private var directionIcon: String { call.outcomeIcon }
 
@@ -1752,6 +1756,7 @@ struct ModemDeckRecordingRow: View {
                         Image(systemName: "waveform")
                             .font(.caption2.weight(.semibold))
                             .foregroundColor(recording.playable ? .mdBlue : .mdFaint)
+                            .accessibilityHidden(true)
                         Text(ModemDeckDateText.duration(recording.segment.durationMs / 1_000))
                             .font(.footnote)
                             .foregroundColor(.mdMuted)

@@ -697,6 +697,27 @@ final class CommunicationUXTests: XCTestCase {
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: turned, object: app)], timeout: 8)
     }
 
+    /// VoiceOver says who and what it was first, then when, in the standard and in very large text. The marks at the end
+    /// are said in words, and only once.
+    func testRowsAreReadInOneOrder() async throws {
+        for size in ["L", "AccessibilityXL"] {
+            let app = try await launch(arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"])
+            func assertRead(_ row: XCUIElement, _ parts: [String], line: UInt = #line) {
+                XCTAssertTrue(row.waitForExistence(timeout: 5), line: line)
+                let places = parts.map { row.label.range(of: $0)?.lowerBound }
+                XCTAssertFalse(places.contains(nil), "\(size): \(row.label) lacks one of \(parts)", line: line)
+                XCTAssertEqual(places.compactMap(\.self), places.compactMap(\.self).sorted(), "\(size): \(row.label)", line: line)
+                XCTAssertNil(row.label.range(of: "wave|star|favorite|收藏|波形", options: [.regularExpression, .caseInsensitive]), "\(size): \(row.label)", line: line)
+            }
+            section(app, "messages").tap()
+            let message = app.buttons["message-\(threadID)"]
+            assertRead(message, ["示例联系人", "第三条未读 UAT 消息。", "8/9"])
+            XCTAssertTrue((message.value as? String)?.contains("已收藏") == true)
+            section(app, "calls").tap()
+            assertRead(app.buttons["call-uat-call-example"], ["示例联系人", "呼入", "+1 202 555 0101", "8/9", "有录音"])
+        }
+    }
+
     /// Very large text gets more room beside the detail; with the standard sizes the list stays as wide as it was.
     func testListIsWiderWithVeryLargeText() async throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)

@@ -1776,10 +1776,12 @@ struct ModemDeckSettingsButton: View {
 
 /// What a list row says, the same on every page: who and when, and below it the line it came over and what it was.
 /// At accessibility sizes a few characters fill a line, so who and what it was wrap instead of being cut off.
+/// VoiceOver says who and what it was first, then when, the line and the marks, however they are laid out.
 struct ModemDeckRowText<Title: View, Detail: View>: View {
     var time: Text?
     var line: ModemDeckLine?
-    var recorded = false
+    /// What VoiceOver says for the mark of a recording. The star it hears from the row itself.
+    var recorded: String?
     var favorite = false
     @ViewBuilder var title: Title
     @ViewBuilder var detail: Detail
@@ -1788,21 +1790,21 @@ struct ModemDeckRowText<Title: View, Detail: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if dynamicTypeSize.isAccessibilitySize {
-                title.lineLimit(3)
+                title.lineLimit(3).accessibilitySortPriority(4)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 7) { when.layoutPriority(1); lineAndMarks }
                     VStack(alignment: .leading, spacing: 4) { when; lineAndMarks }
                 }
-                detail.lineLimit(3)
+                detail.lineLimit(3).accessibilitySortPriority(3)
             } else {
                 HStack(spacing: 8) {
-                    title.lineLimit(1)
+                    title.lineLimit(1).accessibilitySortPriority(4)
                     Spacer(minLength: 6)
                     when
                 }
                 HStack(spacing: 7) {
                     lineTag
-                    detail.lineLimit(1)
+                    detail.lineLimit(1).accessibilitySortPriority(3)
                     Spacer(minLength: 0)
                     marks
                 }
@@ -1811,7 +1813,7 @@ struct ModemDeckRowText<Title: View, Detail: View>: View {
     }
 
     @ViewBuilder private var when: some View {
-        if let time { time.font(.caption).foregroundColor(.mdFaint) }
+        if let time { time.font(.caption).foregroundColor(.mdFaint).accessibilitySortPriority(2) }
     }
 
     @ViewBuilder private var lineTag: some View {
@@ -1819,6 +1821,7 @@ struct ModemDeckRowText<Title: View, Detail: View>: View {
             ModemDeckLineTag(line: line, compact: true)
                 .font(.caption.weight(.medium))
                 .foregroundColor(.mdMuted)
+                .accessibilitySortPriority(1)
         }
     }
 
@@ -1832,11 +1835,11 @@ struct ModemDeckRowText<Title: View, Detail: View>: View {
 
     private var marks: some View {
         Group {
-            if recorded {
-                Image(systemName: "waveform").font(.caption).foregroundColor(.mdAccent)
+            if let recorded {
+                Image(systemName: "waveform").font(.caption).foregroundColor(.mdAccent).accessibilityLabel(recorded)
             }
             if favorite {
-                Image(systemName: "star.fill").font(.caption).foregroundColor(.mdFavorite)
+                Image(systemName: "star.fill").font(.caption).foregroundColor(.mdFavorite).accessibilityHidden(true)
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
