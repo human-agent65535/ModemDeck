@@ -204,6 +204,26 @@ func (api *API) writeMessageUnreadSummary(response http.ResponseWriter, request 
 	writeJSON(response, http.StatusOK, summary)
 }
 
+type unreadSummaryResponse struct {
+	Messages    int64 `json:"messages"`
+	MissedCalls int64 `json:"missed_calls"`
+}
+
+func (api *API) unreadSummary(response http.ResponseWriter, request *http.Request) {
+	messages, err := api.repository.MessageUnreadSummary(request.Context())
+	if err != nil {
+		api.writeInternalError(response, request, "read message unread summary", err)
+		return
+	}
+	missedCalls, err := api.repository.UnreadMissedCallCount(request.Context())
+	if err != nil {
+		api.writeInternalError(response, request, "count unread missed calls", err)
+		return
+	}
+	response.Header().Set("Cache-Control", "no-store")
+	writeJSON(response, http.StatusOK, unreadSummaryResponse{Messages: messages.BadgeCount, MissedCalls: missedCalls})
+}
+
 func (api *API) syncMessageBadgeForRequest(request *http.Request) {
 	if api.messageBadgeSync == nil {
 		return
