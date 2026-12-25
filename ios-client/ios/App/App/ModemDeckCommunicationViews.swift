@@ -1798,8 +1798,6 @@ struct ModemDeckMessagesView: View {
         }
         .background(Color.mdBackground)
         .task {
-            // A cold launch from a contact card asks before this view exists.
-            applyRequestedCompose()
             await store.load()
             applyRequestedThread()
         }
@@ -1812,9 +1810,6 @@ struct ModemDeckMessagesView: View {
         .onChange(of: filteredThreads.map(\.id)) { _, visibleIDs in
             guard selecting else { return }
             selectedIDs.formIntersection(Set(visibleIDs))
-        }
-        .onChange(of: controller.requestedComposeRecipient) {
-            applyRequestedCompose()
         }
         .alert(
             controller.text("删除所选对话？", "Delete Selected Conversations?"),
@@ -1840,13 +1835,6 @@ struct ModemDeckMessagesView: View {
             Button(controller.text("取消", "Cancel"), role: .cancel) {}
             Button(controller.text("标为已读", "Mark as Read"), action: markAllMessagesRead)
         }
-    }
-
-    /// Each system request opens New Message once, with the number filled in.
-    private func applyRequestedCompose() {
-        guard let number = controller.requestedComposeRecipient, navigation?.form == nil else { return }
-        navigation?.form = .newMessage(recipient: number)
-        controller.acceptRequestedCompose()
     }
 
     private func applyRequestedThread() {
