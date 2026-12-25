@@ -2188,13 +2188,15 @@ final class ModemDeckMessageOutbox: ObservableObject {
     }
 
     /// The unconfirmed message is recorded before the request starts and removed only when
-    /// the server confirms it.
-    func deliver(lineID: String, to peer: String, content: String, attempt: String) async throws -> ModemDeckMessage {
+    /// the server confirms it. `newest` is the newest message the user sees, which the list may not know yet.
+    func deliver(
+        lineID: String, to peer: String, content: String, attempt: String, after newest: Int64? = nil
+    ) async throws -> ModemDeckMessage {
         restore()
         let scope = scope
         var outgoing = ModemDeckOutgoingMessage(
             id: attempt, requestID: attempt, lineID: lineID, peer: peer, content: content, state: .sending,
-            mayHaveBeenSent: false, triedAt: Date(), after: newestMessageID()
+            mayHaveBeenSent: false, triedAt: Date(), after: [newest, newestMessageID()].compactMap { $0 }.max()
         )
         if let known = messages.first(where: { $0.id == attempt }) {
             // A request ID stands for one exact SMS; anything else under it is a different one.
@@ -2417,7 +2419,8 @@ final class ModemDeckConversationStore: ObservableObject {
                 lineID: thread.lineId,
                 to: thread.peer,
                 content: normalized,
-                attempt: attempt
+                attempt: attempt,
+                after: messages.map(\.id).max()
             )
             revision += 1
             // A retry can confirm an SMS a refresh has already listed.

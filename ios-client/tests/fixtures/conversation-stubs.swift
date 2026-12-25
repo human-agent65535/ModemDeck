@@ -120,6 +120,11 @@ enum ModemDeckDateText {
   api.sendFails = false
   _ = await store.send("listed", attempt: "attempt-l")
   precondition(store.messages.filter { $0.id == 100 }.count == 1, "a confirmed SMS already in the list must not be duplicated")
+  // The conversation can know a newer message than the list does; what answers that one stands below it.
+  messagesStore.pendingSends.newestMessageID = { 3 }
+  api.sendFails = true
+  _ = await store.send("answer", attempt: "attempt-r")
+  precondition(store.entries.last?.content == "answer", "\(store.entries.map(\.id))")
   // A message that did not go out is written again, and what was typed since stays.
   draft.text = "typed since"
   draft.takeBack("did not go out")
