@@ -16,6 +16,7 @@ import {
 } from './workspace'
 import { showBrowserNotification } from './browserNotifications'
 import { playIncomingMessageSound } from './browserSounds'
+import { uncoverPage } from './ui'
 
 const incomingMessageAlertWindowMilliseconds = 60_000
 
@@ -92,6 +93,7 @@ function showIncomingMessageNotification(event: IncomingMessageEvent, router: Ro
     tag: `modemdeck-sms-${event.message_id}`,
     onClick: () => {
       window.focus()
+      uncoverPage()
       void router.push(incomingMessageRoute(event))
     }
   })

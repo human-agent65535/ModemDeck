@@ -213,7 +213,8 @@ test('traffic reports stale and exhausted synchronization without verbose detail
 test('Escape or a click beside the proxy editor asks before the input is lost', async t => {
   // Text fields ask the page which of them has focus.
   const page = {
-    document: { activeElement: null, querySelector: () => null }, Document: class {}, ShadowRoot: class {}
+    document: { activeElement: null, querySelector: () => null }, Document: class {}, ShadowRoot: class {},
+    window: new EventTarget()
   }
   const previous = Object.keys(page).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)])
   Object.assign(globalThis, page)

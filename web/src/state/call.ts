@@ -20,7 +20,7 @@ import {
   lineLabel,
   CONTACT_NAME_FIRST
 } from './workspace'
-import { closeDialer, showCallSurface } from './ui'
+import { closeDialer, showCallSurface, uncoverPage } from './ui'
 import {
   callMediaState,
   claimCallMedia,
@@ -469,6 +469,8 @@ function showIncomingCallNotification(session: CallSession): void {
     tag: `modemdeck-call-${session.id}`,
     onClick: () => {
       window.focus()
+      uncoverPage()
+      showCallSurface()
       void activeRouter?.push(incomingCallRoute())
     }
   })

@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from '@lucide/vue'
 import type { LineSummary, ProxyInstance, ProxyMode } from '../api/types'
+import { useUnsavedChangesGuard } from '../composables/useUnsavedChangesGuard'
 import type { ProxyDraft } from '../state/network'
 import { isIPAddress } from '../utils/ipAddress'
 import { proxyCredentialError } from '../utils/proxyCredentials'
@@ -43,6 +44,7 @@ const form = reactive<ProxyDraft>({
 const localError = reactive({ message: '' })
 const initialForm = ref('')
 const dirty = computed(() => props.open && JSON.stringify(form) !== initialForm.value)
+useUnsavedChangesGuard(dirty)
 
 const title = computed(() => (props.proxy ? t('proxy.edit') : t('proxy.add')))
 const visibleError = computed(() => localError.message || props.error)

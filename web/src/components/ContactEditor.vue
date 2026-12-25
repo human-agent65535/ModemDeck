@@ -7,6 +7,7 @@ import ContactAvatarPicker from './ContactAvatarPicker.vue'
 import CountryRegionSelector from './CountryRegionSelector.vue'
 import LineSelector from './LineSelector.vue'
 import OverlayDialog from './OverlayDialog.vue'
+import { useUnsavedChangesGuard } from '../composables/useUnsavedChangesGuard'
 import { contactPhoneInputs } from '../utils/contactInput'
 import { defaultContactPhoneRegion } from '../utils/communicationAddress'
 
@@ -51,9 +52,10 @@ const draft = reactive<{
   phones: []
 })
 const avatarBusy = ref(false)
-// Snapshot of the opened draft; Escape/backdrop asks before discarding edits.
+// Snapshot of the opened draft; Escape, the backdrop and leaving the page ask before discarding edits.
 const initialDraft = ref('')
 const dirty = computed(() => props.open && JSON.stringify(draft) !== initialDraft.value)
+useUnsavedChangesGuard(dirty)
 const preferredPhoneRegions = computed(() => {
   const regions = new Set<string>()
   for (const line of props.lines || []) {

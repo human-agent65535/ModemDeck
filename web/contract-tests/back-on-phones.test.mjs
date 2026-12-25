@@ -3,10 +3,10 @@ import test from 'node:test'
 import { h, nextTick, ref } from 'vue'
 import { useUnsavedChangesGuard } from '../src/composables/useUnsavedChangesGuard.ts'
 import { createPageHistory } from '../src/router/pageHistory.ts'
-import { callState } from '../src/state/call.ts'
+import { callState, requestActiveCallRefresh } from '../src/state/call.ts'
 import { answerConfirmation, confirmationState, requestConfirmation } from '../src/state/confirmation.ts'
 import { registerOverlay, unregisterOverlay } from '../src/state/overlay.ts'
-import { closeDialer, openDialer, resetUIState, showCallSurface, uiState } from '../src/state/ui.ts'
+import { closeDialer, minimizeCallSurface, openDialer, resetUIState, showCallSurface, uiState } from '../src/state/ui.ts'
 import { mountShell, settle } from './helpers/app-shell.mjs'
 import { loadComponent, mountComponent } from './helpers/component-harness.mjs'
 
@@ -54,13 +54,13 @@ const component = (name, components) => loadComponent(new URL(`../src/components
 const OverlayDialog = await component('OverlayDialog')
 const ConfirmationDialog = await component('ConfirmationDialog', { './OverlayDialog.vue': OverlayDialog })
 
-async function openApp(t, { wide = false, pages } = {}) {
+async function openApp(t, { wide = false, pages, ...server } = {}) {
   const tab = openTab(t)
   const { matchMedia } = window
   window.matchMedia = () => ({ matches: wide, addEventListener() {}, removeEventListener() {} })
   t.after(() => { window.matchMedia = matchMedia; callState.session = null; resetUIState() })
   resetUIState()
-  const shell = await mountShell(t, '/', { history: createPageHistory() }, pages)
+  const shell = await mountShell(t, '/', { history: createPageHistory(), ...server }, pages)
   // Questions stand beside the shell.
   const questions = mountComponent(ConfirmationDialog)
   t.after(() => { answerConfirmation(false); questions.unmount() })
@@ -232,4 +232,116 @@ test('a dialog with something unsaved asks before Back closes it', async t => {
     await settle()
     assert.equal(closes.length, answer ? 1 : 0)
   }
+})
+
+const ringing = {
+  id: 'call-2', line_id: 'line-fixture-main', direction: 'incoming', remote_number: '+12025550102', display_name: 'Dad',
+  phase: 'ringing', control_state: 'available', media_available: false, created_at: '2026-10-17T00:00:00Z'
+}
+
+/** Somebody who has allowed notifications, and what comes in. */
+async function openNotified(t, options) {
+  const shown = []
+  const { isSecureContext, localStorage, focus } = window
+  Object.assign(window, { isSecureContext: true, localStorage: { getItem: () => 'enabled' }, focus() {} })
+  // The sound of a message.
+  document.createElement = () => ({ addEventListener() {}, removeEventListener() {}, setAttribute() {}, load() {}, pause() {}, async play() {} })
+  globalThis.Notification = class {
+    static permission = 'granted'
+    constructor(title) { shown.push(Object.assign(this, { title })) }
+    close() {}
+  }
+  t.after(() => {
+    delete globalThis.Notification
+    delete document.createElement
+    Object.assign(window, { isSecureContext, localStorage, focus })
+  })
+  let messages
+  let calls = []
+  const app = await openApp(t, {
+    ...options, subscribeMessageEvents: handlers => { messages = handlers; return () => {} },
+    getActiveCallSnapshot: async () => ({ calls, reservations: [] })
+  })
+  return Object.assign(app, {
+    /** A message arrives, and somebody presses its notification. */
+    async pressMessage(id) {
+      messages.onMessage({
+        message_id: id, thread_key: 'line-fixture-main|+12025550103', line_id: 'line-fixture-main', peer: '+12025550103',
+        content: 'hello', timestamp: '2026-10-17T00:00:00Z', observed_at: new Date().toISOString()
+      })
+      shown.at(-1).onclick()
+      await settle()
+    },
+    async ring() { calls = [ringing]; await requestActiveCallRefresh(); await settle() },
+    async pressCall() { shown.at(-1).onclick(); await settle() }
+  })
+}
+const covers = {
+  'the dialer': () => openDialer('+12025550199'),
+  'a call': () => { callState.session = { ...ringing, id: 'call-1', phase: 'active', control_state: 'owned' }; showCallSurface() }
+}
+const covered = () => uiState.dialerOpen || Boolean(callState.session) && !uiState.callMinimized
+
+for (const [what, cover] of Object.entries(covers)) {
+  test(`the notification of a message shows its conversation, which ${what} made way for`, async t => {
+    const app = await openNotified(t)
+    await app.open('/calls')
+    cover()
+    await settle()
+    assert.equal(covered(), true)
+    await app.pressMessage(`from ${what}`)
+    assert.match(app.at, /^\/messages\/m_/)
+    assert.equal(covered(), false)
+    await app.back()
+    assert.equal(app.at, '/calls')
+  })
+}
+
+test('the notification of a call shows the call, and once it is over the page of calls', async t => {
+  const app = await openNotified(t)
+  openDialer('+12025550199')
+  await app.ring()
+  minimizeCallSurface()
+  openDialer('+12025550199')
+  await settle()
+  await app.pressCall()
+  assert.equal(callState.session.id, ringing.id)
+  assert.equal(uiState.callMinimized, false)
+  callState.session = null
+  await settle()
+  assert.equal(app.at, '/calls')
+  assert.equal(covered(), false)
+})
+
+test('in a wide window a notification leaves the dialer and a call beside the page', async t => {
+  const app = await openNotified(t, { wide: true })
+  covers['a call']()
+  uiState.dialerOpen = true
+  await app.pressMessage('wide')
+  assert.match(app.at, /^\/messages\/m_/)
+  assert.deepEqual([uiState.dialerOpen, uiState.callMinimized], [true, false])
+})
+
+test('the notification of a message asks before it leads away from a contact that is not saved', async t => {
+  const ContactEditor = await component('ContactEditor', { './OverlayDialog.vue': OverlayDialog })
+  const app = await openNotified(t, {
+    pages: { contacts: { setup: () => () => h(ContactEditor, { open: true, defaultLineId: '' }) } }
+  })
+  await app.open('/contacts')
+  const [name] = app.nodes(node => node.tag === 'input' && node.props.autocomplete === 'name')
+  name.value = 'Dad'
+  name.dispatchEvent({ type: 'input', target: name })
+  await settle()
+
+  await app.pressMessage('stay')
+  assert.ok(confirmationState.request)
+  answerConfirmation(false)
+  await settle()
+  assert.equal(app.at, '/contacts')
+  assert.equal(name.value, 'Dad')
+
+  await app.pressMessage('leave')
+  answerConfirmation(true)
+  await settle()
+  assert.match(app.at, /^\/messages\/m_/)
 })

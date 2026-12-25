@@ -52,6 +52,11 @@ export function panelsCoverPage(): boolean {
   return !window.matchMedia(NON_MODAL_DIALER_QUERY).matches
 }
 
+/** Makes way for a page that somebody goes to from outside of the application. */
+export function uncoverPage(): void {
+  if (panelsCoverPage()) minimizeCallSurface()
+}
+
 export function resetUIState(): void {
   uiState.dialerOpen = false
   uiState.callMinimized = false
