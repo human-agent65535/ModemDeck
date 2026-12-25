@@ -21,7 +21,8 @@ const observers = new Set()
 class ResizeObserver {
   nodes = new Set()
   constructor(changed) { this.changed = changed; observers.add(this) }
-  observe(node) { this.nodes.add(toRaw(node)) }
+  // The first size is told as well.
+  observe(node) { this.nodes.add(toRaw(node)); queueMicrotask(() => this.changed([])) }
   disconnect() { this.nodes.clear() }
 }
 const globals = {
@@ -177,9 +178,11 @@ export async function mountMessagesView(t, initialProps = {}) {
     async open(key) { await router.push(messageThreadRoute(key)); await flushView() },
     get viewport() { return nodes(node => hasClass(node, 'messages-scroll'))[0] },
     readOlder() { view.viewport.scrollTop = 100; view.state.onMessagesScroll() },
-    /** The room for the messages changes, as when the field below them grows. */
+    /** The room for the messages changes, as when the field below them grows. What was scrolled
+        before is told only now, as in a browser, where a call that slides in resizes them often. */
     async resize(clientHeight) {
       view.viewport.clientHeight = clientHeight
+      view.state.onMessagesScroll()
       for (const { nodes, changed } of observers) if (nodes.has(view.viewport)) changed([])
       await flushView()
     },

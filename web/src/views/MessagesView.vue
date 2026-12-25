@@ -616,6 +616,8 @@ async function acknowledgeSelectedThreadRead(retry = false): Promise<void> {
 }
 
 function onMessagesScroll(): void {
+  // Moved by a new size, not by somebody: the observer of the size deals with it.
+  if (messagesViewport.value && sizeOf(messagesViewport.value) !== viewportSize) return
   updateMessageViewportPosition()
   if (viewportAtBottom.value) void acknowledgeSelectedThreadRead()
 }
@@ -968,7 +970,11 @@ watch(draft, () => {
 
 // Whoever is at the last message stays there when the messages get less room, or wrap
 // otherwise: below a longer reply, or beside a call.
+let viewportSize = ''
+const sizeOf = ({ clientWidth, clientHeight }: HTMLElement): string => `${clientWidth}x${clientHeight}`
 const viewportResizing = new ResizeObserver(() => {
+  if (!messagesViewport.value) return
+  viewportSize = sizeOf(messagesViewport.value)
   if (viewportAtBottom.value) scrollMessageViewportToEnd()
 })
 watch(messagesViewport, viewport => {

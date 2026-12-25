@@ -207,6 +207,8 @@
   /* What a call keeps clear at the top for its pill, and of dialogs at the side for its panel. */
   --call-pill-room: 0px;
   --call-panel-room: 0px;
+  /* What the page leaves to the dialer or the call beside it. */
+  --page-side-room: 0px;
   --call-pill-width: 240px;
   --call-pill-height: 36px;
   color-scheme: light;
@@ -769,6 +771,7 @@ strong {
   grid-row: 3;
   min-width: 0;
   min-height: 0;
+  margin-right: var(--page-side-room);
   overflow: hidden;
   background: var(--surface);
   transition: margin-right var(--motion-slow) var(--ease-emphasized);
@@ -809,7 +812,7 @@ strong {
   height: 100%;
   min-width: 0;
   min-height: 0;
-  grid-template-columns: minmax(310px, 360px) minmax(0, 1fr);
+  grid-template-columns: minmax(300px, min(42%, 360px)) minmax(0, 1fr);
   background: var(--surface);
 }
 
@@ -2678,17 +2681,14 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
 
   /* A dialog that would get narrower than 480px stays partly below the panel instead. */
   :root:has(.dialer-panel--call) {
-    --call-panel-room: min(calc(420px + var(--space-5)), calc(100vw - 520px));
+    --page-side-room: var(--dialer-width);
+    --call-panel-room: min(var(--dialer-width), calc(100vw - 520px));
   }
 }
 
 @media (min-width: 1480px) {
-  :root:has(.dialer-panel--call) {
-    --call-panel-room: var(--dialer-width);
-  }
-
-  .route-stage {
-    margin-right: var(--dialer-width);
+  :root {
+    --page-side-room: var(--dialer-width);
   }
 }
 
@@ -2698,6 +2698,8 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
   :root {
     --shell-header-inset: var(--space-4);
     --call-pill-width: 200px;
+    /* A call leaves the page beside it the width of a small phone. */
+    --dialer-width: clamp(300px, calc(100vw - var(--rail-width) - 320px), 360px);
   }
 
   .shell-header {
@@ -2713,8 +2715,18 @@ details[open] > .ui-disclosure-summary .ui-disclosure-summary__chevron {
     display: none;
   }
 
-  .workspace {
-    grid-template-columns: minmax(300px, min(42%, 360px)) minmax(0, 1fr);
+  /* That is room for one column: what is open, with a way back, or else the list. */
+  :root:has(.dialer-panel--call) .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :root:has(.dialer-panel--call) .workspace.has-selection > .list-pane,
+  :root:has(.dialer-panel--call) .workspace:not(.has-selection) > .detail-pane {
+    display: none;
+  }
+
+  :root:has(.dialer-panel--call) .is-communication-detail .mobile-shell-back {
+    display: inline-grid;
   }
 }
 

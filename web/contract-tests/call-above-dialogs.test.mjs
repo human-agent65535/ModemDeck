@@ -6,6 +6,7 @@ import { i18n } from '../src/i18n/index.ts'
 import { callState } from '../src/state/call.ts'
 import { minimizeCallSurface, resetUIState, showCallSurface, uiState } from '../src/state/ui.ts'
 import { createTestRenderer, findNodes, hasClass, loadComponent, textOf } from './helpers/component-harness.mjs'
+import { declaration, rulesFor, styleBlocks } from './helpers/css-rules.mjs'
 
 const source = path => new URL(`../src/${path}`, import.meta.url)
 const text = path => readFile(source(path), 'utf8')
@@ -103,6 +104,23 @@ for (const [where, layout] of Object.entries(layouts)) {
     assert.equal(shell.reachable('page'), true)
   })
 }
+
+test('a call lies beside the page in every window but that of a phone, and the page makes room for it', async t => {
+  const beside = {}
+  for (const [where, layout] of Object.entries(layouts)) {
+    const shell = await mountShell(t, layout)
+    beside[where] = hasClass(shell.nodes('dialer-panel--call')[0].parent, 'dialer-host')
+  }
+  assert.deepEqual(beside, { 'docked beside the page': true, 'floating over the page': true, 'on a phone': false })
+
+  const [styles, dialer] = await Promise.all([text('style.css'), text('components/DialerPanel.vue')])
+  const width = declaration(rulesFor(styleBlocks(dialer).join(), '.dialer-host')[0], 'width')
+  const [page] = rulesFor(styles, '.route-stage')
+  const room = declaration(page, 'margin-right').match(/^var\((--[\w-]+)\)$/)[1]
+  const [withCall] = rulesFor(styles, ':root:has(.dialer-panel--call)').filter(rule => declaration(rule, room))
+  assert.deepEqual(withCall.conditions, ['@media (min-width: 641px)'])
+  assert.equal(declaration(withCall, room), width)
+})
 
 for (const where of ['docked beside the page', 'floating over the page']) {
   test(`without a call the dialer is as far away as the page while a dialog is open, ${where}`, async t => {

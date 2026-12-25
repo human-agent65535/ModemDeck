@@ -156,6 +156,8 @@ const lineSwitcherID = computed({
   }
 })
 const callSurfaceVisible = computed(() => showingCall.value)
+// Beside the page, which gives it the room; the dialer alone lies over a narrower page.
+const docked = computed(() => props.permanent || (props.nonModal && showingCall.value))
 const selectedLine = computed(() =>
   dialLines.value.find(line => lineKey(line) === selectedLineId.value)
 )
@@ -613,10 +615,10 @@ onBeforeUnmount(() => {
       <div
         v-if="permanent || uiState.dialerOpen || callSurfaceVisible"
         :class="[
-          permanent ? 'dialer-host dialer-host--permanent' : 'drawer-backdrop',
+          docked ? 'dialer-host' : 'drawer-backdrop',
           {
-            'drawer-backdrop--call': !permanent && callSurfaceVisible,
-            'drawer-backdrop--nonmodal': !permanent && nonModal,
+            'drawer-backdrop--call': !docked && callSurfaceVisible,
+            'drawer-backdrop--nonmodal': !docked && nonModal,
             'is-above-dialogs': showingCall && overlayOpen
           }
         ]"
@@ -628,10 +630,7 @@ onBeforeUnmount(() => {
         <aside
           ref="panelRef"
           class="dialer-panel"
-          :class="{
-            'dialer-panel--permanent': permanent,
-            'dialer-panel--call': showingCall
-          }"
+          :class="{ 'dialer-panel--call': showingCall }"
           :role="permanent ? undefined : nonModal ? 'complementary' : 'dialog'"
           :aria-modal="!permanent && !nonModal ? true : undefined"
           :aria-label="showingCall ? t('shell.calls') : t('dialer.title')"
@@ -926,13 +925,8 @@ onBeforeUnmount(() => {
   background: rgb(var(--shadow-color) / 18%);
 }
 
-.drawer-backdrop--call {
-  z-index: var(--layer-call);
-  align-items: center;
-  justify-content: center;
-}
-
-.dialer-host--permanent {
+/* Beside the page, below the menus that open there. */
+.dialer-host {
   position: fixed;
   z-index: 12;
   top: var(--header-height);
@@ -966,11 +960,9 @@ onBeforeUnmount(() => {
   margin-top: var(--space-3);
 }
 
+/* A live call outranks the page beside it. */
 .dialer-panel--call {
-  /* A live call outranks the workspace it floats over. */
   background: linear-gradient(180deg, var(--accent-soft) 0, var(--surface) 120px);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--elev-3);
 }
 
 .dialer-panel--call .dialer-toolbar {
@@ -978,19 +970,13 @@ onBeforeUnmount(() => {
   border-bottom-color: transparent;
 }
 
-.dialer-panel--permanent {
+.dialer-host .dialer-panel {
   width: 100%;
   height: 100%;
   max-height: none;
   border: 0;
   border-radius: 0;
   box-shadow: none;
-}
-
-.drawer-backdrop--call .dialer-panel--call {
-  width: min(420px, calc(100vw - 40px));
-  height: min(720px, calc(100dvh - 40px));
-  max-height: none;
 }
 
 .dialer-header-actions {
@@ -1516,18 +1502,6 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 1100px) {
-  .drawer-backdrop--call {
-    padding: var(--space-3);
-  }
-
-  .drawer-backdrop--call .dialer-panel--call {
-    width: 100%;
-    height: calc(100dvh - 24px);
-    max-height: none;
-  }
-}
-
 @media (max-width: 640px) {
   .drawer-backdrop {
     padding: 0 0 var(--mobile-nav-height);
@@ -1545,6 +1519,7 @@ onBeforeUnmount(() => {
 
   /* The phone call sheet covers the whole screen; AppShell hides the tab bar. */
   .drawer-backdrop--call {
+    z-index: var(--layer-call);
     padding: 0;
   }
 
@@ -1563,9 +1538,6 @@ onBeforeUnmount(() => {
 @media (min-width: 641px) and (max-width: 1479px) {
   .drawer-backdrop--nonmodal {
     z-index: var(--layer-dialer-nonmodal);
-    align-items: flex-end;
-    justify-content: flex-end;
-    padding: var(--space-5);
     pointer-events: none;
     background: transparent;
   }
@@ -1573,15 +1545,8 @@ onBeforeUnmount(() => {
   .drawer-backdrop--nonmodal .dialer-panel {
     pointer-events: auto;
   }
-
-  .drawer-backdrop--nonmodal .dialer-panel--call {
-    width: min(420px, calc(100vw - 40px));
-    height: min(720px, calc(100dvh - 40px));
-    max-height: none;
-  }
 }
 
-/* Beside the page a call stays below the menus that open there. */
 .is-above-dialogs {
   z-index: var(--layer-call);
 }

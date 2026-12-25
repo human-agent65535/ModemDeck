@@ -206,6 +206,18 @@ const emit = defineEmits<{
   overscroll-behavior: contain;
 }
 
+/* Beside a call there may be room for one of them only, as on a phone. */
+@container (max-width: 420px) {
+  .settings-master-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-master-detail:not(.is-detail-open) > .settings-master-detail__detail,
+  .settings-master-detail.is-detail-open > .settings-master-detail__sidebar {
+    display: none;
+  }
+}
+
 @media (max-width: 640px) {
   .settings-master-detail {
     min-height: 0;

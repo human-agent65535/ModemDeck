@@ -322,7 +322,6 @@ test('active calls own the dialer surface and keep modal call controls reachable
   assert.match(dialer, /dialerReturnFocus\?\.isConnected/)
   assert.match(dialer, /panelRef\.value\?\.focus\(\)/)
   assert.match(dialer, /@keydown="trapCallFocus"/)
-  assert.match(dialer, /@media \(max-width: 1100px\)/)
   assert.match(surface, /role="group"\s+:aria-label="t\('calls\.controls'\)"/)
   assert.match(surface, /role="group"\s+:aria-label="t\('calls\.keypad'\)"/)
   assert.match(surface, /class="call-surface__content"\s+:class="\{ 'is-dtmf-open': dtmfOpen, 'is-devices-open': devicesOpen \}"/)
