@@ -1436,6 +1436,17 @@ final class CommunicationUXTests: XCTestCase {
         let threads = (try await fixture("/__uat/state"))["threads"] as? [[String: Any]] ?? []
         XCTAssertEqual(threads.first?["peer"] as? String, "+12025550108", "With its country, whichever SIM sends it")
         XCTAssertEqual(threads.first?["last_content"] as? String, "UAT 见面，明天")
+
+        // The contact leads to the same conversation, though the number was saved without its country.
+        section(app, "contacts").tap()
+        let person = app.buttons["contact-uat-contact-two-numbers"]
+        XCTAssertTrue(person.waitForExistence(timeout: 5))
+        person.tap()
+        let write = app.scrollViews.buttons.matching(NSPredicate(format: "label == %@", "短信"))
+        XCTAssertTrue(write.firstMatch.waitForExistence(timeout: 5))
+        write.element(boundBy: 1).tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "UAT 见面，明天")).firstMatch.waitForExistence(timeout: 5))
+        capture("contact-conversation", app: app)
     }
 
     /// Marking everything read cannot be undone, so it asks first, with the number of conversations it will mark.

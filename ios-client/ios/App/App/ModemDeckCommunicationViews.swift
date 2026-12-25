@@ -799,7 +799,7 @@ struct ModemDeckContactDetailView: View {
                             ])
                             HStack(spacing: 10) {
                                 Button {
-                                    startCall(to: phone.displayNumber)
+                                    startCall(to: phone.destination)
                                 } label: {
                                     HStack(spacing: 6) {
                                         if callController.busy {
@@ -814,7 +814,7 @@ struct ModemDeckContactDetailView: View {
                                 .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
 
                                 NavigationLink(value: ModemDeckRoute.writeTo(
-                                    number: phone.displayNumber,
+                                    number: phone.destination,
                                     contactID: displayedContact.id,
                                     lineID: displayedContact.preferredLineId
                                 )) {
