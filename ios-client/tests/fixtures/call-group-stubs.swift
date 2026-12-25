@@ -11,12 +11,19 @@ struct ModemDeckContactPhone: Hashable {
 struct ModemDeckContact: Identifiable, Hashable { let id: String, displayName: String, phones: [ModemDeckContactPhone] }
 struct ModemDeckRecording {
     let call: ModemDeckCallRecord
+    var favorite = false
 }
 struct ModemDeckCallsStore {
     var calls: [ModemDeckCallRecord] = [], recordings: [ModemDeckRecording] = [], contacts: [ModemDeckContact] = []
 }
 
 // INSERT_PRODUCT_METHODS
+
+@MainActor struct RecordingsPage {
+    let store: ModemDeckCallsStore
+    var query = "", lineFilter = "", favoriteOnly = false
+    // INSERT_RECORDINGS_METHODS
+}
 
 @main struct Tests {
     /// Far enough from midnight for all of them to be of one day.
@@ -84,6 +91,15 @@ struct ModemDeckCallsStore {
         filter.direction = "outgoing"
         precondition(filter.group(of: "m2", in: store)?.calls.map(\.id) == ["m3", "m2", "m1"], "a filter that hides the row leaves what is open as it is")
         precondition(filter.group(of: "gone", in: store) == nil)
+
+        // Calls and recordings are found like people everywhere else.
+        store.contacts = [ModemDeckContact(id: "mom", displayName: "妈妈示例", phones: [.init(originalNumber: "+1 202 555 0177", canonicalE164: mom)])]
+        store.calls = [missed("from-mom", 1), missed("from-lin", 2, number: lin)]
+        store.recordings = store.calls.map { ModemDeckRecording(call: $0) }
+        for (typed, found) in [("mama", ["from-mom"]), ("mmsl", ["from-mom"]), ("555 0178", ["from-lin"]), ("", ["from-mom", "from-lin"]), ("nobody", [])] {
+            precondition(shown { $0.query = typed }.flatMap(\.self) == found, "calls, \(typed)")
+            precondition(RecordingsPage(store: store, query: typed).filteredRecordings.map(\.call.id) == found, "recordings, \(typed)")
+        }
         print("call rows passed")
     }
 }

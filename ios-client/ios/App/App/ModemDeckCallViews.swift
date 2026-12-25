@@ -949,15 +949,13 @@ final class ModemDeckCallsFilter: ObservableObject {
     @Published var query = ""
 
     func groups(in store: ModemDeckCallsStore) -> [ModemDeckCallGroup] {
-        let recorded = Set(store.recordings.map(\.call.id))
-        let searched = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recorded = Set(store.recordings.map(\.call.id)), search = ModemDeckPeopleSearch(query)
         return ModemDeckCallGroup.groups(of: store.calls.filter { call in
             (kind == "all" || (kind == "missed" && call.missed) || (kind == "recorded" && recorded.contains(call.id))) &&
                 (direction == "all" || call.direction == direction) &&
                 (lineID.isEmpty || call.lineId == lineID) &&
                 (!favoriteOnly || call.favorite) &&
-                (searched.isEmpty || name(of: call, in: store).localizedCaseInsensitiveContains(searched) ||
-                    call.remoteNumber.localizedCaseInsensitiveContains(searched))
+                (search.isEmpty || search.finds(name: name(of: call, in: store), number: call.remoteNumber))
         })
     }
 
@@ -1319,11 +1317,7 @@ struct ModemDeckCallRecordRow: View {
 
     private var call: ModemDeckCallRecord { group.latest }
 
-    /// Named only when there is a choice.
-    private var line: ModemDeckLine? {
-        guard let bootstrap = controller.bootstrap, bootstrap.lineCatalog.count > 1 else { return nil }
-        return bootstrap.catalogLine(id: call.lineId)
-    }
+    private var line: ModemDeckLine? { controller.bootstrap?.listedLine(id: group.latest.lineId) }
 
     private var displayName: String {
         contact?.displayName ?? call.displayName
@@ -1412,14 +1406,11 @@ struct ModemDeckRecordingsView: View {
     }
 
     private var filteredRecordings: [ModemDeckRecording] {
-        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let search = ModemDeckPeopleSearch(query)
         return store.recordings.filter { recording in
-            let matchesQuery = normalized.isEmpty ||
-                displayName(for: recording).localizedCaseInsensitiveContains(normalized) ||
-                recording.call.remoteNumber.localizedCaseInsensitiveContains(normalized)
-            return matchesQuery &&
-                (lineFilter.isEmpty || recording.call.lineId == lineFilter) &&
-                (!favoriteOnly || recording.favorite)
+            (lineFilter.isEmpty || recording.call.lineId == lineFilter) &&
+                (!favoriteOnly || recording.favorite) &&
+                (search.isEmpty || search.finds(name: displayName(for: recording), number: recording.call.remoteNumber))
         }
     }
 
@@ -1717,9 +1708,7 @@ struct ModemDeckRecordingRow: View {
     @ObservedObject var controller: ModemDeckSessionController
     var contextActions: [ModemDeckContextAction] = []
 
-    private var line: ModemDeckLine? {
-        controller.bootstrap?.catalogLine(id: recording.call.lineId)
-    }
+    private var line: ModemDeckLine? { controller.bootstrap?.listedLine(id: recording.call.lineId) }
 
     private var displayName: String {
         contact?.displayName ?? recording.call.displayName

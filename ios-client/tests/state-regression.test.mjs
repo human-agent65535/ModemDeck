@@ -166,15 +166,20 @@ test('activity snapshot preserves all historical rows, date ordering and stable 
 
 
 test('missed calls in a row from one caller share a row, the same in every list and on the page opened from it', { skip: process.platform !== 'darwin' }, async () => {
-  const [api, app, calls] = await Promise.all(['ModemDeckAPI', 'ModemDeckApp', 'ModemDeckCallViews']
+  const [api, app, calls, people] = await Promise.all(['ModemDeckAPI', 'ModemDeckApp', 'ModemDeckCallViews', 'ModemDeckPeopleSearch']
     .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  const recordings = calls.slice(calls.indexOf('struct ModemDeckRecordingsView:'))
   await verify('call-group-stubs.swift', [
+    people.replace('import Foundation', ''),
     ...['enum ModemDeckErrorLanguage', 'enum ModemDeckPhoneIdentity', 'func modemDeckCallName(', 'struct ModemDeckCallRecord:',
       'extension Collection where Element == ModemDeckContact'].map(marker => declaration(api, marker)),
     declaration(app, 'enum ModemDeckDateText'),
     declaration(calls, 'struct ModemDeckCallGroup:'),
     '@MainActor\n' + declaration(calls, 'final class ModemDeckCallsFilter:')
-  ])
+  ], {
+    '// INSERT_RECORDINGS_METHODS': ['private var filteredRecordings:', 'private func contact(for', 'private func displayName(for']
+      .map(marker => declaration(recordings, marker).replace('private ', '')).join('\n')
+  })
 })
 
 test('conversation read receipts cover historical imports without acknowledging later arrivals', { skip: process.platform !== 'darwin' }, async () => {
@@ -652,13 +657,15 @@ test('people are found by name, pinyin, initials or number, as on the Web', { sk
 })
 
 test('a row of a list names its line only while another one is in use', { skip: process.platform !== 'darwin' }, async () => {
-  const [api, communication] = await Promise.all(['ModemDeckAPI', 'ModemDeckCommunicationViews']
+  const [api, communication, calls] = await Promise.all(['ModemDeckAPI', 'ModemDeckCommunicationViews', 'ModemDeckCallViews']
     .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
   const row = (source, view) => declaration(source.slice(source.indexOf(`struct ${view}:`)), 'private var line: ModemDeckLine?').replace('private ', '')
   await verify('line-name-stubs.swift', ['struct ModemDeckCapabilities:', 'struct ModemDeckLineCapabilities:', 'struct ModemDeckLine:',
     'struct ModemDeckLineSettings:', 'struct ModemDeckSystemSettings:', 'struct ModemDeckBootstrap:', 'extension ModemDeckBootstrap']
     .map(marker => declaration(api, marker)), {
-    '// INSERT_MESSAGE_ROW': row(communication, 'ModemDeckMessageThreadRow')
+    '// INSERT_MESSAGE_ROW': row(communication, 'ModemDeckMessageThreadRow'),
+    '// INSERT_CALL_ROW': row(calls, 'ModemDeckCallRecordRow'),
+    '// INSERT_RECORDING_ROW': row(calls, 'ModemDeckRecordingRow')
   })
 })
 

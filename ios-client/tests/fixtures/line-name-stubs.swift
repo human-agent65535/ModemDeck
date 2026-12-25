@@ -9,6 +9,16 @@ struct MessageRow {
     let thread: Record, controller: Controller
     // INSERT_MESSAGE_ROW
 }
+struct CallRow {
+    struct Group { let latest: Record }
+    let group: Group, controller: Controller
+    // INSERT_CALL_ROW
+}
+struct RecordingRow {
+    struct Recording { let call: Record }
+    let recording: Recording, controller: Controller
+    // INSERT_RECORDING_ROW
+}
 
 @main struct Tests {
     /// The names that rows show for records of line A and of line B, while some lines are in use. Both were at some time.
@@ -23,7 +33,13 @@ struct MessageRow {
             lines: all.filter { inUse.contains($0.id) }, lineCatalog: all,
             lineSettings: .init(defaultLineId: "A", revision: 1), systemSettings: .init(language: "auto", revision: 1)
         ))
-        return ["A", "B"].map { MessageRow(thread: Record(lineId: $0), controller: controller).line?.displayName }
+        let shown = ["A", "B"].map { id in
+            let record = Record(lineId: id)
+            return [MessageRow(thread: record, controller: controller).line, CallRow(group: .init(latest: record), controller: controller).line,
+                    RecordingRow(recording: .init(call: record), controller: controller).line].map { $0?.displayName }
+        }
+        precondition(shown.allSatisfy { Set($0).count == 1 }, "messages, calls and recordings name their lines alike")
+        return shown.map(\.first!)
     }
 
     static func main() {
