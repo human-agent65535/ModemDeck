@@ -765,7 +765,7 @@ extension View {
 /// Only a keyboard at the bottom edge takes space from a page. iPadOS 27.3 also gives space to one that
 /// floats and, after typing and then turning the iPad, when it announces a keyboard of height zero, to
 /// the one that is gone: pages ended in a blank block, with the composer or the call above it.
-private struct ModemDeckKeyboardSpace: ViewModifier {
+struct ModemDeckKeyboardSpace: ViewModifier {
     @Environment(\.modemDeckKeyboardUndocked) private var keyboardUndocked
 
     func body(content: Content) -> some View {
@@ -1066,6 +1066,7 @@ private struct ModemDeckSectionRoot: View {
             switch form {
             case .newMessage(let recipient):
                 ModemDeckNewMessageView(controller: controller, recipient: recipient)
+                    .modifier(ModemDeckKeyboardSpace())
             case .contact(let contact):
                 ModemDeckContactEditor(controller: controller, contact: contact) { saved in
                     if contact == nil, usesSplitWorkspace { navigation.open(.contact(saved.id)) }
@@ -1144,6 +1145,14 @@ private struct ModemDeckWorkspaceShell: View {
         tabs
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.mdBackground.ignoresSafeArea())
+        .sheet(isPresented: $showingDialer) {
+            ModemDeckDialerPanel(controller: controller, close: { showingDialer = false })
+                .modifier(ModemDeckKeyboardSpace())
+                .presentationDetents([.height(640), .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingSettings) { settingsSheet }
+        // The sheets above are told as well.
         .environment(\.modemDeckKeyboardUndocked, keyboardUndocked)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
             guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
@@ -1152,12 +1161,6 @@ private struct ModemDeckWorkspaceShell: View {
             if !frame.isEmpty { keyboardSeen = true }
             keyboardUndocked = keyboardSeen && (frame.isEmpty || frame.maxY < screen.bounds.maxY)
         }
-        .sheet(isPresented: $showingDialer) {
-            ModemDeckDialerPanel(controller: controller, close: { showingDialer = false })
-                .presentationDetents([.height(640), .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showingSettings) { settingsSheet }
         .onReceive(controller.callController.$call) { call in
             if call != nil { showingDialer = false }
         }

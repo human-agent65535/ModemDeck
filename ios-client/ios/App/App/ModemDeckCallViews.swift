@@ -571,12 +571,14 @@ struct ModemDeckDialerView: View {
                     }
                     Spacer(minLength: ModemDeckDialerMetrics.minimumGap)
                 }
-                // The call key never scrolls out of reach: this row is pinned to the bottom.
+                // The call key never scrolls out of reach: this row is pinned to the bottom, and covers the matches
+                // that reach under it while the system keyboard floats.
                 actionRow(callSize: metrics.callKey)
+                    .padding(.bottom, ModemDeckDialerMetrics.bottomPadding)
+                    .background(Color.mdSurface)
             }
             .frame(maxWidth: 340)
             .padding(.horizontal, ModemDeckSpacing.lg)
-            .padding(.bottom, ModemDeckDialerMetrics.bottomPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color.mdSurface)
@@ -603,6 +605,7 @@ struct ModemDeckDialerView: View {
                     controller: controller,
                     preferredLineID: messageLineID
                 )
+                .modifier(ModemDeckKeyboardSpace())
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(controller.text("关闭", "Close")) { messagingNumber = false }
