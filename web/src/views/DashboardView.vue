@@ -756,7 +756,7 @@ onMounted(() => {
           <AlertCircle :size="15" />
           <span>{{ activityMutationError }}</span>
         </div>
-        <LoadFailure v-if="activityErrors.length > 0" @retry="retryActivities">
+        <LoadFailure v-if="activityErrors.length > 0" :forbidden="!activityRetryable" @retry="retryActivities">
           <div class="dashboard-inline-error" role="alert">
             <AlertCircle :size="15" />
             <span>{{ activityErrors.join('；') }}</span>
@@ -1023,6 +1023,7 @@ onMounted(() => {
               </template>
               <LoadFailure
                 v-if="contactsResource.status === 'error' || contactsResource.status === 'forbidden'"
+                :forbidden="contactsResource.status === 'forbidden'"
                 @retry="loadContacts(true)"
               >
                 <div class="dashboard-section-state dashboard-section-state--error" role="alert">
@@ -1112,6 +1113,7 @@ onMounted(() => {
               </template>
               <LoadFailure
                 v-if="networkState.status === 'error' || networkState.status === 'forbidden'"
+                :forbidden="networkState.status === 'forbidden'"
                 @retry="loadNetwork(true)"
               >
                 <div class="dashboard-section-state dashboard-section-state--error" role="alert">

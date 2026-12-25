@@ -79,6 +79,7 @@ onMounted(() => {
           recordingSettingsState.status === 'error' ||
           recordingSettingsState.status === 'forbidden'
         "
+        :forbidden="recordingSettingsState.status === 'forbidden'"
         @retry="loadRecordingSettings(true)"
       >
         <div class="recording-settings__state recording-settings__state--error" role="alert">

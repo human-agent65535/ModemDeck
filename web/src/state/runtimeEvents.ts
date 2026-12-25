@@ -1,5 +1,5 @@
 import { reactive, readonly } from 'vue'
-import { gateway, setServerAnswerHandler } from '../api/client'
+import { gateway } from '../api/client'
 import type { RuntimeState, UpdateOperation } from '../api/types'
 import { acceptRuntimeActiveCalls } from './call'
 import { refreshUnconfirmedDeviceConfigurations } from './deviceConfiguration'
@@ -18,8 +18,6 @@ const state = reactive({
   connected: false,
   /** Without the server for longer than a moment. */
   disconnected: false,
-  /** The last request found no server. */
-  unanswered: false,
   lastHeartbeatAt: '',
   lastObservedAt: '',
   epoch: '',
@@ -41,16 +39,11 @@ const updateOperationListeners = new Set<(operation: UpdateOperation) => void>()
 
 export const runtimeEventState = readonly(state)
 
-setServerAnswerHandler(answered => {
-  state.unanswered = !answered
-})
-
 function streamAnswered(): void {
   clearTimeout(disconnectTimer)
   disconnectTimer = undefined
   state.connected = true
   state.disconnected = false
-  state.unanswered = false
 }
 
 function streamSilent(): void {
@@ -189,7 +182,6 @@ export function shutdownRuntimeEvents(): void {
   disconnectTimer = undefined
   state.connected = false
   state.disconnected = false
-  state.unanswered = false
   state.lastHeartbeatAt = ''
   state.lastObservedAt = ''
   state.epoch = ''

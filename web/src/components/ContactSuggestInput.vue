@@ -186,6 +186,7 @@ function onBlur(event: FocusEvent): void {
     </div>
     <LoadFailure
       v-if="contactIndexResource.status === 'error' || contactIndexResource.status === 'forbidden'"
+      :forbidden="contactIndexResource.status === 'forbidden'"
       @retry="loadContactIndex"
     >
       <small class="field-error" role="alert">

@@ -16,6 +16,7 @@ import { callState, shutdownCallRuntime } from '../src/state/call.ts'
 import { resetFeedback } from '../src/state/feedback.ts'
 import { resetMessageDrafts } from '../src/state/messageDrafts.ts'
 import { acceptRuntimeState, initializeRuntimeEvents, shutdownRuntimeEvents } from '../src/state/runtimeEvents.ts'
+import { retryServer } from '../src/state/serverNotice.ts'
 import { openDialerAndCall, resetUIState } from '../src/state/ui.ts'
 import * as workspace from '../src/state/workspace.ts'
 import { contactNumberIdentity } from '../src/utils/communicationAddress.ts'
@@ -86,6 +87,8 @@ async function contactRouter(initialPath = '/contacts') {
 
 function substituteGateway(t, overrides) {
   workspace.resetWorkspaceState()
+  // With nothing left to ask for, the round that the last test was waiting for comes to nothing.
+  void retryServer()
   const original = { ...gateway }
   Object.assign(gateway, overrides)
   t.after(() => { Object.assign(gateway, original); workspace.resetWorkspaceState() })

@@ -271,7 +271,7 @@ let authenticationRequestGeneration = 0
 let authenticationRequestController = new AbortController()
 let authenticationRequiredHandler: () => void = () => undefined
 let checkSession: () => Promise<void> = async () => undefined
-let serverAnswerHandler: (answered: boolean) => void = () => undefined
+let unansweredHandler: () => void = () => undefined
 // The last response of each list: its pages, searches and lengths are all different paths.
 const conditionalJSONCache = new Map<string, { path: string; etag: string; body: unknown }>()
 const parsedContactIndexes = new WeakMap<object, ReturnType<typeof parseContactIndex>>()
@@ -295,9 +295,14 @@ export function setSessionCheck(check: () => Promise<void>): void {
   checkSession = check
 }
 
-/** Learns with every request whether the server answered it. */
-export function setServerAnswerHandler(handler: (answered: boolean) => void): void {
-  serverAnswerHandler = handler
+export function setUnansweredHandler(handler: () => void): void {
+  unansweredHandler = handler
+}
+
+/** The failure of a request that the server did not answer. */
+function noAnswer(message: string, code: 'network' | 'request_timeout', status = 0): ApiError {
+  unansweredHandler()
+  return new ApiError(message, status, code)
 }
 
 function queryString(query: Record<string, string | undefined>): string {
@@ -1033,11 +1038,8 @@ async function requestWithResponse(
     response = await fetch(path, { ...init, headers, signal, credentials: 'same-origin' })
   } catch (error) {
     if (init.signal?.aborted || authenticationSignal?.aborted) throw error
-    if (timeoutSignal.aborted) {
-      throw new ApiError('ModemDeck 请求超时', 0, 'request_timeout')
-    }
-    serverAnswerHandler(false)
-    throw new ApiError('无法连接 ModemDeck 服务', 0, 'network')
+    if (timeoutSignal.aborted) throw noAnswer('ModemDeck 请求超时', 'request_timeout')
+    throw noAnswer('无法连接 ModemDeck 服务', 'network')
   }
 
   let body: unknown
@@ -1045,22 +1047,17 @@ async function requestWithResponse(
     body = await responseBody(response)
   } catch (error) {
     if (init.signal?.aborted || authenticationSignal?.aborted) throw error
-    if (timeoutSignal.aborted) {
-      throw new ApiError('ModemDeck 请求超时', 0, 'request_timeout')
-    }
+    if (timeoutSignal.aborted) throw noAnswer('ModemDeck 请求超时', 'request_timeout')
     if (error instanceof ApiError) throw error
-    throw new ApiError('无法读取 ModemDeck 服务响应', response.status, 'invalid_response')
+    throw noAnswer('无法读取 ModemDeck 服务响应', 'network')
   }
 
   const expectedStatuses = Array.isArray(expectedStatus)
     ? expectedStatus
     : [expectedStatus]
   const statusExpected = expectedStatuses.includes(response.status)
-  const details = response.ok ? undefined : errorDetails(body)
-  // ModemDeck names its own failures. Without a name one comes from a proxy that did not reach it.
-  const answered = response.status < 500 || Boolean(details?.code)
-  serverAnswerHandler(answered)
   if (!response.ok && !statusExpected) {
+    const details = errorDetails(body)
     if (
       response.status === 401 &&
       authenticationRequired &&
@@ -1084,13 +1081,9 @@ async function requestWithResponse(
       details?.message ||
       details?.detail ||
       (typeof body === 'string' && body.trim() ? body.trim() : `Request failed (${response.status})`)
-    throw new ApiError(
-      message,
-      response.status,
-      answered ? details?.code : 'network',
-      details?.field,
-      details?.outcome
-    )
+    // ModemDeck names its own failures. Without a name one comes from a proxy that did not reach it.
+    if (response.status >= 500 && !details?.code) throw noAnswer(message, 'network', response.status)
+    throw new ApiError(message, response.status, details?.code, details?.field, details?.outcome)
   }
   if (!statusExpected) {
     throw new ApiError(

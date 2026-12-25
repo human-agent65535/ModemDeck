@@ -1,5 +1,6 @@
 import { getCurrentScope, onScopeDispose, watch, type WatchSource } from 'vue'
 import { runtimeEventState } from '../state/runtimeEvents'
+import { refreshes } from '../state/serverNotice'
 
 export type VisibilityTarget = Pick<
   Document,
@@ -42,8 +43,8 @@ export function useDurablePageRefresh(
           try {
             await refresh()
           } catch {
-            // Resource owners expose their own error state. A later watermark
-            // or foreground resume is the retry signal.
+            // Resource owners expose their own error state. A later watermark,
+            // foreground resume or answer of the server is the retry signal.
           }
         }
       })().finally(() => {
@@ -70,8 +71,10 @@ export function useDurablePageRefresh(
     }
   }
   documentTarget?.addEventListener('visibilitychange', resumeVisiblePage)
+  refreshes.add(request)
 
   const dispose = () => {
+    refreshes.delete(request)
     stopped = true
     pending = false
     stop()

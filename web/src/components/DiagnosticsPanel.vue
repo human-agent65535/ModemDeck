@@ -1259,6 +1259,7 @@ onBeforeUnmount(() => {
             (bootstrapResource.status === 'error' ||
               bootstrapResource.status === 'forbidden')
           "
+          :forbidden="bootstrapResource.status === 'forbidden'"
           @retry="loadBootstrap(true)"
         >
           <div class="runtime-errors" role="alert">
