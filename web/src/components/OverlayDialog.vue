@@ -48,6 +48,7 @@ const emit = defineEmits<{
 const overlayID = `overlay-${useId()}`
 const surface = ref<HTMLElement | null>(null)
 let previousFocus: HTMLElement | null = null
+let ownFocus: HTMLElement | null = null
 let registered = false
 
 function firstFocusable(parent: HTMLElement): HTMLElement | undefined {
@@ -78,6 +79,10 @@ function focusInitialControl(): void {
   target.focus()
 }
 
+function rememberFocus(event: FocusEvent): void {
+  ownFocus = event.target as HTMLElement
+}
+
 function requestClose(): void {
   if (!overlayIsTopmost(overlayID)) return
   void closeUnlessGuarded()
@@ -103,7 +108,7 @@ watch(
         typeof document === 'undefined'
           ? null
           : (document.activeElement as HTMLElement | null)
-      registerOverlay(overlayID)
+      registerOverlay(overlayID, () => (ownFocus?.isConnected ? ownFocus : surface.value)?.focus())
       registered = true
       await nextTick()
       focusInitialControl()
@@ -153,6 +158,7 @@ onBeforeUnmount(() => {
           :aria-labelledby="labelledby || undefined"
           :aria-describedby="describedby || undefined"
           tabindex="-1"
+          @focusin="rememberFocus"
           @keydown.esc="onEscape"
         >
           <slot />
