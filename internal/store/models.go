@@ -87,23 +87,24 @@ type ThreadCursor struct {
 }
 
 type MessageThread struct {
-	Key                  string `json:"key"`
-	IMSI                 string `json:"imsi"`
-	ICCID                string `json:"iccid"`
-	LocalPhone           string `json:"local_phone"`
-	LineID               string `json:"line_id"`
-	Peer                 string `json:"peer"`
-	ContactID            string `json:"contact_id"`
-	ContactName          string `json:"contact_name"`
-	LastMessageID        int64  `json:"last_message_id"`
-	LastTimestamp        string `json:"last_timestamp"`
-	LastContent          string `json:"last_content"`
-	LastType             int64  `json:"last_type"`
-	UnreadCount          int64  `json:"unread_count"`
-	FirstUnreadMessageID int64  `json:"first_unread_message_id,omitempty"`
-	MarkedUnread         bool   `json:"marked_unread"`
-	Favorite             bool   `json:"favorite"`
-	SortTimestamp        string `json:"-"`
+	Key                  string                `json:"key"`
+	IMSI                 string                `json:"imsi"`
+	ICCID                string                `json:"iccid"`
+	LocalPhone           string                `json:"local_phone"`
+	LineID               string                `json:"line_id"`
+	Peer                 string                `json:"peer"`
+	ContactID            string                `json:"contact_id"`
+	ContactName          string                `json:"contact_name"`
+	LastMessageID        int64                 `json:"last_message_id"`
+	LastTimestamp        string                `json:"last_timestamp"`
+	LastContent          string                `json:"last_content"`
+	LastType             int64                 `json:"last_type"`
+	LastDeliveryStatus   MessageDeliveryStatus `json:"last_delivery_status"`
+	UnreadCount          int64                 `json:"unread_count"`
+	FirstUnreadMessageID int64                 `json:"first_unread_message_id,omitempty"`
+	MarkedUnread         bool                  `json:"marked_unread"`
+	Favorite             bool                  `json:"favorite"`
+	SortTimestamp        string                `json:"-"`
 }
 
 type MessageUnreadSummary struct {

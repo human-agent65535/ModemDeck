@@ -83,6 +83,11 @@ func (s *Store) MessageThreads(ctx context.Context, query ThreadQuery) ([]Messag
 			sc.last_timestamp,
 			sc.last_content,
 			sc.last_type,
+			COALESCE((
+				SELECT sms.delivery_status FROM sms
+				WHERE sms.id = sc.last_sms_id
+				LIMIT 1
+			), '') AS last_delivery_status,
 			` + unreadExpression + `,
 			` + firstUnreadExpression + `,
 			` + markedUnreadExpression + `,
@@ -164,7 +169,7 @@ func (s *Store) MessageThreads(ctx context.Context, query ThreadQuery) ([]Messag
 		)
 		if err := rows.Scan(
 			&key, &imsi, &iccid, &localPhone, &lineID, &peer, &contactID, &contactName,
-			&lastID, &lastTimestamp, &lastContent, &lastType, &unread, &firstUnread,
+			&lastID, &lastTimestamp, &lastContent, &lastType, &thread.LastDeliveryStatus, &unread, &firstUnread,
 			&markedUnread, &favorite, &sortTimestamp,
 		); err != nil {
 			return nil, fmt.Errorf("scan message thread: %w", err)
