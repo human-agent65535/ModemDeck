@@ -145,6 +145,20 @@ test('looking, finding nothing and failing are told apart, and a failure can be 
   assert.deepEqual(page.alerts(), [])
 })
 
+test('an answer that comes late does not take the place of the newer one', async t => {
+  const page = await mountSearch(t)
+  let answer
+  page.server.answer = new Promise(resolve => { answer = resolve })
+  await page.search('water')
+  page.server.answer = undefined
+  await page.search('text 12')
+  assert.match(texts(page)[0], /text 12$/)
+  answer()
+  await flushView()
+  assert.equal(page.matches().length, 1)
+  assert.match(texts(page)[0], /text 12$/)
+})
+
 test('nothing is asked between two letters or while a word is composed, and what was found stays', async t => {
   const page = await mountSearch(t)
   const type = async text => {
@@ -289,4 +303,14 @@ test('a line filter goes for messages too; read and favorite go for conversation
   assert.equal(page.matches().length, 8)
   await page.press('Show favorite conversations only')
   assert.deepEqual([page.groups(), page.matches().length], [[], 0])
+})
+
+test('while conversations are being selected, only those are listed', async t => {
+  const page = await mountSearch(t)
+  await page.search('water')
+  assert.ok(page.matches().length)
+  await page.press('Select')
+  assert.equal(page.matches().length, 0)
+  await page.press('Done')
+  assert.ok(page.matches().length)
 })

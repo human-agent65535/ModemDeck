@@ -74,6 +74,7 @@ export const MessagesView = await loadComponent(source('views/MessagesView.vue')
       props: ['hasMore', 'loading', 'error', 'loadingLabel', 'retryLabel', 'onLoad'],
       setup: props => () => props.hasMore && h('button', { title: 'more', onClick: () => props.onLoad() })
     },
+    '../components/ListSelectionToggle.vue': await loadComponent(source('components/ListSelectionToggle.vue')),
     '../components/MessageLinkDialog.vue': await loadComponent(source('components/MessageLinkDialog.vue'), { components: {
       './OverlayDialog.vue': {
         props: ['open'], setup: (props, { slots }) => () => props.open ? h('div', { role: 'dialog' }, slots.default()) : null
