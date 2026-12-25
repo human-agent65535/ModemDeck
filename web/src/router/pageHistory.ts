@@ -3,8 +3,8 @@ import { presentedCallSession } from '../state/callTestRuntime'
 import { closeTopmostOverlay, overlayOpen } from '../state/overlay'
 import { closeDialer, minimizeCallSurface, panelsCoverPage, uiState } from '../state/ui'
 
-/** Puts away the topmost of what covers the page: a call covers the dialogs as well, and those the dialer. */
-function uncover(): boolean {
+/** Closes the topmost of what covers the page: a call covers the dialogs as well, and those the dialer. */
+function closeTopmost(): boolean {
   if (!panelsCoverPage()) return false
   if (presentedCallSession.value && !uiState.callMinimized) minimizeCallSurface()
   else if (overlayOpen.value) closeTopmostOverlay()
@@ -24,7 +24,7 @@ export function createPageHistory(): RouterHistory {
   const history = createWebHistory()
   const { listen } = history
   history.listen = callback => listen((to, from, info) => {
-    if (info.direction === 'back' && uncover()) history.go(-info.delta, false)
+    if (info.direction === 'back' && closeTopmost()) history.go(-info.delta, false)
     else callback(to, from, info)
   })
   return history
