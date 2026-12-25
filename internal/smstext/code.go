@@ -144,8 +144,12 @@ var (
 	// also stand between a code and some other number, which then looks different.
 	listed = regexp.MustCompile(`^` + brackets + `(?:([、/&+]|和|及|与|與|或|と|や|または|\b(?:and|or|und|oder|et|ou|y|o|va|hoac)\b)|[,，;；]|\s)` + brackets + `$`)
 
-	// An offer calls its coupon just a code.
-	offer = regexp.MustCompile(`%|\boff\b|discount|checkout|rabatt|remise|reduction|descuento|desconto|\bgiam\b|割引|优惠|優惠`)
+	// An offer calls its coupon just a code. A code may be saved too, and there are
+	// savings banks, so these words alone make no offer.
+	offer = regexp.MustCompile(`%|\boff\b|discount|checkout|rabatt|remise|reduction|descuento|desconto|\bgiam\b|割引|优惠|優惠` +
+		`|\b(?:save|spare) (?:up to |bis zu |an? (?:extra |additional )?)?(?:[^\w\s]|(?:usd|eur|gbp) )?\d|\bsave (?:big|money|on)\b|\bspar(?:en|st|t)\b` +
+		`|\beconomis(?:ez|er|e)\b|\bahorr(?:a|as|e|ar)\b|\b(?:economiz|poup)(?:a|e|ar)\b|\btiet kiem (?:den|toi|ngay|\d)` +
+		`|円(?:引|オフ)|値引|[立即满滿][减減省]|[节節]省|[减減省] ?[$¥]?\d`)
 )
 
 type message struct {
