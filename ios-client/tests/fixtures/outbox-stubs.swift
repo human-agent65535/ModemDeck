@@ -216,6 +216,11 @@ enum ModemDeckDateText {
                      "what stopped stays where it was tried")
         precondition(reads([listed(1, "a"), listed(2, "b", incoming: true)], [outgoing("c", .sending, after: 1)]).last == "c:sending", "what is on its way stands last")
         precondition(reads([listed(1, "a")], [outgoing("c", .unconfirmed, after: nil)]).last == "c:unconfirmed", "kept by a version that did not note its place")
+        // Nothing can be done about a message while it is on its way.
+        for (state, open) in [(ModemDeckOutgoingMessage.State.sending, false), (failed, true), (.unconfirmed, true), (.possiblySent, true)] {
+            let entry = ModemDeckConversationEntry.conversation([], outbox: [outgoing("c", state, after: 1)])[0]
+            precondition(entry.canBeTakenBack == open && entry.canBeSentAgain == open, "\(state)")
+        }
         // Both kinds of failure alike: once the same text went out or may have gone out again, there is nothing left to do.
         precondition(reads([listed(1, "a", "failed"), listed(2, "x", incoming: true)]) == ["a:failed", "x:"])
         precondition(reads([listed(1, "a", "failed"), listed(2, "a")]) == ["a:failed again", "a:delivered"])

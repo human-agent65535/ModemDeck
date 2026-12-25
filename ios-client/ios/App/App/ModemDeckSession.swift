@@ -2112,6 +2112,10 @@ struct ModemDeckConversationEntry: Identifiable, Equatable {
     /// The same text was tried again later, so nothing is left to do about this one.
     var repeated = false
 
+    /// While a message is on its way, nothing can be done about it.
+    var canBeTakenBack: Bool { delivery?.unsettled == true }
+    var canBeSentAgain: Bool { canBeTakenBack && !repeated }
+
     /// The entry's message in the outbox, unless the server lists it.
     func outgoing(in outbox: [ModemDeckOutgoingMessage]) -> ModemDeckOutgoingMessage? {
         outbox.first { .outgoing($0.id) == id }
