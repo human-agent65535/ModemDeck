@@ -78,9 +78,8 @@ final class ModemDeckSessionController: ObservableObject {
     @Published var errorMessage = ""
     @Published var pairingInProgress = false
     @Published var selectedSection: ModemDeckSection
-    /// Which kind of calls Calls was last asked to show; it takes it over with every change of the revision.
-    private(set) var requestedCallsKind = "all"
-    @Published private(set) var callsNavigationRevision = 0
+    /// The kind of calls that a card on Home asked for; Calls shows its list once for it.
+    @Published private(set) var requestedCallsKind: String?
     @Published private(set) var requestedMessageThreadKey: String?
     /// A number the system asked this app to write to; Messages opens New Message once for it.
     @Published private(set) var requestedComposeRecipient: String?
@@ -148,7 +147,7 @@ final class ModemDeckSessionController: ObservableObject {
         self.credentialStore = credentialStore
         let initialSection = ModemDeckSection.initialSection
         selectedSection = initialSection == .dial ? .home : (initialSection == .recordings ? .calls : initialSection)
-        requestedCallsKind = initialSection == .recordings ? "recorded" : "all"
+        requestedCallsKind = initialSection == .recordings ? "recorded" : nil
         let api = ModemDeckAPIClient(credentialStore: credentialStore)
         self.api = api
         callController = ModemDeckCallController(api: api)
@@ -652,8 +651,11 @@ final class ModemDeckSessionController: ObservableObject {
 
     func openCalls(filter: String = "all") {
         requestedCallsKind = ["all", "missed", "recorded"].contains(filter) ? filter : "all"
-        callsNavigationRevision += 1
         selectedSection = .calls
+    }
+
+    func acceptRequestedCalls() {
+        requestedCallsKind = nil
     }
 
     func disconnect() async {
@@ -819,7 +821,7 @@ final class ModemDeckSessionController: ObservableObject {
         stopMessageEvents()
         refreshGeneration &+= 1
         dialDraft.clear()
-        requestedCallsKind = "all"
+        requestedCallsKind = nil
         recovery.stop()
         reconnecting = false
         contactsStore.clear()

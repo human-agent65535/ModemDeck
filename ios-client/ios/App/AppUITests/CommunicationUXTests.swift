@@ -1198,6 +1198,46 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertEqual(Set(left.compactMap { $0["id"] as? String }), ["uat-call-example", "uat-called-back", "uat-call-screened"])
     }
 
+    /// A card on Home opens its list once. What is opened in Calls after that stays open, and the list as it is, also when
+    /// the device is turned or folded while another tab shows.
+    func testCardOnHomeOpensItsListOnce() async throws {
+        let app = try await launch()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        /// An iPad has two columns in landscape, an open iPhone Duo in portrait, where only the window tells its width.
+        func turn(untilSideBySide wanted: Bool) async throws -> Bool {
+            for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+                XCUIDevice.shared.orientation = orientation
+                for _ in 0..<12 {
+                    if (app.windows.firstMatch.frame.width >= 900) == wanted { return true }
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                }
+            }
+            return false
+        }
+        let twoColumns = try await turn(untilSideBySide: true)
+        try XCTSkipUnless(twoColumns, "Only a device with both layouts builds its pages anew")
+        let missed = app.buttons["call-uat-call-missed"], answered = app.buttons["call-uat-call-example"]
+        app.buttons["recent-calls-missed"].tap()
+        XCTAssertTrue(missed.waitForExistence(timeout: 5))
+        XCTAssertFalse(answered.exists)
+        // A short scene has the statuses in the menu of the filters.
+        let all = app.buttons["全部"].firstMatch
+        if !all.exists { app.buttons["筛选"].firstMatch.tap() }
+        all.tap()
+        XCTAssertTrue(answered.waitForExistence(timeout: 5))
+        answered.tap()
+        let segment = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch
+        XCTAssertTrue(segment.waitForExistence(timeout: 5))
+        section(app, "messages").tap()
+        let oneColumn = try await turn(untilSideBySide: false)
+        XCTAssertTrue(oneColumn)
+        section(app, "calls").tap()
+        XCTAssertTrue(segment.waitForExistence(timeout: 5), "The call is still open")
+        capture("card-opened-once", app: app)
+        backButton(app).tap()
+        XCTAssertTrue(answered.waitForExistence(timeout: 5), "The list still shows every call")
+    }
+
     /// Opening missed calls has seen them. Marked as unread, they stay so while the page is open, whatever covers it or
     /// narrows the list, until one more comes in.
     func testMissedCallsMarkedAsUnreadStaySo() async throws {

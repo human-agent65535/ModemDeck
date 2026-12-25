@@ -1077,10 +1077,12 @@ private struct ModemDeckSectionRoot: View {
         .environment(\.modemDeckSelection, usesSplitWorkspace ? navigation.selection : nil)
         .environment(\.modemDeckSwipeResetRevision, navigation.swipeResetRevision)
         .environment(\.modemDeckOpenSettings, openSettings)
-        .onChange(of: controller.callsNavigationRevision, initial: true) {
-            guard section == .calls else { return }
+        // Once: this view is built anew when the layout changes while another tab shows.
+        .onChange(of: controller.requestedCallsKind, initial: true) {
+            guard section == .calls, let kind = controller.requestedCallsKind else { return }
             navigation.path.removeAll()
-            navigation.callsFilter.kind = controller.requestedCallsKind
+            navigation.callsFilter.kind = kind
+            controller.acceptRequestedCalls()
         }
         // Above the layout switch, so turning the device keeps an open form and what was typed in it.
         .sheet(item: $navigation.form) { form in
