@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { communicationContracts } from '../api/contract'
 import { ApiError, type Message, type MessageThread, type SendMessageInput } from '../api/types'
 import { translate } from '../i18n'
@@ -82,6 +82,30 @@ export function lastOutgoing(thread: MessageThread): OutgoingMessage | undefined
   return last && messageIDAtLeast(last.after, thread.last_message_id) ? last : undefined
 }
 
+/**
+ * The conversations of these messages that the list of the server does not have, as with a new number until
+ * something has gone out to it. The latest first.
+ */
+export const unlistedThreads = computed<MessageThread[]>(() => {
+  if (!messages.value.length || threadsResource.status === 'idle') return []
+  const found = new Set(threadsResource.data.map(thread => conversationOf(thread.line_id, thread.peer)))
+  const threads: MessageThread[] = []
+  for (const { conversation, input, triedAt } of [...messages.value].reverse()) {
+    if (found.has(conversation)) continue
+    found.add(conversation)
+    threads.push({
+      key: conversation, line_id: input.line_id, peer: conversation.slice(input.line_id.length + 1),
+      last_message_id: '0', last_timestamp: triedAt, last_content: input.content,
+      unread_count: 0, marked_unread: false, favorite: false
+    })
+  }
+  return threads
+})
+
+export function isUnlisted(thread: MessageThread): boolean {
+  return unlistedThreads.value.some(({ key }) => key === thread.key)
+}
+
 /** Tells the outgoing messages which conversation somebody is looking at, until the returned call. */
 export function showOutgoing(view: ConversationView): () => void {
   views.add(view)
@@ -118,7 +142,7 @@ export function forgetListedOutgoing(listed: readonly Message[]): void {
 
 /** Deletes conversations with their unfinished replies and what could not be sent in them. */
 export async function deleteConversations(threads: MessageThread[]): Promise<void> {
-  await deleteMessageThreads(threads)
+  await deleteMessageThreads(threads.filter(thread => !isUnlisted(thread)))
   for (const thread of threads) threadDrafts.delete(thread.key)
   const deleted = new Set(threads.map(thread => conversationOf(thread.line_id, thread.peer)))
   forget(message => deleted.has(message.conversation) && message.state !== 'sending')

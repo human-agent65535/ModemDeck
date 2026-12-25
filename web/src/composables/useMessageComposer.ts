@@ -7,15 +7,12 @@ import {
   threadDrafts,
   type Draft
 } from '../state/messageDrafts'
-import {
-  conversationOf,
-  outgoingIn,
-  takeBackOutgoing,
-  type OutgoingMessage
-} from '../state/outgoingMessages'
+import { conversationOf, outgoingIn, takeBackOutgoing } from '../state/outgoingMessages'
 
-function sentFrom(draft: Draft): OutgoingMessage[] {
-  return draft.sentTo ? outgoingIn(conversationOf(draft.sentTo.lineID, draft.sentTo.number)) : []
+/** Where a new message went from its page, if one did. Nothing is kept of a session that has ended. */
+function conversationOfNew(draft: Draft | null): string {
+  if (!draft?.sentTo || draft.composeKey === null || composeDrafts.get(draft.composeKey) !== draft) return ''
+  return conversationOf(draft.sentTo.lineID, draft.sentTo.number)
 }
 
 function together(...texts: string[]): string {
@@ -29,14 +26,22 @@ export function useMessageComposer() {
   let disposed = false
 
   function activate(draft: Draft | null): void {
-    if (active.value === draft) return
+    const left = active.value
+    if (left === draft) return
     visit += 1
     active.value = draft
+    const conversation = conversationOfNew(left)
+    if (!left || !conversation) return
+    // What was sent from the page of a new message is in its conversation, and what was written after it as well.
+    forgetDraft(left)
+    const reply = threadDrafts.get(conversation) ?? createDraft(conversation, null)
+    reply.text = together(reply.text, left.text)
   }
 
   function openThread(key: string): void {
     if (disposed) return
-    activate(key ? threadDrafts.get(key) ?? createDraft(key, null) : null)
+    if (key && conversationOfNew(active.value) === key) enterThread(key)
+    else activate(key ? threadDrafts.get(key) ?? createDraft(key, null) : null)
   }
 
   /** Continue the unfinished new message with this context, or start one and return true. */
@@ -44,26 +49,21 @@ export function useMessageComposer() {
     if (disposed) return false
     const key = JSON.stringify([context.recipient, context.lineKey])
     const draft = composeDrafts.get(key)
-    if (draft) {
-      const sent = sentFrom(draft)
-      const unfinished = Boolean(draft.text.trim()) ||
-        sent.some(message => message.state !== 'sending' && message.state !== 'sent')
-      const keep = active.value === draft
-        // One whose messages are all on their way is finished: the next starts empty.
-        ? unfinished || !sent.length
-        // It must not surprise with another recipient than the one asked for.
-        : unfinished && (!context.recipient || draft.recipient === context.recipient)
-      if (keep) {
-        activate(draft)
-        return false
-      }
-      forgetDraft(draft)
+    // One that was sent is in its conversation: the next starts empty.
+    if (draft && !draft.sentTo && (
+      active.value === draft ||
+      // It must not surprise with another recipient than the one asked for.
+      (draft.text.trim() && (!context.recipient || draft.recipient === context.recipient))
+    )) {
+      activate(draft)
+      return false
     }
+    activate(null)
     activate(createDraft('', key, context))
     return true
   }
 
-  /** The new message arrived: its page is the conversation now and keeps what is being written. */
+  /** The page of the new message is that of its conversation now, and keeps what is being written. */
   function enterThread(key: string): void {
     const draft = active.value
     if (!draft || draft.composeKey === null) return
@@ -75,19 +75,16 @@ export function useMessageComposer() {
     visit += 1
   }
 
-  /** Leave the conversation, which keeps its reply, or give up the new message. */
+  /** Leave the conversation, which keeps its reply, or give up a new message that was only begun. */
   function close(): void {
     const draft = active.value
-    if (draft && draft.composeKey !== null) {
-      takeBackUnsent(draft)
-      forgetDraft(draft)
-    }
+    if (draft && draft.composeKey !== null && !draft.sentTo) forgetDraft(draft)
     activate(null)
   }
 
-  // The text of what was certainly not sent goes back into the field.
+  // For somebody else, the text of what was certainly not sent goes back into the field.
   function takeBackUnsent(draft: Draft): void {
-    const unsent = sentFrom(draft).filter(message => message.state === 'failed')
+    const unsent = outgoingIn(conversationOfNew(draft)).filter(message => message.state === 'failed')
     draft.sentTo = null
     draft.text = together(...unsent.map(takeBackOutgoing), draft.text)
   }

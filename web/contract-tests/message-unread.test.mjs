@@ -75,7 +75,7 @@ test('an opened conversation shows its end before it counts as read', async t =>
 
 test('a conversation read under the unread filter stays listed until the filter changes', async t => {
   const view = await mountMessagesView(t)
-  const listed = () => view.state.filteredThreads.map(thread => thread.key)
+  const listed = () => Array.from(view.state.filteredThreads, thread => thread.key)
   receive(view, 1, '10')
   receive(view, 0, '11')
   await refreshThreads()

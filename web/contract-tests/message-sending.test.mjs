@@ -6,6 +6,7 @@ import { answerConfirmation, confirmationState } from '../src/state/confirmation
 import { feedbackState, resetFeedback } from '../src/state/feedback.ts'
 import { login, logout } from '../src/state/session.ts'
 import { bootstrapResource, refreshContactIndex, refreshMessageWorkspace, refreshThreads } from '../src/state/workspace.ts'
+import { textOf } from './helpers/component-harness.mjs'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
 
 const unavailable = () => new ApiError('host agent is unavailable', 503, 'communications_unavailable')
@@ -632,7 +633,7 @@ test('a notice does not ask to send a message again that may have gone out', asy
     await page.press('New message')
     await page.address('+12025550189')
     await page.send('nice to meet you')
-    await page.press('Cancel new message')
+    await page.press('Close')
     await reject(page.sends.at(-1), error)
     return feedbackState.items.at(-1)?.message || ''
   }
@@ -675,6 +676,31 @@ test('signing out leaves no message behind, neither shown nor sent later', async
   await page.open('A')
   await page.send('from somebody else')
   assert.equal(page.sends.at(-1).input.content, 'from somebody else')
+})
+
+test('signing out on the page of a new message leaves nothing of it for the next person', async t => {
+  resetFeedback(); t.after(resetFeedback)
+  const page = await mountMessagesView(t)
+  gateway.login = async ({ username }) => ({
+    authenticated: true, user_id: username, role: 'member', allowed_line_ids: [], language: 'en-US'
+  })
+  gateway.logout = async () => {}
+  const write = async () => {
+    await page.press('New message')
+    await page.address('+12025550189')
+    await page.send('nice to meet you')
+  }
+  await login('user', 'password')
+  await write()
+  await page.write('the key is under the mat')
+  await logout()
+  page.unmount()
+  await login('somebody else', 'password')
+  await page.mount()
+  await write()
+  await complete(page.sends.at(-1))
+  assert.deepEqual(page.bubbles(), ['nice to meet you | Sent'])
+  assert.equal(page.input.value, '')
 })
 
 test('what was not sent stands where it stood after the page is loaded again, and can be sent', async t => {
@@ -724,4 +750,124 @@ test('what has gone out does not come back when the page is loaded again', async
   assert.doesNotMatch(page.preview('A'), /Not confirmed/)
   await page.open('A')
   assert.deepEqual(sent(page), ['on my way | Sent', 'nearly there | Sent'])
+})
+
+/** A message to somebody the server has no conversation with, which is not sent. */
+async function failForNewNumber(t, error = refused()) {
+  const page = await mountMessagesView(t)
+  await page.press('New message')
+  await page.address('+1 (202) 555-0189')
+  await page.send('nice to meet you')
+  await reject(page.sends[0], error)
+  return Object.assign(page, { newKey: `${page.sends[0].input.line_id}|+12025550189` })
+}
+const undelivered = 'nice to meet you | Not delivered Send again Edit Delete The mobile network rejected this request.'
+
+test('what was not sent to a new number has a conversation, also after the page is loaded again', async t => {
+  const page = await failForNewNumber(t)
+  assert.match(page.preview(page.newKey), /Not delivered\s*nice to meet you/)
+  await page.reload()
+  assert.equal(page.state.selectedThread?.peer, '+12025550189')
+  assert.deepEqual(page.bubbles(), [undelivered])
+  assert.match(page.preview(page.newKey), /Not delivered\s*nice to meet you/)
+
+  await page.open('A')
+  await page.reload()
+  await page.choose(page.newKey)
+  assert.deepEqual(page.bubbles(), [undelivered])
+  await page.press('Send again')
+  await complete(page.sends[1])
+  assert.deepEqual(page.bubbles(), ['nice to meet you | Sent'])
+  assert.equal(page.preview(page.newKey), 'nice to meet you')
+  assert.equal(page.rows().length, 3)
+})
+
+test('a conversation far down in the list comes to its top with what was not sent', async t => {
+  const page = await mountMessagesView(t)
+  await page.open('B')
+  await page.send('nice to meet you')
+  await reject(page.sends[0], refused())
+  // The list is loaded in parts, and the first one does not reach that far.
+  const [{ line_id, peer }] = page.threads.splice(1, 1)
+  await page.open('A')
+  await page.reload()
+  assert.match(textOf(page.rows()[0]), /Not delivered\s*nice to meet you/)
+  await page.choose(`${line_id}|${peer}`)
+  assert.deepEqual(page.bubbles(), ['older | Delivered', undelivered])
+})
+
+test('closing the page of a new message that was not sent leaves it in the list, with what was written after it', async t => {
+  const page = await failForNewNumber(t)
+  await page.write('see you soon')
+  await page.press('Close')
+  assert.match(page.preview(page.newKey), /Not delivered\s*nice to meet you/)
+  await page.press('New message')
+  assert.deepEqual([page.recipient, page.input.value, ...page.bubbles()], ['', ''])
+  await page.choose(page.newKey)
+  assert.deepEqual(page.bubbles(), [undelivered])
+  assert.equal(page.input.value, 'see you soon')
+})
+
+test('a first message that arrived while the page was loaded again is in its conversation', async t => {
+  const page = await mountMessagesView(t)
+  await page.press('New message')
+  await page.address('+12025550189')
+  await page.send('nice to meet you')
+  await page.reload()
+  assert.deepEqual(page.bubbles(), ['nice to meet you | Not confirmed Retry Delete'])
+  page.sends[0].store()
+  await refreshMessageWorkspace(page.state.selectedKey); await flushView()
+  assert.deepEqual(page.bubbles(), ['nice to meet you | Sent'])
+  assert.equal(page.rows().length, 3)
+})
+
+test('Edit makes a message to a new number a new message again, which can go to another one', async t => {
+  const page = await failForNewNumber(t)
+  await page.reload()
+  await page.write('see you soon')
+  await page.press('Edit')
+  const { line_id, to } = page.sends[0].input
+  assert.deepEqual([page.recipient, page.state.selectedLineKey, page.input.value], [to, line_id, 'nice to meet you\nsee you soon'])
+  assert.equal(page.rows().length, 2)
+  await page.address('+12025550188')
+  await page.press('Send')
+  await complete(page.sends[1])
+  assert.equal(page.state.selectedThread.peer, '+12025550188')
+  assert.equal(page.input.value, '')
+})
+
+test('the page of a new message is that of a new message again once nothing is left of what was not sent', async t => {
+  t.after(() => answerConfirmation(false))
+  for (const [button, text] of [['Edit', 'nice to meet you'], ['Delete', '']]) {
+    const page = await failForNewNumber(t)
+    const address = () => page.router.currentRoute.value.fullPath
+    assert.match(address(), /^\/messages\/m_/)
+    await page.press(button)
+    answerConfirmation(true); await flushView()
+    assert.deepEqual([page.recipient, page.input.value, ...page.bubbles()], ['+1 (202) 555-0189', text], button)
+    assert.equal(address(), '/messages?compose=', button)
+    assert.ok(page.offers('Cancel new message'), button)
+    page.unmount()
+  }
+})
+
+test('with the last message that was not sent, a conversation that only this browser knows is gone', async t => {
+  t.after(() => answerConfirmation(false))
+  const requests = []
+  const ways = {
+    'the message is deleted': page => page.press('Delete'),
+    'the conversation is deleted': async page => { void page.state.removeThread(page.state.selectedThread); await flushView() }
+  }
+  for (const [way, remove] of Object.entries(ways)) {
+    const page = await failForNewNumber(t)
+    gateway.updateMessageThreads = async (...request) => { requests.push(request) }
+    await page.reload()
+    await remove(page)
+    answerConfirmation(true); await flushView()
+    assert.equal(page.rows().length, 2, way)
+    assert.equal(page.router.currentRoute.value.fullPath, '/messages', way)
+    assert.equal(page.input, undefined, way)
+    page.unmount()
+  }
+  assert.deepEqual(requests, [], 'the server is not asked about what it does not know')
 })

@@ -153,23 +153,17 @@ test('an unfinished new message stays until it is sent or cancelled', async t =>
   c.unmount()
   c.sends[0].reject(refused()); await flushView()
   await c.mount()
-  assert.deepEqual(shown().slice(0, 3), ['+12025550189', second.id, ''])
-  assert.match(c.bubbles()[0], /^nice to meet you \| Not delivered/, 'after a failure on another page')
-
-  await c.press('Send again')
-  c.unmount()
-  c.sends[1].complete(); await flushView()
-  await c.mount()
+  const { peer, line_id } = c.state.selectedThread
+  assert.deepEqual([peer, line_id, c.input.value], ['+12025550189', second.id, ''], 'from then on it is in its conversation')
+  assert.match(c.bubbles()[0], /^nice to meet you \| Not delivered/)
+  await c.press('New message')
   assert.deepEqual([c.recipient, c.input.value, ...c.bubbles()], ['', ''], 'once it was sent')
 
   await c.address('+12025550188')
-  await c.send('never mind')
-  c.sends[2].reject(refused()); await flushView()
+  await c.write('never mind')
   await c.press('Cancel new message')
   await c.press('New message')
   assert.deepEqual([c.recipient, c.input.value, ...c.bubbles()], ['', ''], 'once it was cancelled')
-  await c.address('+12025550188')
-  assert.deepEqual(c.bubbles(), [])
 })
 
 test('New message is empty while the one before is being sent', async t => {
@@ -209,8 +203,7 @@ test('what is written after a new message on its way is kept with it', async t =
   await c.send('on my way')
   await c.write('please open the door')
   c.unmount(); await c.mount()
-  await c.press('New message')
-  assert.deepEqual([c.recipient, c.input.value], ['+12025550189', 'please open the door'])
+  assert.deepEqual([c.state.selectedThread.peer, c.input.value], ['+12025550189', 'please open the door'])
   assert.deepEqual(c.bubbles(), ['on my way | Sending…'])
   c.sends[0].complete(); await flushView()
   assert.equal(c.state.selectedThread.peer, '+12025550189')
@@ -301,12 +294,12 @@ test('input typed while post-send navigation waits belongs to the destination dr
   stop()
 })
 
-test('a message that arrives after its new-message page was cancelled leaves the next one alone', async t => {
+test('a message that arrives after its new-message page was closed leaves the next one alone', async t => {
   const c = await mountMessagesView(t)
   await c.press('New message')
   await c.address(c.threads[0].peer)
   await c.send('first')
-  await c.press('Cancel new message')
+  await c.press('Close')
   await c.press('New message')
   await c.address(c.threads[1].peer)
   await c.write('replacement')

@@ -58,11 +58,13 @@ import {
   conversationOf,
   deleteConversations,
   forgetListedOutgoing,
+  isUnlisted,
   outgoingIn,
   resendOutgoing,
   sendOutgoing,
   showOutgoing,
   takeBackOutgoing,
+  unlistedThreads,
   type OutgoingMessage
 } from '../state/outgoingMessages'
 import { openDialer } from '../state/ui'
@@ -172,6 +174,7 @@ const selectedRecipientPreferredLineID = computed(() =>
 const composeContextLineKey = composer.contextLineKey
 const recipientSourceLineID = composer.recipientSourceLineID
 const lineSelectionOverridden = composer.lineChosen
+const closeComposeLabel = computed(() => composer.sentTo.value ? t('common.close') : t('messages.cancelNew'))
 const resolvedComposeTarget = computed(() => {
   if (composer.sentTo.value) return composer.sentTo.value
   const { line, number } = resolveCommunicationTarget('message', {
@@ -221,9 +224,10 @@ const threadArrivals = useListArrivals(
 const embedded = computed(
   () => props.embeddedCompose || Boolean(props.embeddedThreadKey)
 )
+const conversations = computed(() => [...unlistedThreads.value, ...threadsResource.data])
 const selectedKey = composer.threadKey
 const selectedThread = computed(() =>
-  threadsResource.data.find(thread => thread.key === selectedKey.value)
+  conversations.value.find(thread => thread.key === selectedKey.value)
 )
 const currentMessages = computed(() =>
   selectedKey.value ? messagesFor(selectedKey.value) : null
@@ -268,7 +272,7 @@ const filteredThreads = computed(() => {
     lineFilterKey.value === 'all'
       ? undefined
       : lines.value.find(line => lineKey(line) === lineFilterKey.value)
-  return threadsResource.data.filter(thread => {
+  return conversations.value.filter(thread => {
     if (filteredLine && !messageThreadUsesLine(thread, filteredLine)) return false
     if (favoriteOnly.value && !thread.favorite) return false
     if (
@@ -286,11 +290,12 @@ const filteredThreads = computed(() => {
   })
 })
 const batchThreads = computed(() => selection.selected(filteredThreads.value))
-const batchHasUnread = computed(() => batchThreads.value.some(threadIsUnread))
+const batchListed = computed(() => batchThreads.value.filter(thread => !isUnlisted(thread)))
+const batchHasUnread = computed(() => batchListed.value.some(threadIsUnread))
 const batchAllFavorite = computed(
   () =>
-    batchThreads.value.length > 0 &&
-    batchThreads.value.every(thread => thread.favorite)
+    batchListed.value.length > 0 &&
+    batchListed.value.every(thread => thread.favorite)
 )
 const activeRecipient = computed(() =>
   composingNew.value ? composeRecipient.value : selectedThread.value?.peer || ''
@@ -304,7 +309,10 @@ const selectedThreadIsOneWay = computed(() =>
 const activeContactID = computed(() => selectedThread.value ? threadContactID(selectedThread.value) : undefined)
 const activeLineID = computed(() => (activeLine.value ? lineKey(activeLine.value) : ''))
 const conversation = computed(() => {
-  if (composingNew.value) return conversationOf(activeLineID.value, activeRecipient.value)
+  if (composingNew.value) {
+    const { lineID, number } = composer.sentTo.value ?? { lineID: activeLineID.value, number: activeRecipient.value }
+    return conversationOf(lineID, number)
+  }
   const thread = selectedThread.value
   return thread ? conversationOf(thread.line_id, thread.peer) : ''
 })
@@ -347,6 +355,8 @@ const sendDisabledReason = computed(
 )
 
 let composeReturnThreadKey = ''
+// The address of the new message on the page, until something was sent from there.
+let composeReference = route.query.compose
 
 function messageFilterFromRoute(value: unknown): MessageReadFilter {
   return value === 'unread' || value === 'read' ? value : 'all'
@@ -466,13 +476,32 @@ watch(
       ? messageComposeContextFromReference(route.query.compose)
       : undefined
     if (context) {
+      composeReference = route.query.compose
       openCompose(context)
       return
     }
-    composer.openThread(messageThreadKeyFromReference(route.params.threadRef))
+    const key = messageThreadKeyFromReference(route.params.threadRef)
+    if (composingNew.value && composer.sentTo.value && key === conversation.value) return
+    composer.openThread(key)
   },
   { immediate: true }
 )
+
+// When nothing is left of what was sent from the page of a new message, it is that of a new message again.
+watch(
+  () => Boolean(composingNew.value && composer.sentTo.value) && !entries.value.length && !existingRecipientThread.value,
+  gone => { if (gone) composer.sentTo.value = null }
+)
+
+// Loading the page again leads to the conversation that something was sent to, or else to the new message.
+watch([composer.draftID, composer.sentTo], ([draftID, sentTo], [previousID]) => {
+  if (draftID !== previousID || !composingNew.value || embedded.value) return
+  void router.replace(
+    sentTo
+      ? messageThreadRoute(conversation.value, messageFilterQuery())
+      : { name: 'messages', query: { ...messageFilterQuery(), compose: composeReference } }
+  )
+})
 
 watch(
   () => route.query.filter,
@@ -725,22 +754,22 @@ async function toggleFavorite(thread: MessageThread): Promise<void> {
 }
 
 async function batchSetRead(read: boolean): Promise<void> {
-  if (batchBusy.value || batchThreads.value.length === 0) return
+  if (batchBusy.value || batchListed.value.length === 0) return
   batchBusy.value = true
   await attempt('threads-read', read ? t('common.markRead') : t('common.markUnread'), async () => {
     if (read) {
-      await markThreadsRead(batchThreads.value)
+      await markThreadsRead(batchListed.value)
       return
     }
     const insertedManualKeys: string[] = []
-    for (const thread of batchThreads.value) {
+    for (const thread of batchListed.value) {
       if (!manuallyUnreadThreadKeys.value.has(thread.key)) {
         insertedManualKeys.push(thread.key)
       }
       manuallyUnreadThreadKeys.value.add(thread.key)
     }
     try {
-      await markThreadsUnread(batchThreads.value)
+      await markThreadsUnread(batchListed.value)
     } catch (error) {
       for (const key of insertedManualKeys) {
         manuallyUnreadThreadKeys.value.delete(key)
@@ -752,10 +781,10 @@ async function batchSetRead(read: boolean): Promise<void> {
 }
 
 async function batchSetFavorite(favorite: boolean): Promise<void> {
-  if (batchBusy.value || batchThreads.value.length === 0) return
+  if (batchBusy.value || batchListed.value.length === 0) return
   batchBusy.value = true
   await attempt('threads-favorite', t('common.favoriteFailed'), () =>
-    setThreadsFavorite(batchThreads.value, favorite)
+    setThreadsFavorite(batchListed.value, favorite)
   )
   batchBusy.value = false
 }
@@ -866,8 +895,22 @@ async function sendAgain(entry: ConversationEntry): Promise<void> {
   scrollToEnd()
 }
 
+/** A conversation that only this browser knew goes with the last message that was not sent. */
+function conversationIsGone(): boolean {
+  return !composingNew.value && !selectedThread.value
+}
+
 function writeAgain(message: OutgoingMessage): void {
-  draft.value = [takeBackOutgoing(message), draft.value].filter(text => text.trim()).join('\n')
+  const texts = [takeBackOutgoing(message), draft.value]
+  if (conversationIsGone()) {
+    // It is a new message again, which can go to another number as well.
+    draft.value = ''
+    const context = { recipient: message.input.to, name: '', lineKey: message.input.line_id }
+    openCompose(context)
+    texts.push(draft.value)
+    void router.replace(messageComposeRoute(context, messageFilterQuery()))
+  }
+  draft.value = texts.filter(text => text.trim()).join('\n')
   composerInput.value?.focus()
 }
 
@@ -877,7 +920,9 @@ async function removeUnsent(message: OutgoingMessage): Promise<void> {
     confirmLabel: t('common.delete'),
     tone: 'danger'
   })
-  if (confirmed) takeBackOutgoing(message)
+  if (!confirmed) return
+  takeBackOutgoing(message)
+  if (conversationIsGone()) await router.replace({ name: 'messages', query: messageFilterQuery() })
 }
 
 const stopShowing = showOutgoing({
@@ -886,7 +931,7 @@ const stopShowing = showOutgoing({
     route.name === (embedded.value ? 'dashboard' : 'messages') ? conversation.value : '',
   sent: thread => {
     // One that was only begun stays, also to the same person.
-    if (!composingNew.value || !composer.sentTo.value) return
+    if (composingNew.value ? !composer.sentTo.value : thread.key === selectedKey.value) return
     composer.enterThread(thread.key)
     if (embedded.value) emit('sent', thread.key)
     else void router.replace(messageThreadRoute(thread.key, messageFilterQuery()))
@@ -1030,7 +1075,7 @@ onBeforeUnmount(() => {
             :active="selecting"
             :label="t('common.selectMultiple')"
             :done-label="t('common.done')"
-            :disabled="threadsResource.status !== 'ready' || threadsResource.data.length === 0"
+            :disabled="threadsResource.status !== 'ready' || conversations.length === 0"
             @toggle="toggleSelectionMode"
           />
           <SearchField v-model="search" :placeholder="t('common.search')" />
@@ -1144,7 +1189,7 @@ onBeforeUnmount(() => {
             @toggle="selection.toggle(thread)"
           >
             <SwipeActionRow
-              can-read
+              :can-read="!isUnlisted(thread)"
               :read-mode="threadIsUnread(thread) ? 'read' : 'unread'"
               :read-label="
                 threadIsUnread(thread)
@@ -1198,7 +1243,7 @@ onBeforeUnmount(() => {
         @done="selection.exit"
       >
         <button
-          v-if="batchThreads.length > 0"
+          v-if="batchListed.length > 0"
           type="button"
           :disabled="batchBusy"
           :title="batchHasUnread ? t('common.markRead') : t('common.markUnread')"
@@ -1211,7 +1256,7 @@ onBeforeUnmount(() => {
           </span>
         </button>
         <button
-          v-if="batchThreads.length > 0"
+          v-if="batchListed.length > 0"
           type="button"
           :disabled="batchBusy"
           :title="
@@ -1257,8 +1302,8 @@ onBeforeUnmount(() => {
             <button
               class="icon-button mobile-compose-cancel"
               type="button"
-              :title="t('messages.cancelNew')"
-              :aria-label="t('messages.cancelNew')"
+              :title="closeComposeLabel"
+              :aria-label="closeComposeLabel"
               @click="backToList"
             >
               <X :size="20" />
@@ -1336,7 +1381,7 @@ onBeforeUnmount(() => {
                   <span class="workspace-detail-action__label">{{ t('messages.delete') }}</span>
                 </button>
               </template>
-              <template #trailing>
+              <template v-if="!isUnlisted(selectedThread)" #trailing>
                 <FavoriteActionButton
                   :active="selectedThread.favorite"
                   :disabled="Boolean(favoritePendingKey)"

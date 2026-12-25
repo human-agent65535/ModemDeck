@@ -238,12 +238,12 @@ export async function mountMessagesView(t, initialProps = {}) {
         .replace(/\d{1,2}:\d{2}(?:\s?[AP]M)?/i, '').replace(/[\s·]+/g, ' ').trim()
       return [textOf(content), beside].filter(Boolean).join(' | ')
     }),
+    /** The conversations in the list, or the row of one of them. */
     rows: () => nodes(node => hasClass(node, 'list-item--thread')),
-    /** What a conversation's row in the list says below the name. */
-    preview: key => textOf(findNodes(
-      view.rows()[view.state.filteredThreads.findIndex(thread => thread.key === key)],
-      node => hasClass(node, 'message-thread-meta')
-    )[0])
+    row: key => view.rows()[view.state.filteredThreads.findIndex(thread => thread.key === key)],
+    async choose(key) { view.row(key).props.onClick({}); await flushView() },
+    /** What a conversation's row says below the name. */
+    preview: key => textOf(findNodes(view.row(key), node => hasClass(node, 'message-thread-meta'))[0])
   }
   t.after(() => { view.unmount(); Object.assign(gateway, original); resetMessages(); tab.clear() })
   await view.mount()

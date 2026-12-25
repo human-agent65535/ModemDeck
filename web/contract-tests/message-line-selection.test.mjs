@@ -90,10 +90,7 @@ test('new messages retain contact preference then global default resolution', as
   assert.match(source, /function chooseRecipient[\s\S]*?syncComposeLine\(\)/)
   assert.doesNotMatch(source, /function chooseRecipient[\s\S]*?syncComposeLine\(true\)/)
   assert.match(source, /messageReturnRoute\(composeReturnThreadKey\)/)
-  assert.match(
-    source,
-    /<template v-if="composingNew" #leading>[\s\S]*class="icon-button mobile-compose-cancel"[\s\S]*t\('messages\.cancelNew'\)/
-  )
+  assert.match(source, /<template v-if="composingNew" #leading>[\s\S]*class="icon-button mobile-compose-cancel"/)
   assert.doesNotMatch(source, /'mobile-back'|t\('messages\.back'\)/)
 })
 
