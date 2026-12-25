@@ -35,6 +35,26 @@ test('a thread refresh preserves its reading position and does not reopen the co
   assert.equal(c.viewport.scrollTop, 1000)
 })
 
+test('the last message stays in sight while the room for the messages shrinks, unless older ones are read', async t => {
+  const c = await mountMessagesView(t)
+  const { viewport } = c
+  let position = 0
+  // Nothing scrolls past its end.
+  Object.defineProperty(viewport, 'scrollTop', {
+    get: () => position,
+    set: value => { position = Math.min(value, viewport.scrollHeight - viewport.clientHeight) }
+  })
+  viewport.scrollTop = viewport.scrollHeight
+  c.state.onMessagesScroll()
+  assert.equal(viewport.scrollTop, 800)
+  await c.resize(120)
+  assert.equal(viewport.scrollTop, 880)
+
+  c.readOlder()
+  await c.resize(200)
+  assert.equal(viewport.scrollTop, 100)
+})
+
 test('a reply belongs to its conversation, and a message that arrives does not move a reader', async t => {
   const c = await mountMessagesView(t)
   await c.send('first')

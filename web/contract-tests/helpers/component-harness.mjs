@@ -133,10 +133,16 @@ export const renderAllSlots = {
   setup: (_props, { slots }) => () => h('div', Object.values(slots).map(slot => slot()))
 }
 
+// Nothing is laid out here, so nothing changes its size by itself.
+class ResizeObserver {
+  observe() {}
+  disconnect() {}
+}
+
 /** Runs a compiled module and returns its `result`; imports resolve as described above. */
 async function evaluateModule(code, result, url, { globals = {}, components = {} }) {
   const ast = ts.createSourceFile('component.ts', code, ts.ScriptTarget.Latest, true)
-  const bindings = { ...globals }
+  const bindings = { ResizeObserver, ...globals }
   for (const node of ast.statements.filter(ts.isImportDeclaration)) {
     const clause = node.importClause
     if (!clause || clause.isTypeOnly) continue

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { h, nextTick, reactive } from 'vue'
+import { h, nextTick, reactive, toRaw } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { gateway } from '../../src/api/client.ts'
 import { createFixtureGateway } from '../../src/api/fixture.ts'
@@ -17,7 +17,15 @@ import {
 // remaining child components are substituted; routing, composer state, workspace reconciliation
 // and API errors are real.
 const source = path => new URL(`../../src/${path}`, import.meta.url)
+const observers = new Set()
+class ResizeObserver {
+  nodes = new Set()
+  constructor(changed) { this.changed = changed; observers.add(this) }
+  observe(node) { this.nodes.add(toRaw(node)) }
+  disconnect() { this.nodes.clear() }
+}
 const globals = {
+  ResizeObserver,
   window: { addEventListener() {}, removeEventListener() {} },
   document: { visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {} }
 }
@@ -169,6 +177,12 @@ export async function mountMessagesView(t, initialProps = {}) {
     async open(key) { await router.push(messageThreadRoute(key)); await flushView() },
     get viewport() { return nodes(node => hasClass(node, 'messages-scroll'))[0] },
     readOlder() { view.viewport.scrollTop = 100; view.state.onMessagesScroll() },
+    /** The room for the messages changes, as when the field below them grows. */
+    async resize(clientHeight) {
+      view.viewport.clientHeight = clientHeight
+      for (const { nodes, changed } of observers) if (nodes.has(view.viewport)) changed([])
+      await flushView()
+    },
     /** The field a message is written in. */
     get input() { return nodes(node => node.tag === 'textarea')[0] },
     async write(text) {

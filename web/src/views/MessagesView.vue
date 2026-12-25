@@ -966,7 +966,18 @@ watch(draft, () => {
   void nextTick(resizeComposer)
 })
 
+// Whoever is at the last message stays there when the messages get less room, or wrap
+// otherwise: below a longer reply, or beside a call.
+const viewportResizing = new ResizeObserver(() => {
+  if (viewportAtBottom.value) scrollMessageViewportToEnd()
+})
+watch(messagesViewport, viewport => {
+  viewportResizing.disconnect()
+  if (viewport) viewportResizing.observe(viewport)
+})
+
 onBeforeUnmount(() => {
+  viewportResizing.disconnect()
   stopShowing()
   composer.dispose()
   window.removeEventListener('focus', onMessageWindowFocus)
