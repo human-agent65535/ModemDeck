@@ -414,6 +414,36 @@ for (const [place, at] of [['an old message', '230'], ['its end', '']]) {
   })
 }
 
+test('a conversation that is opened as usual begins with its latest page again', async t => {
+  const page = await mountSearch(t)
+  await page.router.push(messageThreadRoute('A', { at: '230' }))
+  await flushView()
+  assert.deepEqual(page.shown(), ['200', '319', 120])
+  await page.open('B')
+  page.receive('A', 2)
+  await refreshThreads()
+
+  const server = holdBack()
+  await page.open('A')
+  assert.deepEqual(page.shown(), ['200', '319', 120], 'what is known shows at once')
+  assert.equal(page.viewport.scrollTop, page.viewport.scrollHeight)
+  await server.letGo(true)
+  assert.deepEqual(page.shown(), ['272', '321', 50])
+  assert.equal(page.viewport.scrollTop, page.viewport.scrollHeight)
+  assert.deepEqual(page.reads.at(-1), '321')
+  const older = page.state.loadOlderMessages()
+  await flushView()
+  await server.letGo(true)
+  await older
+  assert.deepEqual(page.shown(), ['222', '321', 100], 'and those before it are still to be had')
+
+  // Without a connection all that is known stays.
+  await page.open('B')
+  gateway.listMessages = async () => { throw new TypeError('Failed to fetch') }
+  await page.open('A')
+  assert.deepEqual(page.shown(), ['222', '321', 100])
+})
+
 test('a result that was open before is gone to again after many others came in', async t => {
   const page = await mountSearch(t)
   await page.search('water')

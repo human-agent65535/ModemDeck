@@ -666,7 +666,8 @@ async function reconcileRenderedMessages(followLatest: boolean): Promise<void> {
 async function openThread(thread: MessageThread): Promise<void> {
   // A cached conversation is only a rendering optimization. Reopening a
   // thread always reads the database so hidden caches never need invalidation
-  // state of their own. What is cached stays on the screen meanwhile.
+  // state of their own. What is cached stays on the screen meanwhile. Opened as
+  // usual, it begins with its latest page again, however much was loaded before.
   const presentation = composer.presentation()
   const at = messageToShow.value
   const isCurrent = () => composer.isCurrent(presentation) && at === messageToShow.value
@@ -674,7 +675,7 @@ async function openThread(thread: MessageThread): Promise<void> {
   destination = at
   const cached = resource.status === 'ready' && (!at || resource.data.some(message => message.id === at))
   if (cached) void nextTick(() => { if (isCurrent()) arrive() })
-  const messages = await (cached ? refreshMessages(thread) : loadMessages(thread, true, at))
+  const messages = await (cached ? refreshMessages(thread, !at) : loadMessages(thread, true, at))
   if (!messages || !isCurrent()) return
 
   await nextTick()

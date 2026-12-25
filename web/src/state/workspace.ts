@@ -1171,18 +1171,19 @@ async function reloadMessages(thread: MessageThread): Promise<Page<Message>> {
 }
 
 /**
- * Reads again all that is loaded of a conversation. The first time is left to whoever opens it and knows
- * which message is wanted. If that failed, the same is asked for again.
+ * Reads again all that is loaded of a conversation, or with `latest` no more than its latest page. The
+ * first time is left to whoever opens it and knows which message is wanted. If that failed, the same is
+ * asked for again.
  */
-export function refreshMessages(thread: MessageThread): Promise<Message[] | null> {
+export function refreshMessages(thread: MessageThread, latest = false): Promise<Message[] | null> {
   // What is only being loaded may lack what came since.
   const loading = messageLoads.get(thread.key)
-  if (loading) return loading.operation.then(() => refreshMessages(thread))
+  if (loading) return loading.operation.then(() => refreshMessages(thread, latest))
   const pending = messageRefreshes.get(thread.key)
   if (pending) return pending
   const target = messagesFor(thread.key)
   const loaded = target.status === 'ready'
-  const opening = loaded ? undefined : messageTargets.get(thread.key)
+  const opening = loaded ? (latest ? '' : undefined) : messageTargets.get(thread.key)
   if (!loaded && opening === undefined) return Promise.resolve(null)
   const operation = refreshLoaded(
     target,
