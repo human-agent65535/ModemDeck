@@ -333,9 +333,9 @@ const capabilityNotice = computed(() =>
 )
 
 watch(
-  () => [session.value?.id, session.value?.phase] as const,
-  ([, phase]) => {
-    if (phase !== 'active') dtmfOpen.value = false
+  () => [session.value?.id, session.value?.phase, owned.value] as const,
+  ([id, phase, here], [previousID]) => {
+    if (id !== previousID || phase !== 'active' || !here) dtmfOpen.value = false
     if (phase === 'ended' || phase === 'failed') devicesOpen.value = false
   }
 )
@@ -357,6 +357,12 @@ watch(
   { immediate: true }
 )
 
+/** Whether a key pressed there belongs to a dialog over the page. On a phone the call is in a dialog of its own. */
+function inAnotherDialog(target: EventTarget | null): boolean {
+  const dialog = (target as HTMLElement | null)?.closest?.('[role="dialog"], [role="alertdialog"]')
+  return Boolean(dialog && !dialog.querySelector('.call-surface'))
+}
+
 function onKeydown(event: KeyboardEvent): void {
   if (incoming.value && event.altKey && event.shiftKey && event.code === 'KeyA') {
     event.preventDefault()
@@ -372,7 +378,8 @@ function onKeydown(event: KeyboardEvent): void {
     event.metaKey ||
     // Keyboards without a key of their own for "#" have it on Alt.
     (event.altKey && key !== '#') ||
-    editableTarget(event.target)
+    editableTarget(event.target) ||
+    inAnotherDialog(event.target)
   ) return
   event.preventDefault()
   tone(key)

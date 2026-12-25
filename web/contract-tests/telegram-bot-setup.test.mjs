@@ -82,6 +82,23 @@ test('what is not saved yet cannot be tested, and the answer goes with what was 
   assert.deepEqual(state(), [false, 'Save first'])
 })
 
+test('while one bot is tested, another one can be tested too, and each gets its own answer', async t => {
+  const answers = {}
+  const { shell, state } = await open(t, { testTelegramUnit: id => new Promise(resolve => { answers[id] = resolve }) })
+  await shell.press('Send test message')
+  assert.deepEqual(state(), [false, ''])
+  await shell.router.push('/settings/telegram?bot=telegram-travel')
+  await settle()
+  assert.deepEqual(state(), [true, ''])
+  await shell.press('Send test message')
+  answers['telegram-main']()
+  await settle()
+  assert.deepEqual(state(), [false, ''])
+  answers['telegram-travel']()
+  await settle()
+  assert.match(state()[1], /^Sent/)
+})
+
 test('a new bot does not complain before anything has been entered', async t => {
   const { shell, fill } = await open(t, {}, '/settings/telegram?newBot=1')
   const errors = () => shell.byClass('settings-form-feedback').flatMap(node => findNodes(node, item => hasClass(item, 'field-error'))).map(textOf)

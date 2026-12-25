@@ -424,7 +424,7 @@ async function submit(): Promise<void> {
 
 async function sendTestMessage(): Promise<void> {
   const version = savedVersion.value
-  if (!version || testing.value) return
+  if (!version || testing.value === version) return
   testing.value = version
   tested.value = undefined
   let error = ''
@@ -433,7 +433,8 @@ async function sendTestMessage(): Promise<void> {
   } catch (cause) {
     error = userErrorMessage(cause, t('runtime.requestFailed'))
   }
-  testing.value = ''
+  // Another bot may be waiting for its own answer by now.
+  if (testing.value === version) testing.value = ''
   tested.value = { version, error }
 }
 
@@ -706,10 +707,10 @@ onMounted(() => {
             <button
               class="secondary-button"
               type="button"
-              :disabled="!savedVersion || Boolean(testing) || saving || deleting"
+              :disabled="!savedVersion || testing === savedVersion || saving || deleting"
               @click="sendTestMessage"
             >
-              <LoaderCircle v-if="testing" class="spin" :size="16" />
+              <LoaderCircle v-if="testing && testing === savedVersion" class="spin" :size="16" />
               <Send v-else :size="16" />
               <span>{{ t('telegram.sendTest') }}</span>
             </button>

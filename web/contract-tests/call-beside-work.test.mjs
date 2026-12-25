@@ -164,6 +164,35 @@ test('while the keypad is open, the keys of the computer are sent, unless somebo
   assert.equal(callState.dtmfDigits, '7*#')
 })
 
+test('digits typed in a dialog over the page stay out of the call, those typed at the call are sent', async t => {
+  const shell = await mount(t)
+  await shell.press('In-call keypad')
+  const inDialog = holdsTheCall => {
+    const dialog = { querySelector: selector => holdsTheCall && selector === '.call-surface' ? {} : null }
+    return { closest: selector => selector.includes('dialog') ? dialog : null }
+  }
+  assert.deepEqual([
+    await shell.type('5', { target: inDialog(false) }), await shell.type('6', { target: inDialog(true) })
+  ], [false, true])
+  assert.deepEqual(shell.done, ['6'])
+})
+
+for (const [what, session] of [
+  ['another call that is on another device', { id: 'elsewhere', control_state: 'occupied' }],
+  ['another call that is here', { id: 'here' }]
+]) {
+  test(`the keypad of a call closes when ${what} takes its place`, async t => {
+    const shell = await mount(t)
+    await shell.press('In-call keypad')
+    callState.session = { ...callState.session, ...session }
+    callState.owned = callState.session.control_state === 'owned'
+    await settle()
+    assert.equal(await shell.type('5'), false)
+    assert.deepEqual(shell.nodes(node => hasClass(node, 'call-surface__dtmf')), [])
+    assert.deepEqual(shell.done, [])
+  })
+}
+
 for (const onPhone of [false, true]) {
   test(`whoever calls and is not saved can be saved during the call, ${onPhone ? 'on a phone' : 'on a computer'}`, async t => {
     const shell = await mount(t, {}, { onPhone })
