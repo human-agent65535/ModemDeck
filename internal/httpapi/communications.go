@@ -1059,7 +1059,7 @@ func (api *API) writeCommandError(
 			return
 		}
 	}
-	api.writeInternalError(response, request, operation, err)
+	api.writeInternalCommandError(response, request, operation, err, outcome)
 }
 
 // communicationErrorClass is the public error code the client receives for err.

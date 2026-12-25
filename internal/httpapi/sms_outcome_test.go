@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -159,5 +160,37 @@ func TestSMSIsKnownNotToBeSentWhileTheAgentIsGone(t *testing.T) {
 	}
 	if body.Outcome != "not_sent" {
 		t.Fatalf("response %d %s, want outcome not_sent", response.Code, response.Body)
+	}
+}
+
+func TestSMSOutcomeIsToldForAnInternalErrorToo(t *testing.T) {
+	for _, test := range []struct {
+		name, outcome string
+		err           error
+	}{
+		{"before the modem got the message", "not_sent", communication.ErrInternal},
+		{"after the modem accepted it", "unknown", errors.Join(communication.ErrInternal, communication.ErrMessageUnconfirmed)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			api, err := New(&fakeRepository{}, Options{
+				Communications: &fakeCommunications{messageError: test.err},
+				testPrincipal:  testAdmin,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/messages", strings.NewReader(
+				`{"request_id":"internal-error","line_id":"line-1","to":"+818012345678","content":"hello"}`))
+			request.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			api.ServeHTTP(response, request)
+			var body struct{ Outcome string }
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != http.StatusInternalServerError || body.Outcome != test.outcome {
+				t.Fatalf("response %d %s, want 500 with outcome %s", response.Code, response.Body, test.outcome)
+			}
+		})
 	}
 }
