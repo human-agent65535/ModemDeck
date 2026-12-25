@@ -26,9 +26,15 @@ final class Session {
     var onRequest: (() -> Void)?
     /// What a server says to an exchange of the pairing code; nil on a server that has none.
     var exchange: (status: Int, body: String)?
+    /// Any other request ends like this.
+    var outcome: Result<(status: Int, body: String), URLError>?
     func diagnosticData(for request: URLRequest) async throws -> (Data, URLResponse) {
         requests.append(request)
         onRequest?()
+        if let outcome {
+            let answer = try outcome.get()
+            return (Data(answer.body.utf8), HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: nil, headerFields: nil)!)
+        }
         var status = status
         var payload = status == 200 ? #"{"authenticated":true}"# : #"{"code":"authentication_required","message":"Denied"}"#
         if request.url!.path == "/api/v1/mobile/pairing/redeem" {
@@ -43,12 +49,15 @@ final class API {
     let session = Session(), downloads = Session()
 // INSERT_PRODUCT_METHODS
 }
-final class Counts { var auth = 0; var connectivity = 0 }
+final class Counts { var auth = 0; var connectivity = 0; var reachable: Bool? }
 @main struct Tests {
     static func main() async throws {
         let counts = Counts()
         let auth = NotificationCenter.default.addObserver(forName: .modemDeckAuthenticationFailed, object: nil, queue: nil) { _ in counts.auth += 1 }
-        let connectivity = NotificationCenter.default.addObserver(forName: .modemDeckRequestConnectivity, object: nil, queue: nil) { _ in counts.connectivity += 1 }
+        let connectivity = NotificationCenter.default.addObserver(forName: .modemDeckRequestConnectivity, object: nil, queue: nil) {
+            counts.connectivity += 1
+            counts.reachable = $0.userInfo?["reachable"] as? Bool
+        }
         defer { NotificationCenter.default.removeObserver(auth); NotificationCenter.default.removeObserver(connectivity) }
         let current = API()
         _ = try await current.data(path: "/calls", credential: current.credentialStore.current)
@@ -108,5 +117,22 @@ final class Counts { var auth = 0; var connectivity = 0 }
         catch ModemDeckAPIError.server {}
         for _ in 0..<2000 { if counts.auth == 1 { break }; await Task.yield() }
         precondition(counts.auth == 1, "normal pinned pagination must still handle current-session revocation")
+
+        // Whoever names a failure is the server itself, so it can be reached; only silence, or a proxy
+        // that did not reach it, means offline.
+        let modemUnavailable = #"{"code":"communications_unavailable","message":"The modem rejected the message","outcome":"not_sent"}"#
+        for (outcome, reachable) in [
+            (Result<(status: Int, body: String), URLError>.success((503, modemUnavailable)), true),
+            (.success((502, modemUnavailable)), true), (.success((409, #"{"code":"revision_conflict"}"#)), true),
+            (.success((502, "<html>Bad Gateway</html>")), false), (.success((503, "")), false), (.success((504, #"{"message":"upstream"}"#)), false),
+            (.failure(URLError(.networkConnectionLost)), false)
+        ] {
+            let phone = API()
+            phone.session.outcome = outcome
+            counts.reachable = nil
+            do { _ = try await phone.data(path: "/messages", credential: phone.credentialStore.current); preconditionFailure("a failure passed as success") } catch {}
+            for _ in 0..<2000 { if counts.reachable != nil { break }; await Task.yield() }
+            precondition(counts.reachable == reachable, "\(outcome)")
+        }
     }
 }

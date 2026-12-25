@@ -438,7 +438,7 @@ const runtimeStoreFields = `
 `
 
 
-test('pairing keeps only a credential made for this phone, and late responses of an old pairing change nothing', { skip: process.platform !== 'darwin' }, async () => {
+test('pairing keeps only a credential made for this phone, late responses of an old pairing change nothing, and a server that answers is not offline', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckAPI.swift', import.meta.url), 'utf8')
   // The error body is read by the product's ModemDeckServerError.
   await verify('pairing-request-stubs.swift', ['func pair(with', 'func verify(', 'private func decode<', 'private func data(',
