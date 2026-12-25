@@ -797,6 +797,7 @@ export default {
     deleteConfirmMessage: 'This call with “{name}” will be permanently deleted.',
     deleteConfirmWithRecordings:
       'This call with “{name}” and its recordings will be permanently deleted.',
+    deleteMissedMessage: 'These {count} missed calls from “{name}” will be permanently deleted.',
     deleteSelectedTitle: 'Delete selected calls?',
     deleteSelectedMessage: 'The {count} selected call record(s) will be permanently deleted.',
     deleteSelectedWithRecordings:

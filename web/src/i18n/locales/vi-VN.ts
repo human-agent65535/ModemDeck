@@ -769,6 +769,7 @@ export default {
     "deleteConfirmTitle": "Xóa lịch sử cuộc gọi?",
     "deleteConfirmMessage": "Cuộc gọi có “{name}” này sẽ bị xóa vĩnh viễn.",
     "deleteConfirmWithRecordings": "Cuộc gọi có “{name}” này và các bản ghi âm của nó sẽ bị xóa vĩnh viễn.",
+    "deleteMissedMessage": "{count} cuộc gọi nhỡ từ “{name}” sẽ bị xóa vĩnh viễn.",
     "deleteSelectedTitle": "Xóa các cuộc gọi đã chọn?",
     "deleteSelectedMessage": "{count} bản ghi cuộc gọi đã chọn sẽ bị xóa vĩnh viễn.",
     "deleteSelectedWithRecordings": "{count} bản ghi cuộc gọi đã chọn và các bản ghi âm của chúng sẽ bị xóa vĩnh viễn.",

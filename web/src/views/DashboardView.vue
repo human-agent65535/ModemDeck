@@ -78,7 +78,6 @@ import {
   contactIDForRecord,
   contactsResource,
   defaultLineID,
-  deleteCall,
   deleteCalls,
   devicesResource,
   displayPhoneNumber,
@@ -92,8 +91,6 @@ import {
   loadContacts,
   loadDevices,
   loadThreads,
-  markMissedCallRead,
-  markMissedCallUnread,
   markThreadRead,
   markThreadsRead,
   markThreadsUnread,
@@ -118,6 +115,7 @@ import {
   isRegisteredNetwork,
   isVoiceServiceReady
 } from '../utils/operatorNetwork'
+import { callRowDeletionMessage, hasUnreadCall } from '../utils/callRows'
 import { primaryPhone, primaryPhoneDestination } from '../utils/format'
 import { lineTagLine } from '../utils/lineIdentity'
 import { LocalizedError, userErrorMessage } from '../utils/errorMessage'
@@ -244,33 +242,37 @@ const batchCallActivities = computed(() =>
       activity.kind === 'call'
   )
 )
-const batchMissedCallActivities = computed(() =>
-  batchCallActivities.value.filter(activity => activity.call.missed)
-)
+const batchCalls = computed(() => batchCallActivities.value.flatMap(activity => activity.calls))
+const batchMissedCalls = computed(() => batchCalls.value.filter(call => call.missed))
 const batchHasReadState = computed(
   () =>
     batchMessageActivities.value.length > 0 ||
-    batchMissedCallActivities.value.length > 0
+    batchMissedCalls.value.length > 0
 )
 const batchHasUnread = computed(
   () =>
     batchMessageActivities.value.some(activity =>
       threadIsUnread(activity.thread)
     ) ||
-    batchMissedCallActivities.value.some(activity => !activity.call.read)
+    hasUnreadCall(batchCalls.value)
 )
 const batchAllFavorite = computed(
   () =>
     batchActivities.value.length > 0 &&
     batchMessageActivities.value.every(activity => activity.thread.favorite) &&
-    batchCallActivities.value.every(activity => activity.call.favorite)
+    batchCalls.value.every(call => call.favorite)
 )
 
+// Named by any of the calls that share a row.
 const selectedActivity = computed(() =>
-  activities.value.find(activity => activity.key === selectionKey.value)
+  activities.value.find(activity =>
+    activity.kind === 'call'
+      ? activity.calls.some(call => `call:${call.id}` === selectionKey.value)
+      : activity.key === selectionKey.value
+  )
 )
 const selectedCall = computed(() =>
-  selectedActivity.value?.kind === 'call' ? selectedActivity.value.call : undefined
+  selectedActivity.value?.kind === 'call' ? selectedActivity.value.calls[0] : undefined
 )
 const selectedThread = computed(() =>
   selectedActivity.value?.kind === 'message' ? selectedActivity.value.thread : undefined
@@ -319,37 +321,37 @@ function threadName(thread: MessageThread): string {
 }
 
 function activityHasReadState(activity: CommunicationActivity): boolean {
-  return activity.kind === 'message' || activity.call.missed
+  return activity.kind === 'message' || activity.calls[0].missed
 }
 
 function activityIsUnread(activity: CommunicationActivity): boolean {
   return activity.kind === 'message'
     ? threadIsUnread(activity.thread)
-    : activity.call.missed && !activity.call.read
+    : hasUnreadCall(activity.calls)
 }
 
 /** What an action is about, under the same name as on the page of messages or of calls. */
 function aboutActivity(action: 'read' | 'delete', activity: CommunicationActivity): string {
   return activity.kind === 'message'
     ? `thread-${action}:${activity.thread.key}`
-    : `call-${action}:${activity.call.id}`
+    : `call-${action}:${activity.calls[0].id}`
 }
 
 async function markActivityRead(activity: CommunicationActivity): Promise<void> {
-  if (activity.kind === 'call') await markMissedCallRead(activity.call)
+  if (activity.kind === 'call') await updateMissedCallsReadState(activity.calls, true)
   else if (!(await markThreadRead(activity.thread))) {
     throw new LocalizedError(threadReadErrors[activity.thread.key])
   }
 }
 
 async function markActivityUnread(activity: CommunicationActivity): Promise<void> {
-  if (selectionKey.value === activity.key) {
+  if (selectedActivity.value?.key === activity.key) {
     await router.replace({ name: 'dashboard' })
   }
   if (activity.kind === 'message') {
     await markThreadsUnread([activity.thread])
   } else {
-    await markMissedCallUnread(activity.call)
+    await updateMissedCallsReadState(activity.calls, false)
   }
 }
 
@@ -371,30 +373,23 @@ async function removeActivity(activity: CommunicationActivity): Promise<void> {
         ? t('messages.deleteConfirmMessage', {
             name: threadName(activity.thread)
           })
-        : activity.call.has_recordings
-          ? t('calls.deleteConfirmWithRecordings', {
-              name: callName(activity.call)
-            })
-          : t('calls.deleteConfirmMessage', {
-              name: callName(activity.call)
-            }),
+        : callRowDeletionMessage(activity.calls, callName(activity.calls[0])),
     confirmLabel: t('common.delete'),
     tone: 'danger'
   })
   if (!confirmed) return
 
   deletingActivityKey.value = activity.key
+  const open = selectedActivity.value?.key === activity.key
   const failure = activity.kind === 'message' ? t('messages.deleteFailed') : t('calls.deleteFailed')
   await attempt(aboutActivity('delete', activity), failure, async () => {
     if (activity.kind === 'message') {
       await deleteConversations([activity.thread])
     } else {
-      await deleteCall(activity.call)
-      forgetCallRecordings(activity.call.id)
+      await deleteCalls(activity.calls)
+      for (const call of activity.calls) forgetCallRecordings(call.id)
     }
-    if (selectionKey.value === activity.key) {
-      await router.replace({ name: 'dashboard' })
-    }
+    if (open) await router.replace({ name: 'dashboard' })
   })
   deletingActivityKey.value = ''
 }
@@ -403,11 +398,11 @@ async function batchSetRead(read: boolean): Promise<void> {
   const selected = batchActivities.value
   if (batchBusy.value || selected.length === 0) return
   const threads = batchMessageActivities.value.map(activity => activity.thread)
-  const calls = batchMissedCallActivities.value.map(activity => activity.call)
+  const calls = batchMissedCalls.value
   if (threads.length === 0 && calls.length === 0) return
   batchBusy.value = true
   await attempt('activities-read', read ? t('common.markRead') : t('common.markUnread'), async () => {
-    if (!read && selected.some(activity => activity.key === selectionKey.value)) {
+    if (!read && selected.some(activity => activity.key === selectedActivity.value?.key)) {
       await router.replace({ name: 'dashboard' })
     }
     await Promise.all([
@@ -427,10 +422,7 @@ async function batchSetFavorite(favorite: boolean): Promise<void> {
         batchMessageActivities.value.map(activity => activity.thread),
         favorite
       ),
-      setCallsFavorite(
-        batchCallActivities.value.map(activity => activity.call),
-        favorite
-      )
+      setCallsFavorite(batchCalls.value, favorite)
     ])
   )
   batchBusy.value = false
@@ -439,18 +431,9 @@ async function batchSetFavorite(favorite: boolean): Promise<void> {
 async function batchDelete(): Promise<void> {
   const selected = batchActivities.value
   if (batchBusy.value || selected.length === 0) return
-  const calls = selected
-    .filter(
-      (activity): activity is Extract<CommunicationActivity, { kind: 'call' }> =>
-        activity.kind === 'call'
-    )
-    .map(activity => activity.call)
-  const threads = selected
-    .filter(
-      (activity): activity is Extract<CommunicationActivity, { kind: 'message' }> =>
-        activity.kind === 'message'
-    )
-    .map(activity => activity.thread)
+  const open = selected.find(activity => activity.key === selectedActivity.value?.key)
+  const calls = batchCalls.value
+  const threads = batchMessageActivities.value.map(activity => activity.thread)
   const recordedCalls = calls.filter(call => call.has_recordings).length
   // Message activities are whole SMS threads, so state each kind and its scope.
   const summary = [
@@ -508,14 +491,7 @@ async function batchDelete(): Promise<void> {
     } else {
       withdrawFeedback('activities-delete')
     }
-    const deletedKeys = new Set(
-      selected
-        .filter(activity =>
-          (activity.kind === 'message' ? threadResult : callResult).status === 'fulfilled'
-        )
-        .map(activity => activity.key)
-    )
-    if (deletedKeys.has(selectionKey.value)) {
+    if (open && (open.kind === 'message' ? threadResult : callResult).status === 'fulfilled') {
       await router.replace({ name: 'dashboard' })
     }
     if (!failures.length) selection.exit()
@@ -752,7 +728,7 @@ onMounted(() => {
               name:
                 activity.kind === 'message'
                   ? threadName(activity.thread)
-                  : callName(activity.call)
+                  : callName(activity.calls[0])
             })
           "
           @toggle="selection.toggle(activity)"
@@ -787,17 +763,16 @@ onMounted(() => {
             />
             <CallHistoryListItem
               v-else
-              :call="activity.call"
-              :name="callName(activity.call)"
-              :number="displayPhoneNumber(activity.call.remote_number, activity.call.line_id)"
-              :contact-id="contactIDForRecord(activity.call.remote_number, activity.call.line_id, activity.call.contact_id)"
+              :calls="activity.calls"
+              :name="callName(activity.calls[0])"
+              :number="displayPhoneNumber(activity.calls[0].remote_number, activity.calls[0].line_id)"
+              :contact-id="contactIDForRecord(activity.calls[0].remote_number, activity.calls[0].line_id, activity.calls[0].contact_id)"
               :contact-bound="Boolean(
-                contactIDForRecord(activity.call.remote_number, activity.call.line_id, activity.call.contact_id)
+                contactIDForRecord(activity.calls[0].remote_number, activity.calls[0].line_id, activity.calls[0].contact_id)
               )"
-              :line="lineTagLine(lineForKey(activity.call.line_id), activity.call.line_id)"
-              :line-fallback="lineFallbackFor(activity.call.line_id)"
-              :selected="selectionKey === activity.key"
-              :has-recording="activity.call.has_recordings"
+              :line="lineTagLine(lineForKey(activity.calls[0].line_id), activity.calls[0].line_id)"
+              :line-fallback="lineFallbackFor(activity.calls[0].line_id)"
+              :selected="selectedActivity?.key === activity.key"
               @select="selectActivity(activity)"
             />
           </SwipeActionRow>

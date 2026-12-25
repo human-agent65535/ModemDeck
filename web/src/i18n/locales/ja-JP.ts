@@ -769,6 +769,7 @@ export default {
     "deleteConfirmTitle": "通話履歴を削除しますか?",
     "deleteConfirmMessage": "「{name}」を含むこの呼び出しは完全に削除されます。",
     "deleteConfirmWithRecordings": "「{name}」を含むこの通話とその録音は完全に削除されます。",
+    "deleteMissedMessage": "「{name}」からの不在着信{count}件は完全に削除されます。",
     "deleteSelectedTitle": "選択した通話履歴を削除しますか?",
     "deleteSelectedMessage": "選択した{count}件の通話履歴は完全に削除されます。",
     "deleteSelectedWithRecordings": "選択した{count}件の通話履歴とその録音は完全に削除されます。",

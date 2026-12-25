@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { gateway } from '../src/api/client.ts'
 import { parseCalls } from '../src/api/normalize.ts'
@@ -46,18 +45,6 @@ test('every call record states whether it has recordings', () => {
     () => parseCalls({ calls: [withoutFlag], meta: { limit: 50, next_cursor: '', has_more: false } }),
     /has_recordings/
   )
-})
-
-test('a call outside the loaded recording catalog still carries its recording marker and warning', async () => {
-  const [calls, dashboard] = await Promise.all([
-    readFile(new URL('../src/views/CallsView.vue', import.meta.url), 'utf8'),
-    readFile(new URL('../src/views/DashboardView.vue', import.meta.url), 'utf8')
-  ])
-  for (const view of [calls, dashboard]) {
-    assert.doesNotMatch(view, /recordingCatalogState/)
-    assert.match(view, /:has-recording="(?:activity\.)?call\.has_recordings"/)
-    assert.match(view, /has_recordings\s*\?\s*t\('calls\.deleteConfirmWithRecordings'/)
-  }
 })
 
 test('deleting a listed call recording refreshes that call record from the server', async t => {

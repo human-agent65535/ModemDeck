@@ -780,6 +780,7 @@ export default {
     deleteConfirmMessage: '與“{name}”的這條通話記錄將被永久刪除。',
     deleteConfirmWithRecordings:
       '與“{name}”的這條通話記錄及其錄音將被永久刪除。',
+    deleteMissedMessage: '“{name}”的 {count} 通未接來電將被永久刪除。',
     deleteSelectedTitle: '刪除所選通話記錄？',
     deleteSelectedMessage: '所選 {count} 筆通話記錄將被永久刪除。',
     deleteSelectedWithRecordings:

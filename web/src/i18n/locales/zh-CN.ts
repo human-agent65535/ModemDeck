@@ -780,6 +780,7 @@ export default {
     deleteConfirmMessage: '与“{name}”的这条通话记录将被永久删除。',
     deleteConfirmWithRecordings:
       '与“{name}”的这条通话记录及其录音将被永久删除。',
+    deleteMissedMessage: '“{name}”的 {count} 通未接来电将被永久删除。',
     deleteSelectedTitle: '删除所选通话记录？',
     deleteSelectedMessage: '所选 {count} 条通话记录将被永久删除。',
     deleteSelectedWithRecordings:

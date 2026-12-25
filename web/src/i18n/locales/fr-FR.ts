@@ -769,6 +769,7 @@ export default {
     "deleteConfirmTitle": "Supprimer l'historique des appels ?",
     "deleteConfirmMessage": "Cet appel avec « {name} » sera définitivement supprimé.",
     "deleteConfirmWithRecordings": "Cet appel avec « {name} » et ses enregistrements seront définitivement supprimés.",
+    "deleteMissedMessage": "Ces {count} appels manqués de « {name} » seront définitivement supprimés.",
     "deleteSelectedTitle": "Supprimer les appels sélectionnés ?",
     "deleteSelectedMessage": "Les {count} appels sélectionnés seront définitivement supprimés.",
     "deleteSelectedWithRecordings": "Les {count} appels sélectionnés et leurs enregistrements seront définitivement supprimés.",

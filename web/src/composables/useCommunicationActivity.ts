@@ -1,6 +1,7 @@
 import { computed } from 'vue'
 import type { CallRecord, MessageThread, Resource } from '../api/types'
 import { messageThreadReference } from '../router/messageRoute'
+import { callRows, type CallRow } from '../utils/callRows'
 import { useListArrivals } from './useListArrivals'
 
 export type CommunicationActivity =
@@ -8,7 +9,7 @@ export type CommunicationActivity =
       key: string
       kind: 'call'
       timestamp: string
-      call: CallRecord
+      calls: CallRow
     }
   | {
       key: string
@@ -30,10 +31,14 @@ export function communicationActivities(
   limit = 30
 ): CommunicationActivity[] {
   type Entry =
-    | { kind: 'call'; timestamp: string; call: CallRecord }
+    | { kind: 'call'; timestamp: string; calls: CallRow }
     | { kind: 'message'; timestamp: string; thread: MessageThread }
   const entries: Entry[] = [
-    ...calls.map(call => ({ kind: 'call' as const, timestamp: call.started_at, call })),
+    ...callRows(calls).map(row => ({
+      kind: 'call' as const,
+      timestamp: row[0].started_at,
+      calls: row
+    })),
     ...threads.map(thread => ({
       kind: 'message' as const,
       timestamp: thread.last_timestamp,
@@ -48,7 +53,7 @@ export function communicationActivities(
     .slice(0, Math.max(0, Math.floor(limit)))
     .map(entry =>
       entry.kind === 'call'
-        ? { key: `call:${entry.call.id}`, ...entry }
+        ? { key: `call:${entry.calls[0].id}`, ...entry }
         : { key: `message:${messageThreadReference(entry.thread.key)}`, ...entry }
     )
 }

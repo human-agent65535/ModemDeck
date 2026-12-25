@@ -32,12 +32,8 @@ test('call history marks the calls the server reports as recorded', async () => 
   assert.doesNotMatch(row, /CassetteTape/)
   // The server marks each call record; the paginated recording catalog does not.
   assert.match(
-    calls,
-    /<CallHistoryListItem[\s\S]*?:has-recording="call\.has_recordings"/
-  )
-  assert.match(
     row,
-    /v-if="hasRecording"[\s\S]*?class="call-list-item__recording"[\s\S]*?:aria-label="t\('calls\.hasRecording'\)"[\s\S]*?<AudioLines/
+    /v-if="calls\.some\(\(\{ has_recordings \}\) => has_recordings\)"[\s\S]*?class="call-list-item__recording"[\s\S]*?:aria-label="t\('calls\.hasRecording'\)"[\s\S]*?<AudioLines/
   )
   assert.match(calls, /loadRecordingEntries\(\)/)
 })

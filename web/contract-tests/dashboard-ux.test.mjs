@@ -137,10 +137,10 @@ test('dashboard activity reuses the same message and call list items as their mo
   )
   assert.match(
     dashboard,
-    /<CallHistoryListItem[\s\S]*?:call="activity\.call"[\s\S]*?:selected="selectionKey === activity\.key"/
+    /<CallHistoryListItem[\s\S]*?:calls="activity\.calls"[\s\S]*?:selected="selectedActivity\?\.key === activity\.key"/
   )
   assert.match(messages, /<MessageThreadListItem[\s\S]*?@select="chooseThread"/)
-  assert.match(calls, /<CallHistoryListItem[\s\S]*?@select="selectCall"/)
+  assert.match(calls, /<CallHistoryListItem[\s\S]*?@select="selectCall\(row\)"/)
   assert.match(messageThreadListItem, /class="list-item list-item--thread"/)
   assert.match(callHistoryListItem, /class="list-item call-list-item"/)
   assert.doesNotMatch(dashboard, /dashboard-activity-row/)

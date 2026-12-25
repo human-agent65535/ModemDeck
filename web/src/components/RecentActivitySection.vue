@@ -18,10 +18,10 @@ import { normalizedPhoneIdentity } from '../utils/lineIdentity'
 const props = withDefaults(
   defineProps<{
     numbers: readonly string[]
-    excludeCallId?: string
+    excludeCallIds?: readonly string[]
     limit?: number
   }>(),
-  { excludeCallId: '', limit: 5 }
+  { excludeCallIds: () => [], limit: 5 }
 )
 const { t } = useI18n()
 
@@ -33,14 +33,19 @@ const identities = computed(
 const activities = computed(() => {
   const matches = (number: string) => identities.value.has(normalizedPhoneIdentity(number))
   return communicationActivities(
-    callsResource.data.filter(call => call.id !== props.excludeCallId && matches(call.remote_number)),
+    callsResource.data.filter(
+      call => !props.excludeCallIds.includes(call.id) && matches(call.remote_number)
+    ),
     threadsResource.data.filter(thread => matches(thread.peer)),
     props.limit
   )
 })
 
 function title(activity: CommunicationActivity): string {
-  if (activity.kind !== 'message') return callOutcomeLabel(activity.call)
+  if (activity.kind !== 'message') {
+    const { calls } = activity
+    return `${callOutcomeLabel(calls[0])}${calls.length > 1 ? ` (${calls.length})` : ''}`
+  }
   const { last_type: type, last_delivery_status: status } = activity.thread
   if (type === 1) return t('dashboard.messageReceived')
   if (type !== 2) return t('shell.messages')
@@ -49,13 +54,14 @@ function title(activity: CommunicationActivity): string {
 
 function detail(activity: CommunicationActivity): string {
   if (activity.kind === 'message') return activity.thread.last_content || t('messages.noText')
-  return activity.call.duration_seconds > 0 ? formatCompletedDuration(activity.call.duration_seconds) : ''
+  const [{ duration_seconds: seconds }] = activity.calls
+  return seconds > 0 ? formatCompletedDuration(seconds) : ''
 }
 
 function destination(activity: CommunicationActivity) {
   return activity.kind === 'message'
     ? messageThreadRoute(activity.thread.key)
-    : { name: 'calls', query: { selected: activity.call.id } }
+    : { name: 'calls', query: { selected: activity.calls[0].id } }
 }
 </script>
 
@@ -67,15 +73,15 @@ function destination(activity: CommunicationActivity) {
         <RouterLink :to="destination(activity)" class="recent-activity__item">
           <span
             class="recent-activity__icon"
-            :class="{ 'is-missed': activity.kind === 'call' && activity.call.missed }"
+            :class="{ 'is-missed': activity.kind === 'call' && activity.calls[0].missed }"
             aria-hidden="true"
           >
             <MessageSquareText v-if="activity.kind === 'message'" :size="16" />
             <PhoneMissed
-              v-else-if="activity.call.missed || callScreenedByDoNotDisturb(activity.call)"
+              v-else-if="activity.calls[0].missed || callScreenedByDoNotDisturb(activity.calls[0])"
               :size="16"
             />
-            <PhoneIncoming v-else-if="activity.call.direction === 'incoming'" :size="16" />
+            <PhoneIncoming v-else-if="activity.calls[0].direction === 'incoming'" :size="16" />
             <PhoneOutgoing v-else :size="16" />
           </span>
           <span class="recent-activity__copy">

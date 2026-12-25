@@ -905,22 +905,16 @@ export function callCanHaveReadState(call: CallRecord): boolean {
   return call.missed
 }
 
-export async function markMissedCallRead(call: CallRecord): Promise<void> {
-  if (!call.missed || call.read) return
-  await updateMissedCallsReadState([call], true)
-}
-
-export async function markMissedCallUnread(call: CallRecord): Promise<void> {
-  if (!call.missed || !call.read) return
-  await updateMissedCallsReadState([call], false)
-}
-
 export async function updateMissedCallsReadState(
   calls: CallRecord[],
   read: boolean
 ): Promise<void> {
   const ids = Array.from(
-    new Set(calls.filter(callCanHaveReadState).map(call => call.id))
+    new Set(
+      calls
+        .filter(call => callCanHaveReadState(call) && call.read !== read)
+        .map(call => call.id)
+    )
   )
   if (ids.length === 0) return
   await gateway.updateCalls(read ? 'read' : 'unread', ids)
@@ -941,10 +935,6 @@ export async function setCallsFavorite(
   for (const call of callsResource.data) {
     if (selected.has(call.id)) call.favorite = favorite
   }
-}
-
-export async function deleteCall(call: CallRecord): Promise<void> {
-  await deleteCalls([call])
 }
 
 export async function deleteCalls(calls: CallRecord[]): Promise<void> {

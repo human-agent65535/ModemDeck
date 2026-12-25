@@ -8,7 +8,7 @@ import {
   PhoneOutgoing,
   Star
 } from '@lucide/vue'
-import type { CallRecord } from '../api/types'
+import { hasUnreadCall, isFavoriteRow, type CallRow } from '../utils/callRows'
 import type { LineTagLine } from '../utils/lineIdentity'
 import { callOutcomeLabel, callScreenedByDoNotDisturb, formatRelativeDate } from '../utils/format'
 import CommunicationAvatar from './CommunicationAvatar.vue'
@@ -18,7 +18,7 @@ import ListItemStatusRail from './ListItemStatusRail.vue'
 
 const props = withDefaults(
   defineProps<{
-    call: CallRecord
+    calls: CallRow
     name: string
     number: string
     contactId?: string
@@ -26,22 +26,23 @@ const props = withDefaults(
     line: LineTagLine
     lineFallback?: string
     selected?: boolean
-    hasRecording?: boolean
   }>(),
   {
     contactBound: false,
     lineFallback: '',
-    selected: false,
-    hasRecording: false
+    selected: false
   }
 )
 
 const emit = defineEmits<{
-  select: [call: CallRecord]
+  select: []
 }>()
 const { t } = useI18n()
 
-const directionLabel = computed(() => callOutcomeLabel(props.call))
+const call = computed(() => props.calls[0])
+const count = computed(() => (props.calls.length > 1 ? `(${props.calls.length})` : ''))
+const unread = computed(() => hasUnreadCall(props.calls))
+const directionLabel = computed(() => callOutcomeLabel(call.value))
 const showNumber = computed(
   () =>
     Boolean(props.number.trim()) &&
@@ -55,24 +56,20 @@ const showNumber = computed(
     :class="{
       'is-selected': selected,
       'is-missed': call.missed,
-      'is-unread': call.missed && !call.read
+      'is-unread': unread
     }"
     type="button"
     :aria-current="selected ? 'true' : undefined"
     :aria-label="
-      call.missed && !call.read
-        ? t('calls.viewUnreadDetails', { name })
-        : t('calls.viewDetails', { name })
+      t(unread ? 'calls.viewUnreadDetails' : 'calls.viewDetails', {
+        name: `${name} ${count}`.trim()
+      })
     "
-    @click="emit('select', props.call)"
+    @click="emit('select')"
   >
     <ListItemAvatarStatus
       class="call-list-item__avatar"
-      :unread-label="
-        call.missed && !call.read
-          ? t('calls.unreadMissed')
-          : undefined
-      "
+      :unread-label="unread ? t('calls.unreadMissed') : undefined"
     >
       <CommunicationAvatar
         channel="call"
@@ -85,6 +82,7 @@ const showNumber = computed(
     <span class="list-item__content">
       <span class="call-list-item__identity">
         <strong>{{ name }}</strong>
+        <strong v-if="count" class="call-list-item__count">{{ count }}</strong>
       </span>
       <span class="call-list-item__meta">
         <LineTag :line="line" :fallback="lineFallback" variant="dot" />
@@ -112,7 +110,7 @@ const showNumber = computed(
       :date-time="call.started_at"
     >
       <span
-        v-if="hasRecording"
+        v-if="calls.some(({ has_recordings }) => has_recordings)"
         class="call-list-item__recording"
         role="img"
         :aria-label="t('calls.hasRecording')"
@@ -122,7 +120,7 @@ const showNumber = computed(
       </span>
       <template #favorite>
         <Star
-          v-if="call.favorite"
+          v-if="isFavoriteRow(calls)"
           class="call-list-item__favorite"
           :size="15"
           fill="currentColor"
@@ -169,6 +167,10 @@ const showNumber = computed(
 
 .call-list-item__identity strong {
   min-width: 0;
+}
+
+.call-list-item .call-list-item__count {
+  flex: 0 0 auto;
 }
 
 .call-list-item__favorite {

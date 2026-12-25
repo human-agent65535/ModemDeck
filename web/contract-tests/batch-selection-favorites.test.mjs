@@ -152,7 +152,7 @@ test('all communication list panes expose selection and their eligible batch act
   }
 
   assert.match(dashboard, /const batchMessageActivities = computed/)
-  assert.match(dashboard, /const batchMissedCallActivities = computed/)
+  assert.match(dashboard, /const batchMissedCalls = computed/)
   assert.match(dashboard, /@click="batchSetRead\(batchHasUnread\)"/)
   assert.match(dashboard, /const batchAllFavorite = computed/)
   assert.match(dashboard, /@click="batchSetFavorite\(!batchAllFavorite\)"/)

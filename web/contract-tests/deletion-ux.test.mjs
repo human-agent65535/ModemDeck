@@ -57,12 +57,9 @@ test('dashboard activity exposes the same read and delete actions as communicati
     /<SelectableListRow[\s\S]*v-for="activity in activities"[\s\S]*<SwipeActionRow[\s\S]*:can-read="activityHasReadState\(activity\)"[\s\S]*@read="toggleActivityRead\(activity\)"[\s\S]*@delete="removeActivity\(activity\)"/
   )
   assert.match(dashboard, /await deleteConversations\(\[activity\.thread\]\)/)
-  assert.match(dashboard, /await deleteCall\(activity\.call\)/)
-  assert.match(dashboard, /forgetCallRecordings\(activity\.call\.id\)/)
-  assert.match(
-    dashboard,
-    /selectionKey\.value === activity\.key[\s\S]*router\.replace\(\{ name: 'dashboard' \}\)/
-  )
+  assert.match(dashboard, /await deleteCalls\(activity\.calls\)/)
+  assert.match(dashboard, /for \(const call of activity\.calls\) forgetCallRecordings\(call\.id\)/)
+  assert.match(dashboard, /if \(open\) await router\.replace\(\{ name: 'dashboard' \}\)/)
   assert.doesNotMatch(messages, /selectedThread && !composingNew && !embedded/)
   assert.doesNotMatch(
     calls,

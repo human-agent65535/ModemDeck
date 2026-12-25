@@ -85,7 +85,7 @@ import {
 } from './types'
 import { normalizeDialTarget } from '../utils/dialTarget'
 import { isIPAddress, isLoopbackAddress } from '../utils/ipAddress'
-import { normalizedPhoneIdentity } from '../utils/lineIdentity'
+import { normalizedPhoneIdentity, phoneIdentitiesMatch } from '../utils/lineIdentity'
 import {
   minimumPasswordCharacters,
   passwordCharacterCount
@@ -866,6 +866,13 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
   function publishDataChange(): void {
     dataRevision += 1
     for (const subscriber of runtimeEventSubscribers.keys()) subscriber.onState(fixtureRuntimeState())
+  }
+
+  /** Whoever has seen one missed call of a number, or calls it, has seen all of them. */
+  function markCallerSeen(number: string): void {
+    for (const call of calls) {
+      if (call.missed && phoneIdentitiesMatch(call.remote_number, number)) call.read = true
+    }
   }
 
   function publishFixtureUpdateOperation(): void {
@@ -2378,6 +2385,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       const call = calls.find(item => item.id === id)
       if (!call) throw new ApiError('通话记录不存在', 404)
       if (call.missed) call.read = true
+      markCallerSeen(call.remote_number)
       publishDataChange()
     },
 
@@ -2390,7 +2398,10 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
         if (action === 'delete') calls.splice(index, 1)
         else if (action === 'favorite' || action === 'unfavorite') {
           call.favorite = action === 'favorite'
-        } else if (call.missed) call.read = action === 'read'
+        } else if (call.missed) {
+          call.read = action === 'read'
+          if (call.read) markCallerSeen(call.remote_number)
+        }
       }
       publishDataChange()
     },
@@ -2481,6 +2492,8 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       }
       activeCallRecordingSegments = []
       activeCallRecordingSequence = 0
+      markCallerSeen(activeCall.remote_number)
+      publishDataChange()
       appendDiagnosticLog('info', 'calls', 'call observed', {
         call_id: activeCall.id,
         line_id: activeCall.line_id,

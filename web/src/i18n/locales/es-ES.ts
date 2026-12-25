@@ -769,6 +769,7 @@ export default {
     "deleteConfirmTitle": "¿Eliminar el historial de llamadas?",
     "deleteConfirmMessage": "Esta llamada con “{name}” se eliminará permanentemente.",
     "deleteConfirmWithRecordings": "Esta llamada con “{name}” y sus grabaciones se eliminarán permanentemente.",
+    "deleteMissedMessage": "Estas {count} llamadas perdidas de “{name}” se eliminarán permanentemente.",
     "deleteSelectedTitle": "¿Eliminar las llamadas seleccionadas?",
     "deleteSelectedMessage": "Los {count} registros de llamadas seleccionados se eliminarán permanentemente.",
     "deleteSelectedWithRecordings": "Los {count} registros de llamadas seleccionados y sus grabaciones se eliminarán permanentemente.",

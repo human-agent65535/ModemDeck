@@ -110,7 +110,7 @@ test('call rows and call detail identify the original line', async () => {
   assert.match(source, /const callLine = lineForKey\(call\.line_id\)/)
   assert.match(
     source,
-    /<CallHistoryListItem[\s\S]*?:line="lineTagLine\(lineForKey\(call\.line_id\), call\.line_id\)"[\s\S]*?:line-fallback="lineFallbackFor\(call\.line_id\)"/
+    /<CallHistoryListItem[\s\S]*?:line="lineTagLine\(lineForKey\(row\[0\]\.line_id\), row\[0\]\.line_id\)"[\s\S]*?:line-fallback="lineFallbackFor\(row\[0\]\.line_id\)"/
   )
   assert.match(row, /<LineTag :line="line" :fallback="lineFallback"/)
   assert.match(
@@ -175,7 +175,7 @@ test('dashboard recent activity retains line identity and delegates detail surfa
   )
   assert.match(
     source,
-    /<CallHistoryListItem[\s\S]*?:line="lineTagLine\(lineForKey\(activity\.call\.line_id\), activity\.call\.line_id\)"[\s\S]*?:line-fallback="lineFallbackFor\(activity\.call\.line_id\)"/
+    /<CallHistoryListItem[\s\S]*?:line="lineTagLine\(lineForKey\(activity\.calls\[0\]\.line_id\), activity\.calls\[0\]\.line_id\)"[\s\S]*?:line-fallback="lineFallbackFor\(activity\.calls\[0\]\.line_id\)"/
   )
   assert.match(
     source,

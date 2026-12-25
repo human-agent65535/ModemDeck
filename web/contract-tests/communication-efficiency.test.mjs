@@ -58,7 +58,7 @@ test('detail headers keep one primary action, a visible favorite and a More menu
   assert.match(contacts, /class="workspace-detail-command workspace-detail-command--primary"[\s\S]*@click="call\(selected, selectedPrimaryNumber\)"/)
   assert.match(contacts, /<template v-if="contactEditingAvailable" #secondary>[\s\S]*openEdit\(selected\)[\s\S]*remove\(selected\)/)
   assert.match(contacts, /<RecentActivitySection/)
-  assert.match(calls, /<RecentActivitySection\s*:numbers="\[selected\.remote_number\]"\s*:exclude-call-id="selected\.id"/)
+  assert.match(calls, /<RecentActivitySection\s*:numbers="\[selected\.remote_number\]"\s*:exclude-call-ids="selectedRow\.map\(call => call\.id\)"/)
 })
 
 test('unread rows carry weight, counts follow filters and empty results can be cleared', async () => {

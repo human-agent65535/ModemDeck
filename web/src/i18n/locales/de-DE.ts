@@ -769,6 +769,7 @@ export default {
     "deleteConfirmTitle": "Anrufliste löschen?",
     "deleteConfirmMessage": "Dieser Anruf mit „{name}“ wird dauerhaft gelöscht.",
     "deleteConfirmWithRecordings": "Dieser Anruf mit „{name}“ und seine Aufnahmen werden dauerhaft gelöscht.",
+    "deleteMissedMessage": "Diese {count} verpassten Anrufe von „{name}“ werden dauerhaft gelöscht.",
     "deleteSelectedTitle": "Ausgewählte Anrufe löschen?",
     "deleteSelectedMessage": "Die {count} ausgewählten Anrufeinträge werden dauerhaft gelöscht.",
     "deleteSelectedWithRecordings": "Die {count} ausgewählten Anrufeinträge und ihre Aufnahmen werden dauerhaft gelöscht.",

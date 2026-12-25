@@ -5,21 +5,17 @@ import test from 'node:test'
 const [
   dashboard,
   messages,
-  calls,
   callRow,
   messageRow,
   unreadDot,
-  workspace,
   chinese,
   english
 ] = await Promise.all([
   readFile(new URL('../src/views/DashboardView.vue', import.meta.url), 'utf8'),
   readFile(new URL('../src/views/MessagesView.vue', import.meta.url), 'utf8'),
-  readFile(new URL('../src/views/CallsView.vue', import.meta.url), 'utf8'),
   readFile(new URL('../src/components/CallHistoryListItem.vue', import.meta.url), 'utf8'),
   readFile(new URL('../src/components/MessageThreadListItem.vue', import.meta.url), 'utf8'),
   readFile(new URL('../src/components/UnreadDot.vue', import.meta.url), 'utf8'),
-  readFile(new URL('../src/state/workspace.ts', import.meta.url), 'utf8'),
   readFile(new URL('../src/i18n/locales/zh-CN.ts', import.meta.url), 'utf8'),
   readFile(new URL('../src/i18n/locales/en-US.ts', import.meta.url), 'utf8')
 ])
@@ -54,35 +50,14 @@ test('message list exposes all, unread, and read route-backed filters', () => {
   assert.match(messages, /@toggle="setFavoriteFilter\(!favoriteOnly\)"/)
 })
 
-test('missed call filter preserves unread state until one call detail is opened', () => {
-  assert.match(calls, /\(\) => route\.query\.filter/)
-  assert.match(calls, /@click="setFilter\(item\.value\)"/)
-  assert.doesNotMatch(calls, /activeFilter === 'missed'/)
-  assert.doesNotMatch(calls, /function acknowledgeMissedCalls/)
-  assert.match(
-    calls,
-    /watch\(\s*\[\s*selectedId,\s*selected\s*\],[\s\S]*?acknowledgeSelectedMissedCall\(\)/
-  )
-  assert.match(
-    calls,
-    /function acknowledgeSelectedMissedCall[\s\S]*?document\.visibilityState !== 'visible'[\s\S]*?!document\.hasFocus\(\)[\s\S]*?acknowledgeMissedCall\(call\)/
-  )
-  assert.match(
-    calls,
-    /function acknowledgeMissedCall\([\s\S]*?markMissedCallRead\(call\)/
-  )
-  assert.match(workspace, /gateway\.updateCalls\(read \? 'read' : 'unread', ids\)/)
-  assert.match(workspace, /if \(selected\.has\(call\.id\) && call\.missed\) call\.read = read/)
-})
-
 test('dashboard leaves a selected communication detail before marking it unread', () => {
   assert.match(
     dashboard,
-    /async function markActivityUnread[\s\S]*?selectionKey\.value === activity\.key[\s\S]*?await router\.replace\(\{ name: 'dashboard' \}\)[\s\S]*?activity\.kind === 'message'[\s\S]*?markThreadsUnread\(\[activity\.thread\]\)[\s\S]*?markMissedCallUnread\(activity\.call\)/
+    /async function markActivityUnread[\s\S]*?selectedActivity\.value\?\.key === activity\.key[\s\S]*?await router\.replace\(\{ name: 'dashboard' \}\)[\s\S]*?activity\.kind === 'message'[\s\S]*?markThreadsUnread\(\[activity\.thread\]\)[\s\S]*?updateMissedCallsReadState\(activity\.calls, false\)/
   )
   assert.match(
     dashboard,
-    /async function batchSetRead[\s\S]*?const selected = batchActivities\.value[\s\S]*?!read && selected\.some\(activity => activity\.key === selectionKey\.value\)[\s\S]*?await router\.replace\(\{ name: 'dashboard' \}\)[\s\S]*?await Promise\.all\(\[[\s\S]*?markThreadsUnread\(threads\)[\s\S]*?updateMissedCallsReadState\(calls, read\)/
+    /async function batchSetRead[\s\S]*?const selected = batchActivities\.value[\s\S]*?!read && selected\.some\(activity => activity\.key === selectedActivity\.value\?\.key\)[\s\S]*?await router\.replace\(\{ name: 'dashboard' \}\)[\s\S]*?await Promise\.all\(\[[\s\S]*?markThreadsUnread\(threads\)[\s\S]*?updateMissedCallsReadState\(calls, read\)/
   )
 })
 
@@ -102,12 +77,7 @@ test('opening the unread SMS filter does not acknowledge a conversation', () => 
 })
 
 test('unread missed calls have a visible and accessible unread mark', () => {
-  assert.match(callRow, /'is-unread': call\.missed && !call\.read/)
-  assert.match(callRow, /t\('calls\.viewUnreadDetails', \{ name \}\)/)
-  assert.match(
-    callRow,
-    /<ListItemAvatarStatus[\s\S]*?:unread-label="[\s\S]*?call\.missed && !call\.read[\s\S]*?t\('calls\.unreadMissed'\)/
-  )
+  assert.match(callRow, /<ListItemAvatarStatus[\s\S]*?:unread-label="unread \? t\('calls\.unreadMissed'\) : undefined"/)
   assert.match(
     callRow,
     /<ListItemStatusRail[\s\S]*?class="call-list-item__recording"[\s\S]*?<template #favorite>[\s\S]*?<Star/

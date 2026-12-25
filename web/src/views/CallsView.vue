@@ -61,7 +61,6 @@ import {
   communicationPeerName,
   contactIDForRecord,
   defaultLineID,
-  deleteCall,
   deleteCalls,
   displayPhoneNumber,
   lineFallbackFor,
@@ -71,14 +70,19 @@ import {
   loadCalls,
   loadMoreCalls,
   loadContactIndex,
-  markMissedCallRead,
-  markMissedCallUnread,
   CONTACT_NAME_FIRST,
   refreshCalls,
   resetMissingLineFilter,
   setCallsFavorite,
   updateMissedCallsReadState
 } from '../state/workspace'
+import {
+  callRowDeletionMessage,
+  callRows,
+  hasUnreadCall,
+  isFavoriteRow,
+  type CallRow
+} from '../utils/callRows'
 import { callOutcomeLabel, formatCompletedDuration, formatDateTime } from '../utils/format'
 import { isContactPhoneCandidate } from '../utils/communicationAddress'
 import { lineTagLine } from '../utils/lineIdentity'
@@ -113,7 +117,7 @@ const deletingCallID = ref('')
 const favoritePendingCallID = ref('')
 const batchBusy = ref(false)
 const manuallyUnreadCallIDs = ref(new Set<string>())
-const selection = useListSelection<CallRecord>(call => call.id)
+const selection = useListSelection<CallRow>(([latest]) => latest.id)
 const selecting = selection.active
 const selectionCount = selection.count
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
@@ -147,39 +151,42 @@ const filteredCalls = computed(() => {
     lineFilterKey.value === 'all'
       ? undefined
       : lines.value.find(line => lineKey(line) === lineFilterKey.value)
-  return callsResource.data
-    .filter(call => {
-      const callLine = lineForKey(call.line_id)
-      const matchesFilter =
-        filter.value === 'all' ||
-        (filter.value === 'missed' && call.missed) ||
-        (filter.value === 'incoming' && call.direction === 'incoming') ||
-        (filter.value === 'outgoing' && call.direction === 'outgoing')
-      const matchesLine =
-        !filteredLine || (callLine ? lineKey(callLine) === lineFilterKey.value : false)
-      const matchesSearch =
-        !query.text ||
-        matchesCommunicationQuery(query, {
-          // The shown name may be the saved contact's, so both are searchable.
-          names: [displayName(call), call.display_name],
-          numbers: [call.remote_number]
-        })
-      return (
-        matchesFilter &&
-        matchesLine &&
-        matchesSearch &&
-        (!favoriteOnly.value || call.favorite)
-      )
-    })
-    .slice()
-    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
+  return callsResource.data.filter(call => {
+    const callLine = lineForKey(call.line_id)
+    const matchesFilter =
+      filter.value === 'all' ||
+      (filter.value === 'missed' && call.missed) ||
+      (filter.value === 'incoming' && call.direction === 'incoming') ||
+      (filter.value === 'outgoing' && call.direction === 'outgoing')
+    const matchesLine =
+      !filteredLine || (callLine ? lineKey(callLine) === lineFilterKey.value : false)
+    const matchesSearch =
+      !query.text ||
+      matchesCommunicationQuery(query, {
+        // The shown name may be the saved contact's, so both are searchable.
+        names: [displayName(call), call.display_name],
+        numbers: [call.remote_number]
+      })
+    return (
+      matchesFilter &&
+      matchesLine &&
+      matchesSearch &&
+      (!favoriteOnly.value || call.favorite)
+    )
+  })
 })
+const rows = computed(() => callRows(filteredCalls.value))
 const embedded = computed(() => Boolean(props.embeddedCallId))
 const selectedId = computed(() =>
   props.embeddedCallId ||
   (typeof route.query.selected === 'string' ? route.query.selected : '')
 )
-const selected = computed(() => callsResource.data.find(call => call.id === selectedId.value))
+// Named by any of its calls. While a filter hides the row, it is what the whole list would show.
+const selectedRow = computed(() => {
+  const named = (row: CallRow) => row.some(call => call.id === selectedId.value)
+  return rows.value.find(named) ?? callRows(callsResource.data).find(named)
+})
+const selected = computed(() => selectedRow.value?.[0])
 const selectedIsContactable = computed(() =>
   Boolean(selected.value && isContactPhoneCandidate(selected.value.remote_number))
 )
@@ -190,11 +197,9 @@ function callContactID(call: CallRecord): string | undefined {
 }
 const dialUnavailable = computed(() => capabilityReason('dial'))
 const messageUnavailable = computed(() => capabilityReason('message'))
-const batchCalls = computed(() => selection.selected(filteredCalls.value))
+const batchCalls = computed(() => selection.selected(rows.value).flat())
 const batchMissedCalls = computed(() => batchCalls.value.filter(call => call.missed))
-const batchHasUnread = computed(() =>
-  batchMissedCalls.value.some(call => !call.read)
-)
+const batchHasUnread = computed(() => hasUnreadCall(batchCalls.value))
 const batchAllFavorite = computed(
   () =>
     batchCalls.value.length > 0 &&
@@ -265,64 +270,58 @@ function actionLineKey(call: CallRecord): string {
   return line ? call.line_id : ''
 }
 
-function selectCall(call: CallRecord): void {
-  manuallyUnreadCallIDs.value.delete(call.id)
-  void router
-    .push({
-      name: 'calls',
-      query: { selected: call.id, ...callFilterQuery() }
-    })
-    .then(() => acknowledgeSelectedMissedCall())
+function selectCall(row: CallRow): void {
+  if (row === selectedRow.value) seeSelectedCalls()
+  else void router.push({ name: 'calls', query: { selected: row[0].id, ...callFilterQuery() } })
 }
 
-function acknowledgeMissedCall(call: CallRecord): Promise<boolean> {
-  return attempt(`call-read:${call.id}`, t('common.markRead'), () => markMissedCallRead(call))
-}
-
-async function markMissedCallUnreadInView(call: CallRecord): Promise<boolean> {
-  const alreadyManual = manuallyUnreadCallIDs.value.has(call.id)
-  manuallyUnreadCallIDs.value.add(call.id)
-  const marked = await attempt(`call-read:${call.id}`, t('common.markUnread'), () =>
-    markMissedCallUnread(call)
+async function setCallsRead(calls: CallRecord[], read: boolean, about: string): Promise<void> {
+  const insertedManualIDs: string[] = []
+  if (!read) {
+    for (const call of calls) {
+      if (!manuallyUnreadCallIDs.value.has(call.id)) insertedManualIDs.push(call.id)
+      manuallyUnreadCallIDs.value.add(call.id)
+    }
+  }
+  const marked = await attempt(about, read ? t('common.markRead') : t('common.markUnread'), () =>
+    updateMissedCallsReadState(calls, read)
   )
-  if (!marked && !alreadyManual) manuallyUnreadCallIDs.value.delete(call.id)
-  return marked
+  const outdated = marked ? (read ? calls.map(call => call.id) : []) : insertedManualIDs
+  for (const id of outdated) manuallyUnreadCallIDs.value.delete(id)
 }
 
-function toggleMissedCallRead(call: CallRecord): Promise<boolean> {
-  return call.read
-    ? markMissedCallUnreadInView(call)
-    : acknowledgeMissedCall(call)
+function toggleMissedCallRead(row: CallRow): Promise<void> {
+  return setCallsRead(row, hasUnreadCall(row), `call-read:${row[0].id}`)
 }
 
-async function toggleCallFavorite(call: CallRecord): Promise<void> {
+async function toggleCallFavorite(row: CallRow): Promise<void> {
+  const [latest] = row
   if (favoritePendingCallID.value) return
-  favoritePendingCallID.value = call.id
-  const favorite = !call.favorite
-  await attempt(`call-favorite:${call.id}`, t('common.favoriteFailed'), async () => {
-    await setCallsFavorite([call], favorite)
-    if (!favorite && favoriteOnly.value && selectedId.value === call.id) {
+  favoritePendingCallID.value = latest.id
+  const favorite = !isFavoriteRow(row)
+  await attempt(`call-favorite:${latest.id}`, t('common.favoriteFailed'), async () => {
+    await setCallsFavorite(row, favorite)
+    if (!favorite && favoriteOnly.value && row.some(call => call.id === selectedId.value)) {
       await router.replace({ name: 'calls', query: callFilterQuery() })
     }
   })
   favoritePendingCallID.value = ''
 }
 
-async function removeCall(call: CallRecord): Promise<void> {
+async function removeCall(row: CallRow): Promise<void> {
+  const [latest] = row
   const confirmed = await requestConfirmation({
     title: t('calls.deleteConfirmTitle'),
-    message: call.has_recordings
-      ? t('calls.deleteConfirmWithRecordings', { name: displayName(call) })
-      : t('calls.deleteConfirmMessage', { name: displayName(call) }),
+    message: callRowDeletionMessage(row, displayName(latest)),
     confirmLabel: t('common.delete'),
     tone: 'danger'
   })
   if (!confirmed) return
-  deletingCallID.value = call.id
-  await attempt(`call-delete:${call.id}`, t('calls.deleteFailed'), async () => {
-    await deleteCall(call)
-    forgetCallRecordings(call.id)
-    if (selectedId.value === call.id) {
+  deletingCallID.value = latest.id
+  await attempt(`call-delete:${latest.id}`, t('calls.deleteFailed'), async () => {
+    await deleteCalls(row)
+    for (const call of row) forgetCallRecordings(call.id)
+    if (row.some(call => call.id === selectedId.value)) {
       if (embedded.value) emit('close')
       else await router.replace({ name: 'calls', query: callFilterQuery() })
     }
@@ -334,18 +333,7 @@ async function batchSetRead(read: boolean): Promise<void> {
   const calls = batchMissedCalls.value
   if (batchBusy.value || calls.length === 0) return
   batchBusy.value = true
-  const insertedManualIDs: string[] = []
-  if (!read) {
-    for (const call of calls) {
-      if (!manuallyUnreadCallIDs.value.has(call.id)) insertedManualIDs.push(call.id)
-      manuallyUnreadCallIDs.value.add(call.id)
-    }
-  }
-  const marked = await attempt('calls-read', read ? t('common.markRead') : t('common.markUnread'), () =>
-    updateMissedCallsReadState(calls, read)
-  )
-  const outdated = marked ? (read ? calls.map(call => call.id) : []) : insertedManualIDs
-  for (const id of outdated) manuallyUnreadCallIDs.value.delete(id)
+  await setCallsRead(calls, read, 'calls-read')
   batchBusy.value = false
 }
 
@@ -432,7 +420,7 @@ watch(lines, availableLines => resetMissingLineFilter(lineFilterKey, availableLi
 
 watch([search, lineFilterKey, favoriteOnly], () => selection.clear())
 
-watch(filteredCalls, calls => selection.reconcile(calls))
+watch(rows, shown => selection.reconcile(shown))
 
 watch(
   () => route.query.filter,
@@ -474,16 +462,20 @@ watch(
 )
 
 function acknowledgeSelectedMissedCall(): void {
-  const call = selected.value
+  const row = selectedRow.value
   if (
-    !call ||
-    !call.missed ||
-    call.read ||
-    manuallyUnreadCallIDs.value.has(call.id) ||
+    !row ||
+    !hasUnreadCall(row.filter(call => !manuallyUnreadCallIDs.value.has(call.id))) ||
     document.visibilityState !== 'visible' ||
     !document.hasFocus()
   ) return
-  void acknowledgeMissedCall(call)
+  void setCallsRead(row, true, `call-read:${row[0].id}`)
+}
+
+/** Whoever opens calls sees them, also after marking them as unread. */
+function seeSelectedCalls(): void {
+  for (const { id } of selectedRow.value ?? []) manuallyUnreadCallIDs.value.delete(id)
+  acknowledgeSelectedMissedCall()
 }
 
 function onCallDocumentVisibilityChange(): void {
@@ -495,10 +487,10 @@ function onCallWindowFocus(): void {
 }
 
 watch(
-  [selectedId, selected],
+  [selectedId, selectedRow],
   ([id], [previousID]) => {
-    if (id && id !== previousID) manuallyUnreadCallIDs.value.delete(id)
-    acknowledgeSelectedMissedCall()
+    if (id !== previousID) seeSelectedCalls()
+    else acknowledgeSelectedMissedCall()
   },
   { immediate: true }
 )
@@ -659,42 +651,41 @@ onBeforeUnmount(() => {
         </StatePanel>
         <template v-else>
           <SelectableListRow
-            v-for="call in filteredCalls"
-            :key="call.id"
+            v-for="row in rows"
+            :key="row[0].id"
             :active="selecting"
-            :selected="selection.has(call)"
-            :arriving="callArrivals.isArriving(call.id)"
-            :label="t('common.selectItem', { name: displayName(call) })"
-            @toggle="selection.toggle(call)"
+            :selected="selection.has(row)"
+            :arriving="callArrivals.isArriving(row[0].id)"
+            :label="t('common.selectItem', { name: displayName(row[0]) })"
+            @toggle="selection.toggle(row)"
           >
             <SwipeActionRow
-              :can-read="call.missed"
-              :read-mode="call.read ? 'unread' : 'read'"
+              :can-read="row[0].missed"
+              :read-mode="hasUnreadCall(row) ? 'read' : 'unread'"
               :read-label="
-                call.read
-                  ? t('common.markUnread')
-                  : t('common.markRead')
+                hasUnreadCall(row)
+                  ? t('common.markRead')
+                  : t('common.markUnread')
               "
               :delete-label="t('common.delete')"
               :disabled="
                 selecting ||
                 Boolean(deletingCallID) ||
-                favoritePendingCallID === call.id
+                favoritePendingCallID === row[0].id
               "
-              @read="toggleMissedCallRead(call)"
-              @delete="removeCall(call)"
+              @read="toggleMissedCallRead(row)"
+              @delete="removeCall(row)"
             >
               <CallHistoryListItem
-                :call="call"
-                :name="displayName(call)"
-                :number="callDisplayNumber(call)"
-                :contact-id="callContactID(call)"
-                :contact-bound="Boolean(callContactID(call))"
-                :line="lineTagLine(lineForKey(call.line_id), call.line_id)"
-                :line-fallback="lineFallbackFor(call.line_id)"
-                :selected="call.id === selectedId"
-                :has-recording="call.has_recordings"
-                @select="selectCall"
+                :calls="row"
+                :name="displayName(row[0])"
+                :number="callDisplayNumber(row[0])"
+                :contact-id="callContactID(row[0])"
+                :contact-bound="Boolean(callContactID(row[0]))"
+                :line="lineTagLine(lineForKey(row[0].line_id), row[0].line_id)"
+                :line-fallback="lineFallbackFor(row[0].line_id)"
+                :selected="row === selectedRow"
+                @select="selectCall(row)"
               />
             </SwipeActionRow>
           </SelectableListRow>
@@ -712,13 +703,13 @@ onBeforeUnmount(() => {
       <BatchActionBar
         v-if="selecting"
         :selected="selectionCount"
-        :total="filteredCalls.length"
+        :total="rows.length"
         :selected-label="t('common.selectedCount', { count: selectionCount })"
         :select-all-label="t('common.selectAll')"
         :clear-all-label="t('common.clearAll')"
         :done-label="t('common.done')"
         :busy="batchBusy"
-        @select-all="selection.selectAll(filteredCalls)"
+        @select-all="selection.selectAll(rows)"
         @done="selection.exit"
       >
         <button
@@ -773,9 +764,9 @@ onBeforeUnmount(() => {
 
     <template #detail>
       <WorkspaceDetailPane
-        :content-key="initialLoading || skeletonPreviewEnabled ? null : selected?.id"
+        :content-key="initialLoading || skeletonPreviewEnabled ? null : selected && selectedId"
       >
-        <template v-if="selected">
+        <template v-if="selectedRow && selected">
           <WorkspaceDetailHeader>
           <template #identity>
             <ContactHeaderIdentity
@@ -827,7 +818,7 @@ onBeforeUnmount(() => {
                   type="button"
                   :disabled="Boolean(deletingCallID)"
                   :title="t('calls.delete')"
-                  @click="removeCall(selected)"
+                  @click="removeCall(selectedRow)"
                 >
                   <Trash2 :size="18" />
                   <span class="workspace-detail-action__label">{{ t('calls.delete') }}</span>
@@ -835,11 +826,11 @@ onBeforeUnmount(() => {
               </template>
               <template #trailing>
                 <FavoriteActionButton
-                  :active="selected.favorite"
+                  :active="isFavoriteRow(selectedRow)"
                   :disabled="Boolean(favoritePendingCallID)"
                   :activate-label="t('common.favorite')"
                   :deactivate-label="t('common.unfavorite')"
-                  @toggle="toggleCallFavorite(selected)"
+                  @toggle="toggleCallFavorite(selectedRow)"
                 />
               </template>
             </WorkspaceDetailActions>
@@ -856,7 +847,11 @@ onBeforeUnmount(() => {
               </div>
               <div>
                 <dt>{{ t('dashboard.time') }}</dt>
-                <dd>{{ formatDateTime(selected.started_at) }}</dd>
+                <dd class="call-detail__times">
+                  <time v-for="call in selectedRow" :key="call.id" :datetime="call.started_at">
+                    {{ formatDateTime(call.started_at) }}
+                  </time>
+                </dd>
               </div>
               <div>
                 <dt>{{ t('dashboard.duration') }}</dt>
@@ -890,7 +885,7 @@ onBeforeUnmount(() => {
 
           <RecentActivitySection
             :numbers="[selected.remote_number]"
-            :exclude-call-id="selected.id"
+            :exclude-call-ids="selectedRow.map(call => call.id)"
           />
 
           <p v-if="dialUnavailable || messageUnavailable" class="unavailable-note">
@@ -935,5 +930,9 @@ onBeforeUnmount(() => {
   font-weight: var(--weight-strong);
 }
 
-
+.call-detail__times {
+  display: grid;
+  gap: var(--space-1);
+  padding-block: var(--space-3);
+}
 </style>
