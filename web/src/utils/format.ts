@@ -112,16 +112,12 @@ export function formatDateTime(value: string, style: DateTimeStyle = 'default'):
 }
 
 /**
- * Length of a finished call or recording: `42 s` under a minute, then `m:ss`.
+ * Length of a finished call or recording: `42 s` under a minute, then `m:ss` and `h:mm:ss`.
  * Not a clock; live calls use formatCallClock.
  */
 export function formatCompletedDuration(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds))
-  const minutes = Math.floor(safe / 60)
-  const remainder = safe % 60
-  return minutes > 0
-    ? `${minutes}:${String(remainder).padStart(2, '0')}`
-    : translate('common.durationSeconds', { count: remainder })
+  return safe < 60 ? translate('common.durationSeconds', { count: safe }) : formatClock(safe, false)
 }
 
 function formatClock(safe: number, padMinutes: boolean): string {

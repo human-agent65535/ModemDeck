@@ -107,7 +107,7 @@ test('call elapsed time counts whole seconds from activation and never goes nega
 test('completed durations read as seconds under a minute and m:ss after', () => {
   assert.equal(formatCompletedDuration(42), '42 sec')
   assert.equal(formatCompletedDuration(65), '1:05')
-  assert.equal(formatCompletedDuration(3725), '62:05')
+  assert.equal(formatCompletedDuration(3725), '1:02:05')
 })
 
 test('date-time styles keep each caller\'s Intl options', async () => {
