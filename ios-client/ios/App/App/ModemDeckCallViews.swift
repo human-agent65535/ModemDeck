@@ -2201,7 +2201,11 @@ final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerD
     private let api: ModemDeckAPIClient
     private let callID: String
     private let segmentID: String
+    /// The recording is read once, to be played and to be shared.
+    private var download: Task<Data, Error>?
     private var player: AVAudioPlayer?
+    /// Holds the file that is shared, as long as the page is open.
+    private var sharedFolder: URL?
     /// Whether to play once loaded.
     private var wanted = false
     /// True while this player holds the media session it activated.
@@ -2252,8 +2256,7 @@ final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerD
         errorMessage = ""
         Task {
             do {
-                let payload = try await api.recordingAudio(callID: callID, segmentID: segmentID)
-                let player = try AVAudioPlayer(data: payload)
+                let player = try AVAudioPlayer(data: try await audio())
                 player.delegate = self
                 player.prepareToPlay()
                 self.player = player
@@ -2263,6 +2266,33 @@ final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerD
                 errorMessage = error.localizedDescription
             }
             loading = false
+        }
+    }
+
+    private func audio() async throws -> Data {
+        let download = download ?? Task { [api, callID, segmentID] in try await api.recordingAudio(callID: callID, segmentID: segmentID) }
+        self.download = download
+        do { return try await download.value } catch {
+            self.download = nil
+            throw error
+        }
+    }
+
+    /// The recording as a file with this name, or nil if it could not be read, which `errorMessage` tells.
+    func file(named name: String) async -> URL? {
+        errorMessage = ""
+        do {
+            let audio = try await audio()
+            let folder = sharedFolder ?? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            sharedFolder = folder
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: name)
+            try audio.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return file
+        } catch {
+            ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
+            errorMessage = error.localizedDescription
+            return nil
         }
     }
 
@@ -2300,6 +2330,7 @@ final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerD
         // with this object, so hand the session back as well.
         player?.stop()
         if ownsPlaybackSession { Self.releasePlaybackSession() }
+        if let sharedFolder { try? FileManager.default.removeItem(at: sharedFolder) }
     }
 
     private nonisolated static func releasePlaybackSession() {
@@ -2310,6 +2341,30 @@ final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerD
             ModemDeckDiagnostics.shared.record(.audio, "playback_session_release_failed", error: error)
         }
     }
+}
+
+extension ModemDeckRecording {
+    /// What its file is called for whoever gets it: whom the call was with and when, not the number of a segment on the server.
+    func fileName(with name: String) -> String {
+        // Characters that a file name cannot have on every system. The longest name of a contact would not fit either.
+        let person = name.prefix(50).map { "/\\:*?\"<>|".contains($0) || $0.isNewline ? "-" : $0 }
+        let recorded = DateFormatter()
+        recorded.locale = Locale(identifier: "en_US_POSIX")
+        recorded.dateFormat = "yyyy-MM-dd HH.mm"
+        let when = ModemDeckDateText.date(segment.createdAt).map { " " + recorded.string(from: $0) } ?? ""
+        return String(person) + when + (segment.segmentIndex > 1 ? " (\(segment.segmentIndex))" : "") + ".ogg"
+    }
+}
+
+/// The system's sheet that hands a file to somebody or to another app.
+private struct ModemDeckShareSheet: UIViewControllerRepresentable {
+    let file: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [file], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ sheet: UIActivityViewController, context: Context) {}
 }
 
 struct ModemDeckRecordingDetailView: View {
@@ -2332,6 +2387,8 @@ struct ModemDeckRecordingDetailView: View {
     @State private var mutationBusy = false
     @State private var mutationError = ""
     @State private var confirmDelete = false
+    @State private var preparingFile = false
+    @State private var sharedFile: URL?
 
     init(
         recording: ModemDeckRecording,
@@ -2454,6 +2511,11 @@ struct ModemDeckRecordingDetailView: View {
         }
         .modemDeckPageNotices(controller)
         .onChange(of: recording) { favorite = $1.favorite }
+        .sheet(isPresented: Binding(get: { sharedFile != nil }, set: { if !$0 { sharedFile = nil } })) {
+            if let sharedFile {
+                ModemDeckShareSheet(file: sharedFile).ignoresSafeArea().presentationDetents([.medium, .large])
+            }
+        }
         .alert(
             controller.text("删除录音？", "Delete Recording?"),
             isPresented: $confirmDelete
@@ -2467,6 +2529,15 @@ struct ModemDeckRecordingDetailView: View {
 
     private var recordingHeaderActions: [ModemDeckHeaderAction] {
         controller.savingActions(for: recording.call.remoteNumber, saved: contactBound, navigation: navigation) + [
+            ModemDeckHeaderAction(
+                id: "share",
+                icon: "square.and.arrow.up",
+                title: controller.text("分享录音", "Share Recording"),
+                color: .mdAccent,
+                disabled: !recording.playable,
+                busy: preparingFile,
+                inline: true
+            ) { share() },
             ModemDeckHeaderAction(
                 id: "favorite",
                 icon: favorite ? "star.fill" : "star",
@@ -2485,6 +2556,14 @@ struct ModemDeckRecordingDetailView: View {
                 destructive: true
             ) { confirmDelete = true }
         ]
+    }
+
+    private func share() {
+        preparingFile = true
+        Task {
+            sharedFile = await player.file(named: recording.fileName(with: displayName))
+            preparingFile = false
+        }
     }
 
     private func toggleFavorite() {

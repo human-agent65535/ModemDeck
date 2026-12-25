@@ -1220,6 +1220,22 @@ final class CommunicationUXTests: XCTestCase {
         capture("hidden-number-recording", app: app)
     }
 
+    /// A recording leaves the app as a file that says whom the call was with and when.
+    func testRecordingIsSharedAsANamedFile() async throws {
+        let app = try await launch()
+        app.buttons["recent-calls-recorded"].tap()
+        let recorded = app.buttons["call-uat-call-example"]
+        XCTAssertTrue(recorded.waitForExistence(timeout: 5))
+        recorded.tap()
+        app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch.tap()
+        let share = app.buttons["分享录音"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        share.tap()
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "示例联系人 2026-08-09")).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 15), "The system's sheet names the file")
+        capture("share-recording", app: app)
+    }
+
     /// From the call of a number that nobody saved, it becomes a contact or joins one, without being copied by hand.
     func testUnknownNumberIsSavedFromItsCall() async throws {
         let app = try await launch(configuration: ["secondContact": true])

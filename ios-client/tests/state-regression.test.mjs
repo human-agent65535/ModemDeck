@@ -466,6 +466,15 @@ test('opened call and recording details resolve updates through their existing c
   ])
 })
 
+test('a recording is shared as a file named after the other side and the time, and read only once', { skip: process.platform !== 'darwin' }, async () => {
+  const [app, calls] = await Promise.all(['ModemDeckApp', 'ModemDeckCallViews']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  await verify('shared-recording-stubs.swift', [declaration(app, 'enum ModemDeckDateText'), declaration(calls, 'extension ModemDeckRecording {')], {
+    '// INSERT_PLAYER_METHODS': ['private func audio() async throws', 'func file(named']
+      .map(marker => declaration(calls, marker).replace('private ', '')).join('\n')
+  })
+})
+
 const runtimeStoreFields = `
   var calls: [Int] = [], recordings: [Int] = []
   var loading = false, lastLoadSucceeded = false, reloadRequested = false

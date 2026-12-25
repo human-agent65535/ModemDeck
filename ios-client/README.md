@@ -27,6 +27,8 @@ PushKit, CallKit, and WSS/Opus call audio remain native platform services.
   an accessible selection alternative. Row swipes pause during selection.
 - The page of a call, a recording or a conversation offers to save a number that
   nobody saved yet, as a new contact or into one that is there.
+- A recording is shared from its page as an Ogg file named after the other side
+  and the time of the recording.
 - The native dialer sheet retains its number and line when collapsed and shows
   the default recording policy as a small status label. While connecting or
   ringing, the call surface shows the prepared recording choice as read-only
