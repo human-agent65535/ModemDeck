@@ -76,6 +76,7 @@ type LogConnectionState =
 const { t } = useI18n()
 const MAX_LOCAL_LOGS = 1000
 const HISTORY_LIMIT = 500
+const LOG_PAUSE_MS = 100
 const SNAPSHOT_INTERVAL_MS = 10_000
 const LOG_FILTER_DEBOUNCE_MS = 300
 
@@ -96,6 +97,7 @@ const autoFollow = ref(true)
 const downloading = ref(false)
 const logViewport = ref<HTMLElement | null>(null)
 const lastSeenID = ref(0)
+let arrivedLogs: DiagnosticLogEntry[] = []
 const selectedDiagnosticLineID = ref('')
 const retainedRecoveryLines = ref<Record<string, LineSummary>>({})
 const {
@@ -593,6 +595,7 @@ function currentLogQuery(after?: number): DiagnosticLogQuery {
 function closeStream(): void {
   closeLogStream?.()
   closeLogStream = null
+  arrivedLogs = []
   if (reconnectTimer !== undefined) {
     window.clearTimeout(reconnectTimer)
     reconnectTimer = undefined
@@ -606,12 +609,18 @@ async function scrollToLatest(): Promise<void> {
   if (viewport) viewport.scrollTop = viewport.scrollHeight
 }
 
+// The stream can bring thousands of lines at once, and drawing the list takes its time.
 function appendLog(entry: DiagnosticLogEntry): void {
-  const next = logs.value.filter(current => current.id !== entry.id)
-  next.push(entry)
-  next.sort((left, right) => left.id - right.id)
-  logs.value = next.slice(-MAX_LOCAL_LOGS)
-  lastSeenID.value = Math.max(lastSeenID.value, entry.id)
+  if (arrivedLogs.push(entry) === 1) window.setTimeout(showArrivedLogs, LOG_PAUSE_MS)
+}
+
+function showArrivedLogs(): void {
+  const newest = arrivedLogs.at(-1)
+  if (!newest) return
+  const byID = new Map([...logs.value, ...arrivedLogs].map(entry => [entry.id, entry]))
+  arrivedLogs = []
+  logs.value = [...byID.values()].sort((left, right) => left.id - right.id).slice(-MAX_LOCAL_LOGS)
+  lastSeenID.value = Math.max(lastSeenID.value, newest.id)
   logError.value = ''
   void scrollToLatest()
 }
