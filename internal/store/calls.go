@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/human-agent65535/modemdeck/internal/auth"
+	"github.com/human-agent65535/modemdeck/internal/textsearch"
 )
 
 // missedCallSQL selects whether an incoming call ended before anybody answered or declined it.
@@ -105,21 +106,21 @@ func (s *Store) Calls(ctx context.Context, query CallQuery) ([]Call, error) {
 		conditions = append(conditions, fmt.Sprintf(missedCallSQL, "ch"))
 	}
 	if strings.TrimSpace(query.Search) != "" {
-		pattern := searchPattern(query.Search)
+		text := textsearch.Fold(strings.TrimSpace(query.Search))
 		conditions = append(conditions, `(
-			LOWER(COALESCE(ch.remote_number, '')) LIKE ? ESCAPE '\' OR
-			LOWER(COALESCE(ch.local_phone, '')) LIKE ? ESCAPE '\' OR
-			LOWER(COALESCE(ch.line_id, '')) LIKE ? ESCAPE '\' OR
-			LOWER(COALESCE(ch.endpoint_line_id, '')) LIKE ? ESCAPE '\' OR
+			text_contains(ch.remote_number, ?) OR
+			text_contains(ch.local_phone, ?) OR
+			text_contains(ch.line_id, ?) OR
+			text_contains(ch.endpoint_line_id, ?) OR
 			EXISTS (
 				SELECT 1 FROM contact_phones
 				JOIN contacts ON contacts.id = contact_phones.contact_id
 				WHERE contact_phones.canonical_e164 = ch.remote_number
 				`+contactOwnerSQL(ctx, "contacts")+`
-				AND LOWER(COALESCE(contacts.display_name, '')) LIKE ? ESCAPE '\'
+				AND text_contains(contacts.display_name, ?)
 			)
 		)`)
-		arguments = append(arguments, pattern, pattern, pattern, pattern, pattern)
+		arguments = append(arguments, text, text, text, text, text)
 	}
 	if query.After != nil {
 		conditions = append(conditions, `(

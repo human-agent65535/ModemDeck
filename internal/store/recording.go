@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/human-agent65535/modemdeck/internal/auth"
+	"github.com/human-agent65535/modemdeck/internal/textsearch"
 	"github.com/human-agent65535/modemdeck/internal/timeutil"
 )
 
@@ -829,38 +830,38 @@ func (s *Store) RecordingEntries(
 		arguments = append(arguments, values...)
 	}
 	if strings.TrimSpace(query.Search) != "" {
-		pattern := searchPattern(query.Search)
+		text := textsearch.Fold(strings.TrimSpace(query.Search))
 		searchCondition := `(
-			LOWER(COALESCE(call.remote_number, '')) LIKE ? ESCAPE '\' OR
-			LOWER(COALESCE(call.local_phone, '')) LIKE ? ESCAPE '\' OR
-			LOWER(COALESCE(call.line_id, '')) LIKE ? ESCAPE '\' OR
-			LOWER(COALESCE(call.endpoint_line_id, '')) LIKE ? ESCAPE '\' OR
-			LOWER(COALESCE(recording.id, '')) LIKE ? ESCAPE '\' OR
+			text_contains(call.remote_number, ?) OR
+			text_contains(call.local_phone, ?) OR
+			text_contains(call.line_id, ?) OR
+			text_contains(call.endpoint_line_id, ?) OR
+			text_contains(recording.id, ?) OR
 				EXISTS (
 					SELECT 1
 					FROM contact_phones
 					JOIN contacts ON contacts.id = contact_phones.contact_id
 					WHERE contact_phones.canonical_e164 = call.remote_number
 					` + contactOwnerSQL(ctx, "contacts") + `
-					AND LOWER(COALESCE(contacts.display_name, '')) LIKE ? ESCAPE '\'
+					AND text_contains(contacts.display_name, ?)
 				) OR
 			EXISTS (
 				SELECT 1
 				FROM devices
 				WHERE devices.endpoint_id = call.endpoint_line_id
-					AND LOWER(COALESCE(devices.name, '')) LIKE ? ESCAPE '\'
+					AND text_contains(devices.name, ?)
 			)
 		)`
 		conditions = append(conditions, searchCondition)
 		arguments = append(
 			arguments,
-			pattern,
-			pattern,
-			pattern,
-			pattern,
-			pattern,
-			pattern,
-			pattern,
+			text,
+			text,
+			text,
+			text,
+			text,
+			text,
+			text,
 		)
 	}
 	if query.After != nil {

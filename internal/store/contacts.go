@@ -12,6 +12,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/auth"
 	"github.com/human-agent65535/modemdeck/internal/identity"
 	"github.com/human-agent65535/modemdeck/internal/phone"
+	"github.com/human-agent65535/modemdeck/internal/textsearch"
 )
 
 var (
@@ -435,20 +436,20 @@ func (s *Store) Contacts(ctx context.Context, query ContactQuery) ([]Contact, er
 		arguments = append(arguments, ownerUserID)
 	}
 	if strings.TrimSpace(query.Search) != "" {
-		pattern := searchPattern(query.Search)
+		text := textsearch.Fold(strings.TrimSpace(query.Search))
 		conditions = append(conditions, `(
-			LOWER(COALESCE(display_name, '')) LIKE ? ESCAPE '\' OR
-			LOWER(COALESCE(notes, '')) LIKE ? ESCAPE '\' OR
+			text_contains(display_name, ?) OR
+			text_contains(notes, ?) OR
 			EXISTS (
 				SELECT 1 FROM contact_phones
 				WHERE contact_phones.contact_id = contacts.id
 				AND (
-					LOWER(COALESCE(contact_phones.label, '')) LIKE ? ESCAPE '\' OR
-					LOWER(COALESCE(contact_phones.original_number, '')) LIKE ? ESCAPE '\' OR
-					LOWER(COALESCE(contact_phones.canonical_e164, '')) LIKE ? ESCAPE '\'
+					text_contains(contact_phones.label, ?) OR
+					text_contains(contact_phones.original_number, ?) OR
+					text_contains(contact_phones.canonical_e164, ?)
 				)
 			))`)
-		arguments = append(arguments, pattern, pattern, pattern, pattern, pattern)
+		arguments = append(arguments, text, text, text, text, text)
 	}
 	if query.After != nil {
 		conditions = append(conditions, `(

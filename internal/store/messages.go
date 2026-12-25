@@ -103,20 +103,20 @@ func (s *Store) MessageThreads(ctx context.Context, query ThreadQuery) ([]Messag
 		arguments = append(arguments, values...)
 	}
 	if strings.TrimSpace(query.Search) != "" {
-		pattern := searchPattern(query.Search)
+		text := textsearch.Fold(strings.TrimSpace(query.Search))
 		searchCondition := `(
-			LOWER(COALESCE(sc.peer, '')) LIKE ? ESCAPE '\' OR
-			LOWER(COALESCE(sc.last_content, '')) LIKE ? ESCAPE '\' OR
+			text_contains(sc.peer, ?) OR
+			text_contains(sc.last_content, ?) OR
 			EXISTS (
 				SELECT 1 FROM contact_phones
 				JOIN contacts ON contacts.id = contact_phones.contact_id
 				WHERE contact_phones.canonical_e164 = sc.peer
 				` + contactOwnerSQL(ctx, "contacts") + `
-				AND LOWER(COALESCE(contacts.display_name, '')) LIKE ? ESCAPE '\'
+				AND text_contains(contacts.display_name, ?)
 			)
 		)`
 		conditions = append(conditions, searchCondition)
-		arguments = append(arguments, pattern, pattern, pattern)
+		arguments = append(arguments, text, text, text)
 	}
 	if query.After != nil {
 		conditions = append(conditions, `(

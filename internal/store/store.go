@@ -51,16 +51,6 @@ func queryLimit(limit int, lookahead bool) int {
 	return limit
 }
 
-func escapeLike(value string) string {
-	value = strings.ReplaceAll(value, `\`, `\\`)
-	value = strings.ReplaceAll(value, `%`, `\%`)
-	return strings.ReplaceAll(value, `_`, `\_`)
-}
-
-func searchPattern(value string) string {
-	return "%" + escapeLike(strings.ToLower(strings.TrimSpace(value))) + "%"
-}
-
 func placeholders(count int) string {
 	if count <= 0 {
 		return ""
