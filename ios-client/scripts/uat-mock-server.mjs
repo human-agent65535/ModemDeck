@@ -747,17 +747,6 @@ async function fixtureWrite(request, response, pathname) {
       ] })
       contacts.push(extra)
     }
-    if (body.savedSender) {
-      // A sender that was saved as a contact: the contact's number got a country, the conversation's has none.
-      const peer = '10690000005', content = 'UAT 账单已出', timestamp = '2026-08-09T09:30:00Z'
-      messages.push({ ...structuredClone(messages[0]), id: 45, line_id: 'uat-line-a', peer, content, timestamp, type: 1 })
-      threads.unshift({ ...structuredClone(threads[0]), key: `uat-line-a:${peer}`, line_id: 'uat-line-a', peer, contact_id: null, contact_name: null,
-        last_message_id: 45, last_timestamp: timestamp, last_content: content, unread_count: 0, first_unread_message_id: null })
-      const sender = structuredClone(initial.contacts[0])
-      Object.assign(sender, { id: 'uat-contact-sender', display_name: 'UAT 银行' })
-      Object.assign(sender.phones[0], { id: 'uat-phone-sender', original_number: peer, canonical_e164: `+86${peer}`, region: 'CN' })
-      contacts.push(sender)
-    }
     if (body.bouncedReply) {
       const [thread] = threads
       messages.push({ ...structuredClone(messages[0]), id: 40, content: '退回来的 UAT 短信', timestamp: '2026-08-09T09:00:00Z', delivery_status: 'failed' })
