@@ -725,6 +725,15 @@ async function fixtureWrite(request, response, pathname) {
       extra.phones[0].canonical_e164 = '+12025550102'
       contacts.push(extra)
     }
+    if (body.contactWithTwoNumbers) {
+      const extra = structuredClone(initial.contacts[0])
+      Object.assign(extra, { id: 'uat-contact-two-numbers', display_name: '两个号码', favorite: false, phones: [
+        { ...extra.phones[0], id: 'uat-phone-two-mobile', original_number: '+1 202 555 0107', canonical_e164: '+12025550107' },
+        // Saved without its country.
+        { ...extra.phones[0], id: 'uat-phone-two-work', label: 'work', original_number: '202 555 0108', canonical_e164: '+12025550108', primary: false }
+      ] })
+      contacts.push(extra)
+    }
     if (body.bouncedReply) {
       const [thread] = threads
       messages.push({ ...structuredClone(messages[0]), id: 40, content: '退回来的 UAT 短信', timestamp: '2026-08-09T09:00:00Z', delivery_status: 'failed' })

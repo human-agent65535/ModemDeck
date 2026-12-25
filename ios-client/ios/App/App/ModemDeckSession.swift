@@ -1836,13 +1836,23 @@ final class ModemDeckMessageDraft: ObservableObject {
 /// What is being written in New Message.
 @MainActor
 final class ModemDeckNewMessageDraft: ObservableObject {
-    @Published var recipient: String { didSet { if recipient != oldValue { attempt = ModemDeckOutgoingMessage.newAttempt() } } }
+    /// The number of the recipient, or a name to choose somebody by.
+    @Published var typed: String { didSet { if typed != oldValue { attempt = ModemDeckOutgoingMessage.newAttempt() } } }
+    /// Who was chosen from the contacts. What is typed does not count then.
+    @Published var contact: ModemDeckDialSuggestion? { didSet { attempt = ModemDeckOutgoingMessage.newAttempt() } }
     @Published var lineID = "" { didSet { if lineID != oldValue { attempt = ModemDeckOutgoingMessage.newAttempt() } } }
+    /// The line was picked by hand, and does not follow whom the message goes to.
+    var linePicked = false
     @Published var content = "" { didSet { if content != oldValue { attempt = ModemDeckOutgoingMessage.newAttempt() } } }
     /// Another line, recipient or text is another SMS; sending an unchanged form again is a retry.
     private(set) var attempt = ModemDeckOutgoingMessage.newAttempt()
 
-    init(recipient: String) { self.recipient = recipient }
+    /// The number to send to. A name has none until somebody is chosen.
+    var recipient: String {
+        contact?.phone.destination ?? (typed.contains(where: \.isLetter) ? "" : typed.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    init(recipient: String) { typed = recipient }
 }
 
 /// The drafts of New Message. They stay while the form is closed, until their message is sent. The form

@@ -92,7 +92,7 @@ enum ModemDeckDateText {
             _ = try? await outbox.deliver(lineID: draft.lineID, to: draft.recipient, content: draft.content, attempt: draft.attempt)
         }
         let written = drafts.draft(for: "")
-        written.recipient = "+8613000000102"; written.lineID = "B"; written.content = "half written"
+        written.typed = "+8613000000102"; written.lineID = "B"; written.content = "half written"
         let reopened = drafts.draft(for: "")
         precondition([reopened.recipient, reopened.lineID, reopened.content] == ["+8613000000102", "B", "half written"], "it is there when the form opens again")
 
@@ -101,7 +101,7 @@ enum ModemDeckDateText {
         precondition([other.recipient, other.lineID, other.content] == ["+8613000000188", "", ""])
         other.content = "for the other one"
         precondition(drafts.draft(for: "").content == "half written" && drafts.draft(for: "+8613000000188").content == "for the other one")
-        other.recipient = "+8613000000199"
+        other.typed = "+8613000000199"
         precondition(drafts.draft(for: "+8613000000188").recipient == "+8613000000188", "the form shows who it was opened for")
 
         // Refused: it stays to be corrected. An unchanged one is the same message, a changed one is another.
@@ -118,7 +118,7 @@ enum ModemDeckDateText {
         let next = drafts.draft(for: "")
         precondition([next.recipient, next.lineID, next.content] == ["", "", ""] && api.sent == ["written"], "sent, so the form is empty")
         // Deleted in its conversation, or taken back to be written again there: it is the same message, so the form does not keep it.
-        next.recipient = "+8613000000102"; next.content = "next"
+        next.typed = "+8613000000102"; next.content = "next"
         await send(next, while: .noNetwork)
         outbox.discard(next.attempt)
         precondition(drafts.draft(for: "").content.isEmpty, "deleted in its conversation")
@@ -127,9 +127,35 @@ enum ModemDeckDateText {
         precondition(drafts.draft(for: "").content.isEmpty, "unpaired")
     }
 
+    /// Whom a new message goes to: a number as it is typed, or somebody from the contacts.
+    @MainActor static func recipient() {
+        func phone(_ written: String, _ canonical: String?) -> ModemDeckContactPhone {
+            .init(id: written, label: "mobile", originalNumber: written, canonicalE164: canonical, region: nil, primary: false)
+        }
+        let home = phone("130 0000 0101", "+8613000000101"), carrier = phone("10086", nil)
+        let contact = ModemDeckContact(id: "mom", displayName: "妈妈", avatar: nil, phones: [home, carrier], favorite: false, notes: nil,
+                                       preferredLineId: nil, revision: nil, createdAt: nil, updatedAt: nil)
+        let draft = ModemDeckNewMessageDraft(recipient: "")
+        draft.typed = " 130 0000 0101 "
+        precondition(draft.recipient == "130 0000 0101")
+        for name in ["mama", "妈", "妈妈2"] {
+            draft.typed = name
+            precondition(draft.recipient.isEmpty, "a name is not a number to send to: \(name)")
+        }
+        let typed = draft.attempt
+        draft.contact = .init(contact: contact, phone: home)
+        precondition(draft.recipient == "+8613000000101", "with the country code: another SIM may send it")
+        precondition(draft.attempt != typed)
+        draft.contact = .init(contact: contact, phone: carrier)
+        precondition(draft.recipient == "10086")
+        draft.contact = nil
+        precondition(draft.recipient.isEmpty)
+    }
+
     @MainActor static func main() async {
         await sends()
         await newMessage()
+        recipient()
         conversation()
         list()
         print("outbox passed")

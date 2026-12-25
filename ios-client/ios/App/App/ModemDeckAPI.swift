@@ -480,6 +480,10 @@ struct ModemDeckContactPhone: Codable, Hashable {
     var displayNumber: String {
         originalNumber.isEmpty ? (canonicalE164 ?? "") : originalNumber
     }
+
+    /// What to call or write to. As it was saved, the number may lack its country, and a SIM of another country would
+    /// take it for one of its own.
+    var destination: String { ModemDeckPhoneIdentity.canonical(canonicalE164 ?? "") ?? displayNumber }
 }
 
 struct ModemDeckContact: Codable, Identifiable, Hashable {

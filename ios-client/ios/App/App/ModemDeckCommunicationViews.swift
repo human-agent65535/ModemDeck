@@ -1536,16 +1536,22 @@ struct ModemDeckDirectMessageView: View {
 }
 
 struct ModemDeckNewMessageView: View {
+    private enum Field { case recipient, content }
+
     @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject private var contactsStore: ModemDeckContactsStore
     @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @StateObject private var draft: ModemDeckNewMessageDraft
     @ObservedObject private var pendingSends: ModemDeckMessageOutbox
+    @FocusState private var focus: Field?
     @State private var sending = false
     /// Why the server refused the message.
     @State private var refusal = ""
 
     init(controller: ModemDeckSessionController, recipient: String) {
         self.controller = controller
+        contactsStore = controller.contactsStore
         _draft = StateObject(wrappedValue: controller.messagesStore.newMessages.draft(for: recipient))
         pendingSends = controller.messagesStore.pendingSends
     }
@@ -1571,9 +1577,17 @@ struct ModemDeckNewMessageView: View {
     private var selectedLine: ModemDeckLine? { lines.first { $0.id == draft.lineID } }
 
     private var valid: Bool {
-        selectedLine != nil &&
-            !draft.recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        selectedLine != nil && !draft.recipient.isEmpty &&
             !draft.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// A name is typed, which still stands for nobody.
+    private var choosing: Bool { draft.contact == nil && ModemDeckPeopleSearch(draft.typed).isName }
+
+    /// Whom what is typed finds. A number is good without, so whoever goes on to the message is done with it.
+    private var suggestions: [ModemDeckDialSuggestion] {
+        guard draft.contact == nil, choosing || focus != .content else { return [] }
+        return contactsStore.contacts.modemDeckDialSuggestions(for: draft.typed, onKeypad: false, limit: 6)
     }
 
     var body: some View {
@@ -1602,8 +1616,16 @@ struct ModemDeckNewMessageView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: ModemDeckSpacing.xs) {
+                        composeField(controller.text("收件人", "To")) { recipientField }
+                        suggestionList
+                    }
+
                     composeField(controller.text("发送线路", "Send From")) {
-                        Picker("", selection: $draft.lineID) {
+                        Picker("", selection: Binding { draft.lineID } set: {
+                            draft.lineID = $0
+                            draft.linePicked = true
+                        }) {
                             ForEach(lines) { line in
                                 Text(line.displayName).tag(line.id)
                             }
@@ -1616,17 +1638,13 @@ struct ModemDeckNewMessageView: View {
                         .tint(.mdAccent)
                     }
 
-                    composeField(controller.text("收件人", "To")) {
-                        TextField(controller.text("电话号码", "Phone number"), text: $draft.recipient)
-                            .keyboardType(.phonePad)
-                            .textContentType(.telephoneNumber)
-                    }
-
                     VStack(alignment: .leading, spacing: 7) {
                         Text(controller.text("短信内容", "Message"))
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(.mdMuted)
                         TextEditor(text: $draft.content)
+                            .focused($focus, equals: .content)
+                            .scrollContentBackground(.hidden)
                             .font(.callout)
                             .foregroundColor(.mdText)
                             .frame(minHeight: 150)
@@ -1646,32 +1664,105 @@ struct ModemDeckNewMessageView: View {
             }
             .background(Color.mdBackground)
 
-            VStack(spacing: ModemDeckSpacing.xs) {
-                ModemDeckInlineError(message: problem)
-                Button {
-                    send()
-                } label: {
-                    Group {
-                        if sending {
-                            ProgressView().tint(.mdOnAccent)
-                        } else {
-                            Label(controller.text("发送短信", "Send Message"), systemImage: "paperplane.fill")
+            // Until somebody is chosen there is nobody to send to, and beside a keyboard little room to choose in.
+            if !choosing {
+                VStack(spacing: ModemDeckSpacing.xs) {
+                    ModemDeckInlineError(message: problem)
+                    Button {
+                        send()
+                    } label: {
+                        Group {
+                            if sending {
+                                ProgressView().tint(.mdOnAccent)
+                            } else {
+                                Label(controller.text("发送短信", "Send Message"), systemImage: "paperplane.fill")
+                            }
                         }
+                        .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.detailActionHeight)
                     }
-                    .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.detailActionHeight)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.mdAccent)
+                    .disabled(!valid || sending || !controller.isOnline)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.mdAccent)
-                .disabled(!valid || sending || !controller.isOnline)
+                .frame(maxWidth: .infinity)
+                .padding(14)
+                .background(Color.mdSurface)
+                .overlay(alignment: .top) { Rectangle().fill(Color.mdBorder).frame(height: 1) }
             }
-            .frame(maxWidth: .infinity)
-            .padding(14)
-            .background(Color.mdSurface)
-            .overlay(alignment: .top) { Rectangle().fill(Color.mdBorder).frame(height: 1) }
         }
         .onAppear { chooseLine() }
         .onChange(of: lines.map(\.id)) { chooseLine() }
         .interactiveDismissDisabled(sending)
+    }
+
+    /// A number or a name is typed here. Whoever was chosen takes the place of what was typed.
+    @ViewBuilder private var recipientField: some View {
+        if let chosen = draft.contact {
+            HStack(spacing: 0) {
+                recipientRow(chosen)
+                Button { setRecipient(nil) } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundColor(.mdMuted)
+                        .frame(width: ModemDeckLayout.controlHitSize, height: ModemDeckLayout.controlHitSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(controller.text("换收件人", "Change Recipient"))
+            }
+            .padding(.trailing, -ModemDeckSpacing.sm)
+        } else {
+            TextField(controller.text("姓名或号码", "Name or number"), text: $draft.typed)
+                .focused($focus, equals: .recipient)
+                .keyboardType(.namePhonePad)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.next)
+                .onSubmit {
+                    if !choosing { focus = .content } else if let first = suggestions.first { setRecipient(first) }
+                }
+        }
+    }
+
+    @ViewBuilder private var suggestionList: some View {
+        let found = suggestions
+        if !found.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(found) { suggestion in
+                    Button { setRecipient(suggestion) } label: {
+                        recipientRow(suggestion)
+                            .padding(.horizontal, ModemDeckSpacing.sm)
+                            .frame(minHeight: 52)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("recipient-suggestion")
+                    if suggestion.id != found.last?.id { ModemDeckListDivider(leading: ModemDeckSpacing.sm) }
+                }
+            }
+            .background(Color.mdSurface)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else if choosing {
+            Text(controller.text("没有匹配的联系人", "No matching contacts"))
+                .font(.footnote).foregroundColor(.mdMuted)
+                .padding(.horizontal, ModemDeckSpacing.sm)
+        }
+    }
+
+    private func recipientRow(_ recipient: ModemDeckDialSuggestion) -> some View {
+        HStack(spacing: ModemDeckSpacing.sm) {
+            ModemDeckAvatar(name: recipient.contact.displayName, avatarSource: recipient.contact.avatar,
+                            paletteKey: recipient.contact.id, size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(recipient.contact.displayName).font(.subheadline.weight(.semibold)).foregroundColor(.mdText)
+                Text("\(controller.phoneLabelText(recipient.phone.label)) · \(recipient.phone.displayNumber)")
+                    .font(.footnote).foregroundColor(.mdMuted)
+            }
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, ModemDeckSpacing.xxs)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -1697,16 +1788,27 @@ struct ModemDeckNewMessageView: View {
         }
     }
 
+    /// Somebody from the contacts, or nobody, to type another one.
+    private func setRecipient(_ recipient: ModemDeckDialSuggestion?) {
+        draft.contact = recipient
+        draft.typed = ""
+        if !draft.linePicked {
+            draft.lineID = ""
+            chooseLine()
+        }
+        focus = recipient == nil ? .recipient : .content
+    }
+
     /// The message keeps its line, also while that cannot be used: it would go out from another SIM.
     private func chooseLine() {
-        guard controller.bootstrap?.catalogLine(id: draft.lineID) == nil else { return }
-        let defaultID = controller.bootstrap?.lineSettings.defaultLineId ?? ""
-        draft.lineID = lines.contains(where: { $0.id == defaultID }) ? defaultID : (lines.first?.id ?? "")
+        guard let bootstrap = controller.bootstrap, bootstrap.catalogLine(id: draft.lineID) == nil else { return }
+        draft.lineID = (bootstrap.catalogLine(id: draft.contact?.contact.preferredLineId ?? "") ??
+            lines.preferring(bootstrap.lineSettings.defaultLineId))?.id ?? ""
     }
 
     private func send() {
         guard controller.isOnline, let line = selectedLine, valid, !sending else { return }
-        let number = draft.recipient.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = draft.recipient
         let message = draft.content.trimmingCharacters(in: .whitespacesAndNewlines)
         let attempt = draft.attempt
         sending = true

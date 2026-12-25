@@ -1,6 +1,7 @@
 import Foundation
 
 struct ModemDeckContact { let preferredLineId: String? }
+struct ModemDeckDialSuggestion { let contact: ModemDeckContact }
 
 // INSERT_PRODUCT_METHODS
 
@@ -28,10 +29,12 @@ struct ModemDeckContact { let preferredLineId: String? }
     // INSERT_DIRECT_MESSAGE_METHODS
 }
 @MainActor final class NewMessage {
-    struct Draft { var lineID = "" }
+    struct Draft { var typed = "", contact: ModemDeckDialSuggestion?, lineID = "", linePicked = false }
+    enum Field { case recipient, content }
     let controller: Controller
-    var draft = Draft()
+    var draft = Draft(), focus: Field?
     init(_ controller: Controller) { self.controller = controller }
+    func choose(preferring line: String?) { setRecipient(.init(contact: ModemDeckContact(preferredLineId: line))) }
     // INSERT_NEW_MESSAGE_METHODS
 }
 
@@ -149,6 +152,21 @@ struct ModemDeckContact { let preferredLineId: String? }
         let app = App()
         app.dialer.matchedContact = ModemDeckContact(preferredLineId: "B"); app.dialer.chooseLine()
         precondition(app.dialer.selectedLine?.id == "B")
+        app.message.choose(preferring: "B")
+        precondition(app.message.selectedLine?.id == "B" && app.message.focus == .content)
+        app.message.choose(preferring: nil)
+        precondition(app.message.selectedLine?.id == "A", "nobody asked for line B for this one")
+        app.message.choose(preferring: "B"); app.message.setRecipient(nil)
+        precondition(app.message.selectedLine?.id == "A" && app.message.focus == .recipient)
+        app.message.draft.lineID = "B"; app.message.draft.linePicked = true
+        app.message.choose(preferring: "A")
+        precondition(app.message.selectedLine?.id == "B", "picked by hand")
+        for trouble in [App.Line.doesNotAnswer, .unplugged] {
+            let app = App()
+            app.set(["A": .works, "B": trouble])
+            app.message.choose(preferring: "B")
+            precondition(app.message.draft.lineID == "B" && app.message.selectedLine == nil, "it does not go out from another SIM unasked")
+        }
         print("line choice passed")
     }
 }
