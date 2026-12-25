@@ -1018,10 +1018,6 @@ struct ModemDeckCallsView: View {
             }
         }
         .background(Color.mdBackground)
-        .overlay(alignment: .bottom) {
-            ModemDeckInlineError(message: store.errorMessage)
-                .padding(.horizontal, ModemDeckSpacing.md)
-        }
         .task { await store.load() }
         .onChange(of: filteredCalls.map(\.id)) { _, visibleIDs in
             if let selectedRoute, !visibleIDs.contains(where: { .call($0) == selectedRoute }) { navigation?.closeSelection() }
@@ -1069,6 +1065,7 @@ struct ModemDeckCallsView: View {
         .overlay(alignment: .top) {
             if selecting { callBatchBar() }
         }
+        .modemDeckPageNotices(controller, error: store.calls.isEmpty ? "" : store.errorMessage)
     }
 
     @ViewBuilder
@@ -1476,10 +1473,6 @@ struct ModemDeckRecordingsView: View {
             }
         }
         .background(Color.mdBackground)
-        .overlay(alignment: .bottom) {
-            ModemDeckInlineError(message: store.errorMessage)
-                .padding(.horizontal, ModemDeckSpacing.md)
-        }
         .task { await store.load() }
         .onChange(of: filteredRecordings.map(\.id)) { _, visibleIDs in
             guard selecting else { return }
@@ -1537,6 +1530,7 @@ struct ModemDeckRecordingsView: View {
         .overlay(alignment: .top) {
             if selecting { recordingBatchBar() }
         }
+        .modemDeckPageNotices(controller, error: store.recordings.isEmpty ? "" : store.errorMessage)
     }
 
     private func recordingFilters(inToolbar: Bool) -> some View {
@@ -2059,6 +2053,7 @@ struct ModemDeckCallDetailView: View {
             }
             .background(Color.mdBackground)
         }
+        .modemDeckPageNotices(controller)
         .onChange(of: call) { _, value in
             favorite = value.favorite
             isRead = value.read
@@ -2440,6 +2435,7 @@ struct ModemDeckRecordingDetailView: View {
             }
             .background(Color.mdBackground)
         }
+        .modemDeckPageNotices(controller)
         .onChange(of: recording) { favorite = $1.favorite }
         .alert(
             controller.text("删除录音？", "Delete Recording?"),

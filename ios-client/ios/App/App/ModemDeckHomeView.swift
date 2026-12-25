@@ -199,6 +199,7 @@ struct ModemDeckHomeView: View {
             ModemDeckPageHeader(title: controller.text("最近", "Recents"), controller: controller)
             activityList
         }
+        .modemDeckPageNotices(controller)
         .toolbar {
             if controller.session?.role == "admin" {
                 ToolbarItem(placement: .topBarTrailing) {

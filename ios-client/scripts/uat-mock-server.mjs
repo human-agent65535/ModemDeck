@@ -647,6 +647,16 @@ async function fixtureWrite(request, response, pathname) {
       extra.phones[0].canonical_e164 = '+12025550102'
       contacts.push(extra)
     }
+    for (let index = 1; index <= Math.min(200, Number(body.moreContacts) || 0); index++) {
+      const extra = structuredClone(initial.contacts[0])
+      extra.id = `uat-contact-more-${index}`
+      extra.display_name = `更多联系人 ${index}`
+      extra.favorite = false
+      extra.phones[0].id = `uat-phone-more-${index}`
+      extra.phones[0].original_number = `+1 202 555 ${1000 + index}`
+      extra.phones[0].canonical_e164 = `+1202555${1000 + index}`
+      contacts.push(extra)
+    }
   } else if (/^\/api\/v1\/calls\/[^/]+\/recording$/.test(pathname)) {
     fixtureRecordingEnabled = body.enabled === true
     send(response, 200, { state: { call_id: decodeURIComponent(pathname.split('/')[4]), enabled: fixtureRecordingEnabled, status: fixtureRecordingEnabled ? 'recording' : 'off' } })

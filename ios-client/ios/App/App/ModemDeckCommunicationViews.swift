@@ -48,10 +48,6 @@ struct ModemDeckContactsView: View {
             }
         }
         .background(Color.mdBackground)
-        .overlay(alignment: .bottom) {
-            ModemDeckInlineError(message: store.errorMessage)
-                .padding(.horizontal, ModemDeckSpacing.md)
-        }
         .task { await store.load() }
         .onChange(of: filteredContacts.map(\.id)) { _, visibleIDs in
             guard selecting else { return }
@@ -130,6 +126,7 @@ struct ModemDeckContactsView: View {
         .overlay(alignment: .top) {
             if selecting { contactBatchBar() }
         }
+        .modemDeckPageNotices(controller, error: store.contacts.isEmpty ? "" : store.errorMessage)
     }
 
     private func contactListRow(_ contact: ModemDeckContact) -> some View {
@@ -849,6 +846,7 @@ struct ModemDeckContactDetailView: View {
             }
         }
         .background(Color.mdBackground)
+        .modemDeckPageNotices(controller)
         .onChange(of: contact) { displayedContact = $1 }
         .alert(
             controller.text("删除联系人？", "Delete Contact?"),
@@ -1376,6 +1374,7 @@ struct ModemDeckDirectMessageView: View {
                 .padding(.horizontal, ModemDeckSpacing.md)
                 .padding(.vertical, ModemDeckSpacing.md)
             }
+            .modemDeckPageNotices(controller)
             if let line = defaultLine, !modemDeckOneWaySender(number) {
                 HStack(spacing: 6) {
                     Text(controller.text("发送线路", "Sending from"))
@@ -1739,10 +1738,6 @@ struct ModemDeckMessagesView: View {
             }
         }
         .background(Color.mdBackground)
-        .overlay(alignment: .bottom) {
-            ModemDeckInlineError(message: store.errorMessage)
-                .padding(.horizontal, ModemDeckSpacing.md)
-        }
         .task {
             // A cold launch from a contact card asks before this view exists.
             applyRequestedCompose()
@@ -1818,6 +1813,7 @@ struct ModemDeckMessagesView: View {
         .overlay(alignment: .top) {
             if selecting { messageBatchBar() }
         }
+        .modemDeckPageNotices(controller, error: store.threads.isEmpty ? "" : store.errorMessage)
     }
 
     @ViewBuilder
@@ -2337,146 +2333,8 @@ struct ModemDeckConversationView: View {
                     .padding(.top, ModemDeckSpacing.xs)
             }
 
-            if !canPresentMessages {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            if store.hasMore {
-                                Button {
-                                    loadOlder(using: proxy)
-                                } label: {
-                                    if store.loadingOlder {
-                                        ProgressView()
-                                    } else {
-                                        Text(controller.text("载入更早短信", "Load Earlier Messages"))
-                                    }
-                                }
-                                .font(.footnote.weight(.medium))
-                                .foregroundColor(.mdAccent)
-                                .frame(minHeight: ModemDeckLayout.loadEarlierMinHeight)
-                                .disabled(store.loadingOlder)
-                                .padding(.bottom, ModemDeckSpacing.xs)
-                            }
-                            if store.messages.isEmpty {
-                                ModemDeckStateView(
-                                    icon: "message",
-                                    title: controller.text("没有短信", "No Messages"),
-                                    detail: controller.text("发送第一条短信。", "Send the first message.")
-                                )
-                            }
-                            ForEach(Array(store.messages.enumerated()), id: \.element.id) { index, message in
-                                let joinsPrevious = joinsPreviousMessage(at: index)
-                                VStack(spacing: 8) {
-                                    if showsDateDivider(at: index) {
-                                        dateDivider(for: message)
-                                    }
-                                    if message.id == initialUnreadMessageID {
-                                        unreadDivider
-                                    }
-                                    ModemDeckMessageBubble(
-                                        message: message,
-                                        controller: controller,
-                                        timestampReveal: -timestampPan,
-                                        showsDeliveryStatus: message.id == lastOutgoingMessageID ||
-                                            message.deliveryStatus?.lowercased() == "failed",
-                                        joinsPrevious: joinsPrevious,
-                                        joinsNext: joinsPreviousMessage(at: index + 1)
-                                    )
-                                }
-                                // Grouped bubbles sit close; a new speaker or day opens a gap.
-                                .padding(.top, index == 0 ? 0 : (joinsPrevious ? 2 : 10))
-                                .id(message.id)
-                            }
-                            ForEach(store.outbox) { outgoing in
-                                ModemDeckOutgoingBubble(
-                                    outgoing: outgoing,
-                                    controller: controller,
-                                    retry: { Task { _ = await store.retry(outgoing) } },
-                                    edit: {
-                                        store.discard(outgoing)
-                                        if draft.text.isEmpty { draft.text = outgoing.content }
-                                    },
-                                    discard: { store.discard(outgoing) }
-                                )
-                                .padding(.top, 10)
-                                .id("outgoing-\(outgoing.id)")
-                            }
-                            Color.clear
-                                .frame(height: 1)
-                                .id(conversationBottomID)
-                                .onAppear {
-                                    bottomVisible = true
-                                    if initialViewportReady, store.authoritativeLoadCompleted {
-                                        acknowledgeReadIfNeeded()
-                                    }
-                                }
-                                .onDisappear { bottomVisible = false }
-                        }
-                        .padding(14)
-                        // Long lines stay readable on wide screens instead of spanning them.
-                        .frame(maxWidth: ModemDeckLayout.readableContentWidth)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .defaultScrollAnchor(initialUnreadMessageID == nil ? .bottom : .top, for: .initialOffset)
-                    // A lazy stack needs a layout pass to resolve message heights.
-                    // Keep its initial offset correction out of the visible UI.
-                    .opacity(initialViewportReady || store.messages.isEmpty ? 1 : 0)
-                    .accessibilityHidden(!initialViewportReady && !store.messages.isEmpty)
-                    .overlay {
-                        if !initialViewportReady && !store.messages.isEmpty { ProgressView() }
-                    }
-                    .background(Color.mdBackground)
-                    .gesture(ModemDeckTimestampPan(offset: $timestampPan))
-                    .onAppear {
-                        applyInitialPosition(using: proxy)
-                    }
-                    .onChange(of: store.authoritativeLoadCompleted) { _, completed in
-                        guard completed else { return }
-                        applyInitialPosition(using: proxy)
-                        acknowledgeInitialSnapshotIfNeeded()
-                    }
-                    .onChange(of: store.messages.isEmpty) { _, empty in
-                        if !empty { applyInitialPosition(using: proxy) }
-                    }
-                    .onChange(of: scrollToBottomRequest) {
-                        scrollToBottom(using: proxy, animated: true)
-                    }
-                    // The keyboard and a growing composer shrink the viewport; keep the newest
-                    // message pinned above them when the reader was already at the bottom.
-                    .modemDeckKeepsBottomOnResize(composerFocused: composerFocused) {
-                        scrollToBottomRequest += 1
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if hasNewMessagesBelow {
-                            Button {
-                                hasNewMessagesBelow = false
-                                scrollToBottomRequest += 1
-                                acknowledgeReadIfNeeded(through: readThroughMessageID, force: true)
-                            } label: {
-                                Label(
-                                    controller.text("新短信", "New Messages"),
-                                    systemImage: "arrow.down"
-                                )
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(.mdOnAccent)
-                                .padding(.horizontal, ModemDeckSpacing.sm)
-                                .frame(minHeight: 36)
-                                .background(Color.mdAccent)
-                                .clipShape(Capsule())
-                                .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                            }
-                            .buttonStyle(.plain)
-                            .padding(14)
-                        }
-                    }
-                }
-            }
-
-            ModemDeckInlineError(message: store.errorMessage)
-                .padding(.horizontal, ModemDeckSpacing.md)
+            messageList
+                .modemDeckPageNotices(controller, error: loadFailed ? "" : store.errorMessage)
 
             if oneWaySender {
                 ModemDeckOneWaySenderNotice(controller: controller)
@@ -2573,6 +2431,155 @@ struct ModemDeckConversationView: View {
             Button(controller.text("删除", "Delete"), role: .destructive) { deleteThread() }
         } message: {
             Text(controller.text("该对话中的短信将被永久删除。", "Messages in this conversation will be permanently deleted."))
+        }
+    }
+
+    /// Nothing to show because it could not be read, which is not the same as having no messages.
+    private var loadFailed: Bool {
+        store.messages.isEmpty && store.outbox.isEmpty && !store.errorMessage.isEmpty
+    }
+
+    @ViewBuilder private var messageList: some View {
+        if !canPresentMessages {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if loadFailed {
+            ModemDeckLoadErrorState(controller: controller, detail: store.errorMessage) {
+                Task { await store.load() }
+            }
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        if store.hasMore {
+                            Button {
+                                loadOlder(using: proxy)
+                            } label: {
+                                if store.loadingOlder {
+                                    ProgressView()
+                                } else {
+                                    Text(controller.text("载入更早短信", "Load Earlier Messages"))
+                                }
+                            }
+                            .font(.footnote.weight(.medium))
+                            .foregroundColor(.mdAccent)
+                            .frame(minHeight: ModemDeckLayout.loadEarlierMinHeight)
+                            .disabled(store.loadingOlder)
+                            .padding(.bottom, ModemDeckSpacing.xs)
+                        }
+                        if store.messages.isEmpty && store.outbox.isEmpty {
+                            ModemDeckStateView(
+                                icon: "message",
+                                title: controller.text("没有短信", "No Messages"),
+                                detail: controller.text("发送第一条短信。", "Send the first message.")
+                            )
+                        }
+                        ForEach(Array(store.messages.enumerated()), id: \.element.id) { index, message in
+                            let joinsPrevious = joinsPreviousMessage(at: index)
+                            VStack(spacing: 8) {
+                                if showsDateDivider(at: index) {
+                                    dateDivider(for: message)
+                                }
+                                if message.id == initialUnreadMessageID {
+                                    unreadDivider
+                                }
+                                ModemDeckMessageBubble(
+                                    message: message,
+                                    controller: controller,
+                                    timestampReveal: -timestampPan,
+                                    showsDeliveryStatus: message.id == lastOutgoingMessageID ||
+                                        message.deliveryStatus?.lowercased() == "failed",
+                                    joinsPrevious: joinsPrevious,
+                                    joinsNext: joinsPreviousMessage(at: index + 1)
+                                )
+                            }
+                            // Grouped bubbles sit close; a new speaker or day opens a gap.
+                            .padding(.top, index == 0 ? 0 : (joinsPrevious ? 2 : 10))
+                            .id(message.id)
+                        }
+                        ForEach(store.outbox) { outgoing in
+                            ModemDeckOutgoingBubble(
+                                outgoing: outgoing,
+                                controller: controller,
+                                retry: { Task { _ = await store.retry(outgoing) } },
+                                edit: {
+                                    store.discard(outgoing)
+                                    if draft.text.isEmpty { draft.text = outgoing.content }
+                                },
+                                discard: { store.discard(outgoing) }
+                            )
+                            .padding(.top, 10)
+                            .id("outgoing-\(outgoing.id)")
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .id(conversationBottomID)
+                            .onAppear {
+                                bottomVisible = true
+                                if initialViewportReady, store.authoritativeLoadCompleted {
+                                    acknowledgeReadIfNeeded()
+                                }
+                            }
+                            .onDisappear { bottomVisible = false }
+                    }
+                    .padding(14)
+                    // Long lines stay readable on wide screens instead of spanning them.
+                    .frame(maxWidth: ModemDeckLayout.readableContentWidth)
+                    .frame(maxWidth: .infinity)
+                }
+                .defaultScrollAnchor(initialUnreadMessageID == nil ? .bottom : .top, for: .initialOffset)
+                // A lazy stack needs a layout pass to resolve message heights.
+                // Keep its initial offset correction out of the visible UI.
+                .opacity(initialViewportReady || store.messages.isEmpty ? 1 : 0)
+                .accessibilityHidden(!initialViewportReady && !store.messages.isEmpty)
+                .overlay {
+                    if !initialViewportReady && !store.messages.isEmpty { ProgressView() }
+                }
+                .background(Color.mdBackground)
+                .gesture(ModemDeckTimestampPan(offset: $timestampPan))
+                .onAppear {
+                    applyInitialPosition(using: proxy)
+                }
+                .onChange(of: store.authoritativeLoadCompleted) { _, completed in
+                    guard completed else { return }
+                    applyInitialPosition(using: proxy)
+                    acknowledgeInitialSnapshotIfNeeded()
+                }
+                .onChange(of: store.messages.isEmpty) { _, empty in
+                    if !empty { applyInitialPosition(using: proxy) }
+                }
+                .onChange(of: scrollToBottomRequest) {
+                    scrollToBottom(using: proxy, animated: true)
+                }
+                // The keyboard and a growing composer shrink the viewport; keep the newest
+                // message pinned above them when the reader was already at the bottom.
+                .modemDeckKeepsBottomOnResize(composerFocused: composerFocused) {
+                    scrollToBottomRequest += 1
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if hasNewMessagesBelow {
+                        Button {
+                            hasNewMessagesBelow = false
+                            scrollToBottomRequest += 1
+                            acknowledgeReadIfNeeded(through: readThroughMessageID, force: true)
+                        } label: {
+                            Label(
+                                controller.text("新短信", "New Messages"),
+                                systemImage: "arrow.down"
+                            )
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(.mdOnAccent)
+                            .padding(.horizontal, ModemDeckSpacing.sm)
+                            .frame(minHeight: 36)
+                            .background(Color.mdAccent)
+                            .clipShape(Capsule())
+                            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(14)
+                    }
+                }
+            }
         }
     }
 
