@@ -2410,6 +2410,10 @@ final class ModemDeckConversationStore: ObservableObject {
     let thread: ModemDeckMessageThread
     /// The message somebody looked for and opened the conversation at.
     let openedAt: Int64?
+    /// That message is not here yet, and what is cached is another part of the conversation.
+    var lacksFound: Bool {
+        !authoritativeLoadCompleted && openedAt.map { id in !messages.contains { $0.id == id } } ?? false
+    }
     private let api: ModemDeckAPIClient
     private let messagesStore: ModemDeckMessagesStore
     private var reloadRequested = false
@@ -2471,7 +2475,7 @@ final class ModemDeckConversationStore: ObservableObject {
                 api.cacheMessages(messages, lineID: thread.lineId, peer: thread.peer)
                 errorMessage = ""
             } catch {
-                errorMessage = messages.isEmpty ? error.localizedDescription : ""
+                errorMessage = messages.isEmpty || lacksFound ? error.localizedDescription : ""
             }
         } while reloadRequested
     }

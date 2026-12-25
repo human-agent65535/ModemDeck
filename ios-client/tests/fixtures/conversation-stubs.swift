@@ -111,6 +111,19 @@ enum ModemDeckDateText {
   await paged.load()
   check(paged, 13...21, #"["13"] ["20", "18", "16", "14"]"#)
   api.knowsThrough = true
+
+  // The end of the conversation, which is all the phone has, is not what was looked for.
+  api.online = false
+  for message in [Int64(3), 20] {
+   api.cache = [19, 20].map { .init(id: $0, timestamp: "2026-09-05T01:00:00Z", incoming: true) }
+   let offline = open(at: message)
+   await offline.load()
+   precondition(offline.lacksFound == (message == 3) && offline.errorMessage.isEmpty == (message == 20), "\(message): \(offline.errorMessage)")
+   api.online = true
+   await offline.load()
+   precondition(!offline.lacksFound && offline.errorMessage.isEmpty && offline.messages.contains { $0.id == message })
+   api.online = false
+  }
  }
 
  @MainActor static func main() async {

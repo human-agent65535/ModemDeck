@@ -1879,6 +1879,32 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(found.waitForExistence(timeout: 5))
     }
 
+    /// The phone may only have the end of a conversation. If the rest does not come, the page says so instead of showing
+    /// something else than what was looked for.
+    func testFoundMessageThatDoesNotLoadSaysSo() async throws {
+        let app = try await launch(configuration: ["longConversation": 300])
+        section(app, "messages").tap()
+        let conversation = app.buttons["message-uat-line-a:+12025550150"], newest = app.staticTexts["长对话第 300 条"]
+        XCTAssertTrue(conversation.waitForExistence(timeout: 5))
+        conversation.tap()
+        XCTAssertTrue(newest.waitForExistence(timeout: 8))
+        backButton(app).tap()
+        let field = app.searchFields.firstMatch, found = app.buttons["found-1022"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("停水")
+        XCTAssertTrue(found.waitForExistence(timeout: 8))
+        _ = try await fixture("/__uat/connectivity", body: ["online": false])
+        found.tap()
+        XCTAssertTrue(app.staticTexts["暂时无法载入"].waitForExistence(timeout: 20))
+        XCTAssertFalse(newest.exists, "The end of the conversation is not what was looked for")
+        capture("found-not-loaded", app: app)
+        _ = try await fixture("/__uat/connectivity", body: ["online": true])
+        app.buttons.matching(NSPredicate(format: "label == %@", "重试")).allElementsBoundByIndex.last?.tap()
+        let message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "停水，请提前储水")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 20) && message.isHittable)
+    }
+
     /// People come first, then what was written. No answer is not the same as nothing found.
     func testSearchShowsPeopleAndMessagesApart() async throws {
         let app = try await launch()

@@ -2706,9 +2706,10 @@ struct ModemDeckConversationView: View {
         }
     }
 
-    /// Nothing to show because it could not be read, which is not the same as having no messages.
+    /// Nothing to show because it could not be read, which is not the same as having no messages. If somebody looked for a
+    /// message, the end of the conversation is not what they asked for either.
     private var loadFailed: Bool {
-        store.messages.isEmpty && store.outbox.isEmpty && !store.errorMessage.isEmpty
+        !store.errorMessage.isEmpty && (store.lacksFound || store.messages.isEmpty && store.outbox.isEmpty)
     }
 
     @ViewBuilder private var messageList: some View {
