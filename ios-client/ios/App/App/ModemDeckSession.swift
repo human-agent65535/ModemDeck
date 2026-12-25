@@ -2150,6 +2150,12 @@ struct ModemDeckConversationEntry: Identifiable, Equatable {
     var canBeTakenBack: Bool { delivery?.unsettled == true }
     var canBeSentAgain: Bool { canBeTakenBack && !repeated }
 
+    /// Where the links lead, each once: a text may repeat an address.
+    var destinations: [ModemDeckMessageLink] {
+        links.reduce(into: []) { known, link in
+            if !known.contains(where: { $0.url == link.url }) { known.append(link) }
+        }
+    }
     /// The text with its web addresses as links.
     var linkedContent: AttributedString {
         var text = AttributedString(), rest = content[...]

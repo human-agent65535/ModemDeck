@@ -41,6 +41,7 @@ enum ModemDeckDateText { static func timestamp(_ date: Date, fractionalSeconds: 
         // The second address begins with the first, which also stands in the text once more: each is looked for after the one before it.
         let several = entry(#""content": "a.cn/x 和 a.cn/xy，还是 a.cn/x", "links": [{"text": "a.cn/x", "url": "http://a.cn/x", "host": "a.cn"}, {"text": "a.cn/xy", "url": "http://a.cn/xy", "host": "a.cn"}, {"text": "a.cn/x", "url": "http://a.cn/x", "host": "a.cn"}]"#)
         precondition(shown(several) == "[a.cn/x](http://a.cn/x) 和 [a.cn/xy](http://a.cn/xy)，还是 [a.cn/x](http://a.cn/x)", shown(several))
+        precondition(several.destinations.map(\.url) == ["http://a.cn/x", "http://a.cn/xy"], "\(several.destinations)")
 
         let foreign = entry(#""content": "看 https://例子.测试/图", "links": [{"text": "https://例子.测试/图", "url": "https://xn--fsqu00a.xn--0zwm56d/%E5%9B%BE", "host": "xn--fsqu00a.xn--0zwm56d"}]"#)
         precondition(shown(foreign) == "看 [https://例子.测试/图](https://xn--fsqu00a.xn--0zwm56d/%E5%9B%BE)", shown(foreign))

@@ -3326,7 +3326,7 @@ private struct ModemDeckMessageBubble: View {
             status
         ].compactMap { $0 }.joined(separator: ", "))
         .accessibilityActions {
-            ForEach(entry.links, id: \.self) { link in
+            ForEach(entry.destinations, id: \.url) { link in
                 Button(controller.text("打开 \(link.host)", "Open \(link.host)")) { askedLink = link }
             }
             ForEach(actions) { action in Button(action.title, action: action.perform) }
