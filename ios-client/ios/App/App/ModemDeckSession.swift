@@ -1849,8 +1849,8 @@ final class ModemDeckNewMessageDrafts {
         return draft
     }
 
-    /// Wherever the message was sent from in the end, the form does not offer it again.
-    func sent(_ attempt: String) {
+    /// Nothing is left to do about the message, wherever that was done: the form does not offer it again.
+    func settled(_ attempt: String) {
         drafts = drafts.filter { $0.value.attempt != attempt }
     }
 
@@ -1898,7 +1898,7 @@ final class ModemDeckMessagesStore: ObservableObject {
             .map { threads, outbox in threads.ending(with: outbox) }
             .assign(to: &$conversations)
         pendingSends.newestMessageID = { [weak self] in self?.threads.map(\.lastMessageId).max() }
-        pendingSends.onSent = newMessages.sent
+        pendingSends.onSettled = newMessages.settled
     }
 
     func restore(threads: [ModemDeckMessageThread], unread: ModemDeckUnreadSummary) {
@@ -2159,8 +2159,9 @@ final class ModemDeckMessageOutbox: ObservableObject {
     /// offer this app for that contact.
     private let onDelivered: (String) -> Void
     var newestMessageID: () -> Int64? = { nil }
-    /// Called with the attempt of each SMS the server confirms.
-    var onSent: (String) -> Void = { _ in }
+    /// Called with the attempt of each SMS that needs nothing more: the server confirmed it, or the user
+    /// deleted it or took it back to write it again.
+    var onSettled: (String) -> Void = { _ in }
 
     init(api: ModemDeckAPIClient, onDelivered: @escaping (String) -> Void = { _ in }) {
         self.api = api
@@ -2219,10 +2220,7 @@ final class ModemDeckMessageOutbox: ObservableObject {
                     lineID: lineID, to: peer, content: content, requestID: outgoing.requestID
                 )
             }
-            if scope == self.scope {
-                discard(attempt)
-                onSent(attempt)
-            }
+            if scope == self.scope { discard(attempt) }
             onDelivered(peer)
             return message
         } catch {
@@ -2248,6 +2246,12 @@ final class ModemDeckMessageOutbox: ObservableObject {
     }
 
     func discard(_ attempt: String) {
+        remove(attempt)
+        onSettled(attempt)
+    }
+
+    /// For a form that keeps the message itself.
+    func remove(_ attempt: String) {
         messages.removeAll { $0.id == attempt }
         api.cacheOutbox(messages)
     }

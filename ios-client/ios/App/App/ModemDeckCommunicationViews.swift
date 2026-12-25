@@ -1724,7 +1724,7 @@ struct ModemDeckNewMessageView: View {
                 // This form keeps a refused message for correction. One that may have gone
                 // out stays recorded, and shows in its conversation until it is settled.
                 if pendingSends.messages.first(where: { $0.id == attempt })?.delivery == .failed {
-                    pendingSends.discard(attempt)
+                    pendingSends.remove(attempt)
                     refusal = error.localizedDescription
                 }
                 sending = false
