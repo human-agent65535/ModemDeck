@@ -303,7 +303,7 @@ export default {
     enterCredentials: 'Enter your username and password',
     enterSetupCredentials: 'Choose a username and password',
     setupCode: 'Setup code',
-    setupCodeHint: 'The installer printed the path of the file that contains this code.',
+    setupCodeHint: 'To see it, run this in the installation directory on the server:',
     enterSetupCode: 'Enter the setup code',
     setupPasswordTooShort: 'Password must contain at least {count} characters',
     passwordMismatch: 'Passwords do not match',
@@ -313,7 +313,10 @@ export default {
     unreachable: 'Can’t reach the server',
     unreachableHint: 'It may be restarting. This page continues by itself once it is back.',
     invalidCredentials: 'The username or password is incorrect',
-    loginFailed: 'Login failed'
+    loginFailed: 'Login failed',
+    forgotPassword: 'Forgot password?',
+    forgotMember: 'Member: Ask your administrator to set a new one under Settings → Users.',
+    forgotAdministrator: 'Administrator: run this on the server. It sets a new password and shows it. Every device then has to sign in again, and phones have to be paired again.'
   },
   settings: {
     title: 'Settings',

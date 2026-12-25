@@ -303,7 +303,7 @@ export default {
     "enterCredentials": "ユーザー名とパスワードを入力してください",
     "enterSetupCredentials": "ユーザー名とパスワードを選択してください",
     "setupCode": "セットアップコード",
-    "setupCodeHint": "このコードを保存したファイルのパスは、インストーラーの終了時に表示されています。",
+    "setupCodeHint": "サーバーのインストール先ディレクトリで次のコマンドを実行すると表示されます：",
     "enterSetupCode": "セットアップコードを入力してください",
     "setupPasswordTooShort": "パスワードは {count} 文字以上必要です",
     "passwordMismatch": "パスワードが一致しません",
@@ -313,7 +313,10 @@ export default {
     "unreachable": "サーバーに接続できません",
     "unreachableHint": "再起動中の可能性があります。復旧すると自動的に続行します。",
     "invalidCredentials": "ユーザー名またはパスワードが間違っています",
-    "loginFailed": "ログインに失敗しました"
+    "loginFailed": "ログインに失敗しました",
+    "forgotPassword": "パスワードをお忘れですか？",
+    "forgotMember": "一般ユーザー：管理者に「設定 → ユーザー」での再設定を頼んでください。",
+    "forgotAdministrator": "管理者：サーバーで次のコマンドを実行すると、新しいパスワードが設定されて表示されます。その後、すべてのデバイスで再ログインが、電話では再ペアリングが必要です。"
   },
   "settings": {
     "title": "設定",

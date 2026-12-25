@@ -303,7 +303,7 @@ export default {
     "enterCredentials": "Entrez votre nom d'utilisateur et votre mot de passe",
     "enterSetupCredentials": "Choisissez un nom d'utilisateur et un mot de passe",
     "setupCode": "Code de configuration",
-    "setupCodeHint": "Le programme d'installation a affiché le chemin du fichier qui contient ce code.",
+    "setupCodeHint": "Pour l’afficher, exécutez ceci dans le répertoire d’installation sur le serveur :",
     "enterSetupCode": "Saisissez le code de configuration",
     "setupPasswordTooShort": "Le mot de passe doit contenir au moins {count} caractères",
     "passwordMismatch": "Les mots de passe ne correspondent pas",
@@ -313,7 +313,10 @@ export default {
     "unreachable": "Serveur injoignable",
     "unreachableHint": "Il redémarre peut-être. Cette page reprendra d’elle-même à son retour.",
     "invalidCredentials": "Le nom d'utilisateur ou le mot de passe est incorrect",
-    "loginFailed": "La connexion a échoué"
+    "loginFailed": "La connexion a échoué",
+    "forgotPassword": "Mot de passe oublié ?",
+    "forgotMember": "Membre : demandez à l’administrateur d’en définir un nouveau dans Paramètres → Utilisateurs.",
+    "forgotAdministrator": "Administrateur : exécutez ceci sur le serveur. Un nouveau mot de passe est défini et affiché. Tous les appareils devront ensuite se reconnecter et les téléphones être jumelés à nouveau."
   },
   "settings": {
     "title": "Paramètres",

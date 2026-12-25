@@ -303,7 +303,7 @@ export default {
     "enterCredentials": "Geben Sie Ihren Benutzernamen und Ihr Passwort ein",
     "enterSetupCredentials": "Wählen Sie einen Benutzernamen und ein Passwort",
     "setupCode": "Einrichtungscode",
-    "setupCodeHint": "Das Installationsprogramm hat den Pfad der Datei angezeigt, die diesen Code enthält.",
+    "setupCodeHint": "So sehen Sie ihn: Führen Sie dies auf dem Server im Installationsverzeichnis aus:",
     "enterSetupCode": "Geben Sie den Einrichtungscode ein",
     "setupPasswordTooShort": "Das Passwort muss mindestens {count} Zeichen enthalten",
     "passwordMismatch": "Passwörter stimmen nicht überein",
@@ -313,7 +313,10 @@ export default {
     "unreachable": "Server nicht erreichbar",
     "unreachableHint": "Er startet vielleicht gerade neu. Danach geht es hier von selbst weiter.",
     "invalidCredentials": "Der Benutzername oder das Passwort ist falsch",
-    "loginFailed": "Die Anmeldung ist fehlgeschlagen"
+    "loginFailed": "Die Anmeldung ist fehlgeschlagen",
+    "forgotPassword": "Passwort vergessen?",
+    "forgotMember": "Mitglied: Bitten Sie den Administrator, unter Einstellungen → Benutzer ein neues zu setzen.",
+    "forgotAdministrator": "Administrator: Führen Sie dies auf dem Server aus. Es setzt ein neues Passwort und zeigt es an. Danach müssen sich alle Geräte neu anmelden und Telefone neu gekoppelt werden."
   },
   "settings": {
     "title": "Einstellungen",

@@ -303,7 +303,7 @@ export default {
     enterCredentials: '請輸入使用者名稱和密碼',
     enterSetupCredentials: '請設定使用者名稱和密碼',
     setupCode: '設定碼',
-    setupCodeHint: '安裝程式結束時顯示了儲存設定碼的檔案路徑。',
+    setupCodeHint: '在伺服器上，到安裝目錄裡執行這條命令就能看到：',
     enterSetupCode: '請輸入設定碼',
     setupPasswordTooShort: '密碼至少需要 {count} 個字元',
     passwordMismatch: '兩次輸入的密碼不一致',
@@ -313,7 +313,10 @@ export default {
     unreachable: '連不上伺服器',
     unreachableHint: '它可能正在重新啟動。恢復後，這裡會自動繼續。',
     invalidCredentials: '使用者名稱或密碼不正確',
-    loginFailed: '登入失敗'
+    loginFailed: '登入失敗',
+    forgotPassword: '忘記密碼？',
+    forgotMember: '一般使用者：請管理員在“設定 → 使用者”裡給你重設。',
+    forgotAdministrator: '管理員：在伺服器上執行下面這條命令，它會換一個新密碼並顯示出來。之後所有裝置都要重新登入，手機要重新配對。'
   },
   settings: {
     title: '設定',

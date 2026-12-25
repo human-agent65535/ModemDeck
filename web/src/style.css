@@ -415,6 +415,7 @@ strong {
   min-height: 480px;
   place-items: center;
   padding: 40px 24px;
+  overflow-y: auto;
   background: var(--background);
 }
 

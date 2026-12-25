@@ -121,9 +121,13 @@ async function submit(): Promise<void> {
             spellcheck="false"
             aria-describedby="login-setup-code-hint"
             :aria-invalid="Boolean(visibleError)"
+            autofocus
             :disabled="submitting"
           />
-          <small id="login-setup-code-hint">{{ t('auth.setupCodeHint') }}</small>
+          <small id="login-setup-code-hint">
+            {{ t('auth.setupCodeHint') }}
+            <code>sudo cat secrets/setup-code</code>
+          </small>
         </label>
 
         <label class="field">
@@ -137,7 +141,7 @@ async function submit(): Promise<void> {
             spellcheck="false"
             :aria-invalid="Boolean(visibleError)"
             :aria-describedby="visibleError ? 'login-error' : undefined"
-            autofocus
+            :autofocus="!isSetupCodeRequired"
             :disabled="submitting"
           />
         </label>
@@ -200,6 +204,13 @@ async function submit(): Promise<void> {
           }}
         </button>
       </form>
+
+      <details v-if="!isSetup" class="login-forgot">
+        <summary>{{ t('auth.forgotPassword') }}</summary>
+        <p>{{ t('auth.forgotMember') }}</p>
+        <p>{{ t('auth.forgotAdministrator') }}</p>
+        <code>sudo docker exec modemdeck-api modemdeck reset-admin-password</code>
+      </details>
     </section>
   </main>
 </template>
@@ -212,6 +223,36 @@ async function submit(): Promise<void> {
 
 .login-password input {
   padding-right: 46px;
+}
+
+.login-panel code {
+  display: block;
+  margin-top: var(--space-1);
+  padding: 6px var(--space-2);
+  color: var(--text);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+  user-select: all;
+  background: var(--surface-sunken);
+  border-radius: var(--radius-xs);
+}
+
+.login-forgot {
+  margin-top: var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.login-forgot summary {
+  width: fit-content;
+  margin-inline: auto;
+  padding: var(--space-1);
+  cursor: pointer;
+}
+
+.login-forgot p {
+  margin-top: var(--space-2);
 }
 
 .login-password .icon-button {

@@ -303,7 +303,7 @@ export default {
     "enterCredentials": "Ingrese su nombre de usuario y contraseña",
     "enterSetupCredentials": "Elija un nombre de usuario y contraseña",
     "setupCode": "Código de configuración",
-    "setupCodeHint": "El instalador mostró la ruta del archivo que contiene este código.",
+    "setupCodeHint": "Para verlo, ejecuta esto en el directorio de instalación del servidor:",
     "enterSetupCode": "Introduzca el código de configuración",
     "setupPasswordTooShort": "La contraseña debe contener al menos {count} caracteres",
     "passwordMismatch": "Las contraseñas no coinciden",
@@ -313,7 +313,10 @@ export default {
     "unreachable": "No se puede conectar con el servidor",
     "unreachableHint": "Puede que se esté reiniciando. Esta página continuará sola cuando vuelva.",
     "invalidCredentials": "El nombre de usuario o contraseña es incorrecto",
-    "loginFailed": "Error al iniciar sesión"
+    "loginFailed": "Error al iniciar sesión",
+    "forgotPassword": "¿Has olvidado la contraseña?",
+    "forgotMember": "Miembro: pide al administrador que ponga una nueva en Configuración → Usuarios.",
+    "forgotAdministrator": "Administrador: ejecuta esto en el servidor. Pone una contraseña nueva y la muestra. Después hay que volver a iniciar sesión en todos los dispositivos y vincular de nuevo los teléfonos."
   },
   "settings": {
     "title": "Configuración",

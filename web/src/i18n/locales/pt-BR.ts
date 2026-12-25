@@ -303,7 +303,7 @@ export default {
     "enterCredentials": "Digite seu nome de usuário e senha",
     "enterSetupCredentials": "Escolha um nome de usuário e senha",
     "setupCode": "Código de configuração",
-    "setupCodeHint": "O instalador mostrou o caminho do arquivo que contém este código.",
+    "setupCodeHint": "Para vê-lo, execute isto no diretório de instalação do servidor:",
     "enterSetupCode": "Digite o código de configuração",
     "setupPasswordTooShort": "A senha deve conter pelo menos {count} caracteres",
     "passwordMismatch": "As senhas não coincidem",
@@ -313,7 +313,10 @@ export default {
     "unreachable": "Não foi possível conectar ao servidor",
     "unreachableHint": "Ele pode estar reiniciando. Esta página continua sozinha quando ele voltar.",
     "invalidCredentials": "O nome de usuário ou senha está incorreto",
-    "loginFailed": "Falha no login"
+    "loginFailed": "Falha no login",
+    "forgotPassword": "Esqueceu a senha?",
+    "forgotMember": "Membro: peça ao administrador para definir uma nova em Configurações → Usuários.",
+    "forgotAdministrator": "Administrador: execute isto no servidor. Uma nova senha é definida e mostrada. Depois, todos os dispositivos precisam entrar de novo e os telefones precisam ser pareados de novo."
   },
   "settings": {
     "title": "Configurações",

@@ -303,7 +303,7 @@ export default {
     enterCredentials: '请输入用户名和密码',
     enterSetupCredentials: '请设置用户名和密码',
     setupCode: '设置码',
-    setupCodeHint: '安装程序结束时显示了保存设置码的文件路径。',
+    setupCodeHint: '在服务器上，到安装目录里运行这条命令就能看到：',
     enterSetupCode: '请输入设置码',
     setupPasswordTooShort: '密码至少需要 {count} 个字符',
     passwordMismatch: '两次输入的密码不一致',
@@ -313,7 +313,10 @@ export default {
     unreachable: '连不上服务器',
     unreachableHint: '它可能正在重启。恢复后，这里会自动继续。',
     invalidCredentials: '用户名或密码不正确',
-    loginFailed: '登录失败'
+    loginFailed: '登录失败',
+    forgotPassword: '忘记密码？',
+    forgotMember: '普通用户：请管理员在“设置 → 用户”里给你重设。',
+    forgotAdministrator: '管理员：在服务器上运行下面这条命令，它会换一个新密码并显示出来。之后所有设备都要重新登录，手机要重新配对。'
   },
   settings: {
     title: '设置',

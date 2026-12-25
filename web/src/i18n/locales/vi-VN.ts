@@ -303,7 +303,7 @@ export default {
     "enterCredentials": "Nhập tên người dùng và mật khẩu của bạn",
     "enterSetupCredentials": "Chọn tên người dùng và mật khẩu",
     "setupCode": "Mã thiết lập",
-    "setupCodeHint": "Trình cài đặt đã hiển thị đường dẫn của tệp chứa mã này.",
+    "setupCodeHint": "Để xem mã, chạy lệnh này trong thư mục cài đặt trên máy chủ:",
     "enterSetupCode": "Nhập mã thiết lập",
     "setupPasswordTooShort": "Mật khẩu phải có ít nhất {count} ký tự",
     "passwordMismatch": "Mật khẩu không khớp",
@@ -313,7 +313,10 @@ export default {
     "unreachable": "Không kết nối được với máy chủ",
     "unreachableHint": "Máy chủ có thể đang khởi động lại. Trang này sẽ tự tiếp tục khi kết nối trở lại.",
     "invalidCredentials": "Tên người dùng hoặc mật khẩu không chính xác",
-    "loginFailed": "Đăng nhập không thành công"
+    "loginFailed": "Đăng nhập không thành công",
+    "forgotPassword": "Quên mật khẩu?",
+    "forgotMember": "Thành viên: hãy nhờ quản trị viên đặt lại trong Cài đặt → Người dùng.",
+    "forgotAdministrator": "Quản trị viên: chạy lệnh này trên máy chủ. Lệnh đặt mật khẩu mới và hiển thị nó. Sau đó mọi thiết bị phải đăng nhập lại và điện thoại phải ghép nối lại."
   },
   "settings": {
     "title": "Cài đặt",
