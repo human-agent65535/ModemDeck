@@ -110,6 +110,33 @@ test('hidden pages revalidate only missed durable work on foreground resume', as
   assert.equal(visibility.listener(), undefined)
 })
 
+test('whoever asks for a refresh waits for theirs, not for all that are asked for meanwhile', async () => {
+  const passes = []
+  const over = []
+  const turn = () => new Promise(resolve => setImmediate(resolve))
+  const scope = effectScope()
+  const durable = scope.run(() => useDurablePageRefresh(
+    () => new Promise(resolve => passes.push(resolve)), { documentTarget: visibilityFixture().target }
+  ))
+  const ask = name => { void durable.request().then(() => over.push(name)) }
+  ask('first'); ask('second'); ask('third')
+  await turn()
+  assert.equal(passes.length, 1, 'one at a time')
+  passes[0]()
+  await turn()
+  assert.deepEqual(over, ['first'])
+  assert.equal(passes.length, 2, 'what was asked for meanwhile shares the next one')
+  ask('fourth')
+  passes[1]()
+  await turn()
+  assert.deepEqual(over, ['first', 'second', 'third'])
+  passes[2]()
+  await turn()
+  assert.deepEqual(over, ['first', 'second', 'third', 'fourth'])
+  assert.equal(passes.length, 3)
+  scope.stop()
+})
+
 test('each durable page declares only its persisted list dependencies', async () => {
   const sources = Object.fromEntries(
     await Promise.all(

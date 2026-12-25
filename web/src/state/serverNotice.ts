@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, shallowReactive, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { setUnansweredHandler } from '../api/client'
 import { translate } from '../i18n'
 import { reconnectRuntimeEvents, runtimeEventState } from './runtimeEvents'
@@ -7,20 +7,17 @@ import { bootstrapResource, devicesResource, refreshBootstrap, refreshDevices } 
 const ASK_AGAIN_MS = 3_000
 
 /** Asks for what the open page keeps up to date by itself. */
-export const refreshes = new Set<() => unknown>([
-  // No part of a page says that these are missing.
-  () => devicesResource.status === 'error' && refreshDevices()
-])
+export const refreshes = new Set<() => unknown>()
 /** Asks for what the open page says could not be loaded. */
-export const failures = shallowReactive(new Set<() => unknown>())
+const failures = new Set<() => unknown>()
 
-const unanswered = ref(false)
+/** How many of them there are for want of an answer. */
+const missing = ref(0)
 const problem = computed(() => {
   if (!bootstrapResource.data) return bootstrapResource.error
-  // One thing alone says so in its place, unless the stream of events broke as well.
+  // One alone says so in its place, unless the stream of events broke as well.
   const { connected, disconnected, streamRevision } = runtimeEventState
-  const alone = streamRevision && !connected ? 0 : 1
-  return disconnected || (unanswered.value && failures.size > alone)
+  return disconnected || missing.value > (streamRevision && !connected ? 0 : 1)
     ? translate('shell.disconnected')
     : ''
 })
@@ -28,27 +25,48 @@ const problem = computed(() => {
 export const serverNotice = ref('')
 
 let nextRound: ReturnType<typeof setTimeout> | undefined
+let unanswered = false
+
+export function addFailure(ask: () => unknown): void {
+  failures.add(ask)
+  // Others may just be asked for again. Only the end of a round tells that they are there.
+  if (unanswered) missing.value = Math.max(missing.value, failures.size)
+}
+
+export function removeFailure(ask: () => unknown): void {
+  failures.delete(ask)
+}
 
 function askSoon(): void {
   clearTimeout(nextRound)
   nextRound = setTimeout(askAgain, ASK_AGAIN_MS)
 }
 
-/** Whatever is missing comes with the server: a round that gets no answer is followed by another one. */
+/** A round asks for all that the page shows. One that gets no answer is followed by another one. */
 async function askAgain(): Promise<void> {
   clearTimeout(nextRound)
   nextRound = undefined
-  unanswered.value = false
+  unanswered = false
   if (bootstrapResource.status === 'error') {
+    // Its arrival changes the problem, which starts the round for everything else.
+    missing.value = 0
     if (!(await refreshBootstrap())) askSoon()
     return
   }
-  for (const refresh of [...refreshes]) {
-    await refresh()
-    if (unanswered.value) break
+  // One request is enough to find out that the server is still gone.
+  const [first, ...others] = refreshes
+  await first?.()
+  if (!unanswered) {
+    // No part of a page says that the devices are missing.
+    const devices = devicesResource.status === 'error' && refreshDevices()
+    await Promise.all([devices, ...others.map(refresh => refresh())])
+    await nextTick()
+    failures.forEach(ask => ask())
+  } else if (first && refreshes.delete(first)) {
+    // Perhaps only this one fails: another one is the first next time.
+    refreshes.add(first)
   }
-  await nextTick()
-  if (!unanswered.value) failures.forEach(ask => ask())
+  missing.value = unanswered ? failures.size : 0
   serverNotice.value = problem.value
 }
 
@@ -58,13 +76,13 @@ export function retryServer(): Promise<void> {
 }
 
 setUnansweredHandler(() => {
-  unanswered.value = true
+  unanswered = true
   askSoon()
 })
 watch(problem, text => {
-  if (text) serverNotice.value = text
   // What has only just failed may not be on the page yet to be asked for.
   const later = text || nextRound
-  if (!text) void askAgain()
+  if (serverNotice.value && (bootstrapResource.data || !text)) void askAgain()
+  if (text) serverNotice.value = text
   if (later) askSoon()
 })

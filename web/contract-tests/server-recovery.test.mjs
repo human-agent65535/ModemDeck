@@ -28,11 +28,11 @@ async function open(t, path, pages, { missing, streamOpen = true, fail = noAnswe
     status: 'up_to_date', current_version: 'v1.9.3', latest_version: 'v1.9.3', checked_at: '2026-12-25T00:00:00Z',
     apply_available: false, hardware_confirmation_required: false
   })
-  const state = { missing: new Set(missing), asked: [], slow: undefined }
+  const state = { missing: new Set(missing), asked: [], slow: undefined, fail }
   const server = Object.fromEntries(all.map(name => [name, async (...args) => {
     state.asked.push(name)
-    if (name !== 'getBootstrap') await state.slow
-    return state.missing.has(name) ? fail() : demo[name](...args)
+    await state.slow?.(name)
+    return state.missing.has(name) ? state.fail() : demo[name](...args)
   }]))
   const shell = await mountShell(t, path, { streamOpen, ...server }, pages)
   await settle()
@@ -87,14 +87,43 @@ test('the shell says so until the page has caught up: no failure shows in betwee
   const page = await openHome(t, { missing: all })
   page.back()
   let answer
-  page.state.slow = new Promise(resolve => { answer = resolve })
+  const slowly = new Promise(resolve => { answer = resolve })
+  page.state.slow = name => ['getBootstrap', 'listContactIndex'].includes(name) ? undefined : slowly
+  page.state.asked.length = 0
   await page.seconds(3)
   assert.equal(page.shell.notice, `${unreachable} Retry`)
   assert.deepEqual(page.failures(), [])
+  for (const name of ['getUnreadSummary', 'listCalls', 'listThreads', 'listContacts', 'listDevices']) {
+    assert.ok(page.state.asked.includes(name), `${name} does not wait for the others`)
+  }
   answer()
   await page.seconds(0)
   assert.equal(page.shell.notice, undefined)
   assert.deepEqual(page.failures(), [])
+  assert.equal(page.rows(), 1)
+})
+
+test('the shell stops saying so also while things keep changing on the server', async t => {
+  const page = await openHome(t, { missing: all })
+  page.back()
+  let revision = 100
+  page.state.slow = async () => {
+    await new Promise(resolve => setImmediate(resolve))
+    revision += 1
+    page.shell.stream().onState({ epoch: 'busy', revision, data_revision: revision, observed_at: '2026-12-25T00:00:00Z' })
+  }
+  await page.seconds(3)
+  assert.equal(page.shell.notice, undefined)
+  assert.equal(page.rows(), 1)
+})
+
+test('one thing that stays without an answer does not keep the others away', async t => {
+  const page = await openHome(t, { missing: all })
+  page.state.missing = new Set(['listContactIndex'])
+  await page.seconds(3)
+  await page.seconds(3)
+  assert.equal(page.shell.notice, undefined)
+  assert.ok(page.cards().every(card => /^\d/.test(card)), page.cards().join())
   assert.equal(page.rows(), 1)
 })
 
@@ -111,16 +140,61 @@ test('several parts without an answer are one failure of the server, said at the
   assert.equal(page.rows(), 1)
 })
 
-for (const [what, missing] of [['altogether', all], ['behind its first answer', all.slice(1)]]) {
-  test(`a server that is gone ${what} is asked for one thing at a time`, async t => {
-    const page = await openHome(t, { missing, streamOpen: false })
-    for (let round = 0; round < 3; round += 1) {
-      page.state.asked.length = 0
-      await page.seconds(3)
-      assert.equal(page.state.asked.length, 1)
+test('parts that the server answers with a failure of its own say so in their place', async t => {
+  const page = await openHome(t, { missing: ['listCalls', 'listThreads', 'listContacts', 'getNetworkStatus'] })
+  assert.equal(page.shell.notice, `${disconnected} Retry`)
+  page.state.fail = async () => { throw new ApiError('database is locked', 500, 'internal_error') }
+  await page.seconds(3)
+  assert.equal(page.shell.notice, undefined)
+  assert.equal(page.failures().length, 3, 'activity, contacts and traffic')
+  assert.ok(page.failures().every(text => /ran into a problem/.test(text)), page.failures().join())
+  page.state.asked.length = 0
+  await page.seconds(10)
+  assert.deepEqual(page.state.asked, [], 'and are not asked for again and again')
+})
+
+test('several parts that stay without an answer are asked for every few seconds, and the shell says so steadily', async t => {
+  const missing = ['listCalls', 'listThreads', 'listContacts', 'getNetworkStatus']
+  const page = await openHome(t, { missing })
+  // Every answer takes a while.
+  page.state.slow = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)))
+  page.state.asked.length = 0
+  const said = new Set()
+  for (let round = 0; round < 4; round += 1) {
+    t.mock.timers.tick(3_000)
+    for (let turn = 0; turn < 60; turn += 1) {
+      await new Promise(resolve => setImmediate(resolve))
+      said.add(page.shell.notice)
     }
-  })
-}
+  }
+  assert.deepEqual([...said], [`${disconnected} Retry`])
+  for (const name of missing) {
+    const times = page.state.asked.filter(item => item === name).length
+    assert.ok(times >= 4 && times <= 8, `${name}: ${times} times in four rounds`)
+  }
+})
+
+test('a server that is gone is asked for one thing at a time', async t => {
+  const page = await openHome(t, { missing: all, streamOpen: false })
+  for (let round = 0; round < 3; round += 1) {
+    page.state.asked.length = 0
+    await page.seconds(3)
+    assert.deepEqual(page.state.asked, ['getBootstrap'])
+  }
+})
+
+test('a server that went after its first answer is asked for one thing at a time, in turn', async t => {
+  const page = await openHome(t, { missing: all.slice(1), streamOpen: false })
+  const rounds = []
+  for (let round = 0; round < 3; round += 1) {
+    page.state.asked.length = 0
+    await page.seconds(3)
+    rounds.push([...page.state.asked])
+  }
+  assert.deepEqual(rounds, [
+    ['listContactIndex'], ['getUnreadSummary'], ['listCalls', 'listThreads', 'listContacts', 'listRecordings']
+  ])
+})
 
 test('a single number without an answer comes by itself', async t => {
   const page = await openHome(t, { missing: ['getUnreadSummary'] })

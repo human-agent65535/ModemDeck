@@ -22,8 +22,9 @@ export function useDurablePageRefresh(
   options: DurablePageRefreshOptions = {}
 ): { request: () => Promise<void> } {
   let stopped = false
-  let pending = false
-  let operation: Promise<void> | undefined
+  let missed = false
+  let current: Promise<void> | undefined
+  let next: Promise<void> | undefined
   const documentTarget =
     options.documentTarget ||
     (typeof document === 'undefined' ? undefined : document)
@@ -32,26 +33,27 @@ export function useDurablePageRefresh(
     options.enabled?.() !== false &&
     (options.whileHidden || !documentTarget || documentTarget.visibilityState === 'visible')
 
+  const run = async (): Promise<void> => {
+    try {
+      await refresh()
+    } catch {
+      // Resource owners expose their own error state. A later watermark,
+      // foreground resume or answer of the server is the retry signal.
+    }
+    current = undefined
+  }
+
+  /** Is over with the first refresh that began after it was asked for. */
   const request = (): Promise<void> => {
     if (stopped) return Promise.resolve()
-    pending = true
-    if (!active()) return Promise.resolve()
-    if (!operation) {
-      operation = (async () => {
-        while (!stopped && pending) {
-          pending = false
-          try {
-            await refresh()
-          } catch {
-            // Resource owners expose their own error state. A later watermark,
-            // foreground resume or answer of the server is the retry signal.
-          }
-        }
-      })().finally(() => {
-        operation = undefined
-      })
-    }
-    return operation
+    missed = !active()
+    if (missed) return Promise.resolve()
+    if (!current) return (current = run())
+    next ??= current.then(() => {
+      next = undefined
+      return request()
+    })
+    return next
   }
 
   const stop = watch(
@@ -66,7 +68,7 @@ export function useDurablePageRefresh(
   )
 
   const resumeVisiblePage = () => {
-    if (documentTarget?.visibilityState === 'visible' && (pending || options.refreshOnForeground)) {
+    if (documentTarget?.visibilityState === 'visible' && (missed || options.refreshOnForeground)) {
       void request()
     }
   }
@@ -76,7 +78,6 @@ export function useDurablePageRefresh(
   const dispose = () => {
     refreshes.delete(request)
     stopped = true
-    pending = false
     stop()
     documentTarget?.removeEventListener('visibilitychange', resumeVisiblePage)
   }
