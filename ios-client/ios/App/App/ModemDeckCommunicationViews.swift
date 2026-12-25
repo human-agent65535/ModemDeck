@@ -285,23 +285,20 @@ struct ModemDeckContactRow: View {
                 avatarSource: contact.avatar,
                 size: ModemDeckLayout.listAvatarSize
             )
-            VStack(alignment: .leading, spacing: 4) {
-                ModemDeckRowTitleLine {
-                    Text(contact.displayName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.mdText)
-                } trailing: {
-                    EmptyView()
-                }
+            ModemDeckRowText {
+                Text(contact.displayName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.mdText)
+            } detail: {
                 Text(contact.primaryPhone?.displayNumber ?? "")
                     .font(.footnote)
                     .foregroundColor(.mdMuted)
-                    .lineLimit(1)
             }
             Spacer()
             if contact.favorite {
                 Image(systemName: "star.fill")
-                    .font(.system(size: 15))
+                    .font(.subheadline)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundColor(.mdFavorite)
             }
         }
@@ -2168,8 +2165,10 @@ struct ModemDeckMessageThreadRow: View {
     var contextActions: [ModemDeckContextAction] = []
     @Environment(\.modemDeckRowsShowTimeOnly) private var rowsShowTimeOnly
 
+    /// Named only when there is a choice.
     private var line: ModemDeckLine? {
-        controller.bootstrap?.catalogLine(id: thread.lineId)
+        guard let bootstrap = controller.bootstrap, bootstrap.lineCatalog.count > 1 else { return nil }
+        return bootstrap.catalogLine(id: thread.lineId)
     }
 
     private var displayName: String {
@@ -2194,42 +2193,25 @@ struct ModemDeckMessageThreadRow: View {
                 contactBound: contactBound,
                 size: ModemDeckLayout.listAvatarSize
             )
-            VStack(alignment: .leading, spacing: 4) {
-                ModemDeckRowTitleLine {
-                    Text(displayName)
-                        .font(.subheadline.weight(unread ? .semibold : .regular))
-                        .foregroundColor(.mdText)
-                } trailing: {
-                    Text(rowsShowTimeOnly
-                        ? controller.timeOfDayText(thread.lastTimestamp)
-                        : controller.compactDateText(thread.lastTimestamp))
-                        .font(.caption)
-                        .foregroundColor(.mdFaint)
-                        .monospacedDigit()
+            ModemDeckRowText(
+                time: Text(rowsShowTimeOnly
+                    ? controller.timeOfDayText(thread.lastTimestamp)
+                    : controller.compactDateText(thread.lastTimestamp)).monospacedDigit(),
+                line: line, favorite: thread.favorite
+            ) {
+                Text(displayName)
+                    .font(.subheadline.weight(unread ? .semibold : .regular))
+                    .foregroundColor(.mdText)
+            } detail: {
+                if let delivery = thread.lastDelivery, delivery.unsettled || delivery == .sending {
+                    Text(controller.deliveryText(delivery))
+                        .font(.footnote.weight(delivery.unsettled ? .medium : .regular))
+                        .foregroundColor(delivery.unsettled ? .mdDanger : .mdFaint)
+                        .fixedSize()
                 }
-                HStack(spacing: 7) {
-                    if let line, (controller.bootstrap?.lineCatalog.count ?? 0) > 1 {
-                        ModemDeckLineTag(line: line, compact: true)
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(.mdMuted)
-                    }
-                    if let delivery = thread.lastDelivery, delivery.unsettled || delivery == .sending {
-                        Text(controller.deliveryText(delivery))
-                            .font(.footnote.weight(delivery.unsettled ? .medium : .regular))
-                            .foregroundColor(delivery.unsettled ? .mdDanger : .mdFaint)
-                            .fixedSize()
-                    }
-                    Text(controller.messageText(thread.lastContent))
-                        .font(.footnote.weight(unread ? .medium : .regular))
-                        .foregroundColor(.mdMuted)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    if thread.favorite {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(.mdFavorite)
-                    }
-                }
+                Text(controller.messageText(thread.lastContent))
+                    .font(.footnote.weight(unread ? .medium : .regular))
+                    .foregroundColor(.mdMuted)
             }
         }
         .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)

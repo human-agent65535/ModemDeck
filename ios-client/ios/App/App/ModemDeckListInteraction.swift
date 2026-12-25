@@ -157,6 +157,7 @@ struct ModemDeckContextAction: Identifiable {
 struct ModemDeckListRow<Content: View>: View {
     @ObservedObject var controller: ModemDeckSessionController
     @Environment(\.modemDeckSwipeResetRevision) private var swipeResetRevision
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var selecting = false
     var selected = false
     var enabled = true
@@ -208,6 +209,8 @@ struct ModemDeckListRow<Content: View>: View {
                             .padding(.leading, ModemDeckLayout.listHorizontalPadding)
                     }
                     content(menuActions)
+                        // At these sizes the text is higher than the row's usual height and would touch the next row.
+                        .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? ModemDeckSpacing.sm : 0)
                         .environment(\.modemDeckAllowsContextMenu, beginSelection == nil && !selecting)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

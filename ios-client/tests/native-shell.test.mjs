@@ -1021,7 +1021,6 @@ test('native layouts adapt to the space and text size instead of clipping', asyn
 
   // Accessibility sizes rearrange instead of truncating.
   assert.match(app, /if dynamicTypeSize\.isAccessibilitySize \{\s*accessibilityMenu/)
-  assert.match(app, /struct ModemDeckRowTitleLine/)
   assert.match(app, /static let headerGlyphMaximumSize = DynamicTypeSize\.xxxLarge/)
   assert.match(home, /AnyLayout\(VStackLayout\(spacing: 8\)\)/)
 

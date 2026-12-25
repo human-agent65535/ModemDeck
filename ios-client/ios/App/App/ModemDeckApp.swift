@@ -1551,7 +1551,6 @@ struct ModemDeckHomeLineGrid: View {
                 .clipShape(RoundedRectangle.modemDeck(ModemDeckRadius.large))
             }
         }
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 
@@ -1595,6 +1594,7 @@ private struct ModemDeckLineIncomingPolicyMenu: View {
             } label: {
                 Image(systemName: doNotDisturb ? "moon.fill" : "phone")
                     .font(.subheadline.weight(.semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundColor(doNotDisturb ? .mdWarning : .mdMuted)
                     .frame(width: ModemDeckLayout.controlHitSize, height: ModemDeckLayout.controlHitSize)
                     .contentShape(Rectangle())
@@ -1648,39 +1648,33 @@ private struct ModemDeckLineIncomingPolicyMenu: View {
 private struct ModemDeckHomeLineCard: View {
     @ObservedObject var controller: ModemDeckSessionController
     let line: ModemDeckLine
-
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "simcard.fill")
                 .font(.subheadline.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundColor(line.tint)
                 .frame(width: ModemDeckLayout.iconTileSize, height: ModemDeckLayout.iconTileSize)
                 .background(line.palette.soft)
                 .clipShape(RoundedRectangle.modemDeck(ModemDeckRadius.small))
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Text(line.displayName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.mdText)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    Circle()
-                        .fill(controller.isOnline && isOnline ? Color.mdAccent : Color.mdFaint)
-                        .frame(width: ModemDeckLayout.onlineDotSize, height: ModemDeckLayout.onlineDotSize)
-                    Text(statusText)
-                        .font(.caption2)
-                        .foregroundColor(controller.isOnline && isOnline ? .mdAccentStrong : .mdMuted)
-                        .fixedSize()
-                }
-                if !detailText.isEmpty {
-                    Text(detailText)
-                        .font(.caption)
-                        .foregroundColor(.mdMuted)
-                        .lineLimit(1)
+                if dynamicTypeSize.isAccessibilitySize {
+                    name
+                    status
+                    detail
+                } else {
+                    HStack(spacing: 5) {
+                        name.lineLimit(1)
+                        Spacer(minLength: 2)
+                        status
+                    }
+                    detail.lineLimit(1)
                 }
             }
+            .padding(.vertical, ModemDeckSpacing.sm)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
@@ -1692,6 +1686,32 @@ private struct ModemDeckHomeLineCard: View {
             .init(label: controller.text("复制号码", "Copy Number"), value: line.phoneNumber),
             .init(label: controller.text("复制线路名称", "Copy Line Name"), value: line.displayName)
         ])
+    }
+
+    private var name: some View {
+        Text(line.displayName)
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(.mdText)
+    }
+
+    private var status: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(controller.isOnline && isOnline ? Color.mdAccent : Color.mdFaint)
+                .frame(width: ModemDeckLayout.onlineDotSize, height: ModemDeckLayout.onlineDotSize)
+            Text(statusText)
+                .font(.caption2)
+                .foregroundColor(controller.isOnline && isOnline ? .mdAccentStrong : .mdMuted)
+                .fixedSize()
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        if !detailText.isEmpty {
+            Text(detailText)
+                .font(.caption)
+                .foregroundColor(.mdMuted)
+        }
     }
 
     private var isOnline: Bool { line.registered }
@@ -1788,26 +1808,72 @@ struct ModemDeckSettingsButton: View {
 }
 
 
-/// A list row's title and date share a line; at accessibility sizes the title wraps and the
-/// date moves below it instead of truncating the name to a few characters.
-struct ModemDeckRowTitleLine<Title: View, Trailing: View>: View {
+/// What a list row says, the same on every page: who and when, and below it the line it came over and what it was.
+/// At accessibility sizes a few characters fill a line, so who and what it was wrap instead of being cut off.
+struct ModemDeckRowText<Title: View, Detail: View>: View {
+    var time: Text?
+    var line: ModemDeckLine?
+    var recorded = false
+    var favorite = false
     @ViewBuilder var title: Title
-    @ViewBuilder var trailing: Trailing
+    @ViewBuilder var detail: Detail
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
+            if dynamicTypeSize.isAccessibilitySize {
                 title.lineLimit(3)
-                trailing
-            }
-        } else {
-            HStack(spacing: 8) {
-                title.lineLimit(1)
-                Spacer(minLength: 6)
-                trailing
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) { when; lineAndMarks }
+                    VStack(alignment: .leading, spacing: 4) { when; lineAndMarks }
+                }
+                detail.lineLimit(3)
+            } else {
+                HStack(spacing: 8) {
+                    title.lineLimit(1)
+                    Spacer(minLength: 6)
+                    when
+                }
+                HStack(spacing: 7) {
+                    lineTag
+                    detail.lineLimit(1)
+                    Spacer(minLength: 0)
+                    marks
+                }
             }
         }
+    }
+
+    @ViewBuilder private var when: some View {
+        if let time { time.font(.caption).foregroundColor(.mdFaint) }
+    }
+
+    @ViewBuilder private var lineTag: some View {
+        if let line {
+            ModemDeckLineTag(line: line, compact: true)
+                .font(.caption.weight(.medium))
+                .foregroundColor(.mdMuted)
+        }
+    }
+
+    private var lineAndMarks: some View {
+        HStack(spacing: 7) {
+            lineTag
+            Spacer(minLength: 0)
+            marks
+        }
+    }
+
+    private var marks: some View {
+        Group {
+            if recorded {
+                Image(systemName: "waveform").font(.caption).foregroundColor(.mdAccent)
+            }
+            if favorite {
+                Image(systemName: "star.fill").font(.caption).foregroundColor(.mdFavorite)
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 

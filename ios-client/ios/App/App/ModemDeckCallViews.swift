@@ -1329,8 +1329,10 @@ struct ModemDeckCallRecordRow: View {
     var contextActions: [ModemDeckContextAction] = []
     @Environment(\.modemDeckRowsShowTimeOnly) private var rowsShowTimeOnly
 
+    /// Named only when there is a choice.
     private var line: ModemDeckLine? {
-        controller.bootstrap?.catalogLine(id: call.lineId)
+        guard let bootstrap = controller.bootstrap, bootstrap.lineCatalog.count > 1 else { return nil }
+        return bootstrap.catalogLine(id: call.lineId)
     }
 
     private var displayName: String {
@@ -1351,44 +1353,24 @@ struct ModemDeckCallRecordRow: View {
                 contactBound: contactBound,
                 size: ModemDeckLayout.listAvatarSize
             )
-            VStack(alignment: .leading, spacing: 4) {
-                ModemDeckRowTitleLine {
-                    Text(displayName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(call.missed ? .mdDanger : .mdText)
-                } trailing: {
-                    Text(rowsShowTimeOnly
-                        ? controller.timeOfDayText(call.startedAt)
-                        : controller.compactDateText(call.startedAt))
-                        .font(.caption)
-                        .foregroundColor(.mdFaint)
-                }
+            ModemDeckRowText(
+                time: Text(rowsShowTimeOnly
+                    ? controller.timeOfDayText(call.startedAt)
+                    : controller.compactDateText(call.startedAt)),
+                line: line, recorded: recorded, favorite: call.favorite
+            ) {
+                Text(displayName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(call.missed ? .mdDanger : .mdText)
+            } detail: {
                 HStack(spacing: 7) {
-                    // Like Messages, the line tag only distinguishes calls when there is a choice.
-                    if let line, (controller.bootstrap?.lineCatalog.count ?? 0) > 1 {
-                        ModemDeckLineTag(line: line, compact: true)
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(.mdMuted)
-                    }
                     Image(systemName: directionIcon)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundColor(call.missed ? .mdDanger : .mdMuted)
                     // Without a contact the number is already the title, if there is one; say what kind of call it was.
                     Text(call.remoteNumber.isEmpty || displayName == call.remoteNumber ? directionText : call.remoteNumber)
                         .font(.footnote)
                         .foregroundColor(.mdMuted)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    if recorded {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 12))
-                            .foregroundColor(.mdAccent)
-                    }
-                    if call.favorite {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(.mdFavorite)
-                    }
                 }
             }
         }
@@ -1758,33 +1740,21 @@ struct ModemDeckRecordingRow: View {
                 size: ModemDeckLayout.listAvatarSize
             )
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+                ModemDeckRowText(
+                    time: Text(controller.compactDateText(recording.segment.createdAt)),
+                    line: line, favorite: recording.favorite
+                ) {
                     Text(displayName)
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.mdText)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(controller.compactDateText(recording.segment.createdAt))
-                        .font(.caption)
-                        .foregroundColor(.mdFaint)
-                }
-                HStack(spacing: 7) {
-                    if let line {
-                        ModemDeckLineTag(line: line, compact: true)
-                            .font(.caption.weight(.medium))
+                } detail: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "waveform")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(recording.playable ? .mdBlue : .mdFaint)
+                        Text(ModemDeckDateText.duration(recording.segment.durationMs / 1_000))
+                            .font(.footnote)
                             .foregroundColor(.mdMuted)
-                    }
-                    Image(systemName: "waveform")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(recording.playable ? .mdBlue : .mdFaint)
-                    Text(ModemDeckDateText.duration(recording.segment.durationMs / 1_000))
-                        .font(.footnote)
-                        .foregroundColor(.mdMuted)
-                    Spacer(minLength: 0)
-                    if recording.favorite {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(.mdFavorite)
                     }
                 }
                 ModemDeckRecordingEarlyEndBadge(segment: recording.segment, controller: controller)
