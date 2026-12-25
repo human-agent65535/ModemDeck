@@ -387,6 +387,8 @@ const runtimeControllerFields = `
   let callsStore = Store()
   var revoked = false
   func handleAuthenticationFailure() async { revoked = true; phase = .unpaired }
+  var callModeReads = 0
+  func loadIncomingCallMode() async { callModeReads += 1 }
 `
 
 test('a line that was picked for a call or a message is never replaced by another SIM', { skip: process.platform !== 'darwin' }, async () => {

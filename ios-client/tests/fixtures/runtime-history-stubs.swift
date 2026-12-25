@@ -76,8 +76,12 @@ func communication(state: String?, dial: Bool, connected: Bool = true) -> String
         events.emit(revision: 6, durable: 1, communication: communication(state: "", dial: false, connected: false))
         precondition(open.bootstrap!.lines.map(\.state) == ["registered"] && open.bootstrap!.capabilities.dial,
                      "a server that cannot read the modems for a moment knows nothing new about the lines")
+        await settle { open.runtimeCollectionsTask == nil }
+        let reads = open.callModeReads
         events.emit(revision: 7, durable: 1, communication: communication(state: nil, dial: false)) // the modem was unplugged
         precondition(open.bootstrap!.lines.isEmpty)
+        await settle { open.runtimeCollectionsTask == nil }
+        precondition(open.callModeReads == reads + 1, "other lines have their own do not disturb")
         open.stopRuntimeEvents()
 
         let c = Controller()
@@ -112,6 +116,7 @@ func communication(state: String?, dial: Bool, connected: Bool = true) -> String
         stream.heartbeat() // No new durable state: the actual server heartbeat must retry unresolved finalization
         await settle { c.runtimeCollectionsTask == nil }
         precondition(c.callsStore.loads == 5 && !c.runtimeReloadRequested)
+        precondition(c.callModeReads == 4, "do not disturb changed elsewhere is read with every change that could be read")
         for _ in 0..<20 { stream.heartbeat(); await Task.yield() }
         precondition(c.callsStore.loads == 5, "healthy heartbeats must not poll history")
         stream.onCompletion(200, nil) // EOF uses SSE reconnect, never collection polling
