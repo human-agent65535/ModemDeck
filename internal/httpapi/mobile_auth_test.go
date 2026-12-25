@@ -32,6 +32,7 @@ func TestMobileAPIAllowsAuthenticatedApplicationSurface(t *testing.T) {
 		{http.MethodGet, "/api/v1/messages/threads"},
 		{http.MethodDelete, "/api/v1/messages/threads"},
 		{http.MethodGet, "/api/v1/messages"},
+		{http.MethodGet, "/api/v1/messages/search"},
 		{http.MethodPost, "/api/v1/messages"},
 		{http.MethodPatch, "/api/v1/messages/read"},
 		{http.MethodPatch, "/api/v1/messages/threads/state"},

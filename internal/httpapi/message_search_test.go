@@ -235,8 +235,13 @@ func TestConversationOpensAtAnOldMessage(t *testing.T) {
 		texts = append(texts, fmt.Sprintf("Message %d.", number))
 	}
 	home.receive(t, home.shared, neighbour, texts...)
-	home.receive(t, home.shared, bank, "Message in another conversation")
-	found := home.search(t, "message 7.").Messages[0].ID
+	home.receive(t, home.shared, bank, append([]string{"Older message in another conversation"}, texts[:20]...)...)
+	var found int64
+	for _, message := range home.search(t, "message 7.").Messages {
+		if message.ThreadKey == home.sharedID+"|"+neighbour {
+			found = message.ID
+		}
+	}
 
 	conversation := "/api/v1/messages?limit=5&line_id=" + home.sharedID + "&peer=" + url.QueryEscape(neighbour)
 	var page messagePage
