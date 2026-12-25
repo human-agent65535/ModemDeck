@@ -109,15 +109,55 @@ func TestSMSCommandReplaysAgentOutcomesWithoutResubmitting(t *testing.T) {
 				return response
 			}
 
-			assertAPIError(t, post(), http.StatusServiceUnavailable, "communications_unavailable")
+			// The sender has to know whether trying again could deliver the message twice.
+			outcome := "unknown"
+			if test.status == store.HardwareCommandFailed {
+				outcome = "not_sent"
+			}
+			expect := func(response *httptest.ResponseRecorder, status int, code string) {
+				t.Helper()
+				var body struct{ Outcome string }
+				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+					t.Fatal(err)
+				}
+				if body.Outcome != outcome {
+					t.Fatalf("response %s has outcome %q, want %q", response.Body, body.Outcome, outcome)
+				}
+				assertAPIError(t, response, status, code)
+			}
+			expect(post(), http.StatusServiceUnavailable, "communications_unavailable")
 			command, err := repository.HardwareCommand(ctx, requestID)
 			if err != nil || command.Status != test.status {
 				t.Fatalf("command = %+v, error = %v, want status %q", command, err, test.status)
 			}
-			assertAPIError(t, post(), http.StatusConflict, test.replayCode)
+			expect(post(), http.StatusConflict, test.replayCode)
 			if got := agentRequests.Load(); got != 1 {
 				t.Fatalf("Agent received %d send requests, want 1", got)
 			}
 		})
+	}
+}
+
+func TestSMSIsKnownNotToBeSentWhileTheAgentIsGone(t *testing.T) {
+	home := newHousehold(t)
+	client, err := agentclient.New(filepath.Join(t.TempDir(), "agent.sock"), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home.api.communications, err = communication.New(client, home.repository, messageevents.NewBuffer(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/messages", strings.NewReader(
+		fmt.Sprintf(`{"request_id":"while-gone","line_id":%q,"to":"+818012345678","content":"hello"}`, home.sharedID)))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	home.api.ServeHTTP(response, request)
+	var body struct{ Outcome string }
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Outcome != "not_sent" {
+		t.Fatalf("response %d %s, want outcome not_sent", response.Code, response.Body)
 	}
 }

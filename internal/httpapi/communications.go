@@ -107,7 +107,11 @@ func (api *API) sendMessage(response http.ResponseWriter, request *http.Request)
 		Text:      input.Content,
 	})
 	if err != nil {
-		api.writeCommunicationError(response, request, "send message", err)
+		outcome := messageNotSent
+		if errors.Is(err, communication.ErrMessageUnconfirmed) {
+			outcome = messageOutcomeUnknown
+		}
+		api.writeCommandError(response, request, "send message", err, outcome)
 		return
 	}
 	api.logger.Info(
@@ -1028,6 +1032,16 @@ func (api *API) writeCommunicationError(
 	operation string,
 	err error,
 ) {
+	api.writeCommandError(response, request, operation, err, "")
+}
+
+func (api *API) writeCommandError(
+	response http.ResponseWriter,
+	request *http.Request,
+	operation string,
+	err error,
+	outcome messageOutcome,
+) {
 	api.logger.Warn(
 		operation,
 		"method",
@@ -1041,7 +1055,7 @@ func (api *API) writeCommunicationError(
 	)
 	for _, known := range communicationErrorResponses {
 		if errors.Is(err, known.err) {
-			writeError(response, known.status, known.code, err.Error(), "")
+			writeJSON(response, known.status, errorResponse{Code: known.code, Message: err.Error(), Outcome: outcome})
 			return
 		}
 	}

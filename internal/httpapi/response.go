@@ -111,7 +111,17 @@ type errorResponse struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Field   string `json:"field,omitempty"`
+	// Outcome is what is known about a message that this request failed to send. It covers this
+	// attempt only, not an earlier one with the same request ID.
+	Outcome messageOutcome `json:"outcome,omitempty"`
 }
+
+type messageOutcome string
+
+const (
+	messageNotSent        messageOutcome = "not_sent"
+	messageOutcomeUnknown messageOutcome = "unknown"
+)
 
 func writeJSON(response http.ResponseWriter, status int, body any) {
 	response.Header().Set("Content-Type", "application/json; charset=utf-8")
