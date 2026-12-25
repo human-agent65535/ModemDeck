@@ -7,9 +7,10 @@ typealias ModemDeckPageMeta = Meta
 struct ModemDeckMessagesResponse { let messages: [ModemDeckMessage]; let meta: Meta }
 struct Summary {}
 enum Action { case read }
-enum ModemDeckAPIError: Error {
- case invalidResponse
- var code: String { "" }
+enum ModemDeckAPIError: LocalizedError {
+ case invalidResponse, server(status: Int, code: String, body: String?)
+ var code: String { if case .server(_, let code, _) = self { return code } else { return "" } }
+ var errorDescription: String? { "failed \(code)" }
 }
 enum ModemDeckPhoneIdentity { static func sameThreadPeer(_ left: String, _ right: String) -> Bool { left == right } }
 enum ModemDeckDateText {
@@ -25,7 +26,19 @@ enum ModemDeckDateText {
  var askedThrough: [Int64?] = [], askedCursors: [String] = []
  func messagePage(lineID: String, peer: String, cursor: String = "", through messageID: Int64? = nil) async throws -> ModemDeckMessagesResponse {
   if cursor.isEmpty { askedThrough.append(messageID) } else { askedCursors.append(cursor) }
+  if let listed { return try answer(listed, before: Int64(cursor), through: knowsThrough ? messageID : nil) }
   return cursor.isEmpty ? response : (older ?? response)
+ }
+ /// The whole conversation on the server, which answers with two messages at a time, and with all of them back to one
+ /// that is asked for. Servers of the last version do not know how to do that.
+ var listed: ClosedRange<Int64>?, online = true, knowsThrough = true
+ private func answer(_ listed: ClosedRange<Int64>, before: Int64?, through: Int64?) throws -> ModemDeckMessagesResponse {
+  guard online else { throw URLError(.notConnectedToInternet) }
+  if let through, before == nil, !listed.contains(through) { throw ModemDeckAPIError.server(status: 404, code: "message_not_found", body: nil) }
+  let last = before.map { $0 - 1 } ?? listed.upperBound
+  let first = max(listed.lowerBound, (before == nil ? through ?? last + 1 : last + 1) - 2)
+  return .init(messages: (first...last).map { .init(id: $0, timestamp: "2026-09-05T01:00:00Z", incoming: true) },
+               meta: .init(hasMore: first > listed.lowerBound, nextCursor: first > listed.lowerBound ? String(first) : ""))
  }
  func cacheMessages(_ messages: [ModemDeckMessage], lineID: String, peer: String) { cache = messages }
  func markThreadRead(lineID: String, peer: String, throughMessageID: Int64) async throws -> Summary { Summary() }
@@ -60,6 +73,46 @@ enum ModemDeckDateText {
 // INSERT_PRODUCT_METHODS
 
 @main struct Verification {
+ /// A conversation opened at a message from a search, with all that was written since.
+ @MainActor static func foundLongAgo() async {
+  let api = ModemDeckAPIClient(), messagesStore = ModemDeckMessagesStore(api: api)
+  let thread = ModemDeckMessageThread(id: "line:peer", lineId: "line", peer: "peer", firstUnreadMessageId: nil)
+  func open(at message: Int64) -> ModemDeckConversationStore { .init(api: api, thread: thread, messagesStore: messagesStore, openedAt: message) }
+  func asked() -> String {
+   defer { api.askedThrough = []; api.askedCursors = [] }
+   return "\(api.askedThrough.map { $0.map(String.init) ?? "-" }) \(api.askedCursors)"
+  }
+  func check(_ store: ModemDeckConversationStore, _ shown: ClosedRange<Int64>, _ requests: String, _ line: UInt = #line) {
+   let asked = asked()
+   precondition(store.messages.map(\.id) == Array(shown) && asked == requests, "line \(line): \(store.messages.map(\.id)) \(asked)")
+  }
+
+  // Everything comes with one request, and again with one when a new message is there. What is on screen stays as it is.
+  api.listed = 1...20
+  let found = open(at: 10)
+  await found.load()
+  check(found, 8...20, #"["10"] []"#)
+  api.listed = 1...21
+  await found.load()
+  check(found, 8...21, #"["8"] []"#)
+  _ = await found.loadOlder()
+  check(found, 6...21, #"[] ["8"]"#)
+  // The rest was deleted elsewhere: this is another conversation now, and begins at its end.
+  api.listed = 15...40
+  await found.load()
+  check(found, 39...40, #"["6", "-"] []"#)
+
+  // A server that does not know how to go back to a message answers with its newest page.
+  api.knowsThrough = false; api.listed = 1...20
+  let paged = open(at: 14)
+  await paged.load()
+  check(paged, 13...20, #"["14"] ["19", "17", "15"]"#)
+  api.listed = 1...21
+  await paged.load()
+  check(paged, 13...21, #"["13"] ["20", "18", "16", "14"]"#)
+  api.knowsThrough = true
+ }
+
  @MainActor static func main() async {
   let api = ModemDeckAPIClient()
   func message(_ id: Int64) -> ModemDeckMessage { .init(id: id, timestamp: "2026-09-05T01:00:00Z", incoming: true) }
@@ -142,21 +195,7 @@ enum ModemDeckDateText {
   _ = await long.loadOlder()
   precondition(api.askedCursors.last == "before 3" && long.messages.map(\.id) == [1, 2, 3, 4, 5] && !long.hasMore)
 
-  // Opened at a message from a search, the conversation comes with everything since. After that it is like any other.
-  api.askedThrough = []
-  api.response = .init(messages: [message(5), message(6), message(7), message(8)], meta: .init(hasMore: true, nextCursor: "older"))
-  let found = ModemDeckConversationStore(api: api, thread: thread, messagesStore: messagesStore, openedAt: 6)
-  await found.load()
-  precondition(found.messages.map(\.id) == [5, 6, 7, 8] && found.hasMore)
-  api.response = .init(messages: [message(8), message(9)], meta: .init(hasMore: true, nextCursor: "older"))
-  api.older = .init(messages: [message(5), message(6), message(7)], meta: .init(hasMore: true, nextCursor: "oldest"))
-  await found.load()
-  precondition(found.messages.map(\.id) == [5, 6, 7, 8, 9], "a new message must not take away what is on screen")
-  precondition(api.askedThrough == [6, nil], "\(api.askedThrough)")
-  // A server that does not know how to go back to a message answers with its newest page.
-  let paged = ModemDeckConversationStore(api: api, thread: thread, messagesStore: messagesStore, openedAt: 6)
-  await paged.load()
-  precondition(paged.messages.contains { $0.id == 6 })
+  await foundLongAgo()
   print("authoritative cache reconciliation and drafts passed")
  }
 }

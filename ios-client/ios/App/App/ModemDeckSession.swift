@@ -2440,43 +2440,32 @@ final class ModemDeckConversationStore: ObservableObject {
             reloadRequested = false
             let revision = revision
             do {
-                // Refresh every page currently displayed, then replace that
-                // authoritative window. Unioning a cache resurrects deletions.
-                // The window is read once the first page has arrived.
-                var anchors: [Int64]?
-                var loaded: [ModemDeckMessage] = []
-                let cursor = try await modemDeckFollowPages(
-                    emptyCursorEnds: true,
-                    wantsMore: {
-                        let oldestDisplayed = authoritativeLoadCompleted ? messages.first?.id : openedAt
-                        let window: [Int64] = anchors ??
-                            [thread.firstUnreadMessageId, oldestDisplayed].compactMap { $0 }.filter { $0 > 0 }
-                        anchors = window
-                        return window.contains(where: { anchor in !loaded.contains(where: { $0.id == anchor }) })
+                // Everything shown is asked for again and replaced by the answer. Added to what is cached, it would
+                // bring back what was deleted.
+                let first = messages.first?.id
+                let latest: (messages: [ModemDeckMessage], older: String)
+                if authoritativeLoadCompleted {
+                    do {
+                        latest = try await self.latest(through: first, reaching: [first])
+                    } catch let error as ModemDeckAPIError where error.code == "message_not_found" {
+                        // What stood at the top is deleted, and with it all that was read here: it begins at its end again.
+                        latest = try await self.latest(through: nil, reaching: [])
                     }
-                ) { cursor in
-                    let response = try await api.messagePage(
-                        lineID: thread.lineId,
-                        peer: thread.peer,
-                        cursor: cursor,
-                        through: authoritativeLoadCompleted ? nil : openedAt
-                    )
-                    loaded = cursor.isEmpty ? response.messages : merge(response.messages, with: loaded)
-                    return response.meta
+                } else {
+                    latest = try await self.latest(through: openedAt, reaching: [openedAt, thread.firstUnreadMessageId])
                 }
                 guard revision == self.revision else {
                     reloadRequested = true
                     continue
                 }
-                let window = merge([], with: loaded)
-                if authoritativeLoadCompleted, hasMore, let top = window.firstIndex(where: { $0.id == messages.first?.id }) {
-                    // Pages begin elsewhere now. What is older than the top of the page still comes when it is asked for:
-                    // put there now, it would push down what somebody reads.
-                    messages = Array(window[top...])
+                if authoritativeLoadCompleted, hasMore, let top = latest.messages.firstIndex(where: { $0.id == first }) {
+                    // An answer goes back further. What is older than the top of the page still comes when it is asked
+                    // for: put there now, it would push down what somebody reads.
+                    messages = Array(latest.messages[top...])
                 } else {
-                    messages = window
-                    nextCursor = cursor
-                    hasMore = !cursor.isEmpty
+                    messages = latest.messages
+                    nextCursor = latest.older
+                    hasMore = !latest.older.isEmpty
                 }
                 authoritativeLoadCompleted = true
                 api.cacheMessages(messages, lineID: thread.lineId, peer: thread.peer)
@@ -2485,6 +2474,22 @@ final class ModemDeckConversationStore: ObservableObject {
                 errorMessage = messages.isEmpty ? error.localizedDescription : ""
             }
         } while reloadRequested
+    }
+
+    /// The latest messages, back to the ones that have to be there, and where the older ones continue. A server up to
+    /// v1.28.0 does not go back to a message at once, but page by page.
+    private func latest(through message: Int64?, reaching needed: [Int64?]) async throws -> (messages: [ModemDeckMessage], older: String) {
+        let needed = needed.compactMap { $0 }.filter { $0 > 0 }
+        var loaded: [ModemDeckMessage] = []
+        let cursor = try await modemDeckFollowPages(
+            emptyCursorEnds: true,
+            wantsMore: { needed.contains { id in !loaded.contains { $0.id == id } } }
+        ) { cursor in
+            let response = try await api.messagePage(lineID: thread.lineId, peer: thread.peer, cursor: cursor, through: message)
+            loaded = cursor.isEmpty ? response.messages : merge(response.messages, with: loaded)
+            return response.meta
+        }
+        return (merge([], with: loaded), cursor)
     }
 
     func loadOlder() async -> Int64? {
