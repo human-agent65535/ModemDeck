@@ -2063,11 +2063,13 @@ struct ModemDeckOutgoingMessage: Identifiable, Equatable, Codable {
     func follows(_ messageID: Int64) -> Bool { after.map { messageID <= $0 } ?? true }
 
     /// A send that was in flight when the app stopped can no longer be waited for. Before the app
-    /// noted `mayHaveBeenSent`, it called a message that may have gone out failed as well.
+    /// noted `mayHaveBeenSent`, it called a message that may have gone out failed as well, but it already
+    /// gave one that the server had given up on a new request for the next try.
     var afterRelaunch: ModemDeckOutgoingMessage {
         var copy = self
         switch state {
         case .failed where mayHaveBeenSent == nil: copy.state = .unconfirmed
+        case .possiblySent: copy.mayHaveBeenSent = false
         case .sending:
             copy.state = .unconfirmed
             copy.mayHaveBeenSent = true
