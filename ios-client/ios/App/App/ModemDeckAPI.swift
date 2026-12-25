@@ -414,6 +414,12 @@ extension ModemDeckBootstrap {
         lineCatalog.first { $0.id == id }
     }
 
+    /// The line that a row of a list names, which it does only while another one is in use: what came over
+    /// a line that is gone still says so, and the only line there is does not cut the preview short.
+    func listedLine(id: String) -> ModemDeckLine? {
+        lines.contains { $0.id != id } ? catalogLine(id: id) : nil
+    }
+
     /// A line from the live lines. With `singleLineFallback`, an empty id on a device with
     /// exactly one line means that line (a call that has not reported its line yet).
     func liveLine(id: String, singleLineFallback: Bool) -> ModemDeckLine? {

@@ -2158,11 +2158,7 @@ struct ModemDeckMessageThreadRow: View {
     @Environment(\.modemDeckRowsShowTimeOnly) private var rowsShowTimeOnly
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// Named only when there is a choice.
-    private var line: ModemDeckLine? {
-        guard let bootstrap = controller.bootstrap, bootstrap.lineCatalog.count > 1 else { return nil }
-        return bootstrap.catalogLine(id: thread.lineId)
-    }
+    private var line: ModemDeckLine? { controller.bootstrap?.listedLine(id: thread.lineId) }
 
     private var displayName: String {
         contact?.displayName ?? thread.displayName

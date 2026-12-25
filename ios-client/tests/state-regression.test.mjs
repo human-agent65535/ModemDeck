@@ -635,3 +635,14 @@ test('people are found by name, pinyin, initials or number, as on the Web', { sk
     '// INSERT_MESSAGES_METHODS': methods('ModemDeckMessagesView', ['private var filteredThreads:', 'private func contact(for', 'private func displayName(for'])
   })
 })
+
+test('a row of a list names its line only while another one is in use', { skip: process.platform !== 'darwin' }, async () => {
+  const [api, communication] = await Promise.all(['ModemDeckAPI', 'ModemDeckCommunicationViews']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  const row = (source, view) => declaration(source.slice(source.indexOf(`struct ${view}:`)), 'private var line: ModemDeckLine?').replace('private ', '')
+  await verify('line-name-stubs.swift', ['struct ModemDeckCapabilities:', 'struct ModemDeckLineCapabilities:', 'struct ModemDeckLine:',
+    'struct ModemDeckLineSettings:', 'struct ModemDeckSystemSettings:', 'struct ModemDeckBootstrap:', 'extension ModemDeckBootstrap']
+    .map(marker => declaration(api, marker)), {
+    '// INSERT_MESSAGE_ROW': row(communication, 'ModemDeckMessageThreadRow')
+  })
+})
