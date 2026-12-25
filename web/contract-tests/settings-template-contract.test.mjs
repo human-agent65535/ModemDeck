@@ -376,7 +376,7 @@ test('page-level async settings share one mutually exclusive skeleton boundary',
   assert.match(loadingVisibility, /SKELETON_MIN_VISIBLE_MS = 180/)
   assert.match(loadingBoundary, /skeletonPreviewEnabled/)
   assert.match(conversationSkeleton, /conversation-skeleton__row--outgoing/)
-  assert.match(trafficSkeleton, /traffic-skeleton__summary/)
+  assert.match(trafficSkeleton, /<TrafficSummary loading/)
   assert.match(detailSkeleton, /workspace-detail-skeleton__header/)
   const expectedShapes = [
     'preference-rows',

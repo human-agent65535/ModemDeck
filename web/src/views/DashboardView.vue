@@ -25,7 +25,8 @@ import type {
   Contact,
   ContactInput,
   LineSummary,
-  MessageThread
+  MessageThread,
+  ResourceStatus
 } from '../api/types'
 import BaseAvatar from '../components/BaseAvatar.vue'
 import CallHistoryListItem from '../components/CallHistoryListItem.vue'
@@ -37,11 +38,13 @@ import ListSkeleton from '../components/ListSkeleton.vue'
 import LoadFailure from '../components/LoadFailure.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
 import SelectableListRow from '../components/SelectableListRow.vue'
+import SkeletonBlock from '../components/SkeletonBlock.vue'
 import StatePanel from '../components/StatePanel.vue'
 import SwipeActionRow from '../components/SwipeActionRow.vue'
 import TrafficSummary from '../components/TrafficSummary.vue'
 import LoadingSkeletonBoundary from '../components/skeletons/LoadingSkeletonBoundary.vue'
-import SectionSkeleton from '../components/skeletons/SectionSkeleton.vue'
+import ConversationSkeleton from '../components/skeletons/ConversationSkeleton.vue'
+import PendingNumber from '../components/skeletons/PendingNumber.vue'
 import WorkspaceDetailSkeleton from '../components/skeletons/WorkspaceDetailSkeleton.vue'
 import WorkspaceListHeader from '../components/workspace/WorkspaceListHeader.vue'
 import WorkspaceMasterDetail from '../components/workspace/WorkspaceMasterDetail.vue'
@@ -52,7 +55,6 @@ import {
 import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
 import { useListSelection } from '../composables/useListSelection'
-import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
 import { messageThreadReference } from '../router/messageRoute'
 import { attempt } from '../state/attempt'
 import { requestConfirmation } from '../state/confirmation'
@@ -164,8 +166,10 @@ useDurablePageRefresh(
   ]),
   { enabled: () => route.name === 'dashboard' }
 )
-// Stands for a number that is not known, which is not the same as none.
+// Stands for a number that could not be loaded, which is not the same as none.
 const UNKNOWN = '—'
+const awaited = ({ status }: { status: ResourceStatus }): boolean =>
+  status === 'idle' || status === 'loading'
 const unreadMessages = computed(() => unreadSummaryResource.data?.messages)
 const missedCalls = computed(() => unreadSummaryResource.data?.missed_calls)
 // Communication metrics only: monthly traffic already has its own section below.
@@ -175,6 +179,7 @@ const callsToday = computed(() => {
   return callsResource.data.filter(call => new Date(call.started_at).toDateString() === today).length
 })
 const linesKnown = computed(() => Boolean(bootstrapResource.data))
+const linesAwaited = computed(() => !linesKnown.value && awaited(bootstrapResource))
 const onlineModules = computed(
   () => presentModules.value.filter(line => isRegisteredNetwork(line)).length
 )
@@ -862,325 +867,304 @@ onMounted(() => {
     </template>
 
     <template #detail>
-      <article
-        v-if="initialLoading || skeletonPreviewEnabled"
-        class="detail-pane dashboard-detail-pane"
-      >
-        <LoadingSkeletonBoundary :loading="initialLoading">
-          <template #skeleton>
-            <WorkspaceDetailSkeleton
-              :label="t('dashboard.loadingActivityDetail')"
-              shape="dashboard"
-            />
-          </template>
-        </LoadingSkeletonBoundary>
-      </article>
+      <MessagesView
+        v-if="composingMessage || selectedThread"
+        :embedded-compose="composingMessage"
+        :embedded-thread-key="composingMessage ? '' : selectedThread?.key"
+        :initial-recipient="messageComposeRecipient"
+        :initial-recipient-name="messageComposeRecipientName"
+        :context-line-key="messageComposeLineKey"
+        @close="closeMessages"
+        @sent="finishMessageComposer"
+      />
 
-      <template v-else>
-        <MessagesView
-          v-if="composingMessage || selectedThread"
-          :embedded-compose="composingMessage"
-          :embedded-thread-key="composingMessage ? '' : selectedThread?.key"
-          :initial-recipient="messageComposeRecipient"
-          :initial-recipient-name="messageComposeRecipientName"
-          :context-line-key="messageComposeLineKey"
-          @close="closeMessages"
-          @sent="finishMessageComposer"
-        />
+      <CallsView
+        v-else-if="selectedCall"
+        :embedded-call-id="selectedCall.id"
+        @close="backToList"
+        @message="messageFromCall"
+      />
 
-        <CallsView
-          v-else-if="selectedCall"
-          :embedded-call-id="selectedCall.id"
-          @close="backToList"
-          @message="messageFromCall"
-        />
-
-        <article v-else class="detail-pane dashboard-detail-pane">
-          <template v-if="overviewSelected">
-            <div class="dashboard-detail-scroll">
-          <button
-            class="icon-button mobile-back dashboard-overview-back"
-            type="button"
-            :title="backLabel"
-            :aria-label="backLabel"
-            @click="backToList"
+      <article v-else class="detail-pane dashboard-detail-pane">
+        <template v-if="overviewSelected">
+          <div class="dashboard-detail-scroll">
+        <button
+          class="icon-button mobile-back dashboard-overview-back"
+          type="button"
+          :title="backLabel"
+          :aria-label="backLabel"
+          @click="backToList"
+        >
+          <ArrowLeft :size="20" />
+        </button>
+        <section
+          class="dashboard-summary-grid"
+          :aria-label="t('dashboard.communicationSummary')"
+        >
+          <RouterLink
+            class="dashboard-summary-card is-message"
+            :class="{ 'needs-attention': unreadMessages }"
+            :to="{ name: 'messages', query: { filter: 'unread' } }"
           >
-            <ArrowLeft :size="20" />
-          </button>
-          <section
-            class="dashboard-summary-grid"
-            :aria-label="t('dashboard.communicationSummary')"
+            <span class="dashboard-summary-icon">
+              <MessageSquareText :size="20" />
+            </span>
+            <span class="dashboard-summary-value">
+              <PendingNumber :loading="awaited(unreadSummaryResource)">{{ unreadMessages ?? UNKNOWN }}</PendingNumber>
+            </span>
+            <span class="dashboard-summary-label">
+              {{ t('dashboard.unreadMessages') }}
+            </span>
+            <ChevronRight :size="17" />
+          </RouterLink>
+          <RouterLink
+            class="dashboard-summary-card is-missed"
+            :class="{ 'needs-attention': missedCalls }"
+            :to="{ name: 'calls', query: { filter: 'missed' } }"
           >
-            <RouterLink
-              class="dashboard-summary-card is-message"
-              :class="{ 'needs-attention': unreadMessages }"
-              :to="{ name: 'messages', query: { filter: 'unread' } }"
-            >
-              <span class="dashboard-summary-icon">
-                <MessageSquareText :size="20" />
-              </span>
-              <span class="dashboard-summary-value">{{ unreadMessages ?? UNKNOWN }}</span>
-              <span class="dashboard-summary-label">
-                {{ t('dashboard.unreadMessages') }}
-              </span>
-              <ChevronRight :size="17" />
-            </RouterLink>
-            <RouterLink
-              class="dashboard-summary-card is-missed"
-              :class="{ 'needs-attention': missedCalls }"
-              :to="{ name: 'calls', query: { filter: 'missed' } }"
-            >
-              <span class="dashboard-summary-icon">
-                <PhoneMissed :size="20" />
-              </span>
-              <span class="dashboard-summary-value">{{ missedCalls ?? UNKNOWN }}</span>
-              <span class="dashboard-summary-label">
-                {{ t('dashboard.missedCalls') }}
-              </span>
-              <ChevronRight :size="17" />
-            </RouterLink>
-            <RouterLink
-              class="dashboard-summary-card is-lines"
-              :class="{ 'needs-attention': onlineModules < presentModules.length }"
-              :to="{ name: 'settings', params: { section: 'devices' } }"
-            >
-              <span class="dashboard-summary-icon">
-                <RadioTower :size="20" />
-              </span>
-              <span class="dashboard-summary-value">
+            <span class="dashboard-summary-icon">
+              <PhoneMissed :size="20" />
+            </span>
+            <span class="dashboard-summary-value">
+              <PendingNumber :loading="awaited(unreadSummaryResource)">{{ missedCalls ?? UNKNOWN }}</PendingNumber>
+            </span>
+            <span class="dashboard-summary-label">
+              {{ t('dashboard.missedCalls') }}
+            </span>
+            <ChevronRight :size="17" />
+          </RouterLink>
+          <RouterLink
+            class="dashboard-summary-card is-lines"
+            :class="{ 'needs-attention': onlineModules < presentModules.length }"
+            :to="{ name: 'settings', params: { section: 'devices' } }"
+          >
+            <span class="dashboard-summary-icon">
+              <RadioTower :size="20" />
+            </span>
+            <span class="dashboard-summary-value">
+              <PendingNumber :loading="linesAwaited">
                 <template v-if="linesKnown">
                   {{ onlineModules }}<small>/{{ presentModules.length }}</small>
                 </template>
                 <template v-else>{{ UNKNOWN }}</template>
-              </span>
-              <span class="dashboard-summary-label">
-                {{ t('dashboard.onlineModules') }}
-              </span>
-              <ChevronRight :size="17" />
-            </RouterLink>
-            <RouterLink class="dashboard-summary-card is-calls" :to="{ name: 'calls' }">
-              <span class="dashboard-summary-icon">
-                <Phone :size="20" />
-              </span>
-              <span class="dashboard-summary-value">{{ callsToday }}</span>
-              <span class="dashboard-summary-label">
-                {{ t('dashboard.callsToday') }}
-              </span>
-              <ChevronRight :size="17" />
-            </RouterLink>
-          </section>
+              </PendingNumber>
+            </span>
+            <span class="dashboard-summary-label">
+              {{ t('dashboard.onlineModules') }}
+            </span>
+            <ChevronRight :size="17" />
+          </RouterLink>
+          <RouterLink class="dashboard-summary-card is-calls" :to="{ name: 'calls' }">
+            <span class="dashboard-summary-icon">
+              <Phone :size="20" />
+            </span>
+            <span class="dashboard-summary-value">
+              <PendingNumber :loading="awaited(callsResource)">{{ callsToday }}</PendingNumber>
+            </span>
+            <span class="dashboard-summary-label">
+              {{ t('dashboard.callsToday') }}
+            </span>
+            <ChevronRight :size="17" />
+          </RouterLink>
+        </section>
 
-          <section class="dashboard-detail-section" aria-labelledby="dashboard-contacts-title">
-            <header>
-              <div>
-                <h3 id="dashboard-contacts-title">
-                  {{ t('dashboard.favoriteContacts') }}
-                </h3>
-              </div>
-              <RouterLink :to="{ name: 'contacts' }">
-                {{ t('dashboard.allContacts') }}
-                <ChevronRight :size="15" />
-              </RouterLink>
-            </header>
-            <LoadingSkeletonBoundary
-              :loading="contactsResource.status === 'loading' || contactsResource.status === 'idle'"
-            >
-              <template #skeleton>
-                <SectionSkeleton
-                  :label="t('contacts.loading')"
-                  variant="rows"
-                  :rows="3"
-                />
-              </template>
-              <LoadFailure
-                v-if="contactsResource.status === 'error' || contactsResource.status === 'forbidden'"
-                :forbidden="contactsResource.status === 'forbidden'"
-                @retry="loadContacts(true)"
-              >
-                <div class="dashboard-section-state dashboard-section-state--error" role="alert">
-                  <AlertCircle :size="17" />
-                  <span>{{ contactsResource.error || t('contacts.loadFailed') }}</span>
-                  <button
-                    v-if="contactsResource.status === 'error'"
-                    type="button"
-                    @click="loadContacts(true)"
-                  >
-                    {{ t('common.retry') }}
-                  </button>
-                </div>
-              </LoadFailure>
-              <div
-                v-else-if="favoriteContacts.length === 0"
-                class="dashboard-section-state dashboard-favorites-empty"
-              >
-              <Star :size="17" />
-              {{ t('dashboard.noFavoriteContacts') }}
-              </div>
-              <div v-else class="dashboard-detail-list">
-              <div
-                v-for="contact in favoriteContacts"
-                :key="contact.id"
-                class="dashboard-contact-row"
-              >
-                <RouterLink :to="{ name: 'contacts', params: { contactId: contact.id } }">
-                  <BaseAvatar
-                    class="dashboard-favorite-avatar"
-                    :name="contact.display_name"
-                    :src="contact.avatar"
-                  />
-                  <span class="dashboard-contact-identity">
-                    <strong>{{ contact.display_name }}</strong>
-                    <small>
-                      {{ primaryPhone(contact.phones) || t('contacts.noNumber') }}
-                    </small>
-                  </span>
-                </RouterLink>
-                <span class="dashboard-contact-actions">
-                  <button
-                    class="icon-button"
-                    type="button"
-                    :disabled="!primaryPhone(contact.phones) || Boolean(dialUnavailable)"
-                    :title="dialUnavailable || t('dashboard.dial')"
-                    :aria-label="t('dashboard.callContact', { name: contact.display_name })"
-                    @click="callContact(contact)"
-                  >
-                    <Phone :size="17" />
-                  </button>
-                  <button
-                    class="icon-button"
-                    type="button"
-                    :disabled="!primaryPhone(contact.phones) || Boolean(messageUnavailable)"
-                    :title="messageUnavailable || t('dashboard.message')"
-                    :aria-label="t('dashboard.messageContact', { name: contact.display_name })"
-                    @click="messageContact(contact)"
-                  >
-                    <MessageSquareText :size="17" />
-                  </button>
-                </span>
-              </div>
-              </div>
-            </LoadingSkeletonBoundary>
-          </section>
-
-          <section class="dashboard-detail-section" aria-labelledby="dashboard-traffic-title">
-            <header>
-              <div>
-                <h3 id="dashboard-traffic-title">{{ t('shell.traffic') }}</h3>
-              </div>
-              <RouterLink :to="{ name: 'traffic' }">
-                {{ t('dashboard.viewTraffic') }}
-                <ChevronRight :size="15" />
-              </RouterLink>
-            </header>
-            <LoadingSkeletonBoundary
-              :loading="networkState.status === 'loading' || networkState.status === 'idle'"
-            >
-              <template #skeleton>
-                <SectionSkeleton
-                  :label="t('dashboard.loadingTraffic')"
-                  variant="facts"
-                  :rows="4"
-                />
-              </template>
-              <LoadFailure
-                v-if="networkState.status === 'error' || networkState.status === 'forbidden'"
-                :forbidden="networkState.status === 'forbidden'"
-                @retry="loadNetwork(true)"
-              >
-                <div class="dashboard-section-state dashboard-section-state--error" role="alert">
-                  <AlertCircle :size="17" />
-                  <span>{{ networkState.error || t('dashboard.loadTrafficFailed') }}</span>
-                  <button
-                    v-if="networkState.status === 'error'"
-                    type="button"
-                    @click="loadNetwork(true)"
-                  >
-                    {{ t('common.retry') }}
-                  </button>
-                </div>
-              </LoadFailure>
-              <div
-                v-else-if="!trafficSnapshot?.available"
-                class="dashboard-section-state"
-              >
-              <ChartNoAxesCombined :size="17" />
-              {{ t('dashboard.trafficUnavailable') }}
-              </div>
-              <TrafficSummary
-                v-else
-                :today-bytes="todayTraffic"
-                :month-bytes="monthTraffic"
-                :connected-lines="connectedNetworkLines"
-                :total-lines="trafficSnapshot.lines.length"
-                :running-proxies="runningProxies"
-                :total-proxies="trafficSnapshot.proxies.length"
-              />
-            </LoadingSkeletonBoundary>
-          </section>
-
-          <section class="dashboard-detail-section" aria-labelledby="dashboard-lines-title">
-            <header>
-              <div>
-                <h3 id="dashboard-lines-title">{{ t('dashboard.moduleStatus') }}</h3>
-                <span class="dashboard-section-metrics">
-                  <span><b>{{ linesKnown ? presentModules.length : UNKNOWN }}</b> {{ t('device.modules') }}</span>
-                  <span><b>{{ linesKnown ? onlineModules : UNKNOWN }}</b> {{ t('dashboard.online') }}</span>
-                  <span><b>{{ linesKnown ? callReadyLines : UNKNOWN }}</b> {{ t('dashboard.callReady') }}</span>
-                  <span><b>{{ linesKnown ? messageReadyLines : UNKNOWN }}</b> {{ t('dashboard.messageReady') }}</span>
-                </span>
-              </div>
-              <RouterLink :to="{ name: 'settings', params: { section: 'devices' } }">
-                {{ t('dashboard.manageDevices') }}
-                <ChevronRight :size="15" />
-              </RouterLink>
-            </header>
-            <LoadingSkeletonBoundary
-              :loading="bootstrapResource.status === 'loading' || bootstrapResource.status === 'idle'"
-            >
-              <template #skeleton>
-                <SectionSkeleton
-                  :label="t('dashboard.loadingLines')"
-                  variant="cards"
-                  :rows="3"
-                />
-              </template>
-              <!-- Without the lines the shell says that the server fails. -->
-              <template v-if="linesKnown">
-              <div v-if="moduleLines.length === 0" class="dashboard-section-state">
-                <Inbox :size="17" />
-                {{ t('dashboard.noLines') }}
-              </div>
-              <div v-else class="dashboard-module-grid">
-              <ModuleCard
-                v-for="line in moduleLines"
-                :key="lineKey(line)"
-                :line="line"
-                :device="deviceFor(line)"
-                :runtime="networkRuntime(line)"
-                :selectable="!line.module_only"
-                :default-line="lineKey(line) === defaultLineID"
-                @select="openLineSettings(line)"
-              />
-              </div>
-              </template>
-            </LoadingSkeletonBoundary>
-          </section>
+        <section class="dashboard-detail-section" aria-labelledby="dashboard-contacts-title">
+          <header>
+            <div>
+              <h3 id="dashboard-contacts-title">
+                {{ t('dashboard.favoriteContacts') }}
+              </h3>
             </div>
-          </template>
+            <RouterLink :to="{ name: 'contacts' }">
+              {{ t('dashboard.allContacts') }}
+              <ChevronRight :size="15" />
+            </RouterLink>
+          </header>
+          <LoadingSkeletonBoundary :loading="awaited(contactsResource)">
+            <template #skeleton>
+              <div class="dashboard-detail-list" role="status">
+                <span class="sr-only">{{ t('contacts.loading') }}</span>
+                <SkeletonBlock v-for="card in 2" :key="card" class="dashboard-contact-pending" />
+              </div>
+            </template>
+            <LoadFailure
+              v-if="contactsResource.status === 'error' || contactsResource.status === 'forbidden'"
+              :forbidden="contactsResource.status === 'forbidden'"
+              @retry="loadContacts(true)"
+            >
+              <div class="dashboard-section-state dashboard-section-state--error" role="alert">
+                <AlertCircle :size="17" />
+                <span>{{ contactsResource.error || t('contacts.loadFailed') }}</span>
+                <button
+                  v-if="contactsResource.status === 'error'"
+                  type="button"
+                  @click="loadContacts(true)"
+                >
+                  {{ t('common.retry') }}
+                </button>
+              </div>
+            </LoadFailure>
+            <div
+              v-else-if="favoriteContacts.length === 0"
+              class="dashboard-section-state dashboard-favorites-empty"
+            >
+            <Star :size="17" />
+            {{ t('dashboard.noFavoriteContacts') }}
+            </div>
+            <div v-else class="dashboard-detail-list">
+            <div
+              v-for="contact in favoriteContacts"
+              :key="contact.id"
+              class="dashboard-contact-row"
+            >
+              <RouterLink :to="{ name: 'contacts', params: { contactId: contact.id } }">
+                <BaseAvatar
+                  class="dashboard-favorite-avatar"
+                  :name="contact.display_name"
+                  :src="contact.avatar"
+                />
+                <span class="dashboard-contact-identity">
+                  <strong>{{ contact.display_name }}</strong>
+                  <small>
+                    {{ primaryPhone(contact.phones) || t('contacts.noNumber') }}
+                  </small>
+                </span>
+              </RouterLink>
+              <span class="dashboard-contact-actions">
+                <button
+                  class="icon-button"
+                  type="button"
+                  :disabled="!primaryPhone(contact.phones) || Boolean(dialUnavailable)"
+                  :title="dialUnavailable || t('dashboard.dial')"
+                  :aria-label="t('dashboard.callContact', { name: contact.display_name })"
+                  @click="callContact(contact)"
+                >
+                  <Phone :size="17" />
+                </button>
+                <button
+                  class="icon-button"
+                  type="button"
+                  :disabled="!primaryPhone(contact.phones) || Boolean(messageUnavailable)"
+                  :title="messageUnavailable || t('dashboard.message')"
+                  :aria-label="t('dashboard.messageContact', { name: contact.display_name })"
+                  @click="messageContact(contact)"
+                >
+                  <MessageSquareText :size="17" />
+                </button>
+              </span>
+            </div>
+            </div>
+          </LoadingSkeletonBoundary>
+        </section>
 
-          <WorkspaceDetailSkeleton
-            v-else-if="activityLoading"
-            :label="t('dashboard.loadingActivityDetail')"
-            shape="communication"
-          />
-          <StatePanel
+        <section class="dashboard-detail-section" aria-labelledby="dashboard-traffic-title">
+          <header>
+            <div>
+              <h3 id="dashboard-traffic-title">{{ t('shell.traffic') }}</h3>
+            </div>
+            <RouterLink :to="{ name: 'traffic' }">
+              {{ t('dashboard.viewTraffic') }}
+              <ChevronRight :size="15" />
+            </RouterLink>
+          </header>
+          <LoadFailure
+            v-if="networkState.status === 'error' || networkState.status === 'forbidden'"
+            :forbidden="networkState.status === 'forbidden'"
+            @retry="loadNetwork(true)"
+          >
+            <div class="dashboard-section-state dashboard-section-state--error" role="alert">
+              <AlertCircle :size="17" />
+              <span>{{ networkState.error || t('dashboard.loadTrafficFailed') }}</span>
+              <button
+                v-if="networkState.status === 'error'"
+                type="button"
+                @click="loadNetwork(true)"
+              >
+                {{ t('common.retry') }}
+              </button>
+            </div>
+          </LoadFailure>
+          <div
+            v-else-if="!awaited(networkState) && !trafficSnapshot?.available"
+            class="dashboard-section-state"
+          >
+            <ChartNoAxesCombined :size="17" />
+            {{ t('dashboard.trafficUnavailable') }}
+          </div>
+          <TrafficSummary
             v-else
+            :loading="awaited(networkState)"
+            :today-bytes="todayTraffic"
+            :month-bytes="monthTraffic"
+            :connected-lines="connectedNetworkLines"
+            :total-lines="trafficSnapshot?.lines.length"
+            :running-proxies="runningProxies"
+            :total-proxies="trafficSnapshot?.proxies.length"
+          />
+        </section>
+
+        <section class="dashboard-detail-section" aria-labelledby="dashboard-lines-title">
+          <header>
+            <div>
+              <h3 id="dashboard-lines-title">{{ t('dashboard.moduleStatus') }}</h3>
+              <span v-if="!linesAwaited" class="dashboard-section-metrics">
+                <span><b>{{ linesKnown ? presentModules.length : UNKNOWN }}</b> {{ t('device.modules') }}</span>
+                <span><b>{{ linesKnown ? onlineModules : UNKNOWN }}</b> {{ t('dashboard.online') }}</span>
+                <span><b>{{ linesKnown ? callReadyLines : UNKNOWN }}</b> {{ t('dashboard.callReady') }}</span>
+                <span><b>{{ linesKnown ? messageReadyLines : UNKNOWN }}</b> {{ t('dashboard.messageReady') }}</span>
+              </span>
+            </div>
+            <RouterLink :to="{ name: 'settings', params: { section: 'devices' } }">
+              {{ t('dashboard.manageDevices') }}
+              <ChevronRight :size="15" />
+            </RouterLink>
+          </header>
+          <LoadingSkeletonBoundary :loading="awaited(bootstrapResource)">
+            <template #skeleton>
+              <div class="dashboard-module-grid" role="status">
+                <span class="sr-only">{{ t('dashboard.loadingLines') }}</span>
+                <SkeletonBlock v-for="card in 2" :key="card" class="dashboard-module-pending" />
+              </div>
+            </template>
+            <!-- Without the lines the shell says that the server fails. -->
+            <template v-if="linesKnown">
+            <div v-if="moduleLines.length === 0" class="dashboard-section-state">
+              <Inbox :size="17" />
+              {{ t('dashboard.noLines') }}
+            </div>
+            <div v-else class="dashboard-module-grid">
+            <ModuleCard
+              v-for="line in moduleLines"
+              :key="lineKey(line)"
+              :line="line"
+              :device="deviceFor(line)"
+              :runtime="networkRuntime(line)"
+              :selectable="!line.module_only"
+              :default-line="lineKey(line) === defaultLineID"
+              @select="openLineSettings(line)"
+            />
+            </div>
+            </template>
+          </LoadingSkeletonBoundary>
+        </section>
+          </div>
+        </template>
+
+        <LoadingSkeletonBoundary v-else :loading="activityLoading">
+          <template #skeleton>
+            <WorkspaceDetailSkeleton
+              v-if="selectionKey.startsWith('call:')"
+              :label="t('dashboard.loadingActivityDetail')"
+            />
+            <ConversationSkeleton v-else :label="t('dashboard.loadingActivityDetail')" framed />
+          </template>
+          <StatePanel
             state="empty"
             :title="t('dashboard.activityMissing')"
             :detail="t('dashboard.activityMissingDetail')"
           />
-        </article>
-      </template>
+        </LoadingSkeletonBoundary>
+      </article>
     </template>
   </WorkspaceMasterDetail>
 
@@ -1421,6 +1405,15 @@ onMounted(() => {
 
 .dashboard-detail-list {
   gap: 10px;
+}
+
+/* Where nobody is a favorite, the place is as high as one row as well. */
+.dashboard-contact-pending {
+  height: 72px;
+}
+
+.dashboard-module-pending {
+  height: 299px;
 }
 
 .dashboard-contact-row {

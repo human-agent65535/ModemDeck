@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createFixtureGateway } from '../src/api/fixture.ts'
 import { ApiError } from '../src/api/types.ts'
+import { settle } from './helpers/app-shell.mjs'
 import { mountPage } from './helpers/pages.mjs'
 
 const down = async () => { throw new ApiError('database is locked', 503, 'internal_error') }
@@ -10,6 +11,15 @@ const everything = Object.fromEntries([
   'getNetworkStatus', 'listProxies'
 ].map(name => [name, down]))
 const broken = 'ModemDeck ran into a problem. Try again in a moment.'
+
+test('the numbers of the home page have their places while they load, and come one by one', async t => {
+  let answer
+  const page = await mountPage(t, '/', { getUnreadSummary: () => new Promise(resolve => { answer = resolve }) })
+  assert.deepEqual(page.cards(), ['Unread messages', 'New missed calls', '2/2Online modems', '0Calls today'])
+  answer({ messages: 4, missed_calls: 1 })
+  await settle()
+  assert.deepEqual(page.cards().slice(0, 2), ['4Unread messages', '1New missed calls'])
+})
 
 test('numbers that could not be loaded are not shown as none', async t => {
   const known = await mountPage(t, '/', {})

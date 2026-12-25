@@ -929,7 +929,6 @@ export default {
     loadingLines: 'Loading lines',
     noLines: 'No lines found',
     viewTraffic: 'View traffic',
-    loadingTraffic: 'Loading traffic',
     loadTrafficFailed: 'Unable to load traffic',
     trafficUnavailable: 'Traffic status is unavailable',
     favoriteContacts: 'Favorite contacts',

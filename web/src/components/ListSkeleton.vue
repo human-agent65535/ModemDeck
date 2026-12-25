@@ -40,7 +40,7 @@ withDefaults(
 
 .list-skeleton__row {
   display: grid;
-  min-height: 66px;
+  min-height: 72px;
   align-items: center;
   gap: 11px;
   padding: 10px 14px;

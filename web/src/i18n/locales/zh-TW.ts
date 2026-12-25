@@ -907,7 +907,6 @@ export default {
     loadingLines: '正在載入線路',
     noLines: '尚未發現線路',
     viewTraffic: '檢視流量',
-    loadingTraffic: '正在載入流量',
     loadTrafficFailed: '無法載入流量',
     trafficUnavailable: '流量狀態不可用',
     favoriteContacts: '收藏聯絡人',

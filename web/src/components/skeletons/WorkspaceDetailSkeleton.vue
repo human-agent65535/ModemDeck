@@ -4,7 +4,7 @@ import SkeletonBlock from '../SkeletonBlock.vue'
 withDefaults(
   defineProps<{
     label: string
-    shape?: 'contact' | 'communication' | 'recording' | 'dashboard'
+    shape?: 'contact' | 'communication' | 'recording'
   }>(),
   {
     shape: 'communication'
@@ -32,26 +32,7 @@ withDefaults(
     </header>
 
     <div
-      v-if="shape === 'dashboard'"
-      class="workspace-detail-skeleton__dashboard"
-      aria-hidden="true"
-    >
-      <div class="workspace-detail-skeleton__summary-grid">
-        <SkeletonBlock v-for="card in 4" :key="card" />
-      </div>
-      <section v-for="section in 3" :key="section" class="workspace-detail-skeleton__section">
-        <span class="workspace-detail-skeleton__section-heading">
-          <SkeletonBlock />
-          <SkeletonBlock />
-        </span>
-        <div class="workspace-detail-skeleton__card-grid">
-          <SkeletonBlock v-for="card in section === 3 ? 3 : 2" :key="card" />
-        </div>
-      </section>
-    </div>
-
-    <div
-      v-else-if="shape === 'contact'"
+      v-if="shape === 'contact'"
       class="workspace-detail-skeleton__facts"
       aria-hidden="true"
     >
@@ -112,7 +93,6 @@ withDefaults(
 }
 
 .workspace-detail-skeleton__identity,
-.workspace-detail-skeleton__section-heading,
 .workspace-detail-skeleton__fact-row {
   display: flex;
   min-width: 0;
@@ -146,8 +126,7 @@ withDefaults(
 }
 
 .workspace-detail-skeleton__communication,
-.workspace-detail-skeleton__facts,
-.workspace-detail-skeleton__dashboard {
+.workspace-detail-skeleton__facts {
   width: min(100%, 920px);
   margin-inline: auto;
   padding: var(--space-6);
@@ -190,8 +169,7 @@ withDefaults(
   margin-top: var(--space-6);
 }
 
-.workspace-detail-skeleton__facts,
-.workspace-detail-skeleton__dashboard {
+.workspace-detail-skeleton__facts {
   display: grid;
   gap: 22px;
 }
@@ -208,43 +186,6 @@ withDefaults(
   height: 13px;
 }
 
-.workspace-detail-skeleton__summary-grid,
-.workspace-detail-skeleton__card-grid {
-  display: grid;
-  gap: var(--space-3);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.workspace-detail-skeleton__summary-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.workspace-detail-skeleton__summary-grid > span {
-  height: 94px;
-  border-radius: var(--radius-sm);
-}
-
-.workspace-detail-skeleton__section-heading {
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-}
-
-.workspace-detail-skeleton__section-heading > span:first-child {
-  width: 150px;
-  height: 13px;
-}
-
-.workspace-detail-skeleton__section-heading > span:last-child {
-  width: 88px;
-  height: 10px;
-}
-
-.workspace-detail-skeleton__card-grid > span {
-  height: 86px;
-  border-radius: var(--radius-sm);
-}
-
 @media (max-width: 560px) {
   .workspace-detail-skeleton__header {
     min-height: 62px;
@@ -256,13 +197,8 @@ withDefaults(
   }
 
   .workspace-detail-skeleton__communication,
-  .workspace-detail-skeleton__facts,
-  .workspace-detail-skeleton__dashboard {
+  .workspace-detail-skeleton__facts {
     padding: var(--space-4);
-  }
-
-  .workspace-detail-skeleton__summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

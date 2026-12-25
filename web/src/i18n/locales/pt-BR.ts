@@ -893,7 +893,6 @@ export default {
     "loadingLines": "Carregando linhas",
     "noLines": "Nenhuma linha encontrada",
     "viewTraffic": "Ver tráfego",
-    "loadingTraffic": "Carregando tráfego",
     "loadTrafficFailed": "Não foi possível carregar o tráfego",
     "trafficUnavailable": "O status do trânsito não está disponível",
     "favoriteContacts": "Contatos favoritos",

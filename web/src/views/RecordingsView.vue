@@ -675,7 +675,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <template #empty>
-          <LoadingSkeletonBoundary :loading="initialLoading">
+          <LoadingSkeletonBoundary :loading="initialLoading && Boolean(selectedID)">
             <template #skeleton>
               <WorkspaceDetailSkeleton
                 :label="t('recordings.loading')"

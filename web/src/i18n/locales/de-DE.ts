@@ -893,7 +893,6 @@ export default {
     "loadingLines": "Ladelinien",
     "noLines": "Keine Leitungen gefunden",
     "viewTraffic": "Verkehr anzeigen",
-    "loadingTraffic": "Ladeverkehr",
     "loadTrafficFailed": "Der Datenverkehr kann nicht geladen werden",
     "trafficUnavailable": "Der Verkehrsstatus ist nicht verfügbar",
     "favoriteContacts": "Lieblingskontakte",

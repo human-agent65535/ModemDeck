@@ -2,16 +2,28 @@
 import { CalendarDays, ChartNoAxesCombined, RadioTower, Waypoints } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { formatBytes } from '../utils/format'
+import PendingNumber from './skeletons/PendingNumber.vue'
 
 const { t } = useI18n()
-defineProps<{
-  todayBytes: number
-  monthBytes: number
-  connectedLines: number
-  totalLines: number
-  runningProxies: number
-  totalProxies: number
-}>()
+withDefaults(
+  defineProps<{
+    loading?: boolean
+    todayBytes?: number
+    monthBytes?: number
+    connectedLines?: number
+    totalLines?: number
+    runningProxies?: number
+    totalProxies?: number
+  }>(),
+  {
+    todayBytes: 0,
+    monthBytes: 0,
+    connectedLines: 0,
+    totalLines: 0,
+    runningProxies: 0,
+    totalProxies: 0
+  }
+)
 </script>
 
 <template>
@@ -21,28 +33,28 @@ defineProps<{
         <span class="traffic-summary__icon"><ChartNoAxesCombined :size="19" /></span>
         <span>
           <small>{{ t('traffic.todayTraffic') }}</small>
-          <strong>{{ formatBytes(todayBytes) }}</strong>
+          <strong><PendingNumber :loading="loading">{{ formatBytes(todayBytes) }}</PendingNumber></strong>
         </span>
       </div>
       <div>
         <span class="traffic-summary__icon is-blue"><CalendarDays :size="19" /></span>
         <span>
           <small>{{ t('traffic.monthTraffic') }}</small>
-          <strong>{{ formatBytes(monthBytes) }}</strong>
+          <strong><PendingNumber :loading="loading">{{ formatBytes(monthBytes) }}</PendingNumber></strong>
         </span>
       </div>
       <div>
         <span class="traffic-summary__icon is-green"><RadioTower :size="19" /></span>
         <span>
           <small>{{ t('traffic.connectedLines') }}</small>
-          <strong>{{ connectedLines }} / {{ totalLines }}</strong>
+          <strong><PendingNumber :loading="loading">{{ connectedLines }} / {{ totalLines }}</PendingNumber></strong>
         </span>
       </div>
       <div>
         <span class="traffic-summary__icon is-rose"><Waypoints :size="19" /></span>
         <span>
           <small>{{ t('traffic.runningProxies') }}</small>
-          <strong>{{ runningProxies }} / {{ totalProxies }}</strong>
+          <strong><PendingNumber :loading="loading">{{ runningProxies }} / {{ totalProxies }}</PendingNumber></strong>
         </span>
       </div>
     </div>

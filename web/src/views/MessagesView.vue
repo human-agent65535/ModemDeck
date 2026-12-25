@@ -1518,7 +1518,7 @@ onBeforeUnmount(() => {
         </footer>
 
         <template #empty>
-          <LoadingSkeletonBoundary :loading="initialLoading">
+          <LoadingSkeletonBoundary :loading="initialLoading && Boolean(selectedKey)">
             <template #skeleton>
               <ConversationSkeleton :label="t('messages.loading')" framed />
             </template>

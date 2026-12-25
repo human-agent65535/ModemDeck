@@ -15,12 +15,17 @@ import {
 } from './component-harness.mjs'
 
 // Whole pages over the demo server, with the parts that say what is loaded, missing or failed.
-const component = async name => loadComponent(new URL(`../../src/components/${name}.vue`, import.meta.url))
+const component = async (name, components) =>
+  loadComponent(new URL(`../../src/components/${name}.vue`, import.meta.url), { components })
+const LoadingSkeletonBoundary = await component('skeletons/LoadingSkeletonBoundary')
 const components = {
   '../components/DoNotDisturbNotice.vue': await component('DoNotDisturbNotice'),
   '../components/LoadFailure.vue': await component('LoadFailure'),
   '../components/StatePanel.vue': await component('StatePanel'),
-  '../components/skeletons/LoadingSkeletonBoundary.vue': await component('skeletons/LoadingSkeletonBoundary'),
+  '../components/skeletons/LoadingSkeletonBoundary.vue': LoadingSkeletonBoundary,
+  '../components/skeletons/PendingNumber.vue': await component('skeletons/PendingNumber', {
+    './LoadingSkeletonBoundary.vue': LoadingSkeletonBoundary
+  }),
   '../components/TrafficSummary.vue': { render: () => h('p', 'traffic') },
   '../components/workspace/WorkspaceListHeader.vue': await component('workspace/WorkspaceListHeader'),
   '../components/workspace/WorkspaceMasterDetail.vue': renderAllSlots

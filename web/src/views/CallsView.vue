@@ -596,7 +596,7 @@ onBeforeUnmount(() => {
         </template>
       </CommunicationListToolbar>
       <div
-        v-if="callState.syncStatus === 'loading'"
+        v-if="callState.syncStatus === 'loading' && !initialLoading"
         class="call-sync-status"
         role="status"
       >
@@ -898,7 +898,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <template #empty>
-          <LoadingSkeletonBoundary :loading="initialLoading">
+          <LoadingSkeletonBoundary :loading="initialLoading && Boolean(selectedId)">
             <template #skeleton>
               <WorkspaceDetailSkeleton
                 :label="t('calls.loading')"

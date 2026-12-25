@@ -893,7 +893,6 @@ export default {
     "loadingLines": "回線を読み込み中",
     "noLines": "回線が見つかりません",
     "viewTraffic": "トラフィックを表示する",
-    "loadingTraffic": "トラフィックの読み込み中",
     "loadTrafficFailed": "トラフィックを読み込めません",
     "trafficUnavailable": "通信状況は利用できません",
     "favoriteContacts": "お気に入りの連絡先",

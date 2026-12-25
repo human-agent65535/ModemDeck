@@ -893,7 +893,6 @@ export default {
     "loadingLines": "Đang tải đường dây",
     "noLines": "Không tìm thấy đường dây nào",
     "viewTraffic": "Xem lưu lượng dữ liệu",
-    "loadingTraffic": "Đang tải lưu lượng truy cập",
     "loadTrafficFailed": "Không thể tải lưu lượng truy cập",
     "trafficUnavailable": "Trạng thái lưu lượng dữ liệu không có sẵn",
     "favoriteContacts": "Danh bạ yêu thích",

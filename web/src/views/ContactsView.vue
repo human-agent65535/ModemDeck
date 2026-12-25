@@ -558,7 +558,9 @@ onMounted(() => {
           </div>
         </template>
         <template #empty>
-          <LoadingSkeletonBoundary :loading="initialLoading || selectedDetails?.status === 'loading'">
+          <LoadingSkeletonBoundary
+            :loading="Boolean(selectedId) && (initialLoading || selectedDetails?.status === 'loading')"
+          >
             <template #skeleton>
               <WorkspaceDetailSkeleton
                 :label="t('contacts.loading')"
