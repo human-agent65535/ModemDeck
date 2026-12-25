@@ -1139,6 +1139,50 @@ final class CommunicationUXTests: XCTestCase {
         capture("short-conversation-during-call", app: app)
     }
 
+    /// Missed calls in a row from one number share a row in every list, and what is done to the row is done to all of them.
+    /// Whoever opens it has seen every missed call from that number, and all the counters say so.
+    func testMissedCallsInARowShareARow() async throws {
+        let app = try await launch(configuration: ["missedAgain": true])
+        let unseen = app.buttons["recent-calls-missed"], recent = app.buttons["activity-call-uat-call-missed"]
+        func waitUntil(_ element: XCUIElement, says text: String, line: UInt = #line) async {
+            let told = NSPredicate { _, _ in element.exists && element.label.contains(text) }
+            await fulfillment(of: [XCTNSPredicateExpectation(predicate: told, object: nil)], timeout: 8)
+            XCTAssertTrue(element.label.contains(text), element.label, line: line)
+        }
+        /// When the calls were that the open page is about.
+        func times() -> Int { app.scrollViews.staticTexts.matching(NSPredicate(format: "label CONTAINS '2026' AND label CONTAINS ':'")).firstMatch.label.split(separator: "\n").count }
+        await waitUntil(unseen, says: "新未接来电")
+        XCTAssertTrue(unseen.label.contains("4"), unseen.label)
+        await waitUntil(recent, says: "+1 202 555 0103, 3 通")
+        XCTAssertTrue(app.buttons["activity-call-uat-missed-before"].exists, "The call in between parts them")
+        capture("missed-again-home", app: app)
+        recent.tap()
+        XCTAssertTrue(app.staticTexts["未接来电"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(times(), 3)
+        capture("missed-again-detail", app: app)
+        if !sideBySide(app) { backButton(app).tap() }
+        await waitUntil(unseen, says: "0")
+
+        section(app, "calls").tap()
+        let shared = app.buttons["call-uat-call-missed"], all = app.buttons["call-uat-missed-before"]
+        await waitUntil(shared, says: "3 通")
+        app.buttons["未接"].firstMatch.tap()
+        await waitUntil(all, says: "4 通")
+        XCTAssertFalse(shared.exists, "What the filter leaves next to each other shares a row")
+        all.tap()
+        XCTAssertTrue(app.staticTexts["未接来电"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(times(), 4, "The page is about the calls that the row stands for")
+        if !sideBySide(app) { backButton(app).tap() }
+        all.swipeLeft()
+        app.buttons["删除"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["“+1 202 555 0103”的 4 通未接来电将被永久删除。"].waitForExistence(timeout: 3))
+        capture("missed-again-delete", app: app)
+        app.alerts.buttons["删除"].tap()
+        XCTAssertTrue(all.waitForNonExistence(timeout: 5))
+        let left = (try await fixture("/__uat/state"))["calls"] as? [[String: Any]] ?? []
+        XCTAssertEqual(Set(left.compactMap { $0["id"] as? String }), ["uat-call-example", "uat-called-back", "uat-call-screened"])
+    }
+
     /// A caller can hide the number. Such a call is listed like any other, but nothing offers to reach it.
     func testCallFromAHiddenNumberCannotBeReached() async throws {
         let app = try await launch(configuration: ["hiddenCall": true])

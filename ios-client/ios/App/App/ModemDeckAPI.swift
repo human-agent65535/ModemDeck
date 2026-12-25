@@ -707,6 +707,9 @@ struct ModemDeckCallRecord: Codable, Identifiable, Hashable {
 
     var displayName: String { modemDeckCallName(contactName, number: remoteNumber) }
 
+    /// Missed, and not looked at since. The badge, the number on Home and the dot of a row all count these.
+    var unseen: Bool { missed && !read }
+
     /// An incoming call nobody was rung for because do-not-disturb applied.
     var screened: Bool { doNotDisturb == true && direction == "incoming" && durationSeconds == 0 }
 

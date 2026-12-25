@@ -585,7 +585,7 @@ test('native communication rows support selection, copy menus, and Web-equivalen
   assert.match(interaction, /swipeActions\(edge: \.trailing, allowsFullSwipe: false\)/)
   assert.match(interaction, /Button \{ confirmingDelete = true \}/)
   assert.match(interaction, /role: \.destructive\) \{ perform\(delete\) \}/)
-  assert.match(calls, /toggleRead: call\.missed \? /)
+  assert.match(calls, /toggleRead: group\.latest\.missed \? /)
   assert.match(app, /NavigationStack\(path: \$navigation\.path\)/)
   assert.match(app, /navigationDestination\(for: ModemDeckRoute\.self\)/)
   // A page opened outside the section's path outlives its list's selection and is lost when the layout changes.
@@ -899,8 +899,8 @@ test('native communication lists expose Web-equivalent batch mutations', async (
   assert.match(communication, /mutateSelectedThreads\(hasUnread \? \.read : \.unread\)/)
   assert.match(communication, /mutateSelectedThreads\(allFavorite \? \.unfavorite : \.favorite\)/)
   // Select All with any unread missed call must offer Mark Read first, as in Messages.
-  assert.match(calls, /let missedHasUnread = missed\.contains \{ !\$0\.read \}/)
-  assert.match(calls, /mutateSelectedCalls\(missedHasUnread \? \.read : \.unread, calls: missed\)/)
+  assert.match(calls, /let missedHasUnread = missed\.contains\(where: \\\.unseen\)/)
+  assert.match(calls, /mutate\(missedHasUnread \? \.read : \.unread, calls: missed\)/)
   assert.doesNotMatch(calls, /missed\.allSatisfy \{ !\$0\.read \}/)
   assert.match(
     communication,
@@ -912,12 +912,9 @@ test('native communication lists expose Web-equivalent batch mutations', async (
   )
   assert.match(calls, /private func callBatchBar\(/)
   assert.match(calls, /private func recordingBatchBar\(/)
-  assert.match(calls, /mutateSelectedCalls\(\.delete\)/)
+  assert.match(calls, /mutate\(\.delete, calls: selectedCalls\)/)
   assert.match(calls, /mutateSelectedRecordings\(\.delete\)/)
-  assert.match(
-    calls,
-    /private var selectedCalls:[\s\S]*?filteredCalls\.filter \{ selectedIDs\.contains\(\$0\.id\) \}/
-  )
+  assert.match(calls, /let selectedCalls = groups\.filter \{ selectedIDs\.contains\(\$0\.id\) \}\.flatMap\(\\\.calls\)/)
   assert.match(
     calls,
     /private var selectedRecordings:[\s\S]*?filteredRecordings\.filter \{ selectedIDs\.contains\(\$0\.id\) \}/
@@ -945,26 +942,23 @@ test('native communication details expose single-item state and delete actions',
   assert.match(communication, /mutateThread\(favorite \? \.unfavorite : \.favorite\)/)
   assert.match(calls, /private var callHeaderActions/)
   assert.match(calls, /private var recordingHeaderActions/)
-  assert.match(calls, /callsStore\.mutate\(\.delete, calls: \[call\]\)/)
+  assert.match(calls, /store\.mutate\(\.delete, calls: group\.calls\)/)
   assert.match(calls, /callsStore\.mutate\(\.delete, recordings: \[recording\]\)/)
 })
 
 test('home stays a quick view with shared row actions and split detail', async () => {
-  const [home, routing, session] = await Promise.all([
+  const [home, session] = await Promise.all([
     source('ios/App/App/ModemDeckHomeView.swift'),
-    source('ios/App/App/ModemDeckListInteraction.swift'),
     source('ios/App/App/ModemDeckSession.swift')
   ])
   assert.match(home, /if usesSplitWorkspace/)
   assert.match(home, /ModemDeckRouteContent\(route: selectedRoute/)
-  assert.match(routing, /recordings: calls\.recordings\.filter/)
-  assert.doesNotMatch(home, /recordings: \[\]/)
   assert.doesNotMatch(home, /ModemDeckSearchField|ModemDeckToolbarButton|ModemDeckSegmentPicker|ModemDeckLineFilterMenu|ModemDeckBatchActionBar/)
   assert.doesNotMatch(home, /selectedIDs|mutateSelected|filteredItems/)
   assert.match(home, /ForEach\(activity.days\)/)
   assert.match(home, /\.refreshable \{ await controller\.refresh\(\) \}/)
   assert.match(home, /await messages\.mutate\(action, threads: \[thread\]\)/)
-  assert.match(home, /await calls\.mutate\(action, calls: \[call\]\)/)
+  assert.match(home, /await calls\.mutate\(action, calls: group\.calls\)/)
   assert.match(session, /recordings\.removeAll \{ ids\.contains\(\$0\.call\.id\) \}/)
   assert.match(session, /messagesStore\.apply\(\.read, to: \[thread\.id\]\)/)
 })
@@ -1057,7 +1051,7 @@ test('native interaction feedback follows platform conventions', async () => {
     assert.match(communication, new RegExp(`if selecting \\{ ${bar}\\(\\) \\}`))
   }
   for (const bar of ['callBatchBar', 'recordingBatchBar']) {
-    assert.match(calls, new RegExp(`if selecting \\{ ${bar}\\(\\) \\}`))
+    assert.match(calls, new RegExp(`if selecting \\{ ${bar}\\(\\w*\\) \\}`))
   }
 
 
@@ -1072,7 +1066,7 @@ test('native interaction feedback follows platform conventions', async () => {
   assert.match(communication, /ToolbarItem\(placement: \.confirmationAction\)/)
 
   // Opening a missed call marks it seen, so the Calls badge clears.
-  assert.match(calls, /\.task\(id: call\.id\) \{\s*if call\.missed && !isRead && controller\.isOnline \{ mutateCall\(\.read\) \}/)
+  assert.match(calls, /\.task\(id: group\.calls\.map\(\\\.id\)\) \{\s*if group\.unseen && controller\.isOnline \{ mutateCall\(\.read\) \}/)
 
   // The mutable UAT fixture accepts the writes design reviews exercise.
   assert.match(mock, /pathname === '\/api\/v1\/messages'\) \{[\s\S]*#fail/)

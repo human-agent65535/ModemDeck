@@ -902,54 +902,93 @@ struct ModemDeckDialerView: View {
     }
 }
 
+/// What a row in a list of calls stands for: one call, or a day's missed ones in a row from one caller, the latest first.
+struct ModemDeckCallGroup: Identifiable, Hashable {
+    private(set) var calls: [ModemDeckCallRecord]
+
+    /// The first of them: the row stays the same one when they call again.
+    var id: String { calls[calls.count - 1].id }
+    var latest: ModemDeckCallRecord { calls[0] }
+    var unseen: Bool { calls.contains(where: \.unseen) }
+    var favorite: Bool { calls.allSatisfy(\.favorite) }
+
+    /// The rows of a list of these calls, the latest on top.
+    static func groups(of calls: [ModemDeckCallRecord]) -> [Self] {
+        let latestFirst = calls.map { (call: $0, date: ModemDeckDateText.date($0.startedAt) ?? .distantPast) }.sorted { $0.date > $1.date }
+        var groups: [Self] = [], day = Date.distantPast
+        for (call, date) in latestFirst {
+            if let last = groups.indices.last, groups[last].sharesCaller(with: call), Calendar.current.isDate(date, inSameDayAs: day) {
+                groups[last].calls.append(call)
+            } else {
+                groups.append(Self(calls: [call]))
+                day = date
+            }
+        }
+        return groups
+    }
+
+    /// Whether both were missed from one caller on one line. Callers who hide the number may be anybody.
+    private func sharesCaller(with call: ModemDeckCallRecord) -> Bool {
+        latest.missed && call.missed && latest.lineId == call.lineId && !call.remoteNumber.isEmpty &&
+            ModemDeckPhoneIdentity.sameThreadPeer(latest.remoteNumber, call.remoteNumber)
+    }
+
+    func isOpen(_ route: ModemDeckRoute?) -> Bool { calls.contains { .call($0.id) == route } }
+}
+
+/// What the list of Calls is narrowed to. That decides which missed calls are next to each other, so the page opened from a
+/// row asks here as well which calls it is about.
+@MainActor
+final class ModemDeckCallsFilter: ObservableObject {
+    /// `all`, `missed` or `recorded`.
+    @Published var kind = "all"
+    /// `all`, `incoming` or `outgoing`.
+    @Published var direction = "all"
+    @Published var lineID = ""
+    @Published var favoriteOnly = false
+    @Published var query = ""
+
+    func groups(in store: ModemDeckCallsStore) -> [ModemDeckCallGroup] {
+        let recorded = Set(store.recordings.map(\.call.id))
+        let searched = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ModemDeckCallGroup.groups(of: store.calls.filter { call in
+            (kind == "all" || (kind == "missed" && call.missed) || (kind == "recorded" && recorded.contains(call.id))) &&
+                (direction == "all" || call.direction == direction) &&
+                (lineID.isEmpty || call.lineId == lineID) &&
+                (!favoriteOnly || call.favorite) &&
+                (searched.isEmpty || name(of: call, in: store).localizedCaseInsensitiveContains(searched) ||
+                    call.remoteNumber.localizedCaseInsensitiveContains(searched))
+        })
+    }
+
+    /// The row that a call is in. While a filter hides it, that is the one the whole list would show.
+    func group(of id: String, in store: ModemDeckCallsStore) -> ModemDeckCallGroup? {
+        let named = { (group: ModemDeckCallGroup) in group.calls.contains { $0.id == id } }
+        return groups(in: store).first(where: named) ?? ModemDeckCallGroup.groups(of: store.calls).first(where: named)
+    }
+
+    private func name(of call: ModemDeckCallRecord, in store: ModemDeckCallsStore) -> String {
+        store.contacts.modemDeckContact(id: call.contactId, number: call.remoteNumber)?.displayName ?? call.displayName
+    }
+}
+
 struct ModemDeckCallsView: View {
     @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject var filter: ModemDeckCallsFilter
     @StateObject private var store: ModemDeckCallsStore
     @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
     @Environment(\.modemDeckNavigation) private var navigation
     @Environment(\.modemDeckSelection) private var selectedRoute
     @Environment(\.modemDeckShortScene) private var shortScene
-    @State private var query = ""
-    @State private var lineFilter = ""
-    @State private var favoriteOnly = false
-    @State private var directionFilter = "all"
     @State private var selecting = false
     @State private var selectedIDs = Set<String>()
     @State private var batchBusy = false
     @State private var confirmBatchDelete = false
 
-    init(controller: ModemDeckSessionController) {
+    init(controller: ModemDeckSessionController, filter: ModemDeckCallsFilter) {
         self.controller = controller
+        self.filter = filter
         _store = StateObject(wrappedValue: controller.callsStore)
-    }
-
-    private var filteredCalls: [ModemDeckCallRecord] {
-        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let callsWithRecordings = Set(store.recordings.map { $0.call.id })
-        return store.calls.filter { call in
-            let matchesStatus = controller.callsFilter == "all" ||
-                (controller.callsFilter == "missed" && call.missed) ||
-                (controller.callsFilter == "recorded" && callsWithRecordings.contains(call.id))
-            let matchesQuery = normalized.isEmpty ||
-                displayName(for: call).localizedCaseInsensitiveContains(normalized) ||
-                call.remoteNumber.localizedCaseInsensitiveContains(normalized)
-            return matchesStatus && matchesQuery &&
-                (directionFilter == "all" || call.direction == directionFilter) &&
-                (lineFilter.isEmpty || call.lineId == lineFilter) &&
-                (!favoriteOnly || call.favorite)
-        }
-    }
-
-    private var recordedCallIDs: Set<String> {
-        Set(store.recordings.map { $0.call.id })
-    }
-
-    private var selectedCall: ModemDeckCallRecord? {
-        store.calls.first { .call($0.id) == selectedRoute }
-    }
-
-    private var selectedCalls: [ModemDeckCallRecord] {
-        filteredCalls.filter { selectedIDs.contains($0.id) }
     }
 
     private func contact(for call: ModemDeckCallRecord) -> ModemDeckContact? {
@@ -961,20 +1000,22 @@ struct ModemDeckCallsView: View {
     }
 
     var body: some View {
+        let groups = filter.groups(in: store)
+        let selectedCalls = groups.filter { selectedIDs.contains($0.id) }.flatMap(\.calls)
         Group {
             if usesSplitWorkspace {
                 ModemDeckSplitColumns(controller: controller) {
-                    callListColumn
+                    callListColumn(groups)
                 } detail: {
                     callDetail
                 }
             } else {
-                callListColumn
+                callListColumn(groups)
             }
         }
         .background(Color.mdBackground)
         .task { await store.load() }
-        .onChange(of: filteredCalls.map(\.id)) { _, visibleIDs in
+        .onChange(of: groups.map(\.id)) { _, visibleIDs in
             guard selecting else { return }
             selectedIDs.formIntersection(Set(visibleIDs))
         }
@@ -984,7 +1025,7 @@ struct ModemDeckCallsView: View {
         ) {
             Button(controller.text("取消", "Cancel"), role: .cancel) {}
             Button(controller.text("删除", "Delete"), role: .destructive) {
-                mutateSelectedCalls(.delete)
+                mutate(.delete, calls: selectedCalls)
             }
         } message: {
             Text(modemDeckCallDeletionMessage(
@@ -1000,11 +1041,11 @@ struct ModemDeckCallsView: View {
         return store.recordings.filter { ids.contains($0.call.id) }.count
     }
 
-    private var callListColumn: some View {
+    private func callListColumn(_ groups: [ModemDeckCallGroup]) -> some View {
         VStack(spacing: 0) {
             // The dialer is this page's main action; the header places it last.
             ModemDeckCollectionHeader(
-                controller: controller, title: controller.text("通话", "Calls"), query: $query, selecting: selecting
+                controller: controller, title: controller.text("通话", "Calls"), query: $filter.query, selecting: selecting
             ) {
                 // Short scenes cannot spare a filter row, so the filters join the bar.
                 if shortScene { filtersMenu }
@@ -1014,26 +1055,20 @@ struct ModemDeckCallsView: View {
                 .accessibilityLabel(controller.text("录音管理", "Manage recordings"))
             }
             if !shortScene { filterBar }
-            callList
+            callList(groups)
         }
         .background(Color.mdBackground)
         .overlay(alignment: .top) {
-            if selecting { callBatchBar() }
+            if selecting { callBatchBar(groups) }
         }
         .modemDeckPageNotices(controller, error: store.calls.isEmpty ? "" : store.errorMessage)
     }
 
     @ViewBuilder
     private var callDetail: some View {
-        if let call = selectedCall {
+        if case .call(let id) = selectedRoute, let group = filter.group(of: id, in: store) {
             ModemDeckCallDetailView(
-                call: call,
-                recordings: store.recordings.filter { $0.call.id == call.id },
-                controller: controller,
-                contact: contact(for: call),
-                showsBackButton: false,
-                onChanged: reloadCalls,
-                onDeleted: handleDeletedCall
+                group: group, controller: controller, contact: contact(for: group.latest), showsBackButton: false
             )
         } else {
             ModemDeckStateView(
@@ -1055,19 +1090,19 @@ struct ModemDeckCallsView: View {
 
     /// In a short scene the call-kind choice moves into this menu with the other filters.
     private var filtersMenu: some View {
-        let kindCount = shortScene && controller.callsFilter != "all" ? 1 : 0
-        return ModemDeckCollectionFilters(controller: controller, line: $lineFilter, favoriteOnly: $favoriteOnly,
-            extraCount: (directionFilter == "all" ? 0 : 1) + kindCount,
+        let kindCount = shortScene && filter.kind != "all" ? 1 : 0
+        return ModemDeckCollectionFilters(controller: controller, line: $filter.lineID, favoriteOnly: $filter.favoriteOnly,
+            extraCount: (filter.direction == "all" ? 0 : 1) + kindCount,
             clearExtra: {
-                directionFilter = "all"
-                if shortScene { controller.callsFilter = "all" }
+                filter.direction = "all"
+                if shortScene { filter.kind = "all" }
             }, inToolbar: shortScene) {
             if shortScene {
-                Picker(controller.text("类型", "Type"), selection: $controller.callsFilter) {
+                Picker(controller.text("类型", "Type"), selection: $filter.kind) {
                     ForEach(kindOptions) { Text($0.title).tag($0.id) }
                 }
             }
-            Picker(controller.text("通话方向", "Direction"), selection: $directionFilter) {
+            Picker(controller.text("通话方向", "Direction"), selection: $filter.direction) {
                 Text(controller.text("所有方向", "All directions")).tag("all")
                 Text(controller.text("呼入", "Incoming")).tag("incoming")
                 Text(controller.text("呼出", "Outgoing")).tag("outgoing")
@@ -1077,14 +1112,14 @@ struct ModemDeckCallsView: View {
 
     private var filterBar: some View {
         HStack(spacing: ModemDeckLayout.toolbarGap) {
-            ModemDeckSegmentPicker(options: kindOptions, selection: $controller.callsFilter, compact: true)
+            ModemDeckSegmentPicker(options: kindOptions, selection: $filter.kind, compact: true)
             filtersMenu
         }
         .modemDeckListFilterBar()
     }
 
     @ViewBuilder
-    private var callList: some View {
+    private func callList(_ groups: [ModemDeckCallGroup]) -> some View {
         if store.loading && store.calls.isEmpty {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !store.errorMessage.isEmpty && store.calls.isEmpty {
@@ -1094,7 +1129,7 @@ struct ModemDeckCallsView: View {
             ) {
                 Task { await store.load() }
             }
-        } else if filteredCalls.isEmpty {
+        } else if groups.isEmpty {
             ScrollView {
                 ModemDeckStateView(
                     icon: "phone",
@@ -1108,9 +1143,10 @@ struct ModemDeckCallsView: View {
             }
             .refreshable { await store.load() }
         } else {
+            let recorded = Set(store.recordings.map(\.call.id))
             List {
-                ForEach(filteredCalls) { call in
-                    callListRow(call)
+                ForEach(groups) { group in
+                    callListRow(group, recorded: group.calls.contains { recorded.contains($0.id) })
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.mdBackground)
@@ -1124,51 +1160,52 @@ struct ModemDeckCallsView: View {
         }
     }
 
-    private func callListRow(_ call: ModemDeckCallRecord) -> some View {
+    private func callListRow(_ group: ModemDeckCallGroup, recorded: Bool) -> some View {
         ModemDeckListRow(
             controller: controller, selecting: selecting,
-            selected: selecting ? selectedIDs.contains(call.id) : selectedRoute == .call(call.id),
-            enabled: !batchBusy, unread: call.missed ? !call.read : nil, favorite: call.favorite,
-            accessibilityID: "call-\(call.id)",
-            deleteMessage: controller.text("将永久删除此通话记录及其录音。", "This permanently deletes the call record and its recordings."),
+            selected: selecting ? selectedIDs.contains(group.id) : group.isOpen(selectedRoute),
+            enabled: !batchBusy, unread: group.latest.missed ? group.unseen : nil, favorite: group.favorite,
+            accessibilityID: "call-\(group.id)",
+            deleteMessage: modemDeckCallDeletionMessage(controller: controller, group: group, name: displayName(for: group.latest), recorded: recorded),
             open: {
                 if selecting {
-                    if !selectedIDs.insert(call.id).inserted { selectedIDs.remove(call.id) }
-                } else { navigation?.open(.call(call.id)) }
+                    if !selectedIDs.insert(group.id).inserted { selectedIDs.remove(group.id) }
+                } else { navigation?.open(.call(group.latest.id)) }
             },
-            beginSelection: { modemDeckAnimated(ModemDeckMotion.selection) { selecting = true; selectedIDs = [call.id] } },
-            toggleRead: call.missed ? { try await store.mutate(call.read ? .unread : .read, calls: [call]) } : nil,
-            toggleFavorite: { try await store.mutate(call.favorite ? .unfavorite : .favorite, calls: [call]) },
-            delete: { try await store.mutate(.delete, calls: [call]) }
+            beginSelection: { modemDeckAnimated(ModemDeckMotion.selection) { selecting = true; selectedIDs = [group.id] } },
+            toggleRead: group.latest.missed ? { try await store.mutate(group.unseen ? .read : .unread, calls: group.calls) } : nil,
+            toggleFavorite: { try await store.mutate(group.favorite ? .unfavorite : .favorite, calls: group.calls) },
+            delete: { try await store.mutate(.delete, calls: group.calls) }
         ) { actions in
             ModemDeckCallRecordRow(
-                call: call, contact: contact(for: call), controller: controller,
-                recorded: recordedCallIDs.contains(call.id), contextActions: actions
+                group: group, contact: contact(for: group.latest), controller: controller,
+                recorded: recorded, contextActions: actions
             )
         }
     }
 
-    private func callBatchBar() -> some View {
-        let selected = selectedCalls
+    private func callBatchBar(_ groups: [ModemDeckCallGroup]) -> some View {
+        let rows = groups.filter { selectedIDs.contains($0.id) }
+        let selected = rows.flatMap(\.calls)
         let missed = selected.filter(\.missed)
         // Any unread missed call makes "Mark Read" the primary action, as in Messages.
-        let missedHasUnread = missed.contains { !$0.read }
+        let missedHasUnread = missed.contains(where: \.unseen)
         let allFavorite = !selected.isEmpty && selected.allSatisfy(\.favorite)
 
         return ModemDeckBatchActionBar(
-            selectedCount: selected.count,
-            totalCount: filteredCalls.count,
+            selectedCount: rows.count,
+            totalCount: groups.count,
             busy: batchBusy,
             selectedText: controller.text("已选择 %d 项", "%d selected"),
             selectAllText: controller.text("全选", "Select All"),
             clearAllText: controller.text("清除", "Clear"),
             doneText: controller.text("完成", "Done"),
-            selectAll: toggleAllCalls,
+            selectAll: { selectedIDs.modemDeckToggleAll(groups.map(\.id)) },
             done: endCallSelection
         ) {
             // Copy stays in place and only enables for a single item, so the bar never reflows.
-            ModemDeckBatchCopyMenu(controller: controller, items: selected.count == 1 ? selected.first.map { call in
-                controller.callCopyItems(name: displayName(for: call), number: call.remoteNumber)
+            ModemDeckBatchCopyMenu(controller: controller, items: rows.count == 1 ? rows.first.map { group in
+                controller.callCopyItems(name: displayName(for: group.latest), number: group.latest.remoteNumber)
             } ?? [] : [])
             // Read state applies to missed calls; it stays in the bar, disabled for other calls.
             ModemDeckBatchActionButton(
@@ -1177,14 +1214,14 @@ struct ModemDeckCallsView: View {
                     : controller.text("标为未读", "Mark Unread"),
                 icon: missed.isEmpty || missedHasUnread ? "phone.badge.checkmark" : "phone.badge.waveform",
                 disabled: missed.isEmpty || batchBusy || !controller.isOnline
-            ) { mutateSelectedCalls(missedHasUnread ? .read : .unread, calls: missed) }
+            ) { mutate(missedHasUnread ? .read : .unread, calls: missed) }
             ModemDeckBatchActionButton(
                 title: allFavorite
                     ? controller.text("取消收藏", "Unfavorite")
                     : controller.text("收藏", "Favorite"),
                 icon: allFavorite ? "star.slash" : "star",
                 disabled: selected.isEmpty || batchBusy || !controller.isOnline
-            ) { mutateSelectedCalls(allFavorite ? .unfavorite : .favorite) }
+            ) { mutate(allFavorite ? .unfavorite : .favorite, calls: selected) }
             ModemDeckBatchActionButton(
                 title: controller.text("删除", "Delete"),
                 icon: "trash",
@@ -1194,10 +1231,6 @@ struct ModemDeckCallsView: View {
         }
     }
 
-    private func toggleAllCalls() {
-        selectedIDs.modemDeckToggleAll(filteredCalls.map(\.id))
-    }
-
     private func endCallSelection() {
         modemDeckAnimated(ModemDeckMotion.selection) {
             selecting = false
@@ -1205,16 +1238,12 @@ struct ModemDeckCallsView: View {
         }
     }
 
-    private func mutateSelectedCalls(
-        _ action: ModemDeckCallBatchAction,
-        calls: [ModemDeckCallRecord]? = nil
-    ) {
-        let targets = calls ?? selectedCalls
-        guard controller.isOnline, !targets.isEmpty, !batchBusy else { return }
+    private func mutate(_ action: ModemDeckCallBatchAction, calls: [ModemDeckCallRecord]) {
+        guard controller.isOnline, !calls.isEmpty, !batchBusy else { return }
         batchBusy = true
         Task {
             do {
-                try await store.mutate(action, calls: targets)
+                try await store.mutate(action, calls: calls)
                 if action == .delete { endCallSelection() }
                 await store.load()
                 store.errorMessage = ""
@@ -1224,15 +1253,22 @@ struct ModemDeckCallsView: View {
             batchBusy = false
         }
     }
+}
 
-    private func reloadCalls() {
-        Task { await store.load() }
+/// What is asked before a row of a list of calls is deleted.
+@MainActor
+func modemDeckCallDeletionMessage(
+    controller: ModemDeckSessionController, group: ModemDeckCallGroup, name: String, recorded: Bool
+) -> String {
+    if group.calls.count > 1 {
+        return controller.text(
+            "“\(name)”的 \(group.calls.count) 通未接来电将被永久删除。",
+            "These \(group.calls.count) missed calls from “\(name)” will be permanently deleted."
+        )
     }
-
-    private func handleDeletedCall(_ id: String) {
-        selectedIDs.remove(id)
-        reloadCalls()
-    }
+    return recorded
+        ? controller.text("将永久删除此通话记录及其录音。", "This permanently deletes the call record and its recordings.")
+        : controller.text("将永久删除此通话记录。", "This permanently deletes the call record.")
 }
 
 /// The server deletes a call's recording segments with the call, so every
@@ -1274,12 +1310,14 @@ extension ModemDeckSessionController {
 }
 
 struct ModemDeckCallRecordRow: View {
-    let call: ModemDeckCallRecord
+    let group: ModemDeckCallGroup
     var contact: ModemDeckContact? = nil
     @ObservedObject var controller: ModemDeckSessionController
     var recorded = false
     var contextActions: [ModemDeckContextAction] = []
     @Environment(\.modemDeckRowsShowTimeOnly) private var rowsShowTimeOnly
+
+    private var call: ModemDeckCallRecord { group.latest }
 
     /// Named only when there is a choice.
     private var line: ModemDeckLine? {
@@ -1309,11 +1347,18 @@ struct ModemDeckCallRecordRow: View {
                 time: Text(rowsShowTimeOnly
                     ? controller.timeOfDayText(call.startedAt)
                     : controller.compactDateText(call.startedAt)),
-                line: line, recorded: recorded ? controller.text("有录音", "Recorded") : nil, favorite: call.favorite
+                line: line, recorded: recorded ? controller.text("有录音", "Recorded") : nil, favorite: group.favorite
             ) {
-                Text(displayName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(call.missed ? .mdDanger : .mdText)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(displayName)
+                    if group.calls.count > 1 {
+                        Text("(\(group.calls.count))")
+                            .fixedSize()
+                            .accessibilityLabel(controller.text("\(group.calls.count) 通", "\(group.calls.count) calls"))
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(call.missed ? .mdDanger : .mdText)
             } detail: {
                 HStack(spacing: 7) {
                     Image(systemName: directionIcon)
@@ -1826,49 +1871,32 @@ private struct ModemDeckReachBackButtons: View {
     }
 }
 
+/// The page of a row of a list of calls: one call, or the missed ones that share the row.
 struct ModemDeckCallDetailView: View {
-    private let initialCall: ModemDeckCallRecord
-    @ObservedObject private var store: ModemDeckCallsStore
-
-    private var call: ModemDeckCallRecord {
-        store.calls.first(where: { $0.id == initialCall.id }) ?? initialCall
-    }
-
-    private var recordings: [ModemDeckRecording] {
-        store.recordings.filter { $0.call.id == initialCall.id }
-    }
+    let group: ModemDeckCallGroup
     @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject private var store: ModemDeckCallsStore
     @ObservedObject private var callController: ModemDeckCallController
     let contact: ModemDeckContact?
     let showsBackButton: Bool
-    let onChanged: () -> Void
-    let onDeleted: (String) -> Void
     @Environment(\.presentationMode) private var presentationMode
-    @State private var favorite: Bool
-    @State private var isRead: Bool
     @State private var mutationBusy = false
     @State private var mutationError = ""
     @State private var confirmDelete = false
 
-    init(
-        call: ModemDeckCallRecord,
-        recordings: [ModemDeckRecording],
-        controller: ModemDeckSessionController,
-        contact: ModemDeckContact? = nil,
-        showsBackButton: Bool = true,
-        onChanged: @escaping () -> Void = {},
-        onDeleted: @escaping (String) -> Void = { _ in }
-    ) {
-        initialCall = call
-        _store = ObservedObject(wrappedValue: controller.callsStore)
+    init(group: ModemDeckCallGroup, controller: ModemDeckSessionController, contact: ModemDeckContact?, showsBackButton: Bool) {
+        self.group = group
         self.controller = controller
+        _store = ObservedObject(wrappedValue: controller.callsStore)
         _callController = ObservedObject(wrappedValue: controller.callController)
         self.contact = contact
         self.showsBackButton = showsBackButton
-        self.onChanged = onChanged
-        self.onDeleted = onDeleted
-        _favorite = State(initialValue: call.favorite)
-        _isRead = State(initialValue: call.read)
+    }
+
+    private var call: ModemDeckCallRecord { group.latest }
+
+    private var recordings: [ModemDeckRecording] {
+        store.recordings.filter { recording in group.calls.contains { $0.id == recording.call.id } }
     }
 
     private var line: ModemDeckLine? {
@@ -1921,8 +1949,9 @@ struct ModemDeckCallDetailView: View {
                         ModemDeckRowDivider()
                         ModemDeckValueRow(
                             title: controller.text("时间", "Time"),
-                            value: controller.dateText(call.startedAt),
-                            icon: "clock"
+                            value: group.calls.map { controller.dateText($0.startedAt) }.joined(separator: "\n"),
+                            icon: "clock",
+                            lineLimit: nil
                         )
                         ModemDeckRowDivider()
                         ModemDeckValueRow(
@@ -1987,13 +2016,9 @@ struct ModemDeckCallDetailView: View {
             .background(Color.mdBackground)
         }
         .modemDeckPageNotices(controller)
-        .onChange(of: call) { _, value in
-            favorite = value.favorite
-            isRead = value.read
-        }
-        // Opening a missed call has seen it, as in Phone; the Calls badge clears with it.
-        .task(id: call.id) {
-            if call.missed && !isRead && controller.isOnline { mutateCall(.read) }
+        // Opening missed calls has seen them, as in Phone; the Calls badge clears with it. So has one more that joins them here.
+        .task(id: group.calls.map(\.id)) {
+            if group.unseen && controller.isOnline { mutateCall(.read) }
         }
         .alert(
             controller.text("删除通话记录？", "Delete Call Record?"),
@@ -2002,11 +2027,7 @@ struct ModemDeckCallDetailView: View {
             Button(controller.text("取消", "Cancel"), role: .cancel) {}
             Button(controller.text("删除", "Delete"), role: .destructive) { deleteCall() }
         } message: {
-            Text(modemDeckCallDeletionMessage(
-                controller: controller,
-                calls: 1,
-                recordings: recordings.count
-            ))
+            Text(modemDeckCallDeletionMessage(controller: controller, group: group, name: displayName, recorded: !recordings.isEmpty))
         }
     }
 
@@ -2015,22 +2036,22 @@ struct ModemDeckCallDetailView: View {
         if call.missed {
             items.append(ModemDeckHeaderAction(
                 id: "read",
-                icon: isRead ? "envelope.badge" : "envelope.open",
-                title: isRead
-                    ? controller.text("标为未读", "Mark Unread")
-                    : controller.text("标为已读", "Mark Read"),
+                icon: group.unseen ? "envelope.open" : "envelope.badge",
+                title: group.unseen
+                    ? controller.text("标为已读", "Mark Read")
+                    : controller.text("标为未读", "Mark Unread"),
                 disabled: mutationBusy || !controller.isOnline
-            ) { mutateCall(isRead ? .unread : .read) })
+            ) { mutateCall(group.unseen ? .read : .unread) })
         }
         items.append(ModemDeckHeaderAction(
             id: "favorite",
-            icon: favorite ? "star.fill" : "star",
-            title: favorite
+            icon: group.favorite ? "star.fill" : "star",
+            title: group.favorite
                 ? controller.text("取消收藏", "Unfavorite")
                 : controller.text("收藏", "Favorite"),
-            color: favorite ? .mdFavorite : .mdMuted,
+            color: group.favorite ? .mdFavorite : .mdMuted,
             disabled: mutationBusy || !controller.isOnline
-        ) { mutateCall(favorite ? .unfavorite : .favorite) })
+        ) { mutateCall(group.favorite ? .unfavorite : .favorite) })
         items.append(ModemDeckHeaderAction(
             id: "delete",
             icon: "trash",
@@ -2052,15 +2073,7 @@ struct ModemDeckCallDetailView: View {
         mutationError = ""
         Task {
             do {
-                try await controller.callsStore.mutate(action, calls: [call])
-                switch action {
-                case .read: isRead = true
-                case .unread: isRead = false
-                case .favorite: favorite = true
-                case .unfavorite: favorite = false
-                case .delete: break
-                }
-                onChanged()
+                try await store.mutate(action, calls: group.calls)
             } catch {
                 mutationError = error.localizedDescription
             }
@@ -2074,8 +2087,7 @@ struct ModemDeckCallDetailView: View {
         mutationError = ""
         Task {
             do {
-                try await controller.callsStore.mutate(.delete, calls: [call])
-                onDeleted(call.id)
+                try await store.mutate(.delete, calls: group.calls)
                 if showsBackButton { presentationMode.wrappedValue.dismiss() }
             } catch {
                 mutationError = error.localizedDescription

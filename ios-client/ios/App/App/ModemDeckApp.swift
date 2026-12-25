@@ -919,6 +919,8 @@ final class ModemDeckSectionNavigation: ObservableObject {
         }
     }
     @Published var form: ModemDeckSectionForm?
+    /// Only the list of Calls can be narrowed; the other sections show every call.
+    let callsFilter = ModemDeckCallsFilter()
     /// A recording plays on through a layout change, which rebuilds the view of its page.
     private var players: [String: ModemDeckRecordingPlayer] = [:]
     /// Bumped when the user leaves this section, so its open swipe actions close while it is hidden.
@@ -1045,8 +1047,10 @@ private struct ModemDeckSectionRoot: View {
         .environment(\.modemDeckSelection, usesSplitWorkspace ? navigation.selection : nil)
         .environment(\.modemDeckSwipeResetRevision, navigation.swipeResetRevision)
         .environment(\.modemDeckOpenSettings, openSettings)
-        .onChange(of: controller.callsNavigationRevision) {
-            if section == .calls { navigation.path.removeAll() }
+        .onChange(of: controller.callsNavigationRevision, initial: true) {
+            guard section == .calls else { return }
+            navigation.path.removeAll()
+            navigation.callsFilter.kind = controller.requestedCallsKind
         }
         // Above the layout switch, so turning the device keeps an open form and what was typed in it.
         .sheet(item: $navigation.form) { form in
@@ -1072,7 +1076,7 @@ private struct ModemDeckSectionRoot: View {
         case .messages:
             ModemDeckMessagesView(controller: controller)
         case .calls:
-            ModemDeckCallsView(controller: controller)
+            ModemDeckCallsView(controller: controller, filter: navigation.callsFilter)
         case .recordings:
             ModemDeckRecordingsView(controller: controller)
         case .settings:
@@ -1298,7 +1302,7 @@ private struct ModemDeckSectionBadgeSource: DynamicProperty {
     func count(for section: ModemDeckSection) -> Int {
         switch section {
         case .messages: return messages.unreadSummary.unreadThreadCount
-        case .calls: return calls.calls.lazy.filter { $0.missed && !$0.read }.count
+        case .calls: return calls.unseenCount
         default: return 0
         }
     }
@@ -2404,6 +2408,7 @@ struct ModemDeckValueRow: View {
     let value: String
     var icon: String?
     var valueColor = Color.mdMuted
+    var lineLimit: Int? = 3
 
     var body: some View {
         HStack(spacing: 11) {
@@ -2422,9 +2427,10 @@ struct ModemDeckValueRow: View {
                 .font(.subheadline)
                 .foregroundColor(valueColor)
                 .multilineTextAlignment(.trailing)
-                .lineLimit(3)
+                .lineLimit(lineLimit)
         }
         .padding(.horizontal, 14)
+        .padding(.vertical, ModemDeckSpacing.xs)
         .frame(minHeight: ModemDeckLayout.compactRowHeight)
     }
 }

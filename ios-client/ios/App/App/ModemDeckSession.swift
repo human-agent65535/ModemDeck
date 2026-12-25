@@ -78,7 +78,8 @@ final class ModemDeckSessionController: ObservableObject {
     @Published var errorMessage = ""
     @Published var pairingInProgress = false
     @Published var selectedSection: ModemDeckSection
-    @Published var callsFilter = "all"
+    /// Which kind of calls Calls was last asked to show; it takes it over with every change of the revision.
+    private(set) var requestedCallsKind = "all"
     @Published private(set) var callsNavigationRevision = 0
     @Published private(set) var requestedMessageThreadKey: String?
     /// A number the system asked this app to write to; Messages opens New Message once for it.
@@ -147,7 +148,7 @@ final class ModemDeckSessionController: ObservableObject {
         self.credentialStore = credentialStore
         let initialSection = ModemDeckSection.initialSection
         selectedSection = initialSection == .dial ? .home : (initialSection == .recordings ? .calls : initialSection)
-        callsFilter = initialSection == .recordings ? "recorded" : "all"
+        requestedCallsKind = initialSection == .recordings ? "recorded" : "all"
         let api = ModemDeckAPIClient(credentialStore: credentialStore)
         self.api = api
         callController = ModemDeckCallController(api: api)
@@ -650,7 +651,7 @@ final class ModemDeckSessionController: ObservableObject {
     }
 
     func openCalls(filter: String = "all") {
-        callsFilter = ["all", "missed", "recorded"].contains(filter) ? filter : "all"
+        requestedCallsKind = ["all", "missed", "recorded"].contains(filter) ? filter : "all"
         callsNavigationRevision += 1
         selectedSection = .calls
     }
@@ -818,7 +819,7 @@ final class ModemDeckSessionController: ObservableObject {
         stopMessageEvents()
         refreshGeneration &+= 1
         dialDraft.clear()
-        callsFilter = "all"
+        requestedCallsKind = "all"
         recovery.stop()
         reconnecting = false
         contactsStore.clear()
@@ -2500,6 +2501,9 @@ final class ModemDeckCallsStore: ObservableObject {
     private var revision = 0
     private var scope = 0
     private var reloadWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// The missed calls nobody saw yet: what the badge of Calls says, and Home.
+    var unseenCount: Int { calls.lazy.filter(\.unseen).count }
 
     init(api: ModemDeckAPIClient, contactsStore: ModemDeckContactsStore) {
         self.api = api

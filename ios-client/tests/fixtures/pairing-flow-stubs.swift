@@ -79,7 +79,7 @@ struct KeychainFailure: Error {}
 @MainActor final class Controller {
     var phase = ModemDeckSessionPhase.launching, connectionState = ModemDeckConnectionState.checking
     var session: ModemDeckMobileSession?, bootstrap: ModemDeckBootstrap?
-    var errorMessage = "", callsFilter = "all"
+    var errorMessage = "", requestedCallsKind = "all"
     var pairingInProgress = false, reconnecting = false, credentialUnreadable = false
     var refreshGeneration = 0
     var credentialRemovalPending: Bool { get { Phone.shared.removalPending } set { Phone.shared.removalPending = newValue } }

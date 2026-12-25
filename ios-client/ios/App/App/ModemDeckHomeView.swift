@@ -2,18 +2,24 @@ import SwiftUI
 
 private enum ModemDeckActivityItem: Identifiable {
     case message(ModemDeckMessageThread)
-    case call(ModemDeckCallRecord)
+    case call(ModemDeckCallGroup)
 
     var id: String {
         switch self {
         case .message(let thread): return "message-\(thread.id)"
-        case .call(let call): return "call-\(call.id)"
+        case .call(let group): return "call-\(group.id)"
         }
     }
     var route: ModemDeckRoute {
         switch self {
         case .message(let thread): return thread.route
-        case .call(let call): return .call(call.id)
+        case .call(let group): return .call(group.latest.id)
+        }
+    }
+    func isOpen(_ route: ModemDeckRoute?) -> Bool {
+        switch self {
+        case .message(let thread): return thread.route == route
+        case .call(let group): return group.isOpen(route)
         }
     }
     var listed: Bool {
@@ -23,19 +29,19 @@ private enum ModemDeckActivityItem: Identifiable {
     var timestamp: String {
         switch self {
         case .message(let thread): return thread.lastTimestamp
-        case .call(let call): return call.startedAt
+        case .call(let group): return group.latest.startedAt
         }
     }
     var unread: Bool? {
         switch self {
         case .message(let thread): return thread.unreadCount > 0 || thread.markedUnread
-        case .call(let call): return call.missed ? !call.read : nil
+        case .call(let group): return group.latest.missed ? group.unseen : nil
         }
     }
     var favorite: Bool {
         switch self {
         case .message(let thread): return thread.favorite
-        case .call(let call): return call.favorite
+        case .call(let group): return group.favorite
         }
     }
 }
@@ -57,7 +63,7 @@ private struct ModemDeckActivitySnapshot {
         let calendar = Calendar.current
         // Parse each timestamp once; sorting and grouping must never run inside
         // a List row builder.
-        let items = source.threads.map(ModemDeckActivityItem.message) + source.calls.map(ModemDeckActivityItem.call)
+        let items = source.threads.map(ModemDeckActivityItem.message) + ModemDeckCallGroup.groups(of: source.calls).map(ModemDeckActivityItem.call)
         var dated: [(item: ModemDeckActivityItem, date: Date)] = items.map { item in
             let date = ModemDeckDateText.date(item.timestamp) ?? Date.distantPast
             return (item: item, date: date)
@@ -240,8 +246,8 @@ struct ModemDeckHomeView: View {
         let layout = shortcutsStacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             shortcut(controller.text("通话记录", "Calls"), icon: "phone", count: calls.calls.count, filter: "all")
-            shortcut(controller.text("未接来电", "Missed"), icon: "phone.arrow.down.left", count: calls.calls.filter(\.missed).count,
-                     filter: "missed", attention: calls.calls.contains { $0.missed && !$0.read })
+            shortcut(controller.text("新未接来电", "New Missed"), icon: "phone.arrow.down.left", count: calls.unseenCount,
+                     filter: "missed", attention: calls.unseenCount > 0)
             shortcut(controller.text("通话录音", "Recordings"), icon: "waveform", count: Set(calls.recordings.map { $0.call.id }).count, filter: "recorded")
         }
         .padding(.horizontal, ModemDeckSpacing.lg)
@@ -367,20 +373,27 @@ struct ModemDeckHomeView: View {
     private func contact(for item: ModemDeckActivityItem) -> ModemDeckContact? {
         switch item {
         case .message(let thread): return contacts.contacts.modemDeckContact(id: thread.contactId, number: thread.peer)
-        case .call(let call): return contacts.contacts.modemDeckContact(id: call.contactId, number: call.remoteNumber)
+        case .call(let group): return contacts.contacts.modemDeckContact(id: group.latest.contactId, number: group.latest.remoteNumber)
         }
+    }
+
+    private func recorded(_ group: ModemDeckCallGroup) -> Bool {
+        calls.recordings.contains { recording in recording.playable && group.calls.contains { $0.id == recording.call.id } }
     }
 
     private func activityRow(_ item: ModemDeckActivityItem) -> some View {
         ModemDeckListRow(
             controller: controller,
-            selected: selectedRoute == item.route, listed: item.listed,
+            selected: item.isOpen(selectedRoute), listed: item.listed,
             unread: item.unread, favorite: item.favorite,
             accessibilityID: "activity-\(item.id)",
             deleteMessage: {
                 switch item {
                 case .message: return controller.text("该对话中的全部短信将被永久删除。", "All messages in this conversation will be permanently deleted.")
-                case .call: return controller.text("将永久删除此通话记录及其录音。", "This permanently deletes the call record and its recordings.")
+                case .call(let group):
+                    return modemDeckCallDeletionMessage(
+                        controller: controller, group: group, name: contact(for: item)?.displayName ?? group.latest.displayName, recorded: recorded(group)
+                    )
                 }
             }(),
             open: { navigation?.open(item.route) },
@@ -391,11 +404,10 @@ struct ModemDeckHomeView: View {
             switch item {
             case .message(let thread):
                 ModemDeckMessageThreadRow(thread: thread, contact: contact(for: item), controller: controller, contextActions: actions)
-            case .call(let call):
+            case .call(let group):
                 ModemDeckCallRecordRow(
-                    call: call, contact: contact(for: item), controller: controller,
-                    recorded: calls.recordings.contains { $0.call.id == call.id && $0.playable },
-                    contextActions: actions
+                    group: group, contact: contact(for: item), controller: controller,
+                    recorded: recorded(group), contextActions: actions
                 )
             }
         }
@@ -404,9 +416,9 @@ struct ModemDeckHomeView: View {
     private func mutate(_ item: ModemDeckActivityItem, action: ModemDeckMessageThreadAction) async throws {
         switch item {
         case .message(let thread): try await messages.mutate(action, threads: [thread])
-        case .call(let call):
+        case .call(let group):
             if let action = ModemDeckCallBatchAction(rawValue: action.rawValue) {
-                try await calls.mutate(action, calls: [call])
+                try await calls.mutate(action, calls: group.calls)
             }
         }
     }

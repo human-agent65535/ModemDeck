@@ -697,6 +697,16 @@ async function fixtureWrite(request, response, pathname) {
       announceChange()
     }
     if (body.shortUnreadThread) Object.assign(threads[1], { unread_count: 1, first_unread_message_id: 31 })
+    if (body.missedAgain) {
+      // The missed call once more after one and two minutes. Before it, that number was missed, then called back.
+      const missed = calls.find(call => call.id === 'uat-call-missed')
+      const at = (id, minutes, fields) => {
+        const time = new Date(Date.parse(missed.started_at) + minutes * 60_000).toISOString()
+        return { ...missed, id, started_at: time, ended_at: time, ...fields }
+      }
+      calls.push(at('uat-missed-third', 2), at('uat-missed-second', 1),
+        at('uat-called-back', -4, { direction: 'outgoing', missed: false, read: true, duration_seconds: 20 }), at('uat-missed-before', -6))
+    }
     if (body.hiddenCall) {
       for (const call of [calls[0], recordings[0].call]) {
         Object.assign(call, { remote_number: '', contact_id: null, contact_name: null, failure_code: 'busy' })
@@ -790,8 +800,12 @@ async function fixtureWrite(request, response, pathname) {
   } else if (pathname === '/api/v1/messages/threads') {
     applyState(threads, item => item.line_id === body.line_id && item.peer === body.peer, 'delete')
   } else if (pathname === '/api/v1/calls/batch') {
-    applyState(calls, item => body.ids?.includes(item.id), body.action)
+    // Whoever looked at one missed call has seen the others from that number too.
+    const callers = calls.filter(item => body.action === 'read' && item.missed && item.remote_number && body.ids?.includes(item.id))
+      .map(item => item.remote_number)
+    applyState(calls, item => body.ids?.includes(item.id) || (item.missed && callers.includes(item.remote_number)), body.action)
     if (body.action === 'delete') applyState(recordings, item => body.ids?.includes(item.call.id), 'delete')
+    announceChange()
   } else if (pathname === '/api/v1/recordings/batch') {
     applyState(recordings, item => body.recordings?.some(target => target.id === item.segment.id && target.call_id === item.call.id), body.action)
   } else if (pathname === '/api/v1/messages') {

@@ -156,12 +156,26 @@ test('activity snapshot preserves all historical rows, date ordering and stable 
   const source = await readFile(new URL('../ios/App/App/ModemDeckHomeView.swift', import.meta.url), 'utf8')
   // Timestamps are read as everywhere in the app.
   const app = await readFile(new URL('../ios/App/App/ModemDeckApp.swift', import.meta.url), 'utf8')
+  const [api, calls] = await Promise.all(['ModemDeckAPI', 'ModemDeckCallViews']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
   await verify('activity-stubs.swift', ['private enum ModemDeckActivityItem:',
     'private struct ModemDeckActivitySource:', 'private struct ModemDeckActivityDay:',
     'private struct ModemDeckActivitySnapshot'].map(marker => declaration(source, marker))
-    .concat(declaration(app, 'enum ModemDeckDateText')))
+    .concat(declaration(app, 'enum ModemDeckDateText'), declaration(api, 'enum ModemDeckPhoneIdentity'), declaration(calls, 'struct ModemDeckCallGroup:')))
 })
 
+
+test('missed calls in a row from one caller share a row, the same in every list and on the page opened from it', { skip: process.platform !== 'darwin' }, async () => {
+  const [api, app, calls] = await Promise.all(['ModemDeckAPI', 'ModemDeckApp', 'ModemDeckCallViews']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  await verify('call-group-stubs.swift', [
+    ...['enum ModemDeckErrorLanguage', 'enum ModemDeckPhoneIdentity', 'func modemDeckCallName(', 'struct ModemDeckCallRecord:',
+      'extension Collection where Element == ModemDeckContact'].map(marker => declaration(api, marker)),
+    declaration(app, 'enum ModemDeckDateText'),
+    declaration(calls, 'struct ModemDeckCallGroup:'),
+    '@MainActor\n' + declaration(calls, 'final class ModemDeckCallsFilter:')
+  ])
+})
 
 test('conversation read receipts cover historical imports without acknowledging later arrivals', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckCommunicationViews.swift', import.meta.url), 'utf8')
@@ -442,7 +456,7 @@ test('do not disturb is read again after a failure, for every line and only by w
 test('opened call and recording details resolve updates through their existing collection owner', { skip: process.platform !== 'darwin' }, async () => {
   const source = await readFile(new URL('../ios/App/App/ModemDeckCallViews.swift', import.meta.url), 'utf8')
   await verify('runtime-detail-stubs.swift', [
-    `struct CallDetail { let initialCall: ModemDeckCallRecord; let store: Store;\n${['private var call: ModemDeckCallRecord', 'private var recordings: [ModemDeckRecording]'].map(marker => declaration(source, marker).replace('private var', 'var')).join('\n')}\n}`,
+    `struct CallDetail { let group: ModemDeckCallGroup; let store: Store;\n${declaration(source, 'private var recordings: [ModemDeckRecording]').replace('private var', 'var')}\n}`,
     `struct RecordingDetail { let initialRecording: ModemDeckRecording; let store: Store;\n${declaration(source, 'private var recording: ModemDeckRecording').replace('private var', 'var')}\n}`
   ])
 })

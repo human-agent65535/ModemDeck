@@ -49,6 +49,7 @@ private struct ModemDeckSelectionGesture: ViewModifier {
 enum ModemDeckRoute: Hashable {
     case contact(String)
     case message(String)
+    /// The row of the section's list of calls that this call is in.
     case call(String)
     case recording(String)
     case recordings
@@ -94,11 +95,10 @@ struct ModemDeckRouteContent: View {
                 )
             } else { missingDetail }
         case .call(let id):
-            if let call = calls.calls.first(where: { $0.id == id }) {
+            if let group = navigation?.callsFilter.group(of: id, in: calls) {
                 ModemDeckCallDetailView(
-                    call: call, recordings: calls.recordings.filter { $0.call.id == id },
-                    controller: controller,
-                    contact: contacts.contacts.modemDeckContact(id: call.contactId, number: call.remoteNumber),
+                    group: group, controller: controller,
+                    contact: contacts.contacts.modemDeckContact(id: group.latest.contactId, number: group.latest.remoteNumber),
                     showsBackButton: showsBackButton
                 )
             } else { missingDetail }

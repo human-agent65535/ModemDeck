@@ -1,0 +1,89 @@
+import Combine
+import Foundation
+import os
+
+enum ModemDeckRoute: Hashable { case call(String) }
+
+struct ModemDeckContactPhone: Hashable {
+    let originalNumber: String, canonicalE164: String?
+    var displayNumber: String { originalNumber }
+}
+struct ModemDeckContact: Identifiable, Hashable { let id: String, displayName: String, phones: [ModemDeckContactPhone] }
+struct ModemDeckRecording {
+    let call: ModemDeckCallRecord
+}
+struct ModemDeckCallsStore {
+    var calls: [ModemDeckCallRecord] = [], recordings: [ModemDeckRecording] = [], contacts: [ModemDeckContact] = []
+}
+
+// INSERT_PRODUCT_METHODS
+
+@main struct Tests {
+    /// Far enough from midnight for all of them to be of one day.
+    static let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+    static let mom = "+12025550177", lin = "+12025550178"
+
+    static func missed(_ id: String, _ minutesBefore: Double, number: String = mom, line: String = "main", read: Bool = false,
+                       favorite: Bool = false, answered: Bool = false, direction: String = "incoming") -> ModemDeckCallRecord {
+        ModemDeckCallRecord(id: id, lineId: line, direction: direction, remoteNumber: number, contactName: nil, contactId: nil,
+                            startedAt: ModemDeckDateText.timestamp(noon.addingTimeInterval(-minutesBefore * 60), fractionalSeconds: false),
+                            endedAt: nil, durationSeconds: answered ? 60 : 0, missed: !answered, read: read || answered, favorite: favorite, failureCode: nil)
+    }
+    static let three = [missed("m3", 1), missed("m2", 4), missed("m1", 7)]
+    static let calledBack = missed("out", 10, answered: true, direction: "outgoing")
+
+    static func ids(_ groups: [ModemDeckCallGroup]) -> [[String]] { groups.map { $0.calls.map(\.id) } }
+
+    @MainActor static func main() {
+        // From one number, on one line and day, with nothing between them. The rest have a row each, as does who hid the number.
+        let history = three + [
+            calledBack, missed("m0", 20), missed("other-line", 25, line: "travel"),
+            missed("no-number-2", 30, number: ""), missed("no-number-1", 31, number: ""),
+            missed("talk-2", 40, number: lin, answered: true), missed("talk-1", 41, number: lin, answered: true),
+            missed("morning", 60), missed("last-night", 13 * 60), missed("last-evening", 14 * 60)
+        ]
+        let rows = [["m3", "m2", "m1"], ["out"], ["m0"], ["other-line"], ["no-number-2"], ["no-number-1"], ["talk-2"], ["talk-1"], ["morning"], ["last-night", "last-evening"]]
+        precondition(ids(ModemDeckCallGroup.groups(of: history)) == rows)
+        // The server lists them by when they ended.
+        precondition(ids(ModemDeckCallGroup.groups(of: history.reversed())) == rows, "the order they come in must not matter")
+        precondition(ids(ModemDeckCallGroup.groups(of: [missed("written-2", 1, number: "+1 (202) 555-0177"), missed("written-1", 2)])) == [["written-2", "written-1"]])
+
+        // Not seen as long as one of them was not, a favorite once all of them are.
+        let mixed = ModemDeckCallGroup.groups(of: [missed("a", 1, read: true, favorite: true), missed("b", 2)])[0]
+        let done = ModemDeckCallGroup.groups(of: [missed("a", 1, read: true, favorite: true), missed("b", 2, read: true, favorite: true)])[0]
+        precondition(mixed.unseen && !mixed.favorite && !done.unseen && done.favorite)
+        precondition(!ModemDeckCallGroup.groups(of: [calledBack])[0].unseen, "only a missed call waits to be seen")
+
+        // One more call leaves it the same row, with the time of the latest.
+        let before = ModemDeckCallGroup.groups(of: three)[0], after = ModemDeckCallGroup.groups(of: [missed("m4", 0)] + three)[0]
+        precondition(before.id == after.id && after.latest.id == "m4" && after.calls.count == 4)
+
+        // What a filter leaves next to each other shares a row, in the list and on the page opened from it.
+        var store = ModemDeckCallsStore(calls: history)
+        let filter = ModemDeckCallsFilter()
+        func shown(_ change: (ModemDeckCallsFilter) -> Void) -> [[String]] {
+            let filter = ModemDeckCallsFilter()
+            change(filter)
+            return ids(filter.groups(in: store))
+        }
+        precondition(ids(filter.groups(in: store)) == rows)
+        precondition(shown { $0.kind = "missed"; $0.lineID = "main" }.first == ["m3", "m2", "m1", "m0"])
+        precondition(shown { $0.direction = "outgoing" } == [["out"]])
+        precondition(shown { $0.lineID = "travel" } == [["other-line"]])
+        store.recordings = [ModemDeckRecording(call: missed("talk-1", 41, number: lin, answered: true))]
+        precondition(shown { $0.kind = "recorded" } == [["talk-1"]])
+        store.calls = [missed("f3", 1, favorite: true), missed("f2", 2), missed("f1", 3, favorite: true)]
+        precondition(shown { $0.favoriteOnly = true } == [["f3", "f1"]])
+
+        store.calls = history
+        for id in ["m3", "m2", "m1"] {
+            precondition(filter.group(of: id, in: store)?.calls.map(\.id) == ["m3", "m2", "m1"], "any of its calls leads to the row")
+        }
+        filter.kind = "missed"
+        precondition(filter.group(of: "m0", in: store)?.calls.map(\.id) == ["m3", "m2", "m1", "m0"], "the page is about the calls that the row stands for")
+        filter.direction = "outgoing"
+        precondition(filter.group(of: "m2", in: store)?.calls.map(\.id) == ["m3", "m2", "m1"], "a filter that hides the row leaves what is open as it is")
+        precondition(filter.group(of: "gone", in: store) == nil)
+        print("call rows passed")
+    }
+}

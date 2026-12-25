@@ -2,6 +2,7 @@ import Combine
 import Foundation
 
 struct ModemDeckAPIClient {}
+@MainActor final class ModemDeckCallsFilter {}
 enum ModemDeckSectionForm {}
 struct ModemDeckRecording {
     struct Call { let id: String }

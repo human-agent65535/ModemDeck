@@ -13,7 +13,9 @@ PushKit, CallKit, and WSS/Opus call audio remain native platform services.
   search; scenes at least 900 pt wide show list and detail side by side, with
   more room for the list in accessibility text sizes. Layout follows the scene
   size rather than the device idiom.
-- Calls shares one list across All, Missed, and Recorded filters. Call details
+- Calls shares one list across All, Missed, and Recorded filters. A day's missed
+  calls in a row from one caller share a row there and in Recents, whose page
+  tells when each of them was. Call details
   retain every recording segment; More → Manage recordings keeps independent
   recording search, favorites, playback and batch deletion available.
 - Collection headers keep the title, the search field and quick status filters

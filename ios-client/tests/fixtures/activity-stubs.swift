@@ -9,12 +9,15 @@ struct ModemDeckMessageThread: Equatable {
     var listed = true
     var route: ModemDeckRoute { .message(id) }
 }
-struct ModemDeckCallRecord: Equatable {
+struct ModemDeckCallRecord: Hashable {
     let id: String
     let startedAt: String
+    var lineId = "line"
+    var remoteNumber = "+12025550177"
     var missed = false
     var read = true
     var favorite = false
+    var unseen: Bool { missed && !read }
 }
 enum ModemDeckRoute: Hashable { case message(String), call(String) }
 
@@ -40,6 +43,14 @@ enum ModemDeckRoute: Hashable { case message(String), call(String) }
         let tied = ModemDeckActivitySource(threads: [threads[0]], calls: [.init(id: "tie", startedAt: threads[0].lastTimestamp)])
         precondition(ModemDeckActivitySnapshot.build(tied).days.flatMap(\.items).map(\.id) == ["call-tie", "message-utc"])
         precondition(ModemDeckActivitySnapshot.build(.init(threads: [], calls: [])).days.isEmpty)
+        // Missed calls in a row share a row as in Calls, with the time of the latest; a message that came meanwhile does not part them.
+        let missed = ["2026-09-05T08:02:00Z", "2026-09-05T08:06:00Z"].enumerated().map { index, time in
+            ModemDeckCallRecord(id: "missed-\(index + 1)", startedAt: time, missed: true, read: index == 1)
+        }
+        let recents = ModemDeckActivitySnapshot.build(.init(threads: [ModemDeckMessageThread(id: "between", lastTimestamp: "2026-09-05T08:04:00Z")], calls: missed))
+            .days.flatMap(\.items)
+        precondition(recents.map(\.route) == [.call("missed-2"), .message("between")] && recents[0].unread == true)
+        precondition(recents[0].isOpen(.call("missed-1")) && !recents[1].isOpen(.call("missed-1")), "any of its calls leads to the row")
         print("Activity history, timezone ordering, ties and empty snapshots passed")
     }
 }
