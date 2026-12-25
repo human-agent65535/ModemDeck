@@ -1741,6 +1741,7 @@ struct ModemDeckMessagesView: View {
     @State private var selectedIDs = Set<String>()
     @State private var batchBusy = false
     @State private var confirmBatchDelete = false
+    @State private var confirmMarkRead = false
 
     init(controller: ModemDeckSessionController) {
         self.controller = controller
@@ -1826,6 +1827,16 @@ struct ModemDeckMessagesView: View {
                 "This permanently deletes \(selectedThreads.count) \(selectedThreads.count == 1 ? "conversation" : "conversations")."
             ))
         }
+        .alert(
+            controller.text(
+                "把 \(shownUnreadThreads.count) 段对话标为已读？",
+                "Mark \(shownUnreadThreads.count) \(shownUnreadThreads.count == 1 ? "Conversation" : "Conversations") as Read?"
+            ),
+            isPresented: $confirmMarkRead
+        ) {
+            Button(controller.text("取消", "Cancel"), role: .cancel) {}
+            Button(controller.text("标为已读", "Mark as Read"), action: markAllMessagesRead)
+        }
     }
 
     /// Each system request opens New Message once, with the number filled in.
@@ -1853,7 +1864,7 @@ struct ModemDeckMessagesView: View {
             ) {
                 // Short scenes cannot spare a filter row, so the filters join the bar.
                 if shortScene { filtersMenu }
-                Button(action: markAllMessagesRead) {
+                Button { confirmMarkRead = true } label: {
                     Image(systemName: "envelope.open")
                 }
                 .disabled(!controller.isOnline || shownUnreadThreads.isEmpty || batchBusy)
