@@ -83,8 +83,47 @@ enum ModemDeckDateText {
                                lastContent: content, lastDeliveryStatus: status, unreadCount: 0, firstUnreadMessageId: nil, markedUnread: false, favorite: false)
     }
 
+    /// What is written in New Message, closing the form at any time.
+    @MainActor static func newMessage() async {
+        let api = ModemDeckAPIClient(), outbox = ModemDeckMessageOutbox(api: api), drafts = ModemDeckNewMessageDrafts()
+        outbox.onSent = drafts.sent
+        func send(_ draft: ModemDeckNewMessageDraft, while line: ModemDeckAPIClient.Line) async {
+            api.line = line
+            _ = try? await outbox.deliver(lineID: draft.lineID, to: draft.recipient, content: draft.content, attempt: draft.attempt)
+        }
+        let written = drafts.draft(for: "")
+        written.recipient = "+8613000000102"; written.lineID = "B"; written.content = "half written"
+        let reopened = drafts.draft(for: "")
+        precondition([reopened.recipient, reopened.lineID, reopened.content] == ["+8613000000102", "B", "half written"], "it is there when the form opens again")
+
+        // Opened for somebody in particular: not with what was meant for someone else, which is still there afterwards.
+        let other = drafts.draft(for: "+8613000000188")
+        precondition([other.recipient, other.lineID, other.content] == ["+8613000000188", "", ""])
+        other.content = "for the other one"
+        precondition(drafts.draft(for: "").content == "half written" && drafts.draft(for: "+8613000000188").content == "for the other one")
+        other.recipient = "+8613000000199"
+        precondition(drafts.draft(for: "+8613000000188").recipient == "+8613000000188", "the form shows who it was opened for")
+
+        // Refused: it stays to be corrected. An unchanged one is the same message, a changed one is another.
+        let first = written.attempt
+        await send(written, while: .unplugged)
+        precondition(drafts.draft(for: "").content == "half written" && written.attempt == first)
+        written.content = "written"
+        precondition(written.attempt != first)
+        // No answer, then sent from its conversation: the form does not offer it again.
+        await send(written, while: .noNetwork)
+        precondition(drafts.draft(for: "").content == "written")
+        await send(written, while: .works)
+        let next = drafts.draft(for: "")
+        precondition([next.recipient, next.lineID, next.content] == ["", "", ""] && api.sent == ["written"], "sent, so the form is empty")
+        next.content = "next"
+        drafts.clear()
+        precondition(drafts.draft(for: "").content.isEmpty, "unpaired")
+    }
+
     @MainActor static func main() async {
         await sends()
+        await newMessage()
         conversation()
         list()
         print("outbox passed")

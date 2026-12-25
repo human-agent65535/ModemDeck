@@ -126,14 +126,15 @@ test('native conversation refresh removes deleted cache entries and send complet
   ])
 })
 
-test('a message is never sent twice without asking, and says what is known about it', { skip: process.platform !== 'darwin' }, async () => {
+test('a message is never sent twice without asking, says what is known about it, and is kept until it is sent', { skip: process.platform !== 'darwin' }, async () => {
   const [session, api] = await Promise.all(['ModemDeckSession', 'ModemDeckAPI']
     .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
   await verify('outbox-stubs.swift', [
     ...['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:', 'enum ModemDeckDelivery:', 'struct ModemDeckMessage:',
       'struct ModemDeckMessageThread:', 'enum ModemDeckPhoneIdentity'].map(marker => declaration(api, marker)),
     ...['struct ModemDeckOutgoingMessage:', 'extension [ModemDeckMessageThread]', 'struct ModemDeckConversationEntry:'].map(marker => declaration(session, marker)),
-    '@MainActor\n' + declaration(session, 'final class ModemDeckMessageOutbox:')
+    ...['final class ModemDeckMessageOutbox:', 'final class ModemDeckNewMessageDraft:', 'final class ModemDeckNewMessageDrafts']
+      .map(marker => '@MainActor\n' + declaration(session, marker))
   ], { '// INSERT_API_METHODS': declaration(api, 'func sendOutcomeUnknown(') })
 })
 

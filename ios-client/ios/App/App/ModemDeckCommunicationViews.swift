@@ -1541,29 +1541,42 @@ struct ModemDeckDirectMessageView: View {
 struct ModemDeckNewMessageView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @Environment(\.presentationMode) private var presentationMode
-    @State private var selectedLineID = ""
-    @State private var recipient: String
-    @State private var content = ""
-    @State private var sendAttempt = ModemDeckOutgoingMessage.newAttempt()
+    @StateObject private var draft: ModemDeckNewMessageDraft
+    @ObservedObject private var pendingSends: ModemDeckMessageOutbox
+    @State private var sending = false
+    /// Why the server refused the message.
+    @State private var refusal = ""
 
     init(controller: ModemDeckSessionController, recipient: String) {
         self.controller = controller
-        _recipient = State(initialValue: recipient)
+        _draft = StateObject(wrappedValue: controller.messagesStore.newMessages.draft(for: recipient))
+        pendingSends = controller.messagesStore.pendingSends
     }
-    @State private var sending = false
-    @State private var errorMessage = ""
+
+    /// What is wrong with the last try to send this. If it may have gone out, the form says so whenever it is open.
+    private var problem: String {
+        switch pendingSends.messages.first(where: { $0.id == draft.attempt })?.delivery {
+        case .unconfirmed:
+            return controller.text("还不能确认这条短信有没有发出。再点一次发送，对方不会收到两条。",
+                                   "It isn’t clear yet whether this message went out. Sending it again won’t deliver it twice.")
+        case .possiblySent:
+            return controller.text("这条短信可能已经发出，再发一次对方可能会收到两条。",
+                                   "This message may already have been sent. Sending it again could deliver it twice.")
+        default: return refusal
+        }
+    }
 
     private var lines: [ModemDeckLine] {
         guard controller.bootstrap?.capabilities.message == true else { return [] }
         return controller.bootstrap?.lines.filter { $0.capabilities?.message == true } ?? []
     }
 
-    private var selectedLine: ModemDeckLine? { lines.first { $0.id == selectedLineID } }
+    private var selectedLine: ModemDeckLine? { lines.first { $0.id == draft.lineID } }
 
     private var valid: Bool {
         selectedLine != nil &&
-            !recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !draft.recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !draft.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -1593,11 +1606,11 @@ struct ModemDeckNewMessageView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     composeField(controller.text("发送线路", "Send From")) {
-                        Picker("", selection: $selectedLineID) {
+                        Picker("", selection: $draft.lineID) {
                             ForEach(lines) { line in
                                 Text(line.displayName).tag(line.id)
                             }
-                            if selectedLine == nil, let line = controller.bootstrap?.catalogLine(id: selectedLineID) {
+                            if selectedLine == nil, let line = controller.bootstrap?.catalogLine(id: draft.lineID) {
                                 Text(controller.text("\(line.displayName)（暂不可用）", "\(line.displayName) (unavailable)"))
                                     .tag(line.id)
                             }
@@ -1607,7 +1620,7 @@ struct ModemDeckNewMessageView: View {
                     }
 
                     composeField(controller.text("收件人", "To")) {
-                        TextField(controller.text("电话号码", "Phone number"), text: $recipient)
+                        TextField(controller.text("电话号码", "Phone number"), text: $draft.recipient)
                             .keyboardType(.phonePad)
                             .textContentType(.telephoneNumber)
                     }
@@ -1616,7 +1629,7 @@ struct ModemDeckNewMessageView: View {
                         Text(controller.text("短信内容", "Message"))
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(.mdMuted)
-                        TextEditor(text: $content)
+                        TextEditor(text: $draft.content)
                             .font(.callout)
                             .foregroundColor(.mdText)
                             .frame(minHeight: 150)
@@ -1629,9 +1642,6 @@ struct ModemDeckNewMessageView: View {
                             )
                     }
 
-                    if !errorMessage.isEmpty {
-                        ModemDeckInlineError(message: errorMessage)
-                    }
                 }
                 .frame(maxWidth: 680)
                 .padding(18)
@@ -1639,33 +1649,31 @@ struct ModemDeckNewMessageView: View {
             }
             .background(Color.mdBackground)
 
-            Button {
-                send()
-            } label: {
-                Group {
-                    if sending {
-                        ProgressView().tint(.mdOnAccent)
-                    } else {
-                        Label(controller.text("发送短信", "Send Message"), systemImage: "paperplane.fill")
+            VStack(spacing: ModemDeckSpacing.xs) {
+                ModemDeckInlineError(message: problem)
+                Button {
+                    send()
+                } label: {
+                    Group {
+                        if sending {
+                            ProgressView().tint(.mdOnAccent)
+                        } else {
+                            Label(controller.text("发送短信", "Send Message"), systemImage: "paperplane.fill")
+                        }
                     }
+                    .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.detailActionHeight)
                 }
-                .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.detailActionHeight)
+                .buttonStyle(.borderedProminent)
+                .tint(.mdAccent)
+                .disabled(!valid || sending || !controller.isOnline)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.mdAccent)
             .frame(maxWidth: .infinity)
             .padding(14)
             .background(Color.mdSurface)
             .overlay(alignment: .top) { Rectangle().fill(Color.mdBorder).frame(height: 1) }
-            .disabled(!valid || sending || !controller.isOnline)
         }
         .onAppear { chooseLine() }
         .onChange(of: lines.map(\.id)) { chooseLine() }
-        // An edited draft is a new message; an unedited one is a retry.
-        // Another line, recipient or text is another SMS; an unchanged form is a retry.
-        .onChange(of: [selectedLineID, recipient, content]) {
-            sendAttempt = ModemDeckOutgoingMessage.newAttempt()
-        }
         .interactiveDismissDisabled(sending)
     }
 
@@ -1694,32 +1702,31 @@ struct ModemDeckNewMessageView: View {
 
     /// The message keeps its line, also while that cannot be used: it would go out from another SIM.
     private func chooseLine() {
-        guard controller.bootstrap?.catalogLine(id: selectedLineID) == nil else { return }
+        guard controller.bootstrap?.catalogLine(id: draft.lineID) == nil else { return }
         let defaultID = controller.bootstrap?.lineSettings.defaultLineId ?? ""
-        selectedLineID = lines.contains(where: { $0.id == defaultID }) ? defaultID : (lines.first?.id ?? "")
+        draft.lineID = lines.contains(where: { $0.id == defaultID }) ? defaultID : (lines.first?.id ?? "")
     }
 
     private func send() {
         guard controller.isOnline, let line = selectedLine, valid, !sending else { return }
-        let number = recipient.trimmingCharacters(in: .whitespacesAndNewlines)
-        let message = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        let attempt = sendAttempt
+        let number = draft.recipient.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = draft.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attempt = draft.attempt
         sending = true
-        errorMessage = ""
+        refusal = ""
         Task {
             do {
-                _ = try await controller.messagesStore.pendingSends.deliver(lineID: line.id, to: number, content: message, attempt: attempt)
+                _ = try await pendingSends.deliver(lineID: line.id, to: number, content: message, attempt: attempt)
                 Task { await controller.messagesStore.load() }
                 presentationMode.wrappedValue.dismiss()
             } catch {
                 ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
                 // This form keeps a refused message for correction. One that may have gone
                 // out stays recorded, and shows in its conversation until it is settled.
-                let pendingSends = controller.messagesStore.pendingSends
                 if pendingSends.messages.first(where: { $0.id == attempt })?.delivery == .failed {
                     pendingSends.discard(attempt)
+                    refusal = error.localizedDescription
                 }
-                errorMessage = error.localizedDescription
                 sending = false
             }
         }

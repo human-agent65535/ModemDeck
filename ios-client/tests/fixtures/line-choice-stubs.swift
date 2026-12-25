@@ -27,8 +27,9 @@ struct ModemDeckContact { let preferredLineId: String? }
     // INSERT_DIRECT_MESSAGE_METHODS
 }
 @MainActor final class NewMessage {
+    struct Draft { var lineID = "" }
     let controller: Controller
-    var selectedLineID = ""
+    var draft = Draft()
     init(_ controller: Controller) { self.controller = controller }
     // INSERT_NEW_MESSAGE_METHODS
 }
@@ -112,7 +113,7 @@ struct ModemDeckContact { let preferredLineId: String? }
             let app = App()
             precondition(app.dialer.selectedLine?.id == "A" && app.message.selectedLine?.id == "A", "the app proposes the default line")
             app.dialer.draft.selectedLineID = "B"; app.dialer.draft.lineSelectionOverridden = true
-            app.message.selectedLineID = "B"
+            app.message.draft.lineID = "B"
             app.set(["A": .works, "B": trouble])
             precondition(app.dialer.selectedLine == nil && app.message.selectedLine == nil,
                          "nothing may go out from another SIM than the one that was picked")

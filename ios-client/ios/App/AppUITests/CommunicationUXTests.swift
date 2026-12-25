@@ -900,6 +900,35 @@ final class CommunicationUXTests: XCTestCase {
         capture("short-conversation-during-call", app: app)
     }
 
+    /// A new message that is not sent yet is still there when the form is opened again.
+    func testNewMessageIsKeptWhileItsFormIsClosed() async throws {
+        let app = try await launch()
+        section(app, "messages").tap()
+        let compose = app.buttons["新建短信"].firstMatch
+        let recipient = app.textFields["电话号码"], content = app.textViews.firstMatch
+        func typed() -> [String?] { [recipient.value as? String, content.value as? String] }
+        XCTAssertTrue(compose.waitForExistence(timeout: 5))
+        compose.tap()
+        XCTAssertTrue(recipient.waitForExistence(timeout: 5))
+        recipient.tap()
+        recipient.typeText("+12025550188\n")
+        content.tap()
+        content.typeText("half written")
+        capture("new-message-half-written", app: app)
+        app.buttons["关闭"].tap()
+        XCTAssertTrue(recipient.waitForNonExistence(timeout: 5))
+        compose.tap()
+        XCTAssertTrue(recipient.waitForExistence(timeout: 5))
+        XCTAssertEqual(typed(), ["+12025550188", "half written"])
+        capture("new-message-again", app: app)
+
+        app.buttons["发送短信"].tap()
+        XCTAssertTrue(recipient.waitForNonExistence(timeout: 8))
+        compose.tap()
+        XCTAssertTrue(recipient.waitForExistence(timeout: 5))
+        XCTAssertEqual(typed(), ["电话号码", ""], "It was sent")
+    }
+
     /// Marking everything read cannot be undone, so it asks first, with the number of conversations it will mark.
     func testMarkingEverythingReadAsksFirst() async throws {
         let app = try await launch(configuration: ["shortUnreadThread": true])
