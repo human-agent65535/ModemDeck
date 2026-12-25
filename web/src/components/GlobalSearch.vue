@@ -127,7 +127,7 @@ function type(value: string): void {
   show()
 }
 
-// The results are there for whoever is in the search, and go with the focus.
+// The results come with the focus in the field, and go when it leaves the search.
 function onFocusout(event: FocusEvent): void {
   if (!root.value?.contains(event.relatedTarget as Node | null)) open.value = false
 }
@@ -211,7 +211,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
 </script>
 
 <template>
-  <div ref="root" class="global-search" @focusin="show" @focusout="onFocusout" @keydown.esc="onEscape">
+  <div ref="root" class="global-search" @focusout="onFocusout" @keydown.esc="onEscape">
     <SearchField
       :model-value="query"
       type="text"
@@ -228,6 +228,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
       :aria-controls="listID"
       :aria-activedescendant="panelOpen && results.length ? optionID(activeIndex) : undefined"
       @update:model-value="type"
+      @focus="show"
       @click="show"
       @keydown="onKeydown"
     />

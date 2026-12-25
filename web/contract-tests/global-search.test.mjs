@@ -77,7 +77,11 @@ async function openSearch(t) {
       await settle()
       return used
     },
-    async focusMovesTo(target) { happens(field, 'Focusout', { relatedTarget: target }); await settle() },
+    async focusMovesTo(target) {
+      happens(field, 'Focusout', { relatedTarget: target })
+      if (target) happens(target, 'Focusin')
+      await settle()
+    },
     async comeBack() { focus(); await settle() },
     /** The result that is marked on the screen, and the one a screen reader reads out. */
     chosen: () => options().filter(node => hasClass(node, 'is-active')).map(textOf),
@@ -143,6 +147,14 @@ test('Escape closes the results from the button that clears the text too, which 
   assert.equal(search.returned, 1)
 })
 
+test('results that were closed stay closed on the way to the button that clears the text', async t => {
+  const search = await openSearch(t)
+  await search.type('lee')
+  await search.press('Escape')
+  await search.focusMovesTo(search.clear())
+  assert.equal(search.panel(), undefined)
+})
+
 test('the results stay while somebody drags their scroll bar, and the field stays in use', async t => {
   const search = await openSearch(t)
   await search.type('lee')
@@ -151,8 +163,6 @@ test('the results stay while somebody drags their scroll bar, and the field stay
   happens(results, 'Mousedown', { preventDefault() { assert.fail('the press is refused') } })
   assert.equal(results.props.tabindex, '-1')
   await search.focusMovesTo(results)
-  happens(results, 'Focusin')
-  await settle()
   assert.ok(search.panel())
   assert.equal(search.returned, 1)
 })
