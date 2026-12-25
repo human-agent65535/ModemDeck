@@ -59,7 +59,8 @@ PushKit, CallKit, and WSS/Opus call audio remain native platform services.
 - Shows the packaged iOS marketing/build version and local device information
   in About instead of the server application version.
 - Registers standard APNs and VoIP PushKit tokens after pairing and stores them
-  through the authenticated `/api/v1/mobile/push` endpoint.
+  through the authenticated `/api/v1/mobile/push` endpoint. As soon as a paired
+  app is in use, it asks once for permission to send notifications.
 - Uses CallKit as the owner for incoming and outgoing calls, answer,
   reject/hang-up, mute, and DTMF, while an audio-only WSS/Opus stream carries sound
   through the existing call media and lease APIs. The in-app native call surface

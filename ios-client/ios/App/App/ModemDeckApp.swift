@@ -702,6 +702,11 @@ struct ModemDeckRootView: View {
             ModemDeckPairingView(session: controller)
         case .paired:
             ModemDeckAdaptiveShell(controller: controller)
+                // Without notifications nothing tells of a new message. The system asks once in all; whoever declined
+                // allows them in Settings.
+                .onChange(of: controller.notificationStatus, initial: true) { _, status in
+                    if status == "not_determined" { Task { await controller.requestNotificationPermission() } }
+                }
         case .unavailable:
             ModemDeckUnavailableView(controller: controller)
         }

@@ -42,8 +42,21 @@ final class CommunicationUXTests: XCTestCase {
         }
         if testAudio { app.launchEnvironment["MODEMDECK_UAT_TEST_AUDIO"] = "1" }
         app.launch()
-        if !callSurface && waitForActivity { XCTAssertTrue(app.buttons["activity-message-\(threadID)"].waitForExistence(timeout: 20)) }
+        if !callSurface && waitForActivity {
+            XCTAssertTrue(app.buttons["activity-message-\(threadID)"].waitForExistence(timeout: 20))
+            allowNotifications()
+        }
         return app
+    }
+
+    private static var answeredNotifications = false
+    /// A paired app is asked about notifications once per installation, so on a new simulator the first test finds the question.
+    private func allowNotifications() {
+        guard !Self.answeredNotifications else { return }
+        Self.answeredNotifications = true
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons
+            .matching(NSPredicate(format: "label IN %@", ["允许", "Allow"])).firstMatch
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
     }
 
     func testSlowHistorySyncDoesNotDisableControls() async throws {
@@ -1217,6 +1230,17 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["可播放"].waitForExistence(timeout: 5))
         XCTAssertFalse(reach().contains { $0.exists })
         capture("hidden-number-recording", app: app)
+    }
+
+    /// Whoever paired the app was asked about notifications at once, so Settings has nothing left to ask.
+    func testPairedAppAsksForNotifications() async throws {
+        let app = try await launch()
+        section(app, "settings").tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "通知")).firstMatch.tap()
+        let answered = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["已允许", "已关闭"])).firstMatch
+        XCTAssertTrue(answered.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["允许通知"].exists)
+        capture("notifications-answered", app: app)
     }
 
     /// A recording leaves the app as a file that says whom the call was with and when.
