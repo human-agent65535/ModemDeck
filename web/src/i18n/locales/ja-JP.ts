@@ -824,6 +824,7 @@ export default {
     "forbidden": "メッセージにアクセスできません",
     "loadFailed": "メッセージを読み込めません",
     "noMatches": "一致する会話はありません",
+    "conversations": "会話",
     "empty": "まだメッセージはありません",
     "cancelNew": "新しいメッセージをキャンセルする",
     "back": "メッセージに戻る",

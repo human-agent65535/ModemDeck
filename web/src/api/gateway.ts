@@ -40,6 +40,7 @@ import type {
   LoginInput,
   Message,
   MessageEventStreamHandlers,
+  MessageMatch,
   MessageReadInput,
   MessageReadThroughInput,
   MessageThreadAction,
@@ -100,6 +101,15 @@ export type MessageQuery = {
   peer: string
   cursor?: string
   limit?: number
+  /** Everything from the latest message to this one, and a page before it. */
+  through?: string
+}
+
+export type MessageSearchQuery = {
+  q: string
+  line_id?: string
+  cursor?: string
+  limit?: number
 }
 
 export type GatewayInteractions = Readonly<{
@@ -142,6 +152,8 @@ export interface ModemDeckGateway {
   getContact(id: string): Promise<Contact>
   listThreads(query?: ListQuery): Promise<Page<MessageThread>>
   listMessages(query: MessageQuery): Promise<Page<Message>>
+  /** Messages whose text has these words, the latest first. */
+  searchMessages(query: MessageSearchQuery): Promise<Page<MessageMatch>>
   subscribeMessageEvents(handlers: MessageEventStreamHandlers): () => void
   subscribeRuntimeEvents(
     handlers: RuntimeEventStreamHandlers,

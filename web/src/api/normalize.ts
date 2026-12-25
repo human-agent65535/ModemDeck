@@ -11,6 +11,7 @@ import type {
   LineSummary,
   Message,
   MessageDeliveryStatus,
+  MessageMatch,
   MessageThread,
   Page,
   PageMeta,
@@ -279,6 +280,23 @@ export function parseMessage(value: unknown): Message {
 
 export function parseMessages(value: unknown): Page<Message> {
   return parsePage(value, 'messages', parseMessage)
+}
+
+function parseMessageMatch(value: unknown): MessageMatch {
+  const source = objectValue(value, 'message')
+  const match = objectValue(source.match, 'message.match')
+  // The spaces beside what was found belong to the text.
+  const part = (key: string): string => String(match[key] ?? '')
+  return {
+    ...parseMessage(value),
+    thread_key: requiredString(source, 'message', 'thread_key'),
+    contact_name: stringValue(source, 'contact_name') || undefined,
+    match: { before: part('before'), text: part('text'), after: part('after') }
+  }
+}
+
+export function parseMessageMatches(value: unknown): Page<MessageMatch> {
+  return parsePage(value, 'messages', parseMessageMatch)
 }
 
 function directionValue(source: JsonRecord, path: string): CallDirection {

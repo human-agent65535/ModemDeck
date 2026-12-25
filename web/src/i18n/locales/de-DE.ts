@@ -824,6 +824,7 @@ export default {
     "forbidden": "Sie haben keinen Zugriff auf Nachrichten",
     "loadFailed": "Nachrichten können nicht geladen werden",
     "noMatches": "Keine passenden Unterhaltungen",
+    "conversations": "Unterhaltungen",
     "empty": "Noch keine Nachrichten",
     "cancelNew": "Neue Nachricht abbrechen",
     "back": "Zurück zu den Nachrichten",

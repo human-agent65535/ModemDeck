@@ -836,6 +836,7 @@ export default {
     forbidden: '無權檢視簡訊',
     loadFailed: '無法載入簡訊',
     noMatches: '沒有匹配的對話',
+    conversations: '對話',
     empty: '還沒有簡訊',
     cancelNew: '取消新簡訊',
     back: '返回簡訊',

@@ -824,6 +824,7 @@ export default {
     "forbidden": "Bạn không có quyền truy cập vào tin nhắn",
     "loadFailed": "Không thể tải tin nhắn",
     "noMatches": "Không có cuộc trò chuyện phù hợp",
+    "conversations": "Cuộc trò chuyện",
     "empty": "Chưa có tin nhắn nào",
     "cancelNew": "Hủy tin nhắn mới",
     "back": "Quay lại tin nhắn",

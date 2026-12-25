@@ -853,6 +853,7 @@ export default {
     forbidden: 'You do not have access to messages',
     loadFailed: 'Unable to load messages',
     noMatches: 'No matching conversations',
+    conversations: 'Conversations',
     empty: 'No messages yet',
     cancelNew: 'Cancel new message',
     back: 'Back to messages',

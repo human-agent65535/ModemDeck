@@ -679,6 +679,13 @@ export type Message = {
   delivery_status: MessageDeliveryStatus
 }
 
+/** A message that was found by its text, with the first place where the text stands. */
+export type MessageMatch = Message & {
+  thread_key: string
+  contact_name?: string
+  match: { before: string; text: string; after: string }
+}
+
 export type IncomingMessageEvent = {
   message_id: string
   thread_key: string

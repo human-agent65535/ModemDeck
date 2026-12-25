@@ -419,6 +419,7 @@ function handleMobileBack(): void {
       return
     case 'messages':
       delete query.compose
+      delete query.at
       void router.push({ name: 'messages', query })
       return
     case 'calls':

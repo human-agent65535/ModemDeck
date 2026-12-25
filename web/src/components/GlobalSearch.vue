@@ -3,13 +3,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
-import { History, MessageSquareText, UsersRound } from '@lucide/vue'
+import { History, MessageSquare, MessageSquareText, UsersRound } from '@lucide/vue'
+import type { MessageMatch } from '../api/types'
+import { useMessageSearch } from '../composables/useMessageSearch'
 import {
   callsResource,
   communicationPeerName,
+  CONTACT_NAME_FIRST,
   contactIndexResource,
   ensureSearchData,
-  RECORD_NAME_ONLY,
   searchableContactIndex,
   threadsResource
 } from '../state/workspace'
@@ -17,9 +19,13 @@ import { formatRelativeDate } from '../utils/format'
 import { communicationQuery, matchesCommunicationQuery, matchesContact } from '../utils/communicationSearch'
 import { isComposing } from '../utils/inputMethod'
 import { messageThreadRoute } from '../router/messageRoute'
+import LoadFailure from './LoadFailure.vue'
+import MatchText from './MatchText.vue'
 import SearchField from './SearchField.vue'
 
-type Result = { name: string; detail: string; to: RouteLocationRaw }
+type Result = { name: string; detail?: string; match?: MessageMatch['match']; to: RouteLocationRaw }
+
+const SHOWN = 4
 
 const emit = defineEmits<{
   opened: []
@@ -34,6 +40,8 @@ const chosenIndex = ref(0)
 const listID = `global-search-${useId()}`
 
 const normalized = computed(() => communicationQuery(query.value))
+const messageSearch = useMessageSearch(() => ({ q: open.value ? query.value.trim() : '', limit: SHOWN }))
+const messages = messageSearch.found
 
 function matching<Record>(
   records: readonly Record[],
@@ -41,10 +49,22 @@ function matching<Record>(
   result: (record: Record) => Result
 ): Result[] {
   if (!normalized.value.text) return []
-  return records.filter(matches).slice(0, 4).map(result)
+  return records.filter(matches).slice(0, SHOWN).map(result)
 }
 
-// Matches only names carried on each record; it does not look up contact names.
+function peerName(number: string, lineID: string, recordName?: string): string {
+  return communicationPeerName({ number, lineID, recordName }, CONTACT_NAME_FIRST)
+}
+
+/** Whether somebody was meant, by the name that is shown or that the record has, or by the number. */
+function isMeant(number: string, lineID: string, recordName?: string): boolean {
+  return matchesCommunicationQuery(normalized.value, {
+    names: [peerName(number, lineID, recordName), recordName],
+    numbers: [number]
+  })
+}
+
+// Messages come last: they arrive later than the rest and must not move what is about to be chosen.
 const groups = computed(() =>
   [
     {
@@ -61,18 +81,13 @@ const groups = computed(() =>
       )
     },
     {
-      label: t('shell.messages'),
+      label: t('messages.conversations'),
       icon: MessageSquareText,
       results: matching(
         threadsResource.data,
-        thread =>
-          matchesCommunicationQuery(normalized.value, { names: [thread.contact_name], numbers: [thread.peer] }) ||
-          Boolean(thread.last_content?.toLocaleLowerCase().includes(normalized.value.text)),
+        thread => isMeant(thread.peer, thread.line_id, thread.contact_name),
         thread => ({
-          name: communicationPeerName(
-            { number: thread.peer, lineID: thread.line_id, recordName: thread.contact_name },
-            RECORD_NAME_ONLY
-          ),
+          name: peerName(thread.peer, thread.line_id, thread.contact_name),
           detail: thread.last_content || t('messages.noText'),
           to: messageThreadRoute(thread.key)
         })
@@ -83,17 +98,22 @@ const groups = computed(() =>
       icon: History,
       results: matching(
         callsResource.data,
-        call =>
-          matchesCommunicationQuery(normalized.value, { names: [call.display_name], numbers: [call.remote_number] }),
+        call => isMeant(call.remote_number, call.line_id, call.display_name),
         call => ({
-          name: communicationPeerName(
-            { number: call.remote_number, lineID: call.line_id, recordName: call.display_name },
-            RECORD_NAME_ONLY
-          ),
+          name: peerName(call.remote_number, call.line_id, call.display_name),
           detail: formatRelativeDate(call.started_at),
           to: { name: 'calls', query: { selected: call.id } }
         })
       )
+    },
+    {
+      label: t('shell.messages'),
+      icon: MessageSquare,
+      results: messages.data.map((message): Result => ({
+        name: peerName(message.peer, message.line_id, message.contact_name),
+        match: message.match,
+        to: messageThreadRoute(message.thread_key, { at: message.id })
+      }))
     }
   ].filter(group => group.results.length > 0)
 )
@@ -101,7 +121,7 @@ const results = computed(() => groups.value.flatMap(group => group.results))
 // There may be fewer by now.
 const activeIndex = computed(() => Math.min(chosenIndex.value, results.value.length - 1))
 const loading = computed(() =>
-  [contactIndexResource, threadsResource, callsResource].some(resource => resource.status === 'loading')
+  [contactIndexResource, threadsResource, callsResource, messages].some(resource => resource.status === 'loading')
 )
 const panelOpen = computed(() => open.value && Boolean(normalized.value.text))
 
@@ -215,6 +235,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
       role="combobox"
       autocomplete="off"
       spellcheck="false"
+      maxlength="200"
       :placeholder="t('shell.globalSearchPlaceholder')"
       :label="t('shell.globalSearch')"
       :shortcut="shortcutHint"
@@ -228,6 +249,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
       @focus="show"
       @click="show"
       @keydown="onKeydown"
+      v-on="messageSearch.fieldListeners"
     />
     <!-- Whatever is pressed here, also the scroll bar, takes the focus and gives it back to the field. -->
     <div v-if="panelOpen" class="global-search__panel" tabindex="-1" @focusin="field()?.focus()">
@@ -250,11 +272,17 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
             @click="go(result)"
           >
             <span>{{ result.name }}</span>
-            <small>{{ result.detail }}</small>
+            <small><MatchText v-if="result.match" :match="result.match" /><template v-else>{{ result.detail }}</template></small>
           </button>
         </div>
       </div>
-      <p v-else class="global-search__status" role="status">
+      <LoadFailure v-if="messages.error" @retry="messageSearch.retry">
+        <p class="global-search__status" role="alert">
+          {{ messages.error }}
+          <button type="button" @click="messageSearch.retry">{{ t('common.retry') }}</button>
+        </p>
+      </LoadFailure>
+      <p v-else-if="!results.length" class="global-search__status" role="status">
         {{ loading ? t('shell.searching') : t('shell.noSearchResults') }}
       </p>
     </div>
@@ -339,6 +367,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
   color: var(--muted);
   font-size: var(--text-sm);
   text-align: center;
+}
+
+.global-search__status button {
+  color: var(--accent-strong);
+  font-weight: var(--weight-strong);
 }
 
 @media (max-width: 1100px) {

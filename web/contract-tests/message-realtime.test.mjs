@@ -572,7 +572,7 @@ test('communication notifications share one explicit browser preference', async 
   assert.match(messages, /canAcknowledgeMessageThread\(/)
   assert.match(
     messages,
-    /async function openThread\([\s\S]*?loadMessages\(thread, true\)/
+    /async function openThread\([\s\S]*?loadMessages\(thread, true, at\)/
   )
   assert.match(messages, /document\.visibilityState === 'visible'/)
   assert.match(messages, /document\.hasFocus\(\)/)

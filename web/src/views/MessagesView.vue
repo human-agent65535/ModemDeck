@@ -15,7 +15,7 @@ import {
   X
 } from '@lucide/vue'
 import BatchActionBar from '../components/BatchActionBar.vue'
-import type { Contact, ContactIndexEntry, MessageThread } from '../api/types'
+import type { Contact, ContactIndexEntry, MessageMatch, MessageThread } from '../api/types'
 import ContactHeaderIdentity from '../components/ContactHeaderIdentity.vue'
 import ContactNumberActions from '../components/ContactNumberActions.vue'
 import InfiniteScrollTrigger from '../components/InfiniteScrollTrigger.vue'
@@ -26,6 +26,7 @@ import LineTag from '../components/LineTag.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
 import LoadFailure from '../components/LoadFailure.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
+import MessageMatchListItem from '../components/MessageMatchListItem.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
 import SearchField from '../components/SearchField.vue'
 import SelectableListRow from '../components/SelectableListRow.vue'
@@ -40,11 +41,13 @@ import WorkspaceDetailHeader from '../components/workspace/WorkspaceDetailHeader
 import WorkspaceDetailPane from '../components/workspace/WorkspaceDetailPane.vue'
 import WorkspaceListHeader from '../components/workspace/WorkspaceListHeader.vue'
 import WorkspaceMasterDetail from '../components/workspace/WorkspaceMasterDetail.vue'
+import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
 import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import { useMessageComposer } from '../composables/useMessageComposer'
+import { useMessageSearch } from '../composables/useMessageSearch'
 import {
   messageComposeContextFromReference,
   messageComposeRoute,
@@ -199,6 +202,7 @@ const draftLengthVisible = computed(
 const deletingThreadKey = ref('')
 const messagesViewport = ref<HTMLElement | null>(null)
 const messagesEnd = ref<HTMLElement | null>(null)
+const messageStack = ref<HTMLElement | null>(null)
 const composerInput = ref<HTMLTextAreaElement | null>(null)
 const viewportAtBottom = ref(false)
 const retainedUnreadThreadKeys = ref(new Set<string>())
@@ -287,8 +291,33 @@ const filteredThreads = computed(() => {
       // The shown name may be the saved contact's, so both are searchable.
       names: [displayNameForThread(thread), thread.contact_name],
       numbers: [thread.peer]
-    }) || Boolean(thread.last_content?.toLocaleLowerCase().includes(query.text))
+    })
   })
+})
+const searching = computed(() => Boolean(search.value.trim()))
+// Read and favorite are properties of conversations: with such a filter only those are searched.
+const messageQuery = computed(() =>
+  messageFilter.value === 'all' && !favoriteOnly.value ? search.value.trim() : ''
+)
+const messageSearch = useMessageSearch(() => ({
+  q: messageQuery.value,
+  line_id: lineFilterKey.value === 'all' ? undefined : lineFilterKey.value
+}))
+const matches = messageSearch.found
+// Only conversations can be selected.
+const showsMatches = computed(() => Boolean(messageQuery.value) && !selecting.value)
+const nothingListed = computed(
+  () =>
+    !filteredThreads.value.length &&
+    !threadsPagination.hasMore &&
+    !threadsPagination.loadingMore &&
+    (!showsMatches.value || (matches.status === 'ready' && !matches.data.length))
+)
+/** The message that a result of the search leads to in the conversation on the screen. */
+const messageToShow = computed(() => {
+  const at = embedded.value ? '' : String(route.query.at ?? '')
+  const opened = messageThreadKeyFromReference(route.params.threadRef) === selectedKey.value
+  return opened && /^\d+$/.test(at) ? at : ''
 })
 const batchThreads = computed(() => selection.selected(filteredThreads.value))
 const batchListed = computed(() => batchThreads.value.filter(thread => !isUnlisted(thread)))
@@ -529,32 +558,29 @@ watch([search, lineFilterKey], () => selection.clear())
 
 watch(filteredThreads, threads => selection.reconcile(threads))
 
+// Where the conversation on the screen has yet to go: to the message it was opened for, or with '' to its end.
+let destination: string | undefined
+const foundMessage = ref('')
+const unmarkFound = useDebouncedCallback(() => { foundMessage.value = '' }, 2_000)
+
 watch(
-  [selectedKey, () => selectedThread.value?.key || '', composingNew],
+  [selectedKey, () => selectedThread.value?.key || '', composingNew, messageToShow],
   () => {
-    if (composingNew.value || !selectedKey.value) return
     const thread = selectedThread.value
-    if (thread) {
-      void openThread(thread)
-    } else if (threadsPagination.hasMore && !threadsPagination.loadingMore) {
-      void loadMoreThreads()
-    }
+    if (!composingNew.value && thread) void openThread(thread)
   },
   { immediate: true }
 )
 
+// The list starts with the latest conversations. One to be opened, or whoever is searched for, may be further on.
+const moreThreads = computed(() => threadsPagination.hasMore && !threadsPagination.error)
+const seekingThread = computed(() =>
+  moreThreads.value && !composingNew.value && Boolean(selectedKey.value) && !selectedThread.value
+)
 watch(
-  () => [threadsPagination.hasMore, threadsPagination.loadingMore] as const,
-  () => {
-    if (
-      composingNew.value ||
-      !selectedKey.value ||
-      selectedThread.value ||
-      !threadsPagination.hasMore ||
-      threadsPagination.loadingMore
-    ) return
-    void loadMoreThreads()
-  },
+  () => (seekingThread.value || (searching.value && moreThreads.value)) &&
+    !threadsPagination.loadingMore && threadsPagination.nextCursor,
+  cursor => { if (cursor) void loadMoreThreads() },
   { immediate: true }
 )
 
@@ -566,10 +592,28 @@ watch(
 )
 
 watch(entries, () => {
+  if (destination !== undefined) return
   const followLatest =
     viewportAtBottom.value && messageDocumentIsReadable()
   void reconcileRenderedMessages(followLatest)
 })
+
+/** Goes there as soon as the messages are drawn, which a skeleton can hold up for a moment after they came. */
+function arrive(): void {
+  if (destination === undefined || !messageStack.value) return
+  const row = destination && messageStack.value.querySelector(`[data-message="${destination}"]`)
+  if (row) {
+    row.scrollIntoView({ block: 'center' })
+    foundMessage.value = destination
+    unmarkFound.schedule()
+  } else {
+    scrollMessageViewportToEnd()
+  }
+  destination = undefined
+  updateMessageViewportPosition()
+  void acknowledgeSelectedThreadRead(true)
+}
+watch(messageStack, arrive, { flush: 'post' })
 
 function scrollToEnd(): void {
   const presentation = composer.presentation()
@@ -616,16 +660,23 @@ async function openThread(thread: MessageThread): Promise<void> {
   // thread always reads the database so hidden caches never need invalidation
   // state of their own. What is cached stays on the screen meanwhile.
   const presentation = composer.presentation()
-  const cached = messagesFor(thread.key).status === 'ready'
-  if (cached) scrollToEnd()
-  const messages = await (cached ? refreshMessages(thread) : loadMessages(thread, true))
-  if (!messages || !composer.isCurrent(presentation)) return
+  const at = messageToShow.value
+  const isCurrent = () => composer.isCurrent(presentation) && at === messageToShow.value
+  const resource = messagesFor(thread.key)
+  const isThere = () => resource.status === 'ready' && (!at || resource.data.some(message => message.id === at))
+  destination = at
+  const cached = isThere()
+  if (cached) void nextTick(() => { if (isCurrent()) arrive() })
+  let messages = await (cached ? refreshMessages(thread) : loadMessages(thread, true, at))
+  // The answer to an earlier request may have come in between, without that message.
+  if (isCurrent() && resource.status === 'ready' && !isThere()) messages = await loadMessages(thread, true, at)
+  if (!messages || !isCurrent()) return
 
   await nextTick()
-  if (!composer.isCurrent(presentation)) return
-  scrollMessageViewportToEnd()
-  updateMessageViewportPosition()
-  await acknowledgeSelectedThreadRead(true)
+  if (!isCurrent()) return
+  // The end may be further down by now.
+  if (cached && !at) destination = ''
+  arrive()
 }
 
 async function acknowledgeSelectedThreadRead(retry = false): Promise<void> {
@@ -635,7 +686,7 @@ async function acknowledgeSelectedThreadRead(retry = false): Promise<void> {
     (!retry && Boolean(threadReadErrors[current.key])) ||
     !canAcknowledgeMessageThread({
       selected: selectedKey.value === current.key,
-      messagesReady: currentMessages.value?.status === 'ready',
+      messagesReady: currentMessages.value?.status === 'ready' && destination === undefined,
       unread: threadIsUnread(current),
       composing: composingNew.value,
       manuallyUnread: manuallyUnreadThreadKeys.value.has(current.key),
@@ -724,6 +775,14 @@ function chooseThread(key: string): void {
   composer.openThread(key)
   composeReturnThreadKey = ''
   void router.push(messageThreadRoute(key, messageFilterQuery()))
+}
+
+function chooseMatch(message: MessageMatch): void {
+  manuallyUnreadThreadKeys.value.delete(message.thread_key)
+  composeReturnThreadKey = ''
+  // Somebody may have moved away from it since.
+  if (message.id === messageToShow.value && selectedThread.value) void openThread(selectedThread.value)
+  else void router.push(messageThreadRoute(message.thread_key, { ...messageFilterQuery(), at: message.id }))
 }
 
 async function removeThread(thread: MessageThread): Promise<void> {
@@ -1058,7 +1117,7 @@ onBeforeUnmount(() => {
         :more="threadsPagination.hasMore"
         compact-mode="floating-action"
         :count="
-          !initialLoading && threadsResource.status === 'ready'
+          !initialLoading && threadsResource.status === 'ready' && !messageQuery
             ? filteredThreads.length
             : undefined
         "
@@ -1088,7 +1147,12 @@ onBeforeUnmount(() => {
             :disabled="threadsResource.status !== 'ready' || conversations.length === 0"
             @toggle="toggleSelectionMode"
           />
-          <SearchField v-model="search" :placeholder="t('common.search')" />
+          <SearchField
+            v-model="search"
+            maxlength="200"
+            :placeholder="t('common.search')"
+            v-on="messageSearch.fieldListeners"
+          />
           <LineSelector
             v-if="lines.length > 1"
             v-model="lineFilterKey"
@@ -1150,20 +1214,15 @@ onBeforeUnmount(() => {
           @retry="loadThreads(true)"
         />
         <div v-else class="item-list">
-        <div
-          v-if="
-            filteredThreads.length === 0 &&
-            !threadsPagination.hasMore &&
-            !threadsPagination.loadingMore
-          "
-          class="message-list-empty"
-        >
+        <div v-if="nothingListed" class="message-list-empty">
           <StatePanel
             state="empty"
             :title="
-              search || messageFilter !== 'all' || favoriteOnly || lineFilterKey !== 'all'
-                ? t('messages.noMatches')
-                : t('messages.empty')
+              showsMatches
+                ? t('shell.noSearchResults')
+                : search || messageFilter !== 'all' || favoriteOnly || lineFilterKey !== 'all'
+                  ? t('messages.noMatches')
+                  : t('messages.empty')
             "
           >
             <template
@@ -1186,6 +1245,9 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <template v-else>
+          <h2 v-if="showsMatches && filteredThreads.length > 0" class="message-list-group">
+            {{ t('messages.conversations') }}
+          </h2>
           <SelectableListRow
             v-for="thread in filteredThreads"
             :key="thread.key"
@@ -1231,6 +1293,7 @@ onBeforeUnmount(() => {
           </SelectableListRow>
         </template>
         <InfiniteScrollTrigger
+          v-if="!searching || threadsPagination.error"
           :has-more="threadsPagination.hasMore"
           :loading="threadsPagination.loadingMore"
           :error="threadsPagination.error"
@@ -1238,6 +1301,43 @@ onBeforeUnmount(() => {
           :retry-label="t('common.retry')"
           @load="loadMoreThreads"
         />
+        <template v-if="showsMatches && !nothingListed">
+          <h2 class="message-list-group">{{ t('shell.messages') }}</h2>
+          <LoadFailure v-if="matches.error" @retry="messageSearch.retry">
+            <p class="message-list-status is-error" role="alert">
+              {{ matches.error }}
+              <button type="button" @click="messageSearch.retry">{{ t('common.retry') }}</button>
+            </p>
+          </LoadFailure>
+          <p v-else-if="matches.data.length === 0" class="message-list-status" role="status">
+            {{ matches.status === 'ready' ? t('shell.noSearchResults') : t('shell.searching') }}
+          </p>
+          <div class="message-list-matches">
+            <MessageMatchListItem
+              v-for="message in matches.data"
+              :key="message.id"
+              :message="message"
+              :name="communicationPeerName(
+                { number: message.peer, lineID: message.line_id, recordName: message.contact_name },
+                CONTACT_NAME_FIRST
+              )"
+              :peer="displayPhoneNumber(message.peer, message.line_id)"
+              :contact-id="contactIDForRecord(message.peer, message.line_id)"
+              :line="lineTagLine(lineForKey(message.line_id), message.line_id)"
+              :line-fallback="lineFallbackFor(message.line_id)"
+              :selected="message.id === messageToShow"
+              @select="chooseMatch(message)"
+            />
+          </div>
+          <InfiniteScrollTrigger
+            :has-more="messageSearch.pagination.hasMore"
+            :loading="messageSearch.pagination.loadingMore"
+            :error="messageSearch.pagination.error"
+            :loading-label="t('messages.loading')"
+            :retry-label="t('common.retry')"
+            @load="messageSearch.loadMore"
+          />
+        </template>
         </div>
       </LoadingSkeletonBoundary>
       <BatchActionBar
@@ -1434,7 +1534,7 @@ onBeforeUnmount(() => {
               currentMessages?.status === 'ready' &&
               currentMessagePagination
             "
-            :has-more="currentMessagePagination.hasMore"
+            :has-more="currentMessagePagination.hasMore && Boolean(messageStack)"
             :loading="currentMessagePagination.loadingMore"
             :error="currentMessagePagination.error"
             :loading-label="t('messages.loadingConversation')"
@@ -1461,7 +1561,7 @@ onBeforeUnmount(() => {
               retryable
               @retry="selectedThread && openThread(selectedThread)"
             />
-            <div v-else-if="entries.length > 0" class="message-stack">
+            <div v-else-if="entries.length > 0" ref="messageStack" class="message-stack">
               <template v-for="entry in entries" :key="entry.key">
                 <div v-if="messageDayBreaks[entry.key]" class="message-day" role="separator">
                   <span>{{ messageDayBreaks[entry.key] }}</span>
@@ -1470,8 +1570,12 @@ onBeforeUnmount(() => {
                   class="message-row"
                   :class="[
                     `message-row--${entry.direction}`,
-                    { 'is-arriving': entry.message && recentIncomingMessageIDs[entry.message.id] }
+                    {
+                      'is-arriving': entry.message && recentIncomingMessageIDs[entry.message.id],
+                      'is-found': entry.message && entry.message.id === foundMessage
+                    }
                   ]"
+                  :data-message="entry.message?.id"
                 >
                   <div class="message-bubble">
                     <!-- The side of a bubble says this to those who see it. -->
@@ -1595,7 +1699,7 @@ onBeforeUnmount(() => {
         </footer>
 
         <template #empty>
-          <LoadingSkeletonBoundary :loading="initialLoading && Boolean(selectedKey)">
+          <LoadingSkeletonBoundary :loading="Boolean(selectedKey) && (initialLoading || seekingThread)">
             <template #skeleton>
               <ConversationSkeleton :label="t('messages.loading')" framed />
             </template>
@@ -1645,6 +1749,38 @@ onBeforeUnmount(() => {
 .message-list-empty :deep(.state-panel) {
   min-height: auto;
   flex: 0 0 auto;
+}
+
+/* Stays in sight, so that a long group still says what it lists. */
+.message-list-group {
+  position: sticky;
+  z-index: 6;
+  top: 0;
+  padding: 11px 16px 9px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.message-list-matches {
+  background: var(--surface);
+}
+
+.message-list-status {
+  padding: 24px 16px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.message-list-status.is-error {
+  color: var(--danger);
+}
+
+.message-list-status button {
+  color: inherit;
+  font-weight: var(--weight-strong);
 }
 
 .message-composer--readonly .unavailable-note {
@@ -1713,6 +1849,7 @@ onBeforeUnmount(() => {
   background: var(--surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--elev-1);
+  transition: box-shadow var(--motion-slow) var(--ease-standard);
 }
 
 .message-row--outgoing .message-bubble {
@@ -1825,6 +1962,10 @@ onBeforeUnmount(() => {
   text-align: right;
 }
 
+.message-row.is-found .message-bubble {
+  box-shadow: 0 0 0 2px var(--surface-canvas), 0 0 0 4px var(--accent);
+}
+
 .message-row.is-arriving {
   animation: incoming-message calc(var(--motion-slow) * 2) var(--ease-standard);
 }
@@ -1837,6 +1978,10 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .message-bubble {
+    transition: none;
+  }
+
   .message-row.is-arriving {
     animation: none;
   }

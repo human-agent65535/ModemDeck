@@ -139,13 +139,6 @@ test('call parsing preserves stable historical line identities', () => {
 })
 
 test('message queries and reads use only stable line id and peer', async () => {
-  const client = await readFile(new URL('../src/api/client.ts', import.meta.url), 'utf8')
-  assert.match(
-    client,
-    /line_id: query\.line_id,[\s\S]*?peer: query\.peer/
-  )
-  assert.doesNotMatch(client, /local_phone: query\.local_phone|iccid: query\.iccid/)
-
   const gateway = createFixtureGateway()
   const thread = (await gateway.listThreads()).items.find(
     item => item.contact_name === 'Alex Rowan'

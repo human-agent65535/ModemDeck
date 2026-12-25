@@ -40,8 +40,22 @@ const globals = {
 }
 const original = { ...gateway }
 let focused
-// More messages than fit the screen.
-const scrolled = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200, focus() { focused = toRaw(this) } }
+let inSight
+// More messages than fit the screen, once they are on it.
+const scrolled = {
+  scrollTop: 0, clientHeight: 200, contentHeight: 1000,
+  get scrollHeight() {
+    return findNodes(toRaw(this), node => hasClass(node, 'message-stack')).length ? this.contentHeight : this.clientHeight
+  },
+  set scrollHeight(height) { this.contentHeight = height },
+  focus() { focused = toRaw(this) },
+  // Somewhere above the last message.
+  scrollIntoView() { inSight = toRaw(this); this.parent.parent.scrollTop = 300 },
+  querySelector(selector) {
+    const [, name, value] = /^\[([\w-]+)="(.*)"\]$/.exec(selector)
+    return findNodes(toRaw(this), node => String(node.props?.[name]) === value)[0] ?? null
+  }
+}
 export const MessagesView = await loadComponent(source('views/MessagesView.vue'), {
   exposeSetup: true,
   globals,
@@ -53,10 +67,22 @@ export const MessagesView = await loadComponent(source('views/MessagesView.vue')
         role: 'combobox', value: props.modelValue, onInput: value => emit('update:modelValue', value)
       })
     },
+    '../components/FavoriteFilterButton.vue': await loadComponent(source('components/FavoriteFilterButton.vue')),
+    // Instead of the end of a list coming into sight, which nothing does here.
+    '../components/InfiniteScrollTrigger.vue': {
+      props: ['hasMore', 'loading', 'error', 'loadingLabel', 'retryLabel', 'onLoad'],
+      setup: props => () => props.hasMore && h('button', { title: 'more', onClick: () => props.onLoad() })
+    },
+    '../components/MessageMatchListItem.vue': await loadComponent(source('components/MessageMatchListItem.vue'), {
+      components: { './MatchText.vue': await loadComponent(source('components/MatchText.vue')) }
+    }),
     '../components/MessageThreadListItem.vue': await loadComponent(source('components/MessageThreadListItem.vue')),
+    '../components/SearchField.vue': await loadComponent(source('components/SearchField.vue')),
+    '../components/StatePanel.vue': await loadComponent(source('components/StatePanel.vue')),
     '../components/skeletons/LoadingSkeletonBoundary.vue': await loadComponent(
       source('components/skeletons/LoadingSkeletonBoundary.vue')
     ),
+    '../components/workspace/CommunicationListToolbar.vue': renderAllSlots,
     '../components/workspace/WorkspaceDetailHeader.vue': renderAllSlots,
     '../components/workspace/WorkspaceDetailPane.vue': await loadComponent(
       source('components/workspace/WorkspaceDetailPane.vue')
@@ -110,7 +136,7 @@ export async function mountMessagesView(t, initialProps = {}) {
     return { items: [...(messages.get(query.peer) || [])], meta }
   }
   gateway.markThreadRead = async () => {}
-  focused = undefined
+  focused = inSight = undefined
   // What the server does with an SMS that the modem has taken, once per request.
   function store(input) {
     const peer = input.to.replace(/[^+\d]/g, '')
@@ -253,6 +279,23 @@ export async function mountMessagesView(t, initialProps = {}) {
     async choose(key) { view.row(key).props.onClick({}); await flushView() },
     /** What a conversation's row says below the name. */
     preview: key => textOf(findNodes(view.row(key), node => hasClass(node, 'message-thread-meta'))[0]),
+    /** The groups of the list with what each has, in their order. */
+    groups: () => nodes(node => hasClass(node, 'message-list-group')).map(textOf),
+    matches: () => nodes(node => hasClass(node, 'message-match')),
+    /** What the list says about itself. */
+    status: () => findNodes(nodes(node => hasClass(node, 'item-list'))[0], node => node.props?.role === 'status')
+      .map(node => textOf(node).trim()),
+    get field() { return nodes(node => node.props?.type === 'search')[0] },
+    /** Text arrives in the search field, and then nothing more for a moment. */
+    async search(text) {
+      view.field.props.onInput({ target: { value: text } })
+      await flushView()
+      t.mock.timers.tick(300)
+      await flushView()
+    },
+    /** What the page last went to instead of its end. */
+    get inSight() { return inSight && textOf(findNodes(inSight, node => node.tag === 'p')[0]) },
+    marked: () => nodes(node => hasClass(node, 'is-found')).map(row => textOf(findNodes(row, node => node.tag === 'p')[0])),
     /** What has the focus since the last click or key. */
     get focused() { return focused },
     async click(node) {

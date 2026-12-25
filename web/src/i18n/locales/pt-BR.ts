@@ -824,6 +824,7 @@ export default {
     "forbidden": "Você não tem acesso às mensagens",
     "loadFailed": "Não foi possível carregar mensagens",
     "noMatches": "Nenhuma conversa correspondente",
+    "conversations": "Conversas",
     "empty": "Nenhuma mensagem ainda",
     "cancelNew": "Cancelar nova mensagem",
     "back": "Voltar às mensagens",

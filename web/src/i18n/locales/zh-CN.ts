@@ -836,6 +836,7 @@ export default {
     forbidden: '无权查看短信',
     loadFailed: '无法载入短信',
     noMatches: '没有匹配的对话',
+    conversations: '对话',
     empty: '还没有短信',
     cancelNew: '取消新短信',
     back: '返回短信',

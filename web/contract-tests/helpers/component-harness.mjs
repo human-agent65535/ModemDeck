@@ -65,7 +65,9 @@ export function createTestRenderer(layout = {}) {
   }
   const renderer = createRenderer({
     querySelector: selector => selector === 'body' ? body : null,
-    createElement: tag => createTestNode({ tag, isConnected: false, ...layout }),
+    createElement: tag => Object.defineProperties(
+      createTestNode({ tag, isConnected: false }), Object.getOwnPropertyDescriptors(layout)
+    ),
     createText: text => createTestNode({ text }),
     createComment: text => createTestNode({ comment: text }),
     insert(child, parent, anchor) {

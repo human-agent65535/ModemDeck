@@ -1,4 +1,4 @@
-import type { ListQuery, MessageQuery, ModemDeckGateway } from './gateway'
+import type { ListQuery, MessageQuery, MessageSearchQuery, ModemDeckGateway } from './gateway'
 import type {
   ActiveCallSnapshot,
   AboutInfo,
@@ -432,7 +432,8 @@ function fixtureMessagePage(values: Message[], query: MessageQuery): Page<Messag
   const loaded = fixturePageOffset(query)
   const limit = fixturePageLimit(query)
   const end = Math.max(0, values.length - loaded)
-  const start = Math.max(0, end - limit)
+  const through = query.cursor ? -1 : values.findIndex(message => message.id === query.through)
+  const start = Math.max(0, (through < 0 ? end : through) - limit)
   const items = values.slice(start, end)
   const nextLoaded = loaded + items.length
   const hasMore = start > 0
@@ -2215,6 +2216,32 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
     async listMessages(query: MessageQuery) {
       const thread = fixtureThreadForQuery(query)
       return fixtureMessagePage((thread && messagesByThread[thread.key]) || [], query)
+    },
+
+    async searchMessages(query: MessageSearchQuery) {
+      const q = normalizedQuery(query)
+      return fixturePage(
+        threads
+          .filter(thread => !query.line_id || thread.line_id === query.line_id)
+          .flatMap(thread =>
+            (messagesByThread[thread.key] || []).flatMap(message => {
+              const text = message.content.replace(/\s/g, ' ')
+              const at = text.toLocaleLowerCase().indexOf(q)
+              return at < 0 ? [] : [{
+                ...message,
+                thread_key: thread.key,
+                contact_name: thread.contact_name,
+                match: {
+                  before: `${at > 10 ? '…' : ''}${text.slice(Math.max(0, at - 10), at)}`,
+                  text: text.slice(at, at + q.length),
+                  after: text.slice(at + q.length)
+                }
+              }]
+            })
+          )
+          .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)),
+        query
+      )
     },
 
     subscribeMessageEvents(_handlers: MessageEventStreamHandlers): () => void {

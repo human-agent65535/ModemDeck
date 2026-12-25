@@ -531,8 +531,6 @@ export type PeerNameSource = 'record' | 'contact'
 // The name the user saved for a number wins over the name carried on a call or
 // thread, on every page and in notifications.
 export const CONTACT_NAME_FIRST: readonly PeerNameSource[] = ['contact', 'record']
-/** Search results show the record's name without looking up contacts. */
-export const RECORD_NAME_ONLY: readonly PeerNameSource[] = ['record']
 
 export type CommunicationPeer = {
   number: string
@@ -1078,9 +1076,11 @@ function messageReadThroughInput(thread: MessageThread): MessageReadThroughInput
   }
 }
 
+/** Loads the latest messages of a conversation, or with `through` all of them back to that one. */
 export async function loadMessages(
   thread: MessageThread,
-  force = false
+  force = false,
+  through?: string
 ): Promise<Message[] | null> {
   const target = messagesFor(thread.key)
   if (!force && target.status === 'ready') return target.data
@@ -1089,7 +1089,7 @@ export async function loadMessages(
   const operation = loadFirstPage(
     target,
     messagePaginationFor(thread.key),
-    () => gateway.listMessages(messageQueryForThread(thread))
+    () => gateway.listMessages({ ...messageQueryForThread(thread), through })
   ).finally(() => {
     if (messageLoads.get(thread.key) === operation) messageLoads.delete(thread.key)
   })

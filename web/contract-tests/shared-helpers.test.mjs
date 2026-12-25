@@ -24,7 +24,6 @@ import {
   lineFallbackFor,
   lineForKey,
   lineWithKey,
-  RECORD_NAME_ONLY,
   resetMissingLineFilter,
   resetWorkspaceState
 } from '../src/state/workspace.ts'
@@ -495,21 +494,13 @@ test('peer names keep each page\'s order between the record name and the contact
     communicationPeerName({ ...stranger, recordName: 'Name On Record' }, CONTACT_NAME_FIRST),
     'Name On Record'
   )
-  // Global search shows only the record's name and never looks up the contact's.
-  assert.equal(communicationPeerName(known, RECORD_NAME_ONLY), 'Name On Record')
-  assert.equal(communicationPeerName(unnamed, RECORD_NAME_ONLY), '090-1111-2222')
-  assert.equal(communicationPeerName({ ...unnamed, recordName: '' }, RECORD_NAME_ONLY), '090-1111-2222')
-  // Without any name every order falls back to the displayed number.
-  for (const order of [CONTACT_NAME_FIRST, RECORD_NAME_ONLY]) {
-    assert.equal(communicationPeerName(stranger, order), displayPhoneNumber(stranger.number, 'line-1'))
-  }
+  // Without any name the displayed number stands for it.
+  assert.equal(communicationPeerName(stranger, CONTACT_NAME_FIRST), displayPhoneNumber(stranger.number, 'line-1'))
   // A withheld caller ID has no number to show, so every page names it as unknown.
-  for (const order of [CONTACT_NAME_FIRST, RECORD_NAME_ONLY]) {
-    assert.equal(
-      communicationPeerName({ number: '', lineID: 'line-1' }, order),
-      translate('calls.unknownNumber')
-    )
-  }
+  assert.equal(
+    communicationPeerName({ number: '', lineID: 'line-1' }, CONTACT_NAME_FIRST),
+    translate('calls.unknownNumber')
+  )
 })
 
 test('a line filter resets to every line only when its line is gone', () => {

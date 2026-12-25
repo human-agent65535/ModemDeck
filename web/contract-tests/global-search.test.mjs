@@ -3,7 +3,9 @@ import test from 'node:test'
 import { nextTick, toRaw } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { gateway } from '../src/api/client.ts'
+import { ApiError } from '../src/api/types.ts'
 import { i18n } from '../src/i18n/index.ts'
+import { messageThreadKeyFromReference } from '../src/router/messageRoute.ts'
 import { callsResource, resetWorkspaceState } from '../src/state/workspace.ts'
 import { createTestNode, findNodes, hasClass, loadComponent, mountComponent, textOf } from './helpers/component-harness.mjs'
 
@@ -11,7 +13,7 @@ const component = (name, options) => loadComponent(new URL(`../src/components/${
 const document = { addEventListener() {}, removeEventListener() {} }
 const GlobalSearch = await component('GlobalSearch', {
   globals: { document, window: document },
-  components: { './SearchField.vue': await component('SearchField') }
+  components: { './MatchText.vue': await component('MatchText'), './SearchField.vue': await component('SearchField') }
 })
 const line_id = 'line-1'
 const at = '2026-10-17T00:00:00Z'
@@ -30,6 +32,25 @@ const server = {
   }], meta: { limit: 100, has_more: false, next_cursor: '' } })
 }
 
+/** Messages with "lee" or "tea" in them, but for the names of who sent them. */
+const texts = { lee: ['Ask Lee about it', 'lee side'], tea: ['Tea at five?'] }
+let asked = []
+let fails = false
+server.searchMessages = async ({ q, limit }) => {
+  asked.push([q, limit])
+  if (fails) throw new ApiError('database is locked', 503, 'internal_error')
+  return {
+    items: (texts[q] || []).map((content, index) => {
+      const at = content.toLowerCase().indexOf(q)
+      return {
+        id: String(20 + index), line_id, peer: '+12025550102', direction: 'incoming', content, timestamp: '2026-10-01T00:00:00Z',
+        thread_key: 'thread-bea', match: { before: content.slice(0, at), text: content.slice(at, at + q.length), after: content.slice(at + q.length) }
+      }
+    }),
+    meta: { limit, has_more: false, next_cursor: '' }
+  }
+}
+
 async function settle() {
   await new Promise(resolve => setImmediate(resolve))
   await nextTick()
@@ -41,6 +62,9 @@ function happens(node, name, event = {}) {
 }
 
 async function openSearch(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  asked = []
+  fails = false
   resetWorkspaceState()
   const original = { ...gateway }
   Object.assign(gateway, server)
@@ -71,6 +95,9 @@ async function openSearch(t) {
     /** What the panel below the field says, if it is open. */
     panel: () => nodes(node => hasClass(node, 'global-search__panel')).map(textOf)[0],
     async type(value) { field.props.onInput({ target: { value } }); await settle() },
+    /** Nothing more is typed for a moment. */
+    async pause() { t.mock.timers.tick(300); await settle() },
+    groups: () => nodes(node => hasClass(node, 'global-search__group')).map(node => textOf(node).trim()),
     async press(key, event = {}, node = field) {
       let used = false
       happens(node, 'Keydown', { key, preventDefault() { used = true }, stopPropagation() {}, ...event })
@@ -103,6 +130,7 @@ test('the search says nothing before something is typed', async t => {
   assert.equal(search.field.props['aria-expanded'], true)
 
   await search.type('nobody')
+  await search.pause()
   assert.equal(search.panel().trim(), i18n.global.t('shell.noSearchResults'))
 })
 
@@ -226,4 +254,47 @@ test('typing on starts again at the first result, and Enter without one does not
   await call.props.onClick()
   await settle()
   assert.equal(search.router.currentRoute.value.fullPath, '/calls?selected=call-bea')
+})
+
+test('messages are found by their text, after everything else, and open where they stand', async t => {
+  const search = await openSearch(t)
+  await search.type('lee')
+  assert.deepEqual(search.groups(), ['Contacts', 'Conversations', 'Calls'])
+  for (let i = 0; i < 3; i += 1) await search.press('ArrowDown')
+  const [chosen] = search.chosen()
+  await search.pause()
+  assert.deepEqual(asked, [['lee', 4]])
+  assert.deepEqual(search.groups(), ['Contacts', 'Conversations', 'Calls', 'Messages'])
+  assert.deepEqual(search.chosen(), [chosen], 'what is about to be opened does not move')
+
+  await search.press('ArrowDown')
+  assert.match(search.chosen()[0], /^Bea Lee.*Ask Lee about it/)
+  await search.press('Enter')
+  const { name, query, params } = search.router.currentRoute.value
+  assert.deepEqual([name, query.at], ['messages', '20'])
+  assert.equal(messageThreadKeyFromReference(params.threadRef), 'thread-bea')
+})
+
+test('a conversation is found by whom it is with, not by its last message', async t => {
+  const search = await openSearch(t)
+  await search.type('you')
+  assert.equal(search.panel().trim(), i18n.global.t('shell.searching'))
+  await search.pause()
+  assert.equal(search.panel().trim(), i18n.global.t('shell.noSearchResults'))
+  await search.type('0101')
+  assert.deepEqual(search.groups(), ['Contacts', 'Conversations'])
+})
+
+test('messages that could not be searched can be searched again', async t => {
+  const search = await openSearch(t)
+  fails = true
+  await search.type('tea')
+  await search.pause()
+  assert.match(search.panel(), /ModemDeck ran into a problem.*Retry/)
+  fails = false
+  const [retry] = findNodes(search.results(), node => node.tag === 'button')
+  retry.props.onClick()
+  await settle()
+  assert.match(search.panel(), /Tea at five\?/)
+  assert.doesNotMatch(search.panel(), /Retry/)
 })

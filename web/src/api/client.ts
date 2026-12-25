@@ -96,6 +96,7 @@ import {
   parseDeviceResponse,
   parseDevices,
   parseLine,
+  parseMessageMatches,
   parseMessages,
   parseRuntimeCapabilities,
   parseThreads
@@ -1638,12 +1639,15 @@ const realGateway: ConfiguredModemDeckGateway = {
   async listMessages(query) {
     return parseMessages(
       await conditionalGet(
-        `${API_ROOT}/messages${queryString({
-          line_id: query.line_id,
-          peer: query.peer,
-          cursor: query.cursor,
-          limit: query.limit ? String(query.limit) : undefined
-        })}`
+        `${API_ROOT}/messages${queryString({ ...query, limit: query.limit ? String(query.limit) : undefined })}`
+      )
+    )
+  },
+
+  async searchMessages(query) {
+    return parseMessageMatches(
+      await conditionalGet(
+        `${API_ROOT}/messages/search${queryString({ ...query, limit: query.limit ? String(query.limit) : undefined })}`
       )
     )
   },
