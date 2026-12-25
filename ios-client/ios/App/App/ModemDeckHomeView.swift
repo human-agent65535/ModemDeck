@@ -140,13 +140,9 @@ struct ModemDeckHomeView: View {
     @ObservedObject private var calls: ModemDeckCallsStore
     @ObservedObject private var contacts: ModemDeckContactsStore
     @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
-    @Environment(\.modemDeckNavigate) private var navigate
+    @Environment(\.modemDeckNavigation) private var navigation
+    @Environment(\.modemDeckSelection) private var selectedRoute
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @EnvironmentObject private var sectionSelection: ModemDeckSectionSelection
-    private var selectedRoute: ModemDeckRoute? {
-        get { sectionSelection.route }
-        nonmutating set { sectionSelection.route = newValue }
-    }
     @State private var activity = ModemDeckActivitySnapshot()
     @State private var preparingActivity = true
 
@@ -175,7 +171,7 @@ struct ModemDeckHomeView: View {
     var body: some View {
         Group {
             if usesSplitWorkspace {
-                ModemDeckSplitColumns(controller: controller, detailID: selectedRoute) {
+                ModemDeckSplitColumns(controller: controller) {
                     activityColumn
                 } detail: {
                     detail
@@ -192,7 +188,9 @@ struct ModemDeckHomeView: View {
             guard !Task.isCancelled else { return }
             activity = snapshot
             preparingActivity = false
-            if let selectedRoute, !snapshot.routes.contains(selectedRoute) { self.selectedRoute = nil }
+            if usesSplitWorkspace, let selected = navigation?.selection, !snapshot.routes.contains(selected) {
+                navigation?.closeSelection()
+            }
         }
     }
 
@@ -332,7 +330,6 @@ struct ModemDeckHomeView: View {
     @ViewBuilder private var detail: some View {
         if let selectedRoute {
             ModemDeckRouteContent(route: selectedRoute, controller: controller, showsBackButton: false)
-                .id(selectedRoute)
         } else {
             ModemDeckStateView(
                 icon: "tray", title: controller.text("选择短信或通话", "Select a message or call"),
@@ -352,7 +349,7 @@ struct ModemDeckHomeView: View {
     private func activityRow(_ item: ModemDeckActivityItem) -> some View {
         ModemDeckListRow(
             controller: controller,
-            selected: usesSplitWorkspace && selectedRoute == item.route,
+            selected: selectedRoute == item.route,
             unread: item.unread, favorite: item.favorite,
             accessibilityID: "activity-\(item.id)",
             deleteMessage: {
@@ -361,10 +358,7 @@ struct ModemDeckHomeView: View {
                 case .call: return controller.text("将永久删除此通话记录及其录音。", "This permanently deletes the call record and its recordings.")
                 }
             }(),
-            open: {
-                if usesSplitWorkspace { selectedRoute = item.route }
-                else { navigate(item.route) }
-            },
+            open: { navigation?.open(item.route) },
             toggleRead: item.unread != nil ? { try await mutate(item, action: item.unread == true ? .read : .unread) } : nil,
             toggleFavorite: { try await mutate(item, action: item.favorite ? .unfavorite : .favorite) },
             delete: { try await mutate(item, action: .delete) }

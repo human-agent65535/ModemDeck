@@ -621,7 +621,7 @@ final class CommunicationUXTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let portrait = NSPredicate { _, _ in app.frame.width < app.frame.height }
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: portrait, object: app)], timeout: 8)
-        try XCTSkipUnless(app.frame.width < 900, "Portrait must be single-column on this device")
+        try XCTSkipIf(sideBySide(app), "Portrait must be single-column on this device")
         section(app, "messages").tap()
         let row = app.buttons["message-\(threadID)"]
         XCTAssertTrue(row.waitForExistence(timeout: 6))
@@ -642,6 +642,163 @@ final class CommunicationUXTests: XCTestCase {
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: portrait, object: app)], timeout: 8)
         XCTAssertTrue(app.textFields["短信内容"].waitForExistence(timeout: 6), "Folding back keeps the conversation open")
         XCTAssertTrue(backButton(app).exists)
+    }
+
+    /// Whether the window is wide enough for the list and its detail side by side.
+    private func sideBySide(_ app: XCUIApplication) -> Bool { app.frame.width >= 900 }
+
+    /// Turns the iPad and waits until the window has the new shape.
+    private func rotate(_ app: XCUIApplication, to orientation: UIDeviceOrientation) async {
+        XCUIDevice.shared.orientation = orientation
+        let wide = orientation.isLandscape
+        let turned = NSPredicate { _, _ in (app.frame.width > app.frame.height) == wide }
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: turned, object: app)], timeout: 8)
+    }
+
+    func testChoosingSomeoneElseReplacesEverythingBesideTheList() async throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        let app = try await launch(configuration: ["secondContact": true])
+        await rotate(app, to: .landscapeLeft)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let play = app.buttons["播放录音"]
+        let composer = app.textFields["短信内容"]
+
+        section(app, "calls").tap()
+        let recorded = app.buttons["call-uat-call-example"]
+        let missed = app.buttons["call-uat-call-missed"]
+        XCTAssertTrue(recorded.waitForExistence(timeout: 5))
+        recorded.tap()
+        let segment = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch
+        XCTAssertTrue(segment.waitForExistence(timeout: 5))
+        segment.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        missed.tap()
+        XCTAssertTrue(play.waitForNonExistence(timeout: 4), "The recording of the previous call must not stay beside the new one")
+        XCTAssertTrue(app.navigationBars.staticTexts["+1 202 555 0103"].waitForExistence(timeout: 3))
+
+        contentButton(app, "短信").tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        recorded.tap()
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 4), "Nobody may write to the person chosen before")
+        XCTAssertTrue(app.navigationBars.staticTexts["示例联系人"].waitForExistence(timeout: 3))
+
+        section(app, "contacts").tap()
+        let first = app.buttons["contact-uat-contact-example"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+        contentButton(app, "短信").tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        app.buttons["contact-uat-contact-second"].tap()
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 4), "Nobody may write to the person chosen before")
+        XCTAssertTrue(app.navigationBars.staticTexts["第二个测试联系人"].waitForExistence(timeout: 3))
+        capture("split-detail-follows-selection", app: app)
+    }
+
+    /// Needs an iPad that is single-column in portrait (iPad Pro 11-inch) and two-column in landscape.
+    func testOpenPagesStayOpenWhenTheLayoutChanges() async throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        let app = try await launch()
+        try XCTSkipIf(sideBySide(app), "Portrait must be single-column on this device")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let play = app.buttons["播放录音"]
+        let composer = app.textFields["短信内容"]
+        let segment = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch
+
+        await rotate(app, to: .landscapeLeft)
+        section(app, "calls").tap()
+        let call = app.buttons["call-uat-call-example"]
+        XCTAssertTrue(call.waitForExistence(timeout: 5))
+        call.tap()
+        XCTAssertTrue(segment.waitForExistence(timeout: 5))
+        segment.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        await rotate(app, to: .portrait)
+        XCTAssertTrue(play.waitForExistence(timeout: 5), "A recording that is open stays open when the iPad is turned")
+        capture("rotation-keeps-recording-portrait", app: app)
+        await rotate(app, to: .landscapeLeft)
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertTrue(call.isSelected, "The call whose recording is open is the one selected in the list")
+        await rotate(app, to: .portrait)
+        backButton(app).tap()
+        XCTAssertTrue(segment.waitForExistence(timeout: 5), "Back returns to the call, then to the list")
+        backButton(app).tap()
+        XCTAssertTrue(call.waitForExistence(timeout: 5))
+
+        section(app, "contacts").tap()
+        let contact = app.buttons["contact-uat-contact-example"]
+        XCTAssertTrue(contact.waitForExistence(timeout: 5))
+        contact.tap()
+        contentButton(app, "短信").tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        await rotate(app, to: .landscapeLeft)
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "A conversation opened from a contact stays open")
+        XCTAssertTrue(contact.isSelected)
+        await rotate(app, to: .portrait)
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        capture("rotation-keeps-conversation-portrait", app: app)
+        backButton(app).tap()
+        XCTAssertTrue(contentButton(app, "短信").waitForExistence(timeout: 5), "Back returns to the contact")
+
+        section(app, "calls").tap()
+        app.buttons["录音管理"].firstMatch.tap()
+        let recording = app.buttons["recording-uat-recording-example"]
+        XCTAssertTrue(recording.waitForExistence(timeout: 5))
+        recording.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        await rotate(app, to: .landscapeLeft)
+        XCTAssertTrue(play.waitForExistence(timeout: 5), "A recording opened from Recordings stays open")
+        XCTAssertTrue(recording.isSelected)
+        await rotate(app, to: .portrait)
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        backButton(app).tap()
+        XCTAssertTrue(recording.waitForExistence(timeout: 5))
+    }
+
+    func testWhatAPageHoldsSurvivesALayoutChange() async throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        let app = try await launch()
+        try XCTSkipIf(sideBySide(app), "Portrait must be single-column on this device")
+        defer { XCUIDevice.shared.orientation = .portrait }
+
+        section(app, "calls").tap()
+        let recorded = app.buttons["call-uat-call-example"]
+        XCTAssertTrue(recorded.waitForExistence(timeout: 5))
+        recorded.tap()
+        app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 5))
+        app.buttons["播放录音"].tap()
+        let pause = app.buttons["暂停"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        await rotate(app, to: .landscapeLeft)
+        XCTAssertTrue(pause.waitForExistence(timeout: 5), "Turning the iPad must not stop the recording")
+        app.buttons["call-uat-call-missed"].tap()
+        XCTAssertTrue(pause.waitForNonExistence(timeout: 4))
+        recorded.tap()
+        app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音片段 1")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 5), "Leaving the recording stops it")
+
+        app.buttons["call-uat-call-missed"].tap()
+        contentButton(app, "短信").tap()
+        let composer = app.textFields["短信内容"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("KEEP_NEW_PEER_TEXT")
+        await rotate(app, to: .portrait)
+        let typed = app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS %@", "KEEP_NEW_PEER_TEXT")).firstMatch
+        XCTAssertTrue(typed.waitForExistence(timeout: 5), "Text to a number without a conversation stays as well")
+        backButton(app).tap()
+        backButton(app).tap()
+
+        section(app, "contacts").tap()
+        app.buttons["新建联系人"].tap()
+        let name = app.textFields["姓名"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Half typed")
+        await rotate(app, to: .landscapeLeft)
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "The form stays open")
+        XCTAssertEqual(name.value as? String, "Half typed")
+        capture("rotation-keeps-contact-form", app: app)
     }
 
     func testContactBatchDeleteKeepsItsOriginalSelection() async throws {
@@ -870,7 +1027,7 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["录音片段 1"].waitForExistence(timeout: 5))
         capture("home-call-recording-detail", app: app)
         if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertTrue(app.buttons["activity-message-\(threadID)"].exists)
+            XCTAssertEqual(app.buttons["activity-message-\(threadID)"].exists, sideBySide(app))
             XCUIDevice.shared.orientation = .landscapeLeft
             let landscape = NSPredicate { _, _ in app.frame.width > app.frame.height }
             await fulfillment(of: [XCTNSPredicateExpectation(predicate: landscape, object: app)], timeout: 5)
@@ -977,7 +1134,7 @@ final class CommunicationUXTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         _ = try await fixture("/api/v1/calls/batch", body: ["action": "delete", "ids": ["uat-call-example"]], method: "PATCH")
         app.activate()
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if sideBySide(app) {
             XCTAssertTrue(app.staticTexts["选择短信或通话"].waitForExistence(timeout: 8))
         } else {
             XCTAssertTrue(app.staticTexts["条目已不可用"].waitForExistence(timeout: 8))

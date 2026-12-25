@@ -521,20 +521,16 @@ test('native tabs retain an independent NavigationStack per module', async () =>
   // and only if the user has not already returned.
   assert.match(app, /\.onChange\(of: controller\.selectedSection\) \{ _, section in[\s\S]{0,240}closeSwipesInSectionLeft\(for: tabSection\(section\)\)/)
   assert.match(app, /guard tabSection\(controller\.selectedSection\) != left else \{ return \}\s*leftNavigation\.swipeResetRevision &\+= 1/)
-  // The side-by-side selection lives on the section, so layout changes carry it across.
   // Short scenes (iPhone Duo held wide, phones in landscape) keep page titles inline.
   assert.match(app, /static let largeTitleMinimumHeight: CGFloat = 760/)
   assert.match(app, /sceneHeight < ModemDeckLayout\.largeTitleMinimumHeight \? \.inline : \.large/)
   assert.equal((app.match(/\.navigationBarTitleDisplayMode\(titleDisplayMode\)/g) || []).length, 2)
-  // It is a separate object, so pages do not redraw on every push or pop.
-  assert.match(app, /final class ModemDeckSectionSelection: ObservableObject \{\s*@Published var route: ModemDeckRoute\?/)
-  assert.match(app, /\.environmentObject\(navigation\.selection\)/)
-  assert.match(app, /navigation\.path\.removeFirst\(\)\s*navigation\.selection\.route = first/)
-  assert.match(app, /navigation\.selection\.route = nil\s*navigation\.path\.insert\(selection, at: 0\)/)
+  // Both layouts show the section's one path; lists only learn which item is selected.
+  assert.match(app, /NavigationStack\(path: \$navigation\.detailPath\)/)
+  assert.match(app, /\.environment\(\\\.modemDeckSelection, usesSplitWorkspace \? navigation\.selection : nil\)/)
   assert.match(app, /\.environment\(\\\.modemDeckSwipeResetRevision, navigation\.swipeResetRevision\)/)
   // Side-by-side columns each own a navigation bar, so one column's scroll doesn't move the other.
   assert.match(app, /struct ModemDeckSplitColumns[\s\S]*NavigationSplitView\(columnVisibility: \.constant\(\.all\)\)/)
-  assert.match(app, /\.onChange\(of: detailID\) \{ navigation\?\.path\.removeAll\(\) \}/)
   assert.match(app, /\.onChange\(of: controller\.selectedSection\)[\s\S]{0,200}resignFirstResponder/)
   assert.doesNotMatch(app, /NavigationView \{\s*destination\(for: controller\.selectedSection\)/)
 })
@@ -591,7 +587,8 @@ test('native communication rows support selection, copy menus, and Web-equivalen
   assert.match(calls, /toggleRead: call\.missed \? /)
   assert.match(app, /NavigationStack\(path: \$navigation\.path\)/)
   assert.match(app, /navigationDestination\(for: ModemDeckRoute\.self\)/)
-  assert.doesNotMatch(interaction, /NavigationLink \{/)
+  // A page opened outside the section's path outlives its list's selection and is lost when the layout changes.
+  for (const views of [app, communication, calls, home, interaction]) assert.doesNotMatch(views, /NavigationLink \{/)
   for (const rows of [communication, calls]) assert.match(rows, /actions: contextActions/)
 })
 
@@ -683,10 +680,9 @@ test('the system alone decides when a swipe goes back', async () => {
 })
 
 test('conversations and selection hide the system tab bar natively', async () => {
-  const [app, communication, routes] = await Promise.all([
+  const [app, communication] = await Promise.all([
     source('ios/App/App/ModemDeckApp.swift'),
-    source('ios/App/App/ModemDeckCommunicationViews.swift'),
-    source('ios/App/App/ModemDeckListInteraction.swift')
+    source('ios/App/App/ModemDeckCommunicationViews.swift')
   ])
 
   // The system hides the tab bar and resizes the page together, keeping transitions and swipe-back.
@@ -700,7 +696,6 @@ test('conversations and selection hide the system tab bar natively', async () =>
   // A collapsed call sits above the tab bar, or above the composer when it steps aside.
   assert.match(app, /\.safeAreaInset\(edge: \.bottom, spacing: 0\) \{\s*if let call = miniCall \{\s*ModemDeckMiniCallBar/)
   assert.doesNotMatch(app, /modemDeckTabBarClearance|ModemDeckBottomChrome|immersiveScreenCount/)
-  assert.match(routes, /var opensConversation: Bool \{\s*if case \.message = self/)
 })
 
 test('native iPad communication workspaces mirror the Web list-detail geometry', async () => {
@@ -723,14 +718,10 @@ test('native iPad communication workspaces mirror the Web list-detail geometry',
   // List columns are proportional to the screen, between a usable minimum and a readable maximum.
   assert.match(app, /static func listColumnWidth\(forContentWidth width: CGFloat\) -> CGFloat \{\s*min\(400, max\(320, \(width \* 0\.36\)\.rounded\(\)\)\)/)
   assert.match(communication, /\.frame\(maxWidth: ModemDeckLayout\.readableContentWidth\)/)
-  assert.match(communication, /selectedContactID/)
-  assert.match(communication, /selectedThreadID/)
   assert.ok((communication.match(/ModemDeckSplitColumns\(/g) || []).length >= 2)
   assert.ok(
     (communication.match(/showsBackButton: false/g) || []).length >= 2
   )
-  assert.match(calls, /selectedCallID/)
-  assert.match(calls, /selectedRecordingID/)
   assert.ok((calls.match(/ModemDeckSplitColumns\(/g) || []).length >= 2)
   assert.match(app, /list\(\)\s*\.navigationSplitViewColumnWidth\(listWidth\)/)
   assert.ok((calls.match(/showsBackButton: false/g) || []).length >= 2)

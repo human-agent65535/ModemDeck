@@ -951,7 +951,8 @@ struct ModemDeckCallsView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @StateObject private var store: ModemDeckCallsStore
     @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
-    @Environment(\.modemDeckNavigate) private var navigate
+    @Environment(\.modemDeckNavigation) private var navigation
+    @Environment(\.modemDeckSelection) private var selectedRoute
     @Environment(\.modemDeckShortScene) private var shortScene
     @State private var query = ""
     @State private var lineFilter = ""
@@ -959,14 +960,6 @@ struct ModemDeckCallsView: View {
     @State private var directionFilter = "all"
     @State private var selecting = false
     @State private var selectedIDs = Set<String>()
-    @EnvironmentObject private var sectionSelection: ModemDeckSectionSelection
-    private var selectedCallID: String? {
-        get {
-            if case .call(let id) = sectionSelection.route { return id }
-            return nil
-        }
-        nonmutating set { sectionSelection.route = newValue.map(ModemDeckRoute.call) }
-    }
     @State private var batchBusy = false
     @State private var confirmBatchDelete = false
 
@@ -997,8 +990,7 @@ struct ModemDeckCallsView: View {
     }
 
     private var selectedCall: ModemDeckCallRecord? {
-        guard let id = selectedCallID else { return nil }
-        return store.calls.first(where: { $0.id == id })
+        store.calls.first { .call($0.id) == selectedRoute }
     }
 
     private var selectedCalls: [ModemDeckCallRecord] {
@@ -1016,7 +1008,7 @@ struct ModemDeckCallsView: View {
     var body: some View {
         Group {
             if usesSplitWorkspace {
-                ModemDeckSplitColumns(controller: controller, detailID: selectedCallID) {
+                ModemDeckSplitColumns(controller: controller) {
                     callListColumn
                 } detail: {
                     callDetail
@@ -1032,7 +1024,7 @@ struct ModemDeckCallsView: View {
         }
         .task { await store.load() }
         .onChange(of: filteredCalls.map(\.id)) { _, visibleIDs in
-            if let selectedCallID, !visibleIDs.contains(selectedCallID) { self.selectedCallID = nil }
+            if let selectedRoute, !visibleIDs.contains(where: { .call($0) == selectedRoute }) { navigation?.closeSelection() }
             if selecting { selectedIDs.formIntersection(Set(visibleIDs)) }
         }
         .alert(
@@ -1065,7 +1057,7 @@ struct ModemDeckCallsView: View {
             ) {
                 // Short scenes cannot spare a filter row, so the filters join the bar.
                 if shortScene { filtersMenu }
-                Button { navigate(.recordings) } label: {
+                Button { navigation?.path.append(.recordings) } label: {
                     Image(systemName: "waveform")
                 }
                 .accessibilityLabel(controller.text("录音管理", "Manage recordings"))
@@ -1091,7 +1083,6 @@ struct ModemDeckCallsView: View {
                 onChanged: reloadCalls,
                 onDeleted: handleDeletedCall
             )
-            .id(call.id)
         } else {
             ModemDeckStateView(
                 icon: "tray",
@@ -1184,16 +1175,14 @@ struct ModemDeckCallsView: View {
     private func callListRow(_ call: ModemDeckCallRecord) -> some View {
         ModemDeckListRow(
             controller: controller, selecting: selecting,
-            selected: selecting ? selectedIDs.contains(call.id) : usesSplitWorkspace && selectedCallID == call.id,
+            selected: selecting ? selectedIDs.contains(call.id) : selectedRoute == .call(call.id),
             enabled: !batchBusy, unread: call.missed ? !call.read : nil, favorite: call.favorite,
             accessibilityID: "call-\(call.id)",
             deleteMessage: controller.text("将永久删除此通话记录及其录音。", "This permanently deletes the call record and its recordings."),
             open: {
                 if selecting {
                     if !selectedIDs.insert(call.id).inserted { selectedIDs.remove(call.id) }
-                } else if usesSplitWorkspace {
-                    selectedCallID = call.id
-                } else { navigate(.call(call.id)) }
+                } else { navigation?.open(.call(call.id)) }
             },
             beginSelection: { modemDeckAnimated(ModemDeckMotion.selection) { selecting = true; selectedIDs = [call.id] } },
             toggleRead: call.missed ? { try await store.mutate(call.read ? .unread : .read, calls: [call]) } : nil,
@@ -1276,7 +1265,7 @@ struct ModemDeckCallsView: View {
             do {
                 try await store.mutate(action, calls: targets)
                 if action == .delete {
-                    if let id = selectedCallID, selectedIDs.contains(id) { selectedCallID = nil }
+                    if let selectedCall, selectedIDs.contains(selectedCall.id) { navigation?.closeSelection() }
                     endCallSelection()
                 }
                 await store.load()
@@ -1293,7 +1282,7 @@ struct ModemDeckCallsView: View {
     }
 
     private func handleDeletedCall(_ id: String) {
-        if selectedCallID == id { selectedCallID = nil }
+        if selectedRoute == .call(id) { navigation?.closeSelection() }
         selectedIDs.remove(id)
         reloadCalls()
     }
@@ -1422,14 +1411,14 @@ struct ModemDeckRecordingsView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @StateObject private var store: ModemDeckCallsStore
     @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
-    @Environment(\.modemDeckNavigate) private var navigate
+    @Environment(\.modemDeckNavigation) private var navigation
+    @Environment(\.modemDeckSelection) private var selectedRoute
     @Environment(\.modemDeckShortScene) private var shortScene
     @State private var query = ""
     @State private var lineFilter = ""
     @State private var favoriteOnly = false
     @State private var selecting = false
     @State private var selectedIDs = Set<String>()
-    @State private var selectedRecordingID: String?
     @State private var batchBusy = false
     @State private var confirmBatchDelete = false
 
@@ -1456,8 +1445,7 @@ struct ModemDeckRecordingsView: View {
     }
 
     private var selectedRecording: ModemDeckRecording? {
-        guard let id = selectedRecordingID else { return nil }
-        return store.recordings.first(where: { $0.id == id })
+        store.recordings.first { .recording($0.id) == selectedRoute }
     }
 
     private var selectedRecordings: [ModemDeckRecording] {
@@ -1478,7 +1466,7 @@ struct ModemDeckRecordingsView: View {
     var body: some View {
         Group {
             if usesSplitWorkspace {
-                ModemDeckSplitColumns(controller: controller, detailID: selectedRecordingID) {
+                ModemDeckSplitColumns(controller: controller) {
                     recordingListColumn
                 } detail: {
                     recordingDetail
@@ -1558,16 +1546,16 @@ struct ModemDeckRecordingsView: View {
 
     @ViewBuilder
     private var recordingDetail: some View {
-        if let recording = selectedRecording {
+        if let recording = selectedRecording, let navigation {
             ModemDeckRecordingDetailView(
                 recording: recording,
+                player: navigation.player(for: recording, api: controller.api),
                 controller: controller,
                 contact: contact(for: recording),
                 showsBackButton: false,
                 onChanged: reloadRecordings,
                 onDeleted: handleDeletedRecording
             )
-            .id(recording.id)
         } else {
             ModemDeckStateView(
                 icon: "tray",
@@ -1621,16 +1609,14 @@ struct ModemDeckRecordingsView: View {
     private func recordingListRow(_ recording: ModemDeckRecording) -> some View {
         ModemDeckListRow(
             controller: controller, selecting: selecting,
-            selected: selecting ? selectedIDs.contains(recording.id) : usesSplitWorkspace && selectedRecordingID == recording.id,
+            selected: selecting ? selectedIDs.contains(recording.id) : selectedRoute == .recording(recording.id),
             enabled: !batchBusy, favorite: recording.favorite,
             accessibilityID: "recording-\(recording.id)",
             deleteMessage: controller.text("将永久删除此录音。", "This permanently deletes this recording."),
             open: {
                 if selecting {
                     if !selectedIDs.insert(recording.id).inserted { selectedIDs.remove(recording.id) }
-                } else if usesSplitWorkspace {
-                    selectedRecordingID = recording.id
-                } else { navigate(.recording(recording.id)) }
+                } else { navigation?.open(.recording(recording.id)) }
             },
             beginSelection: { modemDeckAnimated(ModemDeckMotion.selection) { selecting = true; selectedIDs = [recording.id] } },
             toggleFavorite: { try await store.mutate(recording.favorite ? .unfavorite : .favorite, recordings: [recording]) },
@@ -1698,9 +1684,7 @@ struct ModemDeckRecordingsView: View {
             do {
                 try await store.mutate(action, recordings: recordings)
                 if action == .delete {
-                    if let id = selectedRecordingID, selectedIDs.contains(id) {
-                        selectedRecordingID = nil
-                    }
+                    if let selectedRecording, selectedIDs.contains(selectedRecording.id) { navigation?.closeSelection() }
                     endRecordingSelection()
                 }
                 await store.load()
@@ -1717,7 +1701,7 @@ struct ModemDeckRecordingsView: View {
     }
 
     private func handleDeletedRecording(_ id: String) {
-        if selectedRecordingID == id { selectedRecordingID = nil }
+        if selectedRoute == .recording(id) { navigation?.closeSelection() }
         selectedIDs.remove(id)
         reloadRecordings()
     }
@@ -1988,16 +1972,9 @@ struct ModemDeckCallDetailView: View {
                         .buttonStyle(.plain)
                         .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
 
-                        NavigationLink {
-                            ModemDeckDirectMessageView(
-                                number: call.remoteNumber,
-                                displayName: displayName,
-                                avatarSource: contact?.avatar,
-                                contactBound: contactBound,
-                                controller: controller,
-                                preferredLineID: call.lineId
-                            )
-                        } label: {
+                        NavigationLink(value: ModemDeckRoute.writeTo(
+                            number: call.remoteNumber, contactID: call.contactId, lineID: call.lineId
+                        )) {
                             ModemDeckDetailAction(
                                 title: controller.text("短信", "Message"),
                                 icon: "message.fill"
@@ -2047,15 +2024,7 @@ struct ModemDeckCallDetailView: View {
                         ModemDeckDetailCard(title: controller.text("录音", "Recordings")) {
                             ForEach(Array(recordings.enumerated()), id: \.element.id) { index, recording in
                                 if index > 0 { ModemDeckRowDivider() }
-                                NavigationLink {
-                                    ModemDeckRecordingDetailView(
-                                        recording: recording,
-                                        controller: controller,
-                                        contact: contact,
-                                        onChanged: onChanged,
-                                        onDeleted: { _ in onChanged() }
-                                    )
-                                } label: {
+                                NavigationLink(value: ModemDeckRoute.recording(recording.id)) {
                                     HStack(spacing: 12) {
                                         Image(systemName: recording.playable ? "waveform.circle.fill" : "waveform.circle")
                                             .font(.system(size: 22))
@@ -2193,7 +2162,7 @@ struct ModemDeckCallDetailView: View {
 }
 
 @MainActor
-private final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
+final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var loading = false
     @Published private(set) var playing = false
     @Published var errorMessage = ""
@@ -2288,7 +2257,7 @@ private final class ModemDeckRecordingPlayer: NSObject, ObservableObject, AVAudi
     }
 
     deinit {
-        // The detail view went away, possibly mid-playback; the player stops
+        // The page was closed, possibly mid-playback; the player stops
         // with this object, so hand the session back as well.
         player?.stop()
         if ownsPlaybackSession { Self.releasePlaybackSession() }
@@ -2317,7 +2286,7 @@ struct ModemDeckRecordingDetailView: View {
     let showsBackButton: Bool
     let onChanged: () -> Void
     let onDeleted: (String) -> Void
-    @StateObject private var player: ModemDeckRecordingPlayer
+    @ObservedObject private var player: ModemDeckRecordingPlayer
     @Environment(\.presentationMode) private var presentationMode
     @State private var favorite: Bool
     @State private var mutationBusy = false
@@ -2326,6 +2295,7 @@ struct ModemDeckRecordingDetailView: View {
 
     init(
         recording: ModemDeckRecording,
+        player: ModemDeckRecordingPlayer,
         controller: ModemDeckSessionController,
         contact: ModemDeckContact? = nil,
         showsBackButton: Bool = true,
@@ -2340,11 +2310,7 @@ struct ModemDeckRecordingDetailView: View {
         self.showsBackButton = showsBackButton
         self.onChanged = onChanged
         self.onDeleted = onDeleted
-        _player = StateObject(wrappedValue: ModemDeckRecordingPlayer(
-            api: controller.api,
-            callID: recording.call.id,
-            segmentID: recording.segment.id
-        ))
+        self.player = player
         _favorite = State(initialValue: recording.favorite)
     }
 
@@ -2418,16 +2384,9 @@ struct ModemDeckRecordingDetailView: View {
                         .buttonStyle(.plain)
                         .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
 
-                        NavigationLink {
-                            ModemDeckDirectMessageView(
-                                number: recording.call.remoteNumber,
-                                displayName: displayName,
-                                avatarSource: contact?.avatar,
-                                contactBound: contactBound,
-                                controller: controller,
-                                preferredLineID: recording.call.lineId
-                            )
-                        } label: {
+                        NavigationLink(value: ModemDeckRoute.writeTo(
+                            number: recording.call.remoteNumber, contactID: recording.call.contactId, lineID: recording.call.lineId
+                        )) {
                             ModemDeckDetailAction(
                                 title: controller.text("短信", "Message"),
                                 icon: "message.fill"

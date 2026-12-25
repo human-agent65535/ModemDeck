@@ -558,11 +558,19 @@ test('session and direct-message view wire the resync and draft handoff', async 
   // The sent text leaves the editor when it becomes a bubble, before the request starts, so
   // nothing typed during the send is ever cleared by its completion.
   const tap = declaration(direct, 'private func send()')
-  assert.ok(tap.indexOf('content = ""') < tap.indexOf('deliver(message'))
-  const send = declaration(direct, 'private func deliver(')
-  assert.equal(send.match(/content = ""/g)?.length, 1, 'only the hand-off empties the editor')
+  assert.ok(tap.indexOf('draft.text = ""') < tap.indexOf('deliver(message'))
+  assert.doesNotMatch(declaration(direct, 'private func deliver('), /draft\.text = ""/, 'only the hand-off empties the editor')
+  const handOff = declaration(direct, 'private func showConversation(')
   assert.ok(
-    send.indexOf('modemDeckHandOffDirectDraft(typed: content') < send.indexOf('thread = target'),
+    handOff.indexOf('modemDeckHandOffDirectDraft(typed: draft.text') < handOff.indexOf('thread = target'),
     'typed text moves to the conversation draft before the editor is replaced'
   )
+})
+
+test('a section keeps one path of open pages in both layouts', { skip: process.platform !== 'darwin' }, async () => {
+  const [app, routes] = await Promise.all(['ModemDeckApp', 'ModemDeckListInteraction']
+    .map(name => readFile(new URL(`../ios/App/App/${name}.swift`, import.meta.url), 'utf8')))
+  await verify('section-navigation-stubs.swift', [
+    declaration(routes, 'enum ModemDeckRoute'), '@MainActor\n' + declaration(app, 'final class ModemDeckSectionNavigation')
+  ])
 })

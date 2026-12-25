@@ -21,37 +21,16 @@ private enum ModemDeckSettingsSection: String, Identifiable {
 
 struct ModemDeckSettingsView: View {
     @ObservedObject var controller: ModemDeckSessionController
-    @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
-    @State private var selectedSection: ModemDeckSettingsSection = .preferences
-
-    private var usesTwoColumns: Bool {
-        usesSplitWorkspace
-    }
 
     var body: some View {
-        Group {
-            if usesTwoColumns {
-                ModemDeckSplitColumns(controller: controller, detailID: selectedSection) {
-                    titledDirectory
-                } detail: {
-                    settingsDestination(selectedSection)
-                        .id(selectedSection)
-                }
-            } else {
-                titledDirectory
-            }
+        VStack(spacing: 0) {
+            ModemDeckPageHeader(title: controller.text("设置", "Settings"), controller: controller)
+            settingsDirectory
         }
         .background(Color.mdBackground)
         .task {
             await controller.refreshNotificationStatus()
             controller.refreshMicrophoneStatus()
-        }
-    }
-
-    private var titledDirectory: some View {
-        VStack(spacing: 0) {
-            ModemDeckPageHeader(title: controller.text("设置", "Settings"), controller: controller)
-            settingsDirectory
         }
     }
 
@@ -174,43 +153,34 @@ struct ModemDeckSettingsView: View {
     }
 
     private var profileRow: some View {
-        let label = HStack(spacing: 13) {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.system(size: 44))
-                .foregroundColor(.mdMuted)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(controller.session?.username ?? "—")
-                    .font(.headline)
-                    .foregroundColor(.mdText)
-                Text(controller.session?.role == "admin"
-                     ? controller.text("管理员账户 · 账户与安全", "Administrator · Account & Security")
-                     : controller.text("成员账户 · 账户与安全", "Member · Account & Security"))
-                    .font(.footnote)
+        NavigationLink {
+            settingsDestination(.security)
+        } label: {
+            HStack(spacing: 13) {
+                Image(systemName: "person.crop.circle.fill")
+                    .font(.system(size: 44))
                     .foregroundColor(.mdMuted)
-            }
-            Spacer(minLength: 10)
-            if !usesTwoColumns {
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(controller.session?.username ?? "—")
+                        .font(.headline)
+                        .foregroundColor(.mdText)
+                    Text(controller.session?.role == "admin"
+                         ? controller.text("管理员账户 · 账户与安全", "Administrator · Account & Security")
+                         : controller.text("成员账户 · 账户与安全", "Member · Account & Security"))
+                        .font(.footnote)
+                        .foregroundColor(.mdMuted)
+                }
+                Spacer(minLength: 10)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.mdFaint)
             }
+            .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
+            .frame(minHeight: ModemDeckLayout.listRowMinHeight)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
-        .frame(minHeight: ModemDeckLayout.listRowMinHeight)
-        .background(usesTwoColumns && selectedSection == .security ? Color.mdSelected : Color.clear)
-        .contentShape(Rectangle())
-        return Group {
-            if usesTwoColumns {
-                Button { selectedSection = .security } label: { label }
-                    .buttonStyle(.plain)
-            } else {
-                NavigationLink {
-                    settingsDestination(.security)
-                } label: { label }
-                .buttonStyle(.plain)
-            }
-        }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("settings-profile")
     }
 
@@ -219,32 +189,18 @@ struct ModemDeckSettingsView: View {
         return "\(state) · \(controller.serverDisplayName)"
     }
 
-    @ViewBuilder
     private func directoryItem(
         _ section: ModemDeckSettingsSection,
         icon: String,
         title: String,
         subtitle: String
     ) -> some View {
-        if usesTwoColumns {
-            Button { selectedSection = section } label: {
-                ModemDeckSettingsDirectoryRow(
-                    icon: icon,
-                    title: title,
-                    subtitle: subtitle,
-                    selected: selectedSection == section,
-                    showsChevron: false
-                )
-            }
-            .buttonStyle(.plain)
-        } else {
-            NavigationLink {
-                settingsDestination(section)
-            } label: {
-                ModemDeckSettingsDirectoryRow(icon: icon, title: title, subtitle: subtitle)
-            }
-            .buttonStyle(.plain)
+        NavigationLink {
+            settingsDestination(section)
+        } label: {
+            ModemDeckSettingsDirectoryRow(icon: icon, title: title, subtitle: subtitle)
         }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -291,9 +247,6 @@ private struct ModemDeckSettingsDirectoryRow: View {
     let icon: String
     let title: String
     let subtitle: String
-    var selected = false
-    /// Rows that push a page show a chevron; rows that fill the detail column beside them don't.
-    var showsChevron = true
 
     /// Settings-app style tiles: one stable color per destination so rows can be found by color.
     static func tileColor(for icon: String) -> Color {
@@ -333,16 +286,13 @@ private struct ModemDeckSettingsDirectoryRow: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 10)
-            if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.mdFaint)
-            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.mdFaint)
         }
         .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
         .padding(.vertical, ModemDeckSpacing.xs)
         .frame(minHeight: ModemDeckLayout.settingsRowMinHeight)
-        .background(selected ? Color.mdSelected : Color.clear)
         .contentShape(Rectangle())
     }
 }
