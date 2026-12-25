@@ -23,10 +23,19 @@ const { copied, failed, copy } = useCopy()
 <style scoped>
 .copy-code {
   position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   margin-block: 5px 9px;
 }
 
+.copy-code .field-error {
+  margin: 0;
+}
+
 .copy-code button {
+  position: relative;
   display: inline-flex;
   min-height: 30px;
   align-items: center;
