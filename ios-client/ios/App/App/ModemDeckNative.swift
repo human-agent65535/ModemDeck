@@ -2391,7 +2391,7 @@ final class ModemDeckPushCoordinator: NSObject, @preconcurrency PKPushRegistryDe
         let timeoutError = NSError(
             domain: "ModemDeckCallKit",
             code: NSURLErrorTimedOut,
-            userInfo: [NSLocalizedDescriptionKey: ModemDeckErrorLanguage.text("CallKit 操作超时。", "CallKit action timed out.")]
+            userInfo: [NSLocalizedDescriptionKey: ModemDeckErrorLanguage.text("系统没有回应，请再试一次。", "The system did not respond. Try again.")]
         )
         providerCallActions.removeValue(forKey: action.uuid)
         finishRequestedCallAction(action.uuid, result: .failure(timeoutError))

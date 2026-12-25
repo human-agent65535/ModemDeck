@@ -329,6 +329,30 @@ test('phone identity keeps the contact, conversation, avatar and import rules ap
   assert.match(stdout, /phone identity cases passed/)
 })
 
+test('the state of a line is said in words, with what helps while it has no service', {
+  skip: process.platform !== 'darwin', timeout: 60_000
+}, async () => {
+  const [api, settings] = await Promise.all(['ModemDeckAPI.swift', 'ModemDeckSettingsView.swift'].map(productSource))
+  const stdout = await runSwiftHelper('line-service', [
+    ...['struct ModemDeckLineCapabilities:', 'struct ModemDeckLine:', 'extension ModemDeckLine {'].map(marker => swiftDeclaration(api, marker)),
+    swiftDeclaration(settings, 'extension ModemDeckLine {')
+  ], `@main struct Main { static func main() {
+  func said(_ registration: String, state: String = "") -> String {
+    ModemDeckLine(id: "line", phoneNumber: "", operatorName: "", homeCountryIso: nil, servingOperatorName: "", registrationState: registration,
+                  roaming: false, deviceName: "", lineLabel: "", lineColor: nil, state: state, signalQuality: nil, capabilities: nil)
+      .serviceText { chinese, _ in chinese }
+  }
+  // Every state the modem service reports (agent/internal/modemmanager/parse.go).
+  for (registration, words) in [("home", "已连上网络"), ("home-csfb-not-preferred", "已连上网络"), ("roaming", "漫游中"), ("roaming-csfb-not-preferred", "漫游中"),
+                                ("home-sms-only", "只能收发短信"), ("roaming-sms-only", "只能收发短信")] { precondition(said(registration) == words, registration) }
+  for (registration, helps) in [("searching", "信号好的地方"), ("denied", "欠费或停用"), ("emergency-only", "欠费或停用"), ("idle", "重新插拔"), ("unknown", "重新插拔"),
+                                ("attached-rlos", "重新插拔"), ("", "重新插拔")] { precondition(said(registration).contains(helps), registration) }
+  precondition(said("", state: "registered") == "已连上网络")
+  print("line states passed")
+} }`)
+  assert.match(stdout, /line states passed/)
+})
+
 test('page following stops on a repeated or missing cursor and returns the first unread cursor', {
   skip: process.platform !== 'darwin', timeout: 60_000
 }, async () => {

@@ -53,7 +53,7 @@ struct ModemDeckPairingView: View {
                         .tint(.modemDeckTint)
                         .disabled(session.pairingInProgress)
 
-                        Button(session.text("手动粘贴配对信息", "Paste Pairing Data")) {
+                        Button(session.text("粘贴配对码", "Paste Pairing Code")) {
                             showingManualEntry.toggle()
                         }
                         .buttonStyle(.bordered)
@@ -62,8 +62,8 @@ struct ModemDeckPairingView: View {
                         if showingManualEntry {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text(session.text(
-                                    "粘贴二维码中的完整 JSON 内容",
-                                    "Paste the complete JSON payload from the QR code"
+                                    "在网页的“配对”里点“复制配对码”，再粘贴到这里",
+                                    "Tap Copy pairing code under Pairing on the Web, then paste it here"
                                 ))
                                     .font(.footnote)
                                     .foregroundColor(.mdMuted)

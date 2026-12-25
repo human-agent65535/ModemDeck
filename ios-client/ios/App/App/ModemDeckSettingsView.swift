@@ -69,7 +69,7 @@ struct ModemDeckSettingsView: View {
                     .calls,
                     icon: "phone.connection",
                     title: controller.text("来电与音频", "Calls & Audio"),
-                    subtitle: controller.text("CallKit、麦克风与通话录音", "CallKit, microphone, and call recording")
+                    subtitle: controller.text("来电模式、麦克风与通话录音", "Incoming calls, microphone, and call recording")
                 )
                 ModemDeckListDivider(leading: 74)
                 directoryItem(
@@ -126,7 +126,7 @@ struct ModemDeckSettingsView: View {
                         .access,
                         icon: "network.badge.shield.half.filled",
                         title: controller.text("访问", "Access"),
-                        subtitle: controller.text("API 连接、凭据与 Apple 推送", "API connection, credential, and Apple push")
+                        subtitle: controller.text("服务器地址与登录方式", "Server address and sign-in")
                     )
                     ModemDeckListDivider(leading: 74)
                     directoryItem(
@@ -227,7 +227,7 @@ struct ModemDeckSettingsView: View {
         controller.permissionText(
             controller.notificationStatus,
             notDetermined: nil,
-            other: controller.text("管理推送通知", "Manage push notifications")
+            other: controller.text("新短信提醒", "Message alerts")
         )
     }
 
@@ -403,6 +403,31 @@ private struct ModemDeckSettingsActionRow: View {
         }
         .buttonStyle(.plain)
         .disabled(busy)
+    }
+}
+
+/// A switch in line with the rows around it.
+private struct ModemDeckSettingsToggle: View {
+    let title: String
+    let icon: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            HStack(spacing: 11) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(.mdMuted)
+                    .frame(width: ModemDeckLayout.iconColumnWidth)
+                    .accessibilityHidden(true)
+                Text(title)
+            }
+        }
+        .font(.subheadline)
+        .foregroundColor(.mdText)
+        .tint(.mdAccent)
+        .padding(.horizontal, 14)
+        .frame(minHeight: ModemDeckLayout.compactRowHeight)
     }
 }
 
@@ -755,7 +780,7 @@ private struct ModemDeckSecuritySettingsView: View {
                 ModemDeckRowDivider()
                 ModemDeckValueRow(
                     title: controller.text("角色", "Role"),
-                    value: roleText,
+                    value: controller.roleText,
                     icon: "person.badge.key"
                 )
                 ModemDeckRowDivider()
@@ -763,13 +788,6 @@ private struct ModemDeckSecuritySettingsView: View {
                     title: controller.text("可用线路", "Allowed Lines"),
                     value: allowedLinesText,
                     icon: "simcard.2"
-                )
-                ModemDeckRowDivider()
-                ModemDeckValueRow(
-                    title: controller.text("凭据存储", "Credential Storage"),
-                    value: "iOS Keychain",
-                    icon: "key.fill",
-                    valueColor: .mdAccent
                 )
             }
 
@@ -836,12 +854,6 @@ private struct ModemDeckSecuritySettingsView: View {
                 secondaryButton: .cancel(Text(controller.text("取消", "Cancel")))
             )
         }
-    }
-
-    private var roleText: String {
-        controller.session?.role == "admin"
-            ? controller.text("管理员", "Administrator")
-            : controller.text("成员", "Member")
     }
 
     private var allowedLinesText: String {
@@ -1094,13 +1106,7 @@ private struct ModemDeckNotificationSettingsView: View {
             title: controller.text("通知", "Notifications"),
             backTitle: controller.text("返回设置", "Back to Settings")
         ) {
-            ModemDeckSettingsModule(
-                title: controller.text("推送通知", "Push Notifications"),
-                footer: controller.text(
-                    "短信提醒通过 APNs 到达；来电通过 PushKit 唤醒 CallKit。",
-                    "SMS alerts arrive through APNs; incoming calls wake CallKit through PushKit."
-                )
-            ) {
+            ModemDeckSettingsModule(title: controller.text("新短信提醒", "Message Alerts"), footer: notificationAdvice) {
                 ModemDeckValueRow(
                     title: controller.text("通知权限", "Notification Permission"),
                     value: notificationStatusText,
@@ -1132,7 +1138,10 @@ private struct ModemDeckNotificationSettingsView: View {
                         let scheduled = await controller.scheduleLocalTestNotification()
                         statusIsError = !scheduled
                         statusMessage = scheduled
-                            ? controller.text("测试通知已安排。", "Test notification scheduled.")
+                            ? controller.text(
+                                "马上会弹出一条测试通知。没看到的话，检查系统设置里的通知样式和专注模式。",
+                                "A test notification appears in a moment. If it does not, check its style and Focus in System Settings."
+                            )
                             : controller.errorMessage
                     }
                 }
@@ -1154,6 +1163,28 @@ private struct ModemDeckNotificationSettingsView: View {
             notDetermined: controller.text("未设置", "Not Set"),
             other: controller.text("未知", "Unknown")
         )
+    }
+
+    /// What the permission means for messages, with what to do while there is none. Calls do not need it.
+    private var notificationAdvice: String {
+        let messages: String
+        switch controller.notificationStatus {
+        case "authorized", "provisional", "ephemeral":
+            messages = controller.text("收到短信时会弹出提醒。", "You are told when a message arrives.")
+        case "not_determined":
+            messages = controller.text("现在收到短信不会提醒，请点「允许通知」。", "Nothing tells you of a new message yet. Tap Allow Notifications.")
+        case "denied":
+            messages = controller.text(
+                "现在收到短信不会提醒。请点「打开系统通知设置」，打开「允许通知」。",
+                "Nothing tells you of a new message. Tap Open Notification Settings and turn on Allow Notifications."
+            )
+        default:
+            messages = controller.text(
+                "系统还没说能不能发通知。收不到短信提醒的话，请点「打开系统通知设置」看一下。",
+                "The system has not said yet whether notifications are allowed. If nothing tells you of a new message, check in Open Notification Settings."
+            )
+        }
+        return messages + controller.text("来电不受影响，照样响铃。", " Incoming calls ring either way.")
     }
 
     private var notificationStatusColor: Color {
@@ -1184,15 +1215,17 @@ private struct ModemDeckCallSettingsView: View {
     private var managesIncomingCallMode: Bool { controller.session?.role == "admin" }
 
     private var callBehaviorFooter: String {
-        let audio = controller.text(
-            "接听后由 CallKit 管理系统音频；App 内保留静音、键盘和录音控制。",
-            "CallKit owns system audio after answering. Mute, keypad, and recording remain in the app."
-        )
-        guard managesIncomingCallMode else { return audio }
-        return controller.text(
+        let mode = controller.text(
             "免打扰对所有线路生效：来电不响铃，并自动拒接；线路不支持拒接时只静默。也可在首页切换。",
             "Do Not Disturb covers every line: a call rings nobody and is rejected; a line that cannot reject only stays silent. Also on Recents."
-        ) + "\n" + audio
+        )
+        let ringing = controller.text(
+            "来电和普通电话一样响铃，锁屏时也能接听。",
+            "Calls ring like any phone call and can be answered on the Lock Screen."
+        )
+        let microphone = controller.text("不允许麦克风，就不能打电话和接电话。", "Without the microphone, calls cannot be placed or answered.")
+        return [managesIncomingCallMode ? mode : nil, ringing, controller.microphoneStatus == "authorized" ? nil : microphone]
+            .compactMap { $0 }.joined(separator: "\n")
     }
 
     var body: some View {
@@ -1217,26 +1250,15 @@ private struct ModemDeckCallSettingsView: View {
                     .accessibilityIdentifier("settings-incoming-call-mode")
                     ModemDeckRowDivider()
                 }
-                Toggle(
-                    controller.text("默认录制通话", "Record Calls by Default"),
+                ModemDeckSettingsToggle(
+                    title: controller.text("默认录制通话", "Record Calls by Default"),
+                    icon: "record.circle",
                     isOn: Binding(
                         get: { recordingSettings?.defaultEnabled ?? false },
                         set: { updateRecordingDefault($0) }
                     )
                 )
-                .font(.subheadline)
-                .foregroundColor(.mdText)
-                .tint(.mdAccent)
-                .padding(.horizontal, 14)
-                .frame(minHeight: ModemDeckLayout.compactRowHeight)
                 .disabled(recordingSettings == nil || recordingBusy)
-                ModemDeckRowDivider()
-                ModemDeckValueRow(
-                    title: "CallKit",
-                    value: controller.text("已接入", "Enabled"),
-                    icon: "phone.connection",
-                    valueColor: .mdAccent
-                )
                 ModemDeckRowDivider()
                 ModemDeckValueRow(
                     title: controller.text("麦克风", "Microphone"),
@@ -1260,8 +1282,8 @@ private struct ModemDeckCallSettingsView: View {
             ModemDeckSettingsModule(
                 title: controller.text("通话测试", "Call Test"),
                 footer: controller.text(
-                    "5 秒后会收到测试来电，可先锁屏。接听后，听提示音、说几句话，再听声音回放；60 秒自动结束。不使用 SIM，声音只在内存中短暂回放。",
-                    "A test call arrives in 5 seconds, so you can lock your screen first. Answer, listen for the tone, speak, then hear your voice played back. Ends after 60 seconds. No SIM is used; audio stays briefly in memory."
+                    "5 秒后会收到测试来电，可先锁屏。接听后，听提示音、说几句话，再听声音回放；60 秒自动结束。不用 SIM 卡，声音放完就没了，不会保存。",
+                    "A test call arrives in 5 seconds, so you can lock your screen first. Answer, listen for the tone, speak, then hear your voice played back. Ends after 60 seconds. No SIM is used, and what you say is not kept."
                 )
             ) {
                 ModemDeckSettingsActionRow(
@@ -1395,7 +1417,10 @@ private struct ModemDeckCallSettingsView: View {
                     let status = try await controller.api.audioTestStatus(id: result.id)
                     if status.phase == "failed" {
                         statusMessage = ""
-                        controller.errorMessage = controller.text("测试来电发送失败，请检查推送注册与服务器连接。", "The test call could not be delivered. Check push registration and the server connection.")
+                        controller.errorMessage = controller.text(
+                            "测试来电没有送到。请确认服务器能上网，再试一次。还是不行的话，来电也不会响铃，请管理员检查服务器的 Apple 推送配置。",
+                            "The test call did not arrive. Make sure the server is online and try again. If it keeps failing, calls do not ring either: ask the administrator to check the server's Apple push settings."
+                        )
                         return
                     }
                     if status.phase == "active" || status.testPhase == "ringing" {
@@ -1475,7 +1500,7 @@ private struct ModemDeckDevicesSettingsView: View {
             title: controller.text("线路与设备", "Lines & Devices"),
             backTitle: controller.text("返回设置", "Back to Settings")
         ) {
-            ModemDeckSettingsModule(title: controller.text("蜂窝线路", "Cellular Lines")) {
+            ModemDeckSettingsModule(title: controller.text("蜂窝线路", "Cellular Lines"), footer: controller.modemServiceAdvice) {
                 if lines.isEmpty {
                     ModemDeckSettingsLoadState(
                         loading: controller.bootstrap == nil,
@@ -1485,11 +1510,12 @@ private struct ModemDeckDevicesSettingsView: View {
                 } else {
                     ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
                         if index > 0 { ModemDeckRowDivider() }
+                        let live = live(line)
                         ModemDeckSettingsStatusRow(
                             icon: "simcard",
                             title: line.displayName,
-                            detail: lineDetail(line),
-                            active: line.registered
+                            detail: lineDetail(line, live: live),
+                            active: live?.registered == true
                         )
                     }
                 }
@@ -1575,11 +1601,17 @@ private struct ModemDeckDevicesSettingsView: View {
         }
     }
 
-    private func lineDetail(_ line: ModemDeckLine) -> String {
-        var parts = [line.phoneNumber, line.networkName, line.registrationState]
+    /// The line as the hardware service sees it now. The catalog only knows what is saved about it.
+    private func live(_ line: ModemDeckLine) -> ModemDeckLine? {
+        controller.modemServiceOnline ? controller.bootstrap?.lines.first { $0.id == line.id } : nil
+    }
+
+    private func lineDetail(_ line: ModemDeckLine, live: ModemDeckLine?) -> String {
+        let service = live?.serviceText(controller.text) ?? controller.text("现在没有接上", "Not connected now")
+        var parts = [line.phoneNumber, line.networkName, service]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        if let signal = line.signalQuality { parts.append("\(signal)%") }
+        if let signal = live?.signalQuality { parts.append("\(signal)%") }
         if !line.deviceName.isEmpty { parts.append(line.deviceName) }
         return parts.joined(separator: " · ")
     }
@@ -1703,8 +1735,8 @@ private struct ModemDeckTelegramSettingsView: View {
             ModemDeckSettingsModule(
                 title: controller.text("通知机器人", "Notification Bots"),
                 footer: controller.text(
-                    "机器人密钥和收件人配置请在 Web 管理台修改。",
-                    "Edit bot secrets and recipients in the Web console."
+                    "机器人的 token 和收件人请在网页上修改。",
+                    "Edit the token and the recipient of a bot on the Web."
                 )
             ) {
                 if units.isEmpty {
@@ -1746,8 +1778,14 @@ private struct ModemDeckTelegramSettingsView: View {
         if unit.incomingSms { events.append(controller.text("短信", "SMS")) }
         if unit.missedCalls { events.append(controller.text("未接来电", "Missed calls")) }
         if !events.isEmpty { parts.append(events.joined(separator: ", ")) }
-        if !unit.tokenConfigured { parts.append(controller.text("未配置密钥", "Token missing")) }
-        if !unit.lastErrorClass.isEmpty { parts.append(unit.lastErrorClass) }
+        if !unit.tokenConfigured {
+            parts.append(controller.text("还没填 token，请到网页上填", "No token yet. Enter it on the Web"))
+        } else if !unit.lastErrorClass.isEmpty {
+            parts.append(controller.text(
+                "最近一次没成功，到网页的 Telegram 设置里发一条测试消息，会说明原因",
+                "The last attempt failed. A test message from the Telegram settings on the Web tells why"
+            ))
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -1774,10 +1812,6 @@ private struct ModemDeckAccessSettingsView: View {
         return controller.serverDisplayName
     }
 
-    private var secureTransport: Bool {
-        URL(string: serverURL)?.scheme?.lowercased() == "https"
-    }
-
     var body: some View {
         ModemDeckSettingsDetailScaffold(
             title: controller.text("访问", "Access"),
@@ -1785,57 +1819,23 @@ private struct ModemDeckAccessSettingsView: View {
         ) {
             ModemDeckSettingsModule(title: controller.text("当前连接", "Current Connection")) {
                 ModemDeckValueRow(
-                    title: controller.text("API 地址", "API Address"),
+                    title: controller.text("服务器地址", "Server Address"),
                     value: serverURL,
                     icon: "network"
                 )
                 ModemDeckRowDivider()
+                // The app pairs over HTTPS only.
                 ModemDeckValueRow(
-                    title: controller.text("传输安全", "Transport Security"),
-                    value: secureTransport ? "HTTPS" : "HTTP",
-                    icon: secureTransport ? "lock.fill" : "lock.open",
-                    valueColor: secureTransport ? .mdAccent : .mdDanger
+                    title: controller.text("连接", "Connection"),
+                    value: controller.text("已加密", "Encrypted"),
+                    icon: "lock.fill",
+                    valueColor: .mdAccent
                 )
                 ModemDeckRowDivider()
                 ModemDeckValueRow(
-                    title: controller.text("验证方式", "Authentication"),
-                    value: controller.text("配对设备凭据", "Paired device credential"),
+                    title: controller.text("登录方式", "Sign-in"),
+                    value: controller.text("配对码", "Pairing code"),
                     icon: "key.fill"
-                )
-                ModemDeckRowDivider()
-                ModemDeckValueRow(
-                    title: controller.text("凭据存储", "Credential Storage"),
-                    value: "iOS Keychain",
-                    icon: "lock.shield.fill",
-                    valueColor: .mdAccent
-                )
-            }
-
-            ModemDeckSettingsModule(
-                title: controller.text("Apple 服务", "Apple Services"),
-                footer: controller.text(
-                    "APNs 用于短信通知；PushKit 与 CallKit 用于系统来电界面。",
-                    "APNs delivers SMS alerts; PushKit and CallKit present incoming calls."
-                )
-            ) {
-                ModemDeckValueRow(
-                    title: "APNs",
-                    value: ModemDeckDeviceInfo.apnsEnvironment,
-                    icon: "bell.and.waves.left.and.right"
-                )
-                ModemDeckRowDivider()
-                ModemDeckValueRow(
-                    title: "PushKit",
-                    value: controller.text("已接入", "Enabled"),
-                    icon: "phone.arrow.down.left",
-                    valueColor: .mdAccent
-                )
-                ModemDeckRowDivider()
-                ModemDeckValueRow(
-                    title: "CallKit",
-                    value: controller.text("已接入", "Enabled"),
-                    icon: "phone.connection",
-                    valueColor: .mdAccent
                 )
             }
         }
@@ -1853,23 +1853,22 @@ private struct ModemDeckDeviceDiagnosticsSettingsView: View {
             backTitle: controller.text("返回设置", "Back to Settings")
         ) {
             ModemDeckSettingsModule(title: controller.text("诊断回传", "Diagnostic Uploads"), footer: controller.text(
-                "默认关闭。开启后，后续的网络请求、连接恢复、推送、CallKit、音频及其他 App 诊断会回传到已配对的服务器。关闭会停止上传并清空待传队列。",
-                "Off by default. When enabled, subsequent network, recovery, push, CallKit, audio, and other app diagnostics are sent to your paired server. Turning this off stops uploads and clears the queue."
+                "默认关闭。打开后，App 会记下联网、通知、来电和通话是否正常，发到你的服务器，方便查问题。关闭后不再发送，没发完的也会清掉。",
+                "Off by default. When on, the app notes whether its connection, notifications and calls work and sends this to your server, to help find problems. Turning it off stops this and clears what is still waiting."
             )) {
-                Toggle(controller.text("回传所有 App 诊断", "Upload All App Diagnostics"), isOn: Binding(
-                    get: { enabled },
-                    set: { value in
-                        ModemDeckDiagnostics.shared.setUploadEnabled(value)
-                        enabled = value
-                        status = ModemDeckDiagnostics.shared.status()
-                    }
-                ))
+                ModemDeckSettingsToggle(
+                    title: controller.text("回传所有 App 诊断", "Upload All App Diagnostics"),
+                    icon: "waveform.path.ecg",
+                    isOn: Binding(
+                        get: { enabled },
+                        set: { value in
+                            ModemDeckDiagnostics.shared.setUploadEnabled(value)
+                            enabled = value
+                            status = ModemDeckDiagnostics.shared.status()
+                        }
+                    )
+                )
                 .accessibilityIdentifier("diagnostics-upload-toggle")
-                .font(.subheadline)
-                .foregroundColor(.mdText)
-                .tint(.mdAccent)
-                .padding(.horizontal, 14)
-                .frame(minHeight: ModemDeckLayout.compactRowHeight)
                 ModemDeckRowDivider()
                 ModemDeckValueRow(title: controller.text("待上传", "Queued"),
                     value: String(status.pending), icon: "arrow.up.circle")
@@ -1884,8 +1883,8 @@ private struct ModemDeckDeviceDiagnosticsSettingsView: View {
                 }
             }
             ModemDeckSettingsModule(title: controller.text("诊断内容", "What's Included"), footer: controller.text(
-                "仅包含 App 版本、系统版本、网络类型、错误码、连接阶段和耗时等诊断信息，不包含令牌、电话号码、消息正文或音频。断网时暂存，恢复后补传；设备最多保留 512 条待传诊断。关闭前已上传的数据仍保留在服务器日志中。",
-                "Includes app and OS versions, network type, error codes, connection stages, and timing. Excludes tokens, phone numbers, message bodies, and audio. Up to 512 events wait on this device while offline and upload after recovery. Previously uploaded events remain in server logs."
+                "仅包含 App 版本、系统版本、网络类型、错误码、连接阶段和耗时等诊断信息，不包含登录信息、电话号码、消息正文或音频。断网时暂存，恢复后补传；设备最多保留 512 条待传诊断。关闭前已上传的数据仍保留在服务器日志中。",
+                "Includes app and OS versions, network type, error codes, connection stages, and timing. Excludes sign-in data, phone numbers, message bodies, and audio. Up to 512 events wait on this device while offline and upload after recovery. Previously uploaded events remain in server logs."
             )) { EmptyView() }
         }
         .task {
@@ -1926,7 +1925,7 @@ private struct ModemDeckDiagnosticsSettingsView: View {
                     ModemDeckRowDivider()
                     ModemDeckSettingsStatusRow(
                         icon: "phone.connection",
-                        title: controller.text("通话运行时", "Call Runtime"),
+                        title: controller.text("通话服务", "Call Service"),
                         detail: snapshot.calls.error ?? controller.text("可用", "Available"),
                         active: snapshot.calls.available
                     )
@@ -1951,7 +1950,7 @@ private struct ModemDeckDiagnosticsSettingsView: View {
                             ModemDeckSettingsStatusRow(
                                 icon: "simcard",
                                 title: line.displayName,
-                                detail: [line.networkName, line.registrationState]
+                                detail: [line.networkName, line.serviceText(controller.text)]
                                     .filter { !$0.isEmpty }
                                     .joined(separator: " · "),
                                 active: line.registered
@@ -1994,7 +1993,7 @@ private struct ModemDeckDiagnosticsSettingsView: View {
             .filter { !$0.isEmpty }
         if let error = agent.lastError, !error.isEmpty { parts.append(error) }
         return parts.isEmpty
-            ? controller.text("没有运行时信息", "No runtime information")
+            ? controller.text("没有版本信息", "No version information")
             : parts.joined(separator: " · ")
     }
 
@@ -2101,7 +2100,7 @@ private struct ModemDeckConnectionSettingsView: View {
                 ModemDeckRowDivider()
                 ModemDeckValueRow(
                     title: controller.text("角色", "Role"),
-                    value: controller.session?.role ?? "—",
+                    value: controller.roleText,
                     icon: "person.badge.key"
                 )
                 ModemDeckRowDivider()
@@ -2115,8 +2114,8 @@ private struct ModemDeckConnectionSettingsView: View {
             ModemDeckSettingsModule(
                 title: controller.text("设备配对", "Device Pairing"),
                 footer: controller.text(
-                    "撤销后会清除本机凭证，需要重新扫描二维码才能连接。",
-                    "Disconnecting removes the local credential. Scan a new QR code to reconnect."
+                    "撤销后，这台设备会退出，存在上面的短信和通话记录也会清掉，服务器上的还在。要再用，请重新扫二维码。",
+                    "Disconnecting signs this device out and removes the messages and calls kept on it. The server keeps them. To use it again, scan a new QR code."
                 )
             ) {
                 ModemDeckSettingsActionRow(
@@ -2161,8 +2160,8 @@ private struct ModemDeckConnectionSettingsView: View {
             }
         } message: {
             Text(controller.text(
-                "本机会清除凭证并回到配对页。服务器上的此设备凭证仍然有效，请在网页“设置 → 配对”中撤销。",
-                "This iPhone forgets the credential and returns to pairing. The server still trusts this device until you revoke it in Web Settings → Pairing."
+                "本机会退出并回到配对页。服务器仍然认得这台设备，请在网页“设置 → 配对”中撤销它。",
+                "This iPhone signs out and returns to pairing. The server still trusts this device until you revoke it in Web Settings → Pairing."
             ))
         }
         .alert(
@@ -2183,8 +2182,8 @@ private struct ModemDeckConnectionSettingsView: View {
             }
         } message: {
             Text(controller.text(
-                "服务器确认撤销后，本机才会清除凭证；失败时会保持配对并允许重试。",
-                "This device clears its credential only after the server confirms revocation; failures stay paired so you can retry."
+                "服务器确认后，这台设备就会退出，要再用得重新扫二维码。没撤销成功的话会保持配对，可以再试。",
+                "Once the server confirms, this device signs out and needs a new QR code to connect again. If that fails, it stays paired and you can retry."
             ))
         }
     }
@@ -2208,15 +2207,9 @@ private struct ModemDeckAboutSettingsView: View {
                 )
                 ModemDeckRowDivider()
                 ModemDeckValueRow(
-                    title: "Bundle ID",
+                    title: controller.text("App 标识", "App Identifier"),
                     value: Bundle.main.bundleIdentifier ?? "—",
                     icon: "shippingbox"
-                )
-                ModemDeckRowDivider()
-                ModemDeckValueRow(
-                    title: "APNs",
-                    value: ModemDeckDeviceInfo.apnsEnvironment,
-                    icon: "bell.and.waves.left.and.right"
                 )
             }
 
@@ -2246,20 +2239,18 @@ private struct ModemDeckAboutSettingsView: View {
                 )
             }
 
-            ModemDeckSettingsModule(title: controller.text("服务", "Service")) {
+            ModemDeckSettingsModule(title: controller.text("服务", "Service"), footer: controller.modemServiceAdvice) {
                 ModemDeckValueRow(
-                    title: controller.text("API 服务器", "API Server"),
+                    title: controller.text("服务器", "Server"),
                     value: controller.serverDisplayName,
                     icon: "network"
                 )
                 ModemDeckRowDivider()
                 ModemDeckValueRow(
                     title: controller.text("硬件服务", "Hardware Service"),
-                    value: controller.bootstrap?.capabilities.agentConnected == true
-                        ? controller.text("在线", "Online")
-                        : controller.text("离线", "Offline"),
+                    value: controller.modemServiceOnline ? controller.text("在线", "Online") : controller.text("离线", "Offline"),
                     icon: "antenna.radiowaves.left.and.right",
-                    valueColor: controller.bootstrap?.capabilities.agentConnected == true ? .mdAccent : .mdDanger
+                    valueColor: controller.modemServiceOnline ? .mdAccent : .mdDanger
                 )
             }
         }
@@ -2673,10 +2664,6 @@ enum ModemDeckDeviceInfo {
         return "\(version) (\(build))"
     }
 
-    static var apnsEnvironment: String {
-        Bundle.main.object(forInfoDictionaryKey: "ModemDeckAPNSEnvironment") as? String ?? "—"
-    }
-
     static var hardwareIdentifier: String {
         var info = utsname()
         uname(&info)
@@ -2689,7 +2676,38 @@ enum ModemDeckDeviceInfo {
     }
 }
 
+extension ModemDeckLine {
+    /// Whether the line has service, in words, with what helps when it has none.
+    func serviceText(_ text: (String, String) -> String) -> String {
+        switch registrationState.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "home-sms-only", "roaming-sms-only": return text("只能收发短信", "Messages only")
+        case "roaming", "roaming-csfb-not-preferred": return text("漫游中", "Roaming")
+        case _ where registered: return text("已连上网络", "In service")
+        case "searching":
+            return text("正在找信号，一直这样就把模组换到信号好的地方", "Searching for a signal. If it goes on, move the modem to a place with better reception")
+        case "denied", "emergency-only":
+            return text("运营商不让这张卡入网，请检查是否欠费或停用", "The carrier refuses this SIM. Check that it is active and paid for")
+        default:
+            return text("没有信号，请检查 SIM 卡和天线，或重新插拔模组", "No service. Check the SIM card and the antenna, or plug the modem in again")
+        }
+    }
+}
+
 extension ModemDeckSessionController {
+    var modemServiceOnline: Bool { bootstrap?.capabilities.agentConnected == true }
+
+    /// What it means for the user while the server has no connection to its modems, or nothing.
+    var modemServiceAdvice: String {
+        bootstrap == nil || modemServiceOnline ? "" : text(
+            "硬件服务离线时，收不到短信和来电，也打不出电话。请检查服务器上的模组有没有插好，或重启服务器。",
+            "While the hardware service is offline, no messages or calls come in or go out. Check that the modem is plugged in to the server, or restart the server."
+        )
+    }
+
+    var roleText: String {
+        session?.role == "admin" ? text("管理员", "Administrator") : text("成员", "Member")
+    }
+
     /// The text for a permission state ("authorized", "provisional", "denied", "not_determined").
     /// Screens word an unset or unrecognised state differently, so they pass those words:
     /// `notDetermined` for "not_determined" (nil words it like any other state) and `other` for
