@@ -274,6 +274,7 @@ onMounted(() => {
     <template #list>
       <WorkspaceListHeader
         :title="t('shell.contacts')"
+        :more="!searching && contactsPagination.hasMore"
         compact-mode="floating-action"
         :count="
           !initialLoading && listed.status === 'ready'

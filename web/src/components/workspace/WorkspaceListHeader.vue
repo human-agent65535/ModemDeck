@@ -3,6 +3,8 @@ withDefaults(
   defineProps<{
     title: string
     count?: number | string
+    /** The list has more than those that were counted. */
+    more?: boolean
     compactMode?: 'default' | 'hidden' | 'floating-action'
   }>(),
   {
@@ -18,7 +20,7 @@ withDefaults(
   >
     <div class="workspace-list-header__title">
       <h1>{{ title }}</h1>
-      <span v-if="count !== undefined">{{ count }}</span>
+      <span v-if="count !== undefined">{{ count }}{{ more ? '+' : '' }}</span>
     </div>
     <slot name="actions" />
   </header>

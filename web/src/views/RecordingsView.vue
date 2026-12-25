@@ -331,6 +331,7 @@ onBeforeUnmount(() => {
     <template #list>
       <WorkspaceListHeader
         :title="t('shell.recordings')"
+        :more="recordingCatalogPagination.hasMore"
         compact-mode="hidden"
         :count="
           !initialLoading && recordingCatalogState.status === 'ready'

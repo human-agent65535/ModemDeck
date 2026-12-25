@@ -539,6 +539,7 @@ onBeforeUnmount(() => {
     <template #list>
       <WorkspaceListHeader
         :title="t('shell.calls')"
+        :more="callsPagination.hasMore"
         compact-mode="hidden"
         :count="
           !initialLoading && callsResource.status === 'ready'

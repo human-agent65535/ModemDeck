@@ -62,6 +62,8 @@ export async function mountListPage(t, name, server = {}) {
   const rows = () => nodes(node => hasClass(node, 'selectable-list-row'))
   return {
     router, nodes,
+    /** The number beside the title of the list. */
+    count: () => textOf(findNodes(nodes(node => hasClass(node, 'workspace-list-header__title'))[0], node => node.tag === 'span')[0]),
     /** What each row says. */
     rows: () => rows().map(textOf),
     /** Whom each row is about. */

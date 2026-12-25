@@ -1046,6 +1046,7 @@ onBeforeUnmount(() => {
     <template #list>
       <WorkspaceListHeader
         :title="t('shell.messages')"
+        :more="threadsPagination.hasMore"
         compact-mode="floating-action"
         :count="
           !initialLoading && threadsResource.status === 'ready'
