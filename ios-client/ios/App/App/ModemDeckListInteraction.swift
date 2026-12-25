@@ -45,29 +45,15 @@ private struct ModemDeckSelectionGesture: ViewModifier {
     }
 }
 
+/// Every page a section can open. Pages are only opened by adding one of these to the section's path.
 enum ModemDeckRoute: Hashable {
     case contact(String)
     case message(String)
     case call(String)
     case recording(String)
     case recordings
-
-    /// Conversations own the bottom edge on iPhone, so the tab bar slides away for them.
-    var opensConversation: Bool {
-        if case .message = self { return true }
-        return false
-    }
-}
-
-private struct ModemDeckNavigateKey: EnvironmentKey {
-    static var defaultValue: (ModemDeckRoute) -> Void { { _ in } }
-}
-
-extension EnvironmentValues {
-    var modemDeckNavigate: (ModemDeckRoute) -> Void {
-        get { self[ModemDeckNavigateKey.self] }
-        set { self[ModemDeckNavigateKey.self] = newValue }
-    }
+    /// Writing to a number, which may have no conversation yet. The line is the one to propose.
+    case writeTo(number: String, contactID: String?, lineID: String?)
 }
 
 /// Value navigation is registered once outside lazy lists. Rows remain native
@@ -76,7 +62,7 @@ struct ModemDeckRouteContent: View {
     let route: ModemDeckRoute
     @ObservedObject var controller: ModemDeckSessionController
     var showsBackButton = true
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modemDeckNavigation) private var navigation
     @ObservedObject private var contacts: ModemDeckContactsStore
     @ObservedObject private var messages: ModemDeckMessagesStore
     @ObservedObject private var calls: ModemDeckCallsStore
@@ -119,13 +105,23 @@ struct ModemDeckRouteContent: View {
         case .recordings:
             ModemDeckRecordingsView(controller: controller)
         case .recording(let id):
-            if let recording = calls.recordings.first(where: { $0.id == id }) {
+            if let recording = calls.recordings.first(where: { $0.id == id }), let navigation {
                 ModemDeckRecordingDetailView(
-                    recording: recording, controller: controller,
+                    recording: recording, player: navigation.player(for: recording, api: controller.api), controller: controller,
                     contact: contacts.contacts.modemDeckContact(id: recording.call.contactId, number: recording.call.remoteNumber),
                     showsBackButton: showsBackButton
                 )
             } else { missingDetail }
+        case .writeTo(let number, let contactID, let lineID):
+            let contact = contacts.contacts.modemDeckContact(id: contactID, number: number)
+            ModemDeckDirectMessageView(
+                number: number,
+                displayName: contact?.displayName ?? number,
+                avatarSource: contact?.avatar,
+                contactBound: contact != nil,
+                controller: controller,
+                preferredLineID: lineID
+            )
         }
     }
 

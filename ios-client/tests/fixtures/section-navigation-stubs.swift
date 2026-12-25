@@ -1,0 +1,59 @@
+import Combine
+import Foundation
+
+struct ModemDeckAPIClient {}
+enum ModemDeckSectionForm {}
+struct ModemDeckRecording {
+    struct Call { let id: String }
+    struct Segment { let id: String }
+    let id: String, call: Call, segment: Segment
+}
+@MainActor final class ModemDeckRecordingPlayer {
+    static var open: Set<String> = []
+    private let segmentID: String
+    init(api: ModemDeckAPIClient, callID: String, segmentID: String) {
+        self.segmentID = segmentID
+        Self.open.insert(segmentID)
+    }
+    isolated deinit { Self.open.remove(segmentID) }
+}
+
+// INSERT_PRODUCT_METHODS
+
+@main struct Tests {
+    @MainActor static func main() {
+        let navigation = ModemDeckSectionNavigation()
+        let write = ModemDeckRoute.writeTo(number: "+12025550103", contactID: nil, lineID: "line")
+        func play(_ id: String) {
+            _ = navigation.player(for: .init(id: id, call: .init(id: "call"), segment: .init(id: id)), api: .init())
+        }
+
+        navigation.open(.call("a"))
+        navigation.detailPath = [.recording("a1")]
+        play("a1")
+        precondition(navigation.path == [.call("a"), .recording("a1")], "one column shows the same pages in the same order")
+        precondition(navigation.selection == .call("a") && navigation.detailPath == [.recording("a1")])
+        precondition(ModemDeckRecordingPlayer.open == ["a1"])
+
+        navigation.open(.call("b"))
+        precondition(navigation.selection == .call("b") && navigation.detailPath.isEmpty, "the previous item's pages must go with it")
+        precondition(ModemDeckRecordingPlayer.open.isEmpty, "a recording whose page is closed must not play on")
+
+        // Recordings has its own list; what was open in Calls waits underneath.
+        navigation.detailPath = [write]
+        navigation.path.append(.recordings)
+        precondition(navigation.showsRecordings && navigation.selection == nil)
+        navigation.open(.recording("r1"))
+        navigation.path.append(write)
+        precondition(navigation.selection == .recording("r1") && navigation.detailPath == [write])
+        navigation.open(.recording("r2"))
+        precondition(navigation.path == [.call("b"), write, .recordings, .recording("r2")])
+        navigation.closeSelection()
+        precondition(navigation.showsRecordings && navigation.selection == nil, "deleting a recording returns to its list")
+        navigation.closeRecordings()
+        precondition(navigation.selection == .call("b") && navigation.detailPath == [write])
+
+        navigation.closeSelection()
+        precondition(navigation.path.isEmpty)
+    }
+}

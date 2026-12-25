@@ -5,20 +5,11 @@ struct ModemDeckContactsView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @StateObject private var store: ModemDeckContactsStore
     @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
-    @Environment(\.modemDeckNavigate) private var navigate
+    @Environment(\.modemDeckNavigation) private var navigation
+    @Environment(\.modemDeckSelection) private var selectedRoute
     @State private var query = ""
     @State private var selecting = false
     @State private var selectedIDs = Set<String>()
-    @EnvironmentObject private var sectionSelection: ModemDeckSectionSelection
-    private var selectedContactID: String? {
-        get {
-            if case .contact(let id) = sectionSelection.route { return id }
-            return nil
-        }
-        nonmutating set { sectionSelection.route = newValue.map(ModemDeckRoute.contact) }
-    }
-    @State private var editorOpen = false
-    @State private var editingContact: ModemDeckContact?
     @State private var batchBusy = false
     @State private var confirmBatchDelete = false
 
@@ -37,8 +28,7 @@ struct ModemDeckContactsView: View {
     }
 
     private var selectedContact: ModemDeckContact? {
-        guard let id = selectedContactID else { return nil }
-        return store.contacts.first(where: { $0.id == id })
+        store.contacts.first { .contact($0.id) == selectedRoute }
     }
 
     private var selectedContacts: [ModemDeckContact] {
@@ -48,7 +38,7 @@ struct ModemDeckContactsView: View {
     var body: some View {
         Group {
             if usesSplitWorkspace {
-                ModemDeckSplitColumns(controller: controller, detailID: selectedContactID) {
+                ModemDeckSplitColumns(controller: controller) {
                     contactList
                 } detail: {
                     contactDetail
@@ -66,15 +56,6 @@ struct ModemDeckContactsView: View {
         .onChange(of: filteredContacts.map(\.id)) { _, visibleIDs in
             guard selecting else { return }
             selectedIDs.formIntersection(Set(visibleIDs))
-        }
-        .sheet(isPresented: $editorOpen) {
-            ModemDeckContactEditor(
-                controller: controller,
-                contact: editingContact
-            ) { saved in
-                store.upsert(saved)
-                selectedContactID = saved.id
-            }
         }
         .alert(
             controller.text("删除所选联系人？", "Delete Selected Contacts?"),
@@ -97,10 +78,7 @@ struct ModemDeckContactsView: View {
             ModemDeckCollectionHeader(
                 controller: controller, title: controller.text("联系人", "Contacts"), query: $query, selecting: selecting,
                 primary: .init(icon: "person.badge.plus", title: controller.text("新建联系人", "New Contact"),
-                               disabled: !controller.isOnline) {
-                    editingContact = nil
-                    editorOpen = true
-                }
+                               disabled: !controller.isOnline) { navigation?.form = .contact(nil) }
             ) {}
 
             Group {
@@ -157,16 +135,14 @@ struct ModemDeckContactsView: View {
     private func contactListRow(_ contact: ModemDeckContact) -> some View {
         ModemDeckListRow(
             controller: controller, selecting: selecting,
-            selected: selecting ? selectedIDs.contains(contact.id) : usesSplitWorkspace && selectedContactID == contact.id,
+            selected: selecting ? selectedIDs.contains(contact.id) : selectedRoute == .contact(contact.id),
             enabled: !batchBusy, favorite: contact.favorite,
             accessibilityID: "contact-\(contact.id)",
             deleteMessage: controller.text("将永久删除此联系人。", "This permanently deletes this contact."),
             open: {
                 if selecting {
                     if !selectedIDs.insert(contact.id).inserted { selectedIDs.remove(contact.id) }
-                } else if usesSplitWorkspace {
-                    selectedContactID = contact.id
-                } else { navigate(.contact(contact.id)) }
+                } else { navigation?.open(.contact(contact.id)) }
             },
             beginSelection: { modemDeckAnimated(ModemDeckMotion.selection) { selecting = true; selectedIDs = [contact.id] } },
             toggleFavorite: {
@@ -195,10 +171,9 @@ struct ModemDeckContactsView: View {
                 onChanged: store.upsert,
                 onDeleted: { id in
                     store.remove(ids: [id])
-                    selectedContactID = nil
+                    navigation?.closeSelection()
                 }
             )
-            .id(contact.id)
         } else {
             ModemDeckStateView(
                 icon: "person.crop.circle",
@@ -292,9 +267,7 @@ struct ModemDeckContactsView: View {
             do {
                 try await controller.api.deleteContacts(contacts)
                 store.remove(ids: deletedIDs)
-                if let selectedContactID, deletedIDs.contains(selectedContactID) {
-                    self.selectedContactID = nil
-                }
+                if let selectedContact, deletedIDs.contains(selectedContact.id) { navigation?.closeSelection() }
                 endContactSelection()
                 store.errorMessage = ""
             } catch {
@@ -760,8 +733,8 @@ struct ModemDeckContactDetailView: View {
     var onChanged: (ModemDeckContact) -> Void = { _ in }
     var onDeleted: (String) -> Void = { _ in }
     @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.modemDeckNavigation) private var navigation
     @State private var displayedContact: ModemDeckContact
-    @State private var editorOpen = false
     @State private var favoritePending = false
     @State private var deleting = false
     @State private var confirmDelete = false
@@ -855,16 +828,11 @@ struct ModemDeckContactDetailView: View {
                                 .tint(.mdAccent)
                                 .disabled(controller.voiceDialLines.isEmpty || callController.busy || !controller.isOnline)
 
-                                NavigationLink {
-                                    ModemDeckDirectMessageView(
-                                        number: phone.displayNumber,
-                                        displayName: displayedContact.displayName,
-                                        avatarSource: displayedContact.avatar,
-                                        contactBound: true,
-                                        controller: controller,
-                                        preferredLineID: displayedContact.preferredLineId
-                                    )
-                                } label: {
+                                NavigationLink(value: ModemDeckRoute.writeTo(
+                                    number: phone.displayNumber,
+                                    contactID: displayedContact.id,
+                                    lineID: displayedContact.preferredLineId
+                                )) {
                                     Label(controller.text("短信", "Message"), systemImage: "message.fill")
                                         .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.detailActionHeight)
                                 }
@@ -882,16 +850,6 @@ struct ModemDeckContactDetailView: View {
         }
         .background(Color.mdBackground)
         .onChange(of: contact) { displayedContact = $1 }
-        .sheet(isPresented: $editorOpen) {
-            ModemDeckContactEditor(
-                controller: controller,
-                contact: displayedContact
-            ) { saved in
-                displayedContact = saved
-                controller.contactsStore.upsert(saved)
-                onChanged(saved)
-            }
-        }
         .alert(
             controller.text("删除联系人？", "Delete Contact?"),
             isPresented: $confirmDelete
@@ -915,7 +873,7 @@ struct ModemDeckContactDetailView: View {
                 color: .mdAccent,
                 disabled: deleting || !controller.isOnline,
                 inline: true
-            ) { editorOpen = true },
+            ) { navigation?.form = .contact(displayedContact) },
             ModemDeckHeaderAction(
                 id: "favorite",
                 icon: displayedContact.favorite ? "star.fill" : "star",
@@ -1325,9 +1283,8 @@ struct ModemDeckDirectMessageView: View {
     var preferredLineID: String? = nil
     @ObservedObject private var messagesStore: ModemDeckMessagesStore
     @ObservedObject private var pendingSends: ModemDeckMessageOutbox
-    @Environment(\.presentationMode) private var presentationMode
-
-    @State private var content = ""
+    /// What is typed here before the number has a conversation. It is kept like a conversation's own draft.
+    @ObservedObject private var draft: ModemDeckMessageDraft
     @State private var sending = false
     @State private var thread: ModemDeckMessageThread?
     @State private var sentMessages: [ModemDeckMessage] = []
@@ -1348,6 +1305,7 @@ struct ModemDeckDirectMessageView: View {
         self.preferredLineID = preferredLineID
         _messagesStore = ObservedObject(wrappedValue: controller.messagesStore)
         _pendingSends = ObservedObject(wrappedValue: controller.messagesStore.pendingSends)
+        _draft = ObservedObject(wrappedValue: controller.messagesStore.draft(for: "to:\(number)"))
     }
 
     private var defaultLine: ModemDeckLine? {
@@ -1409,7 +1367,7 @@ struct ModemDeckDirectMessageView: View {
                             retry: { deliver(outgoing.content, attempt: outgoing.id, lineID: outgoing.lineID) },
                             edit: {
                                 pendingSends.discard(outgoing.id)
-                                if content.isEmpty { content = outgoing.content }
+                                if draft.text.isEmpty { draft.text = outgoing.content }
                             },
                             discard: { pendingSends.discard(outgoing.id) }
                         )
@@ -1441,26 +1399,37 @@ struct ModemDeckDirectMessageView: View {
         }
         .background(Color.mdBackground)
         .modemDeckImmersiveScreen()
+        .onAppear { showConversation(existingThread) }
+        .onChange(of: messagesStore.threads.map(\.id)) {
+            // Never swap screens under an in-progress draft.
+            guard !sending, draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            showConversation(existingThread)
+        }
         .task {
             if messagesStore.threads.isEmpty { await messagesStore.load() }
-            resolveExistingThread()
         }
-        .onChange(of: messagesStore.threads.map(\.id)) { resolveExistingThread() }
     }
 
-    private func resolveExistingThread() {
-        // Never swap screens under an in-progress draft.
-        guard thread == nil, !sending,
-              content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let line = defaultLine else { return }
-        thread = messagesStore.threads.modemDeckThread(lineID: line.id, number: number)
+    private var existingThread: ModemDeckMessageThread? {
+        guard let line = defaultLine else { return nil }
+        return messagesStore.threads.modemDeckThread(lineID: line.id, number: number)
+    }
+
+    /// The conversation takes the editor's place, and what was typed in the editor along.
+    private func showConversation(_ target: ModemDeckMessageThread?) {
+        guard thread == nil, let target else { return }
+        let reply = messagesStore.draft(for: target.id)
+        let handedOff = modemDeckHandOffDirectDraft(typed: draft.text, conversationDraft: reply.text)
+        if handedOff != reply.text { reply.text = handedOff }
+        draft.text = ""
+        thread = target
     }
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 10) {
             TextField(
                 controller.text("短信内容", "Message"),
-                text: $content,
+                text: $draft.text,
                 axis: .vertical
             )
                 .lineLimit(1...5)
@@ -1474,7 +1443,7 @@ struct ModemDeckDirectMessageView: View {
                     .foregroundColor(.mdAccent)
             }
             .disabled(
-                content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                     sending || defaultLine == nil || !controller.isOnline
             )
         }
@@ -1490,11 +1459,11 @@ struct ModemDeckDirectMessageView: View {
 
     private func send() {
         guard controller.isOnline, !sending, let line = defaultLine else { return }
-        let message = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
         // The text moves into a sending bubble at once, as in a conversation; a failure
         // stays on that bubble with retry.
-        content = ""
+        draft.text = ""
         deliver(message, attempt: ModemDeckOutgoingMessage.newAttempt(), lineID: line.id)
     }
 
@@ -1506,17 +1475,8 @@ struct ModemDeckDirectMessageView: View {
                 let sent = try await pendingSends.deliver(lineID: lineID, to: number, content: message, attempt: attempt)
                 sentMessages.append(sent)
                 await messagesStore.load()
-                let target = messagesStore.threads.modemDeckThread(lineID: sent.lineId, number: sent.peer) ??
-                    messagesStore.threads.modemDeckThread(lineID: lineID, number: number)
-                if let target {
-                    // The editor is replaced by the conversation: carry over anything typed
-                    // while the list refreshed so it is not lost.
-                    let draft = messagesStore.draft(for: target.id)
-                    let handedOff = modemDeckHandOffDirectDraft(typed: content, conversationDraft: draft.text)
-                    if handedOff != draft.text { draft.text = handedOff }
-                    content = ""
-                    thread = target
-                }
+                showConversation(messagesStore.threads.modemDeckThread(lineID: sent.lineId, number: sent.peer) ??
+                    messagesStore.threads.modemDeckThread(lineID: lineID, number: number))
             } catch {
                 ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
             }
@@ -1527,16 +1487,14 @@ struct ModemDeckDirectMessageView: View {
 
 struct ModemDeckNewMessageView: View {
     @ObservedObject var controller: ModemDeckSessionController
-    let onSent: () -> Void
     @Environment(\.presentationMode) private var presentationMode
     @State private var selectedLineID = ""
     @State private var recipient: String
     @State private var content = ""
     @State private var sendAttempt = ModemDeckOutgoingMessage.newAttempt()
 
-    init(controller: ModemDeckSessionController, recipient: String = "", onSent: @escaping () -> Void) {
+    init(controller: ModemDeckSessionController, recipient: String) {
         self.controller = controller
-        self.onSent = onSent
         _recipient = State(initialValue: recipient)
     }
     @State private var sending = false
@@ -1699,7 +1657,6 @@ struct ModemDeckNewMessageView: View {
             do {
                 _ = try await controller.messagesStore.pendingSends.deliver(lineID: line.id, to: number, content: message, attempt: attempt)
                 Task { await controller.messagesStore.load() }
-                onSent()
                 presentationMode.wrappedValue.dismiss()
             } catch {
                 ModemDeckDiagnostics.shared.record(.app, "operation_failed", error: error)
@@ -1719,7 +1676,8 @@ struct ModemDeckMessagesView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @StateObject private var store: ModemDeckMessagesStore
     @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
-    @Environment(\.modemDeckNavigate) private var navigate
+    @Environment(\.modemDeckNavigation) private var navigation
+    @Environment(\.modemDeckSelection) private var selectedRoute
     @Environment(\.modemDeckShortScene) private var shortScene
     @State private var query = ""
     @State private var statusFilter = "all"
@@ -1727,16 +1685,6 @@ struct ModemDeckMessagesView: View {
     @State private var favoriteOnly = false
     @State private var selecting = false
     @State private var selectedIDs = Set<String>()
-    @EnvironmentObject private var sectionSelection: ModemDeckSectionSelection
-    private var selectedThreadID: String? {
-        get {
-            if case .message(let id) = sectionSelection.route { return id }
-            return nil
-        }
-        nonmutating set { sectionSelection.route = newValue.map(ModemDeckRoute.message) }
-    }
-    @State private var composeOpen = false
-    @State private var composeRecipient = ""
     @State private var batchBusy = false
     @State private var confirmBatchDelete = false
 
@@ -1763,8 +1711,7 @@ struct ModemDeckMessagesView: View {
     }
 
     private var selectedThread: ModemDeckMessageThread? {
-        guard let id = selectedThreadID else { return nil }
-        return store.threads.first(where: { $0.id == id })
+        store.threads.first { .message($0.id) == selectedRoute }
     }
 
     private var selectedThreads: [ModemDeckMessageThread] {
@@ -1782,7 +1729,7 @@ struct ModemDeckMessagesView: View {
     var body: some View {
         Group {
             if usesSplitWorkspace {
-                ModemDeckSplitColumns(controller: controller, detailID: selectedThreadID) {
+                ModemDeckSplitColumns(controller: controller) {
                     messageList
                 } detail: {
                     conversationDetail
@@ -1815,11 +1762,6 @@ struct ModemDeckMessagesView: View {
         .onChange(of: controller.requestedComposeRecipient) {
             applyRequestedCompose()
         }
-        .sheet(isPresented: $composeOpen, onDismiss: { composeRecipient = "" }) {
-            ModemDeckNewMessageView(controller: controller, recipient: composeRecipient) {
-                Task { await store.load() }
-            }
-        }
         .alert(
             controller.text("删除所选对话？", "Delete Selected Conversations?"),
             isPresented: $confirmBatchDelete
@@ -1838,9 +1780,8 @@ struct ModemDeckMessagesView: View {
 
     /// Each system request opens New Message once, with the number filled in.
     private func applyRequestedCompose() {
-        guard let number = controller.requestedComposeRecipient, !composeOpen else { return }
-        composeRecipient = number
-        composeOpen = true
+        guard let number = controller.requestedComposeRecipient, navigation?.form == nil else { return }
+        navigation?.form = .newMessage(recipient: number)
         controller.acceptRequestedCompose()
     }
 
@@ -1849,12 +1790,7 @@ struct ModemDeckMessagesView: View {
               let thread = store.threads.first(where: { $0.key == key }) else {
             return
         }
-        // A pushed route, unlike a one-off destination, survives the layout changing.
-        if usesSplitWorkspace {
-            selectedThreadID = thread.id
-        } else {
-            navigate(.message(thread.id))
-        }
+        navigation?.open(.message(thread.id))
         controller.acceptRequestedMessage(threadKey: key)
     }
 
@@ -1863,7 +1799,7 @@ struct ModemDeckMessagesView: View {
             ModemDeckCollectionHeader(
                 controller: controller, title: controller.text("短信", "Messages"), query: $query, selecting: selecting,
                 primary: .init(icon: "square.and.pencil", title: controller.text("新建短信", "New Message"),
-                               disabled: !controller.isOnline) { composeOpen = true }
+                               disabled: !controller.isOnline) { navigation?.form = .newMessage(recipient: "") }
             ) {
                 // Short scenes cannot spare a filter row, so the filters join the bar.
                 if shortScene { filtersMenu }
@@ -1895,7 +1831,6 @@ struct ModemDeckMessagesView: View {
                 onChanged: reloadThreads,
                 onDeleted: handleDeletedThread
             )
-            .id(thread.id)
         } else {
             ModemDeckStateView(
                 icon: "tray",
@@ -1984,16 +1919,14 @@ struct ModemDeckMessagesView: View {
         let unread = thread.unreadCount > 0 || thread.markedUnread
         return ModemDeckListRow(
             controller: controller, selecting: selecting,
-            selected: selecting ? selectedIDs.contains(thread.id) : usesSplitWorkspace && selectedThreadID == thread.id,
+            selected: selecting ? selectedIDs.contains(thread.id) : selectedRoute == .message(thread.id),
             enabled: !batchBusy, unread: unread, favorite: thread.favorite,
             accessibilityID: "message-\(thread.id)",
             deleteMessage: controller.text("该对话中的全部短信将被永久删除。", "All messages in this conversation will be permanently deleted."),
             open: {
                 if selecting {
                     if !selectedIDs.insert(thread.id).inserted { selectedIDs.remove(thread.id) }
-                } else if usesSplitWorkspace {
-                    selectedThreadID = thread.id
-                } else { navigate(.message(thread.id)) }
+                } else { navigation?.open(.message(thread.id)) }
             },
             beginSelection: { modemDeckAnimated(ModemDeckMotion.selection) { selecting = true; selectedIDs = [thread.id] } },
             toggleRead: { try await store.mutate(unread ? .read : .unread, threads: [thread]) },
@@ -2072,9 +2005,7 @@ struct ModemDeckMessagesView: View {
             do {
                 try await store.mutate(action, threads: threads)
                 if action == .delete {
-                    if let id = selectedThreadID, selectedIDs.contains(id) {
-                        selectedThreadID = nil
-                    }
+                    if let selectedThread, selectedIDs.contains(selectedThread.id) { navigation?.closeSelection() }
                     endMessageSelection()
                 }
                 await store.load()
@@ -2122,7 +2053,7 @@ struct ModemDeckMessagesView: View {
     }
 
     private func handleDeletedThread(_ id: String) {
-        if selectedThreadID == id { selectedThreadID = nil }
+        if selectedRoute == .message(id) { navigation?.closeSelection() }
         selectedIDs.remove(id)
         reloadThreads()
     }

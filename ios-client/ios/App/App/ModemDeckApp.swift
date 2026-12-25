@@ -787,17 +787,6 @@ enum ModemDeckSection: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// Routes this section shows beside its list when side by side.
-    func selects(_ route: ModemDeckRoute) -> Bool {
-        switch (self, route) {
-        case (.contacts, .contact), (.messages, .message), (.calls, .call),
-             (.home, .message), (.home, .call):
-            return true
-        default:
-            return false
-        }
-    }
-
     /// The tab bar's sections. The keypad sits apart at its end and Settings opens from each
     /// page's leading button; five sections plus the keypad would push both behind More.
     static var tabSections: [ModemDeckSection] {
@@ -814,25 +803,68 @@ enum ModemDeckSection: String, CaseIterable, Identifiable {
     }
 }
 
-@MainActor
-final class ModemDeckSectionSelection: ObservableObject {
-    @Published var route: ModemDeckRoute?
+/// A form a section shows over its pages.
+enum ModemDeckSectionForm: Identifiable {
+    case newMessage(recipient: String)
+    /// Nil makes a new contact.
+    case contact(ModemDeckContact?)
+
+    var id: String {
+        switch self {
+        case .newMessage: return "new-message"
+        case .contact(let contact): return "contact-\(contact?.id ?? "")"
+        }
+    }
 }
 
+/// What a section has open: the item opened from its list, then every page opened from there. One
+/// column pushes all of it over the list. Side by side, the first page is the item selected in the
+/// list and the rest are pushed beside it, so a layout change moves pages but never closes one.
 @MainActor
 final class ModemDeckSectionNavigation: ObservableObject {
-    @Published var path: [ModemDeckRoute] = []
-    /// The item shown beside the list when the section is side by side. It lives here, not in
-    /// the page, so it survives the page being rebuilt when the layout changes. It is its own
-    /// object so pages observe only it: redrawing the list on every push or pop interrupts the
-    /// interactive back gesture.
-    let selection = ModemDeckSectionSelection()
+    @Published var path: [ModemDeckRoute] = [] {
+        didSet { players = players.filter { path.contains(.recording($0.key)) } }
+    }
+    @Published var form: ModemDeckSectionForm?
+    /// Playback goes on while its page is open; a layout change rebuilds the page's view.
+    private var players: [String: ModemDeckRecordingPlayer] = [:]
     /// Bumped when the user leaves this section, so its open swipe actions close while it is hidden.
     @Published var swipeResetRevision = 0
-    /// Side by side, a page that has its own list and detail (Recordings) replaces the section's
-    /// page rather than nesting in its detail column; `pageNavigation` holds that page's detail path.
-    @Published var page: ModemDeckRoute?
-    private(set) lazy var pageNavigation: ModemDeckSectionNavigation = ModemDeckSectionNavigation()
+
+    /// Recordings is opened from Calls and has a list of its own; the pages after it came from there.
+    private var listStart: Int { path.lastIndex(of: .recordings).map { $0 + 1 } ?? 0 }
+
+    var showsRecordings: Bool { listStart > 0 }
+
+    /// The item open from the list, which side by side is the one selected in it.
+    var selection: ModemDeckRoute? { path.dropFirst(listStart).first }
+
+    /// The pages opened from that item.
+    var detailPath: [ModemDeckRoute] {
+        get { Array(path.dropFirst(listStart + 1)) }
+        set { path = Array(path.prefix(listStart + 1)) + newValue }
+    }
+
+    /// Opens an item of the list in place of the one that was open, with every page opened from it.
+    func open(_ route: ModemDeckRoute) {
+        path = Array(path.prefix(listStart)) + [route]
+    }
+
+    func closeSelection() {
+        path.removeSubrange(listStart...)
+    }
+
+    func closeRecordings() {
+        guard let index = path.lastIndex(of: .recordings) else { return }
+        path.removeSubrange(index...)
+    }
+
+    func player(for recording: ModemDeckRecording, api: ModemDeckAPIClient) -> ModemDeckRecordingPlayer {
+        if let player = players[recording.id] { return player }
+        let player = ModemDeckRecordingPlayer(api: api, callID: recording.call.id, segmentID: recording.segment.id)
+        players[recording.id] = player
+        return player
+    }
 }
 
 /// One navigation path per section for the life of the shell, so a tab returns where it was.
@@ -860,15 +892,12 @@ private struct ModemDeckSectionRoot: View {
 
     var body: some View {
         Group {
-            if usesSplitWorkspace, navigation.page == .recordings {
-                ModemDeckRecordingsView(controller: controller, close: { navigation.page = nil })
-                    .environment(\.modemDeckSplitNavigation, navigation.pageNavigation)
+            if usesSplitWorkspace, navigation.showsRecordings {
+                // Recordings has its own list and detail, so it takes the place of the section's page.
+                ModemDeckRecordingsView(controller: controller, close: navigation.closeRecordings)
                     .environment(\.modemDeckOpenSettings, nil)
             } else if usesSplitWorkspace {
-                // Side by side, the page's split view owns navigation: pushes land in its detail
-                // column, which keeps this section's path.
                 destination
-                    .environment(\.modemDeckSplitNavigation, navigation)
             } else {
                 NavigationStack(path: $navigation.path) {
                     destination
@@ -878,45 +907,22 @@ private struct ModemDeckSectionRoot: View {
                 }
             }
         }
-        .environmentObject(navigation.selection)
-        .environment(\.modemDeckNavigate, { [usesSplitWorkspace] route in
-            if usesSplitWorkspace, route == .recordings {
-                navigation.pageNavigation.path.removeAll()
-                navigation.page = route
-            } else {
-                navigation.path.append(route)
-            }
-        })
+        .environment(\.modemDeckNavigation, navigation)
+        .environment(\.modemDeckSelection, usesSplitWorkspace ? navigation.selection : nil)
         .environment(\.modemDeckSwipeResetRevision, navigation.swipeResetRevision)
-        // Unfolding a Duo, rotating or resizing an iPad keeps what was open: a pushed detail
-        // becomes the side-by-side selection, and the selection becomes a push again on the way back.
-        .onChange(of: usesSplitWorkspace) { _, split in
-            if split {
-                if let index = navigation.path.firstIndex(of: .recordings) {
-                    navigation.path.removeSubrange(index...)
-                    navigation.page = .recordings
-                }
-                guard navigation.selection.route == nil,
-                      let first = navigation.path.first,
-                      section.selects(first) else { return }
-                navigation.path.removeFirst()
-                navigation.selection.route = first
-            } else {
-                if let selection = navigation.selection.route {
-                    navigation.selection.route = nil
-                    navigation.path.insert(selection, at: 0)
-                }
-                if let page = navigation.page {
-                    navigation.page = nil
-                    navigation.path.append(page)
-                }
-            }
-        }
         .environment(\.modemDeckOpenSettings, openSettings)
         .onChange(of: controller.callsNavigationRevision) {
-            if section == .calls {
-                navigation.path.removeAll()
-                navigation.page = nil
+            if section == .calls { navigation.path.removeAll() }
+        }
+        // Above the layout switch, so turning the device keeps an open form and what was typed in it.
+        .sheet(item: $navigation.form) { form in
+            switch form {
+            case .newMessage(let recipient):
+                ModemDeckNewMessageView(controller: controller, recipient: recipient)
+            case .contact(let contact):
+                ModemDeckContactEditor(controller: controller, contact: contact) { saved in
+                    if contact == nil, usesSplitWorkspace { navigation.open(.contact(saved.id)) }
+                }
             }
         }
     }
@@ -1143,8 +1149,12 @@ private struct ModemDeckSectionBadgeSource: DynamicProperty {
     }
 }
 
-private struct ModemDeckSplitNavigationKey: EnvironmentKey {
+private struct ModemDeckNavigationKey: EnvironmentKey {
     static let defaultValue: ModemDeckSectionNavigation? = nil
+}
+
+private struct ModemDeckSelectionKey: EnvironmentKey {
+    static let defaultValue: ModemDeckRoute? = nil
 }
 
 private struct ModemDeckTitleDisplayModeKey: EnvironmentKey {
@@ -1160,10 +1170,17 @@ private struct ModemDeckSwipeResetRevisionKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The section's navigation path, handed to a split view's detail column.
-    var modemDeckSplitNavigation: ModemDeckSectionNavigation? {
-        get { self[ModemDeckSplitNavigationKey.self] }
-        set { self[ModemDeckSplitNavigationKey.self] = newValue }
+    /// Opens and closes the section's pages. Lists use it without observing it: redrawing a list on
+    /// every push or pop interrupts the interactive back gesture.
+    var modemDeckNavigation: ModemDeckSectionNavigation? {
+        get { self[ModemDeckNavigationKey.self] }
+        set { self[ModemDeckNavigationKey.self] = newValue }
+    }
+
+    /// The list's item shown beside it; nil in one column, where an open item covers the list.
+    var modemDeckSelection: ModemDeckRoute? {
+        get { self[ModemDeckSelectionKey.self] }
+        set { self[ModemDeckSelectionKey.self] = newValue }
     }
 
     /// True inside a split view's detail column, where the tab bar or sidebar stays put.
@@ -1183,11 +1200,10 @@ extension EnvironmentValues {
 /// scrolling one never moves the other, and deeper pages push inside the detail column.
 struct ModemDeckSplitColumns<ListColumn: View, DetailColumn: View>: View {
     @ObservedObject var controller: ModemDeckSessionController
-    /// The selected item; choosing another one returns the detail column to its root.
-    let detailID: AnyHashable?
     @ViewBuilder var list: () -> ListColumn
     @ViewBuilder var detail: () -> DetailColumn
-    @Environment(\.modemDeckSplitNavigation) private var navigation
+    @Environment(\.modemDeckNavigation) private var navigation
+    @Environment(\.modemDeckSelection) private var selection
     @Environment(\.modemDeckListColumnWidth) private var listWidth
 
     var body: some View {
@@ -1197,12 +1213,15 @@ struct ModemDeckSplitColumns<ListColumn: View, DetailColumn: View>: View {
                 // The list column always shows; there is nothing for a sidebar toggle to hide.
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            ModemDeckSplitDetailStack(controller: controller, navigation: navigation ?? ModemDeckSectionNavigation()) {
-                detail().modifier(ModemDeckDetailSettingsButton(controller: controller))
+            if let navigation {
+                ModemDeckSplitDetailStack(controller: controller, navigation: navigation) {
+                    detail().modifier(ModemDeckDetailSettingsButton(controller: controller))
+                }
+                // The whole column belongs to the selected item, the pages opened from it included.
+                .id(selection)
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .onChange(of: detailID) { navigation?.path.removeAll() }
     }
 }
 
@@ -1233,7 +1252,7 @@ private struct ModemDeckSplitDetailStack<Root: View>: View {
     @ViewBuilder var root: () -> Root
 
     var body: some View {
-        NavigationStack(path: $navigation.path) {
+        NavigationStack(path: $navigation.detailPath) {
             root()
                 .navigationDestination(for: ModemDeckRoute.self) { route in
                     ModemDeckRouteContent(route: route, controller: controller)
