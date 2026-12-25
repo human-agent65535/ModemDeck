@@ -314,7 +314,7 @@ final class ModemDeckDiagnostics: @unchecked Sendable {
         // Replace ALL non-schema components, even if a contact name resembles a URL.
         let known: Set<String> = ["api", "v1", "mobile", "session", "bootstrap", "pairing", "push", "call-tests", "test-call",
             "calls", "active", "media", "lease", "prepare", "preparations", "commit", "answer", "hangup", "reject", "hold", "resume", "mute", "dtmf", "recording",
-            "recordings", "audio", "segments", "contacts", "batch", "messages", "threads", "state", "read", "read-all", "unread-summary",
+            "recordings", "audio", "segments", "contacts", "batch", "messages", "search", "threads", "state", "read", "read-all", "unread-summary",
             "events", "runtime", "settings", "system", "lines", "devices", "users", "account", "sessions", "password", "profile",
             "telegram", "units", "diagnostics", "logs", "health", "external-access", "status", "favorite", "contact"]
         let pathOnly = path.split(separator: "?", maxSplits: 1).first ?? ""

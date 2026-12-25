@@ -48,13 +48,20 @@ private struct ModemDeckSelectionGesture: ViewModifier {
 /// Every page a section can open. Pages are only opened by adding one of these to the section's path.
 enum ModemDeckRoute: Hashable {
     case contact(String)
-    case message(String)
+    /// A conversation, at its latest messages or at one that was looked for.
+    case message(String, at: Int64? = nil)
     /// The row of the section's list of calls that this call is in.
     case call(String)
     case recording(String)
     case recordings
     /// Writing to a number, which may have no conversation yet. The line is the one to propose.
     case writeTo(number: String, contactID: String?, lineID: String?)
+
+    /// The message at which a conversation was opened.
+    var messageID: Int64? {
+        if case .message(_, let id) = self { return id }
+        return nil
+    }
 }
 
 /// Value navigation is registered once outside lazy lists. Rows remain native
@@ -86,11 +93,12 @@ struct ModemDeckRouteContent: View {
                     onChanged: contacts.upsert, onDeleted: { contacts.remove(ids: [$0]) }
                 )
             } else { missingDetail }
-        case .message(let id):
+        case .message(let id, let messageID):
             if let thread = messages.threads.first(where: { $0.id == id }) {
                 ModemDeckConversationView(
                     thread: thread, controller: controller,
                     contact: contacts.contacts.modemDeckContact(id: thread.contactId, number: thread.peer),
+                    openedAt: messageID,
                     showsBackButton: showsBackButton
                 )
             } else { missingDetail }
@@ -140,6 +148,16 @@ struct ModemDeckRouteContent: View {
 
 extension ModemDeckMessageThread {
     var route: ModemDeckRoute { listed ? .message(id) : .writeTo(number: peer, contactID: nil, lineID: lineId) }
+
+    /// Whether a page shows this conversation, at whichever message it was opened.
+    func isShown(by page: ModemDeckRoute?) -> Bool {
+        if case .message(id, _) = page { return true }
+        return page == route
+    }
+}
+
+extension ModemDeckFoundMessage {
+    var route: ModemDeckRoute { .message(threadKey, at: id) }
 }
 
 struct ModemDeckContextAction: Identifiable {

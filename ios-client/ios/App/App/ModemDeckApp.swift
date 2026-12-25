@@ -1018,7 +1018,7 @@ private struct ModemDeckClosesWhatIsGone: ViewModifier {
     private var gone: Bool {
         switch navigation.selection {
         case .contact(let id): return !contacts.contacts.contains { $0.id == id }
-        case .message(let id): return !messages.threads.contains { $0.id == id }
+        case .message(let id, _): return !messages.threads.contains { $0.id == id }
         case .call(let id): return !calls.calls.contains { $0.id == id }
         case .recording(let id): return !calls.recordings.contains { $0.id == id }
         case .recordings, .writeTo, nil: return false

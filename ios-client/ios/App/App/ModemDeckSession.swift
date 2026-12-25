@@ -2307,6 +2307,80 @@ final class ModemDeckMessageOutbox: ObservableObject {
     }
 }
 
+/// Looks for a text in every message. What was found stays until the next answer is there, so that the list does not
+/// flash with every letter.
+@MainActor
+final class ModemDeckMessageSearch: ObservableObject {
+    struct Request: Equatable {
+        let text: String
+        /// Empty for all lines.
+        let lineID: String
+    }
+
+    @Published private(set) var found: [ModemDeckFoundMessage] = []
+    @Published private(set) var searching = false
+    /// The last request had no answer: the one for this text or, if something was found, the one for more of it.
+    @Published private(set) var failed = false
+    private let api: ModemDeckAPIClient
+    private var request: Request?
+    private var nextCursor = ""
+    var hasMore: Bool { !nextCursor.isEmpty }
+
+    init(api: ModemDeckAPIClient) { self.api = api }
+
+    /// Runs in a task that ends when something else is typed or the page goes away. Nil ends the search. If the page is
+    /// only back, what was found is still there.
+    func find(_ next: Request?, after pause: Duration = .milliseconds(300)) async {
+        if next != request || searching || failed { await ask(next, after: pause) }
+    }
+
+    func again() async { await ask(request, after: .zero) }
+
+    private func ask(_ next: Request?, after pause: Duration) async {
+        request = next
+        nextCursor = ""
+        failed = false
+        searching = next != nil
+        guard let next else {
+            found = []
+            return
+        }
+        do {
+            try await Task.sleep(for: pause)
+            let page = try await api.searchMessages(next.text, lineID: next.lineID)
+            guard !Task.isCancelled, request == next else { return }
+            show(page, after: [])
+        } catch {
+            guard !Task.isCancelled, request == next else { return }
+            found = []
+            failed = true
+            searching = false
+        }
+    }
+
+    func more() async {
+        guard let request, hasMore, !searching else { return }
+        let cursor = nextCursor
+        searching = true
+        failed = false
+        do {
+            let page = try await api.searchMessages(request.text, lineID: request.lineID, cursor: cursor)
+            guard request == self.request, cursor == nextCursor else { return }
+            show(page, after: found)
+        } catch {
+            guard request == self.request, cursor == nextCursor else { return }
+            failed = true
+            searching = false
+        }
+    }
+
+    private func show(_ page: ModemDeckFoundMessagesResponse, after previous: [ModemDeckFoundMessage]) {
+        found = previous + page.messages
+        nextCursor = page.meta.hasMore ? page.meta.nextCursor : ""
+        searching = false
+    }
+}
+
 @MainActor
 final class ModemDeckConversationStore: ObservableObject {
     @Published private(set) var messages: [ModemDeckMessage] = []
@@ -2321,15 +2395,18 @@ final class ModemDeckConversationStore: ObservableObject {
     @Published var errorMessage = ""
 
     let thread: ModemDeckMessageThread
+    /// The message somebody looked for and opened the conversation at.
+    let openedAt: Int64?
     private let api: ModemDeckAPIClient
     private let messagesStore: ModemDeckMessagesStore
     private var reloadRequested = false
     private var nextCursor = ""
     private var revision = 0
 
-    init(api: ModemDeckAPIClient, thread: ModemDeckMessageThread, messagesStore: ModemDeckMessagesStore) {
+    init(api: ModemDeckAPIClient, thread: ModemDeckMessageThread, messagesStore: ModemDeckMessagesStore, openedAt: Int64? = nil) {
         self.api = api
         self.thread = thread
+        self.openedAt = openedAt
         self.messagesStore = messagesStore
         messages = api.cachedMessages(lineID: thread.lineId, peer: thread.peer)
         outbox = messagesStore.pendingSends.messages(lineID: thread.lineId, peer: thread.peer)
@@ -2358,7 +2435,7 @@ final class ModemDeckConversationStore: ObservableObject {
                 let cursor = try await modemDeckFollowPages(
                     emptyCursorEnds: true,
                     wantsMore: {
-                        let oldestDisplayed = authoritativeLoadCompleted ? messages.first?.id : nil
+                        let oldestDisplayed = authoritativeLoadCompleted ? messages.first?.id : openedAt
                         let window: [Int64] = anchors ??
                             [thread.firstUnreadMessageId, oldestDisplayed].compactMap { $0 }.filter { $0 > 0 }
                         anchors = window
@@ -2368,7 +2445,8 @@ final class ModemDeckConversationStore: ObservableObject {
                     let response = try await api.messagePage(
                         lineID: thread.lineId,
                         peer: thread.peer,
-                        cursor: cursor
+                        cursor: cursor,
+                        through: authoritativeLoadCompleted ? nil : openedAt
                     )
                     loaded = cursor.isEmpty ? response.messages : merge(response.messages, with: loaded)
                     return response.meta
@@ -2377,9 +2455,16 @@ final class ModemDeckConversationStore: ObservableObject {
                     reloadRequested = true
                     continue
                 }
-                messages = merge([], with: loaded)
-                nextCursor = cursor
-                hasMore = !cursor.isEmpty
+                let window = merge([], with: loaded)
+                if authoritativeLoadCompleted, hasMore, let top = window.firstIndex(where: { $0.id == messages.first?.id }) {
+                    // Pages begin elsewhere now. What is older than the top of the page still comes when it is asked for:
+                    // put there now, it would push down what somebody reads.
+                    messages = Array(window[top...])
+                } else {
+                    messages = window
+                    nextCursor = cursor
+                    hasMore = !cursor.isEmpty
+                }
                 authoritativeLoadCompleted = true
                 api.cacheMessages(messages, lineID: thread.lineId, peer: thread.peer)
                 errorMessage = ""
@@ -2440,12 +2525,9 @@ final class ModemDeckConversationStore: ObservableObject {
         var byID: [Int64: ModemDeckMessage] = [:]
         for message in olderOrExisting { byID[message.id] = message }
         for message in newerOrUpdated { byID[message.id] = message }
-        return byID.values.sorted { left, right in
-            let leftDate = ModemDeckDateText.date(left.timestamp) ?? .distantPast
-            let rightDate = ModemDeckDateText.date(right.timestamp) ?? .distantPast
-            if leftDate == rightDate { return left.id < right.id }
-            return leftDate < rightDate
-        }
+        // Each time is read once: a conversation opened far back holds thousands of messages.
+        let dated: [(message: ModemDeckMessage, date: Date)] = byID.values.map { ($0, ModemDeckDateText.date($0.timestamp) ?? .distantPast) }
+        return dated.sorted { $0.date == $1.date ? $0.message.id < $1.message.id : $0.date < $1.date }.map(\.message)
     }
 
     func send(_ content: String, attempt: String) async -> Bool {

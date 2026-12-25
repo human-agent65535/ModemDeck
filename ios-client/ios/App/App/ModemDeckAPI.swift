@@ -59,7 +59,7 @@ enum ModemDeckAPIError: LocalizedError {
             return text("这个配对码已失效，请在 Web 设置中重新生成。", "This pairing code no longer works. Create a new one in Web settings.")
         case "microphone_permission_denied":
             return text("拨打电话前需要允许麦克风访问。", "Microphone access is required before placing a call.")
-        case "not_found", "contact_not_found", "message_thread_not_found", "call_not_found",
+        case "not_found", "contact_not_found", "message_thread_not_found", "message_not_found", "call_not_found",
              "recording_not_found", "user_not_found", "line_not_found":
             return text("该项目已不存在。", "This item no longer exists.")
         case "revision_conflict", "conflict":
@@ -674,6 +674,27 @@ struct ModemDeckMessage: Codable, Identifiable, Hashable {
     var delivery: ModemDeckDelivery? { deliveryStatus.flatMap(ModemDeckDelivery.init) }
 }
 
+/// A message with a searched text in it, and the conversation it stands in.
+struct ModemDeckFoundMessage: Decodable, Identifiable, Equatable {
+    /// The first place where the text stands, cut by the server to fit a row.
+    struct Match: Decodable, Equatable {
+        let before: String
+        let text: String
+        let after: String
+    }
+
+    let id: Int64
+    let lineId: String
+    let peer: String
+    let content: String
+    let timestamp: String
+    let code: String?
+    let threadKey: String
+    let contactId: String?
+    let contactName: String?
+    let match: Match
+}
+
 struct ModemDeckUnreadSummary: Codable, Equatable {
     let badgeCount: Int
     let unreadMessageCount: Int
@@ -1149,6 +1170,11 @@ struct ModemDeckMessagesResponse: Decodable {
     let meta: ModemDeckPageMeta
 }
 
+struct ModemDeckFoundMessagesResponse: Decodable {
+    let messages: [ModemDeckFoundMessage]
+    let meta: ModemDeckPageMeta
+}
+
 private struct ModemDeckCallsResponse: Decodable {
     let calls: [ModemDeckCallRecord]
     let meta: ModemDeckPageMeta
@@ -1378,7 +1404,9 @@ final class ModemDeckAPIClient: Sendable {
         offlineCache.write(threads, key: "message-threads")
     }
 
-    func messagePage(lineID: String, peer: String, cursor: String = "") async throws -> ModemDeckMessagesResponse {
+    /// The newest messages of a conversation, or those before a cursor. The first page can go back to one message at
+    /// once, and a page beyond it.
+    func messagePage(lineID: String, peer: String, cursor: String = "", through messageID: Int64? = nil) async throws -> ModemDeckMessagesResponse {
         var queryItems = [
             URLQueryItem(name: "line_id", value: lineID),
             URLQueryItem(name: "peer", value: peer),
@@ -1386,6 +1414,8 @@ final class ModemDeckAPIClient: Sendable {
         ]
         if !cursor.isEmpty {
             queryItems.append(URLQueryItem(name: "cursor", value: cursor))
+        } else if let messageID {
+            queryItems.append(URLQueryItem(name: "through", value: String(messageID)))
         }
         return try await decode(
             ModemDeckMessagesResponse.self,
@@ -1394,6 +1424,15 @@ final class ModemDeckAPIClient: Sendable {
                 queryItems: queryItems
             )
         )
+    }
+
+    /// Messages with a text in them, the newest first, on one line or on all.
+    func searchMessages(_ text: String, lineID: String, cursor: String = "") async throws -> ModemDeckFoundMessagesResponse {
+        try await decode(ModemDeckFoundMessagesResponse.self, path: path("/api/v1/messages/search", queryItems: [
+            URLQueryItem(name: "q", value: text),
+            lineID.isEmpty ? nil : URLQueryItem(name: "line_id", value: lineID),
+            cursor.isEmpty ? nil : URLQueryItem(name: "cursor", value: cursor)
+        ].compactMap { $0 }))
     }
 
     func messages(lineID: String, peer: String) async throws -> [ModemDeckMessage] {

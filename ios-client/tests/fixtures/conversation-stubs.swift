@@ -21,7 +21,12 @@ enum ModemDeckDateText {
  var response = ModemDeckMessagesResponse(messages: [], meta: Meta(hasMore: false, nextCursor: ""))
  func cachedMessages(lineID: String, peer: String) -> [ModemDeckMessage] { cache }
  var older: ModemDeckMessagesResponse?
- func messagePage(lineID: String, peer: String, cursor: String = "") async throws -> ModemDeckMessagesResponse { cursor.isEmpty ? response : (older ?? response) }
+ /// The message each first page was to go back to, if any.
+ var askedThrough: [Int64?] = [], askedCursors: [String] = []
+ func messagePage(lineID: String, peer: String, cursor: String = "", through messageID: Int64? = nil) async throws -> ModemDeckMessagesResponse {
+  if cursor.isEmpty { askedThrough.append(messageID) } else { askedCursors.append(cursor) }
+  return cursor.isEmpty ? response : (older ?? response)
+ }
  func cacheMessages(_ messages: [ModemDeckMessage], lineID: String, peer: String) { cache = messages }
  func markThreadRead(lineID: String, peer: String, throughMessageID: Int64) async throws -> Summary { Summary() }
  var sendFails = false
@@ -124,6 +129,34 @@ enum ModemDeckDateText {
   draft.write("")
   precondition(draft.text.isEmpty && field.isEmpty, "what was sent must leave the field")
   _ = shown
+
+  // What is new comes below what is on screen. Older messages above it would push down what somebody reads there.
+  let long = ModemDeckConversationStore(api: api, thread: thread, messagesStore: messagesStore)
+  api.response = .init(messages: [message(3), message(4)], meta: .init(hasMore: true, nextCursor: "before 3"))
+  await long.load()
+  api.response = .init(messages: [message(4), message(5)], meta: .init(hasMore: true, nextCursor: "before 4"))
+  api.older = .init(messages: [message(2), message(3)], meta: .init(hasMore: true, nextCursor: "before 2"))
+  await long.load()
+  precondition(long.messages.map(\.id) == [3, 4, 5], "\(long.messages.map(\.id))")
+  api.older = .init(messages: [message(1), message(2)], meta: .init(hasMore: false, nextCursor: ""))
+  _ = await long.loadOlder()
+  precondition(api.askedCursors.last == "before 3" && long.messages.map(\.id) == [1, 2, 3, 4, 5] && !long.hasMore)
+
+  // Opened at a message from a search, the conversation comes with everything since. After that it is like any other.
+  api.askedThrough = []
+  api.response = .init(messages: [message(5), message(6), message(7), message(8)], meta: .init(hasMore: true, nextCursor: "older"))
+  let found = ModemDeckConversationStore(api: api, thread: thread, messagesStore: messagesStore, openedAt: 6)
+  await found.load()
+  precondition(found.messages.map(\.id) == [5, 6, 7, 8] && found.hasMore)
+  api.response = .init(messages: [message(8), message(9)], meta: .init(hasMore: true, nextCursor: "older"))
+  api.older = .init(messages: [message(5), message(6), message(7)], meta: .init(hasMore: true, nextCursor: "oldest"))
+  await found.load()
+  precondition(found.messages.map(\.id) == [5, 6, 7, 8, 9], "a new message must not take away what is on screen")
+  precondition(api.askedThrough == [6, nil], "\(api.askedThrough)")
+  // A server that does not know how to go back to a message answers with its newest page.
+  let paged = ModemDeckConversationStore(api: api, thread: thread, messagesStore: messagesStore, openedAt: 6)
+  await paged.load()
+  precondition(paged.messages.contains { $0.id == 6 })
   print("authoritative cache reconciliation and drafts passed")
  }
 }

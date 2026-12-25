@@ -686,3 +686,8 @@ test('a message comes with its code and its web addresses, each in its place', {
     declaration(session, 'struct ModemDeckConversationEntry:')
   ])
 })
+
+test('a text is looked for in every message, once it is typed, and what was found waits for whoever comes back', { skip: process.platform !== 'darwin' }, async () => {
+  const session = await readFile(new URL('../ios/App/App/ModemDeckSession.swift', import.meta.url), 'utf8')
+  await verify('message-search-stubs.swift', ['@MainActor\n' + declaration(session, 'final class ModemDeckMessageSearch:')])
+})

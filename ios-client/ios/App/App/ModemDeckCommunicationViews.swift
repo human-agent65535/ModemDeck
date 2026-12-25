@@ -1733,6 +1733,7 @@ struct ModemDeckNewMessageView: View {
 struct ModemDeckMessagesView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @StateObject private var store: ModemDeckMessagesStore
+    @StateObject private var search: ModemDeckMessageSearch
     @Environment(\.modemDeckUsesSplitWorkspace) private var usesSplitWorkspace
     @Environment(\.modemDeckNavigation) private var navigation
     @Environment(\.modemDeckSelection) private var selectedRoute
@@ -1750,14 +1751,14 @@ struct ModemDeckMessagesView: View {
     init(controller: ModemDeckSessionController) {
         self.controller = controller
         _store = StateObject(wrappedValue: controller.messagesStore)
+        _search = StateObject(wrappedValue: ModemDeckMessageSearch(api: controller.api))
     }
 
     private var filteredThreads: [ModemDeckMessageThread] {
-        let search = ModemDeckPeopleSearch(query)
+        let people = ModemDeckPeopleSearch(query)
         return store.conversations.filter { thread in
             let unread = thread.unreadCount > 0 || thread.markedUnread
-            let matchesQuery = search.isEmpty || search.finds(name: displayName(for: thread), number: thread.peer) ||
-                (thread.lastContent?.localizedCaseInsensitiveContains(query.trimmingCharacters(in: .whitespacesAndNewlines)) == true)
+            let matchesQuery = people.isEmpty || people.finds(name: displayName(for: thread), number: thread.peer)
             let matchesStatus = statusFilter == "all" ||
                 (statusFilter == "unread" && unread) ||
                 (statusFilter == "read" && !unread)
@@ -1767,8 +1768,20 @@ struct ModemDeckMessagesView: View {
         }
     }
 
+    /// What to look for in the messages themselves. Unread and favorite are what a conversation is, not a message.
+    private var messageRequest: ModemDeckMessageSearch.Request? {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || statusFilter != "all" || favoriteOnly ? nil : .init(text: text, lineID: lineFilter)
+    }
+
+    /// Without those of a conversation that was deleted since.
+    private var foundMessages: [ModemDeckFoundMessage] {
+        let threads = Set(store.threads.map(\.key))
+        return search.found.filter { threads.contains($0.threadKey) }
+    }
+
     private var selectedThread: ModemDeckMessageThread? {
-        store.threads.first { .message($0.id) == selectedRoute }
+        store.threads.first { $0.isShown(by: selectedRoute) }
     }
 
     private var selectedThreads: [ModemDeckMessageThread] {
@@ -1813,6 +1826,7 @@ struct ModemDeckMessagesView: View {
             guard selecting else { return }
             selectedIDs.formIntersection(Set(visibleIDs))
         }
+        .task(id: messageRequest) { await search.find(messageRequest) }
         .alert(
             controller.text("删除所选对话？", "Delete Selected Conversations?"),
             isPresented: $confirmBatchDelete
@@ -1882,6 +1896,7 @@ struct ModemDeckMessagesView: View {
                 thread: thread,
                 controller: controller,
                 contact: contact(for: thread),
+                openedAt: selectedRoute?.messageID,
                 showsBackButton: false,
                 onChanged: reloadThreads,
                 onDeleted: handleDeletedThread
@@ -1942,7 +1957,7 @@ struct ModemDeckMessagesView: View {
             ) {
                 Task { await store.load() }
             }
-        } else if filteredThreads.isEmpty {
+        } else if filteredThreads.isEmpty, messageRequest == nil || store.conversations.isEmpty {
             ScrollView {
                 ModemDeckStateView(
                     icon: query.isEmpty ? "message" : "magnifyingglass",
@@ -1957,26 +1972,114 @@ struct ModemDeckMessagesView: View {
             .refreshable { await store.load() }
         } else {
             List {
-                ForEach(filteredThreads) { thread in
-                    threadListRow(thread)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.mdBackground)
+                Group {
+                    if messageRequest != nil, !filteredThreads.isEmpty { groupTitle(controller.text("对话", "Conversations")) }
+                    ForEach(filteredThreads) { threadListRow($0) }
+                    if messageRequest != nil { messageGroup }
                 }
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.mdBackground)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 0)
             .background(Color.mdBackground)
-            .refreshable { await store.load() }
+            .scrollDismissesKeyboard(.immediately)
+            .refreshable {
+                async let conversations: () = store.load()
+                async let messages: () = search.again()
+                _ = await (conversations, messages)
+            }
         }
+    }
+
+    private func groupTitle(_ title: String, busy: Bool = false) -> some View {
+        HStack(spacing: ModemDeckSpacing.xs) {
+            Text(title).font(.footnote.weight(.semibold)).foregroundColor(.mdMuted).accessibilityAddTraits(.isHeader)
+            if busy { ProgressView().controlSize(.mini) }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
+        .padding(.top, ModemDeckSpacing.sm)
+        .padding(.bottom, ModemDeckSpacing.xxs)
+    }
+
+    /// The messages with the searched text in them, below the conversations with the people it finds.
+    @ViewBuilder private var messageGroup: some View {
+        let found = foundMessages
+        if !found.isEmpty {
+            groupTitle(controller.text("短信", "Messages"), busy: search.searching && !search.hasMore)
+            ForEach(found) { foundRow($0) }
+            if search.failed {
+                searchFailed { await search.more() }
+            } else if search.hasMore {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.listRowMinHeight)
+                    .onAppear { Task { await search.more() } }
+                    .id(search.found.count)
+            }
+        } else if search.failed {
+            groupTitle(controller.text("短信", "Messages"))
+            searchFailed { await search.again() }
+        } else if search.searching {
+            groupTitle(controller.text("短信", "Messages"))
+            ProgressView(controller.text("正在查找短信…", "Searching messages…"))
+                .font(.footnote)
+                .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.listRowMinHeight)
+        } else if filteredThreads.isEmpty {
+            ModemDeckStateView(
+                icon: "magnifyingglass", title: controller.text("没有匹配结果", "No Matches"),
+                detail: controller.text("名字、号码和短信里都没有这几个字。", "No name, number or message has this in it.")
+            )
+        } else {
+            groupTitle(controller.text("短信", "Messages"))
+            Text(controller.text("短信里没有这几个字", "No message has this in it"))
+                .font(.footnote).foregroundColor(.mdMuted)
+                .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.controlHitSize, alignment: .leading)
+                .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
+        }
+    }
+
+    private func searchFailed(retry: @escaping () async -> Void) -> some View {
+        HStack(spacing: ModemDeckSpacing.sm) {
+            Label(controller.text("没能查找短信", "Couldn’t search the messages"), systemImage: "wifi.exclamationmark")
+                .font(.footnote).foregroundColor(.mdMuted)
+            Spacer(minLength: 0)
+            Button(controller.text("重试", "Try Again")) { Task { await retry() } }
+                .buttonStyle(.bordered).tint(.mdAccent)
+        }
+        .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
+        .frame(minHeight: ModemDeckLayout.listRowMinHeight)
+    }
+
+    private func foundRow(_ found: ModemDeckFoundMessage) -> some View {
+        VStack(spacing: 0) {
+            Button {
+                // Beside the list the keyboard would stay, over what was looked for.
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                navigation?.open(found.route)
+            } label: {
+                ModemDeckFoundMessageRow(
+                    found: found, contact: store.contacts.modemDeckContact(id: found.contactId, number: found.peer), controller: controller
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(selecting)
+            .accessibilityIdentifier("found-\(found.id)")
+            .accessibilityAddTraits(selectedRoute == found.route ? .isSelected : [])
+            ModemDeckListDivider()
+        }
+        .background(selectedRoute == found.route ? Color.mdSelected : Color.mdBackground)
     }
 
     private func threadListRow(_ thread: ModemDeckMessageThread) -> some View {
         let unread = thread.unreadCount > 0 || thread.markedUnread
         return ModemDeckListRow(
             controller: controller, selecting: selecting,
-            selected: selecting ? selectedIDs.contains(thread.id) : selectedRoute == thread.route,
+            // Beside the messages that were found, the one that was chosen is marked.
+            selected: selecting ? selectedIDs.contains(thread.id)
+                : messageRequest == nil ? thread.isShown(by: selectedRoute) : selectedRoute == thread.route,
             enabled: !batchBusy, listed: thread.listed, unread: unread, favorite: thread.favorite,
             accessibilityID: "message-\(thread.id)",
             deleteMessage: controller.text("该对话中的全部短信将被永久删除。", "All messages in this conversation will be permanently deleted."),
@@ -2109,6 +2212,51 @@ struct ModemDeckMessagesView: View {
     private func handleDeletedThread(_ id: String) {
         selectedIDs.remove(id)
         reloadThreads()
+    }
+}
+
+/// One message that was found, with the searched text marked in it.
+private struct ModemDeckFoundMessageRow: View {
+    let found: ModemDeckFoundMessage
+    let contact: ModemDeckContact?
+    @ObservedObject var controller: ModemDeckSessionController
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var name: String { contact?.displayName ?? found.contactName ?? found.peer }
+
+    private var excerpt: AttributedString {
+        var text = AttributedString(found.match.text)
+        text.foregroundColor = .mdAccentStrong
+        text.backgroundColor = .mdAccentSoft
+        text.inlinePresentationIntent = .stronglyEmphasized
+        return AttributedString(found.match.before) + text + AttributedString(found.match.after)
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: ModemDeckLayout.listAvatarTextSpacing) {
+            ModemDeckCommunicationAvatar(
+                channel: .message, name: name, address: found.peer, avatarSource: contact?.avatar,
+                contactBound: contact != nil || found.contactId != nil, size: ModemDeckLayout.listAvatarSize
+            )
+            ModemDeckRowText(
+                time: Text(controller.compactDateText(found.timestamp)).monospacedDigit(),
+                line: controller.bootstrap?.listedLine(id: found.lineId), detailLines: 2
+            ) {
+                Text(name).font(.subheadline).foregroundColor(.mdText)
+            } detail: {
+                Text(excerpt).font(.footnote).foregroundColor(.mdMuted)
+            }
+        }
+        .padding(.horizontal, ModemDeckLayout.listHorizontalPadding)
+        .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? ModemDeckSpacing.sm : ModemDeckSpacing.xs)
+        .frame(maxWidth: .infinity, minHeight: ModemDeckLayout.listRowMinHeight, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .modemDeckCopyMenu([
+            ModemDeckCopyItem(label: found.code.map(controller.copyCodeText) ?? "", value: found.code ?? ""),
+            ModemDeckCopyItem(label: controller.text("复制短信", "Copy Message"), value: found.content),
+            ModemDeckCopyItem(label: controller.text("复制号码", "Copy Number"), value: found.peer)
+        ])
     }
 }
 
@@ -2285,6 +2433,8 @@ struct ModemDeckConversationView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @ObservedObject private var callController: ModemDeckCallController
     let contact: ModemDeckContact?
+    /// The message that somebody looked for: the page opens there and marks it for a moment.
+    let openedAt: Int64?
     let showsBackButton: Bool
     let continuesTyping: Bool
     let onChanged: () -> Void
@@ -2308,6 +2458,7 @@ struct ModemDeckConversationView: View {
     @State private var readAcknowledgementBusy = false
     @FocusState private var composerFocused: Bool
     @State private var hasNewMessagesBelow = false
+    @State private var marked: ModemDeckConversationEntry.ID?
     @State private var acknowledgedThroughID: Int64 = 0
     @State private var unreadDividerMessageID: Int64?
 
@@ -2315,6 +2466,7 @@ struct ModemDeckConversationView: View {
         thread: ModemDeckMessageThread,
         controller: ModemDeckSessionController,
         contact: ModemDeckContact? = nil,
+        openedAt: Int64? = nil,
         showsBackButton: Bool = true,
         continuesTyping: Bool = false,
         onChanged: @escaping () -> Void = {},
@@ -2324,13 +2476,16 @@ struct ModemDeckConversationView: View {
         self.controller = controller
         _callController = ObservedObject(wrappedValue: controller.callController)
         self.contact = contact
+        self.openedAt = openedAt
         self.showsBackButton = showsBackButton
         self.continuesTyping = continuesTyping
         self.onChanged = onChanged
         self.onDeleted = onDeleted
         _draft = StateObject(wrappedValue: controller.messagesStore.draft(for: thread.id))
         _store = StateObject(
-            wrappedValue: ModemDeckConversationStore(api: controller.api, thread: thread, messagesStore: controller.messagesStore)
+            wrappedValue: ModemDeckConversationStore(
+                api: controller.api, thread: thread, messagesStore: controller.messagesStore, openedAt: openedAt
+            )
         )
         _favorite = State(initialValue: thread.favorite)
         _unread = State(initialValue: thread.unreadCount > 0 || thread.markedUnread)
@@ -2349,7 +2504,8 @@ struct ModemDeckConversationView: View {
 
     private var canPresentMessages: Bool {
         if initialLoadFinished || store.authoritativeLoadCompleted { return true }
-        guard !store.messages.isEmpty else { return false }
+        // What is cached begins elsewhere, so the page would move once the answer is there.
+        guard !store.messages.isEmpty, openedAt == nil else { return false }
         if let unreadID = unreadDividerMessageID {
             return store.messages.contains { $0.id == unreadID }
         }
@@ -2500,6 +2656,12 @@ struct ModemDeckConversationView: View {
                             }
                             bubble(entry, joinsPrevious: joined, joinsNext: joinsPrevious(at: index + 1, in: entries, lastListedOutgoing),
                                    showsDelivery: entry.id == lastListedOutgoing)
+                                .background {
+                                    if entry.id == marked {
+                                        RoundedRectangle.modemDeck(ModemDeckRadius.medium).fill(Color.mdAccentSoft)
+                                            .padding(.horizontal, -ModemDeckSpacing.xs).padding(.vertical, -ModemDeckSpacing.xxs)
+                                    }
+                                }
                         }
                         // Grouped bubbles sit close; a new speaker or day opens a gap.
                         .padding(.top, index == 0 ? 0 : (joined ? 2 : ModemDeckMessageBubble.gap))
@@ -2513,7 +2675,7 @@ struct ModemDeckConversationView: View {
                 .frame(maxWidth: ModemDeckLayout.readableContentWidth)
                 .frame(maxWidth: .infinity)
             }
-            .defaultScrollAnchor(initialUnread == nil ? .bottom : .top, for: .initialOffset)
+            .defaultScrollAnchor(openedAt == nil && initialUnread == nil ? .bottom : .top, for: .initialOffset)
             .scrollPosition($position)
             // A lazy stack lays out its end, and tells it to appear, a page before it comes into view (iOS 27.3).
             .onScrollGeometryChange(for: Bool.self) { page in
@@ -2650,18 +2812,29 @@ struct ModemDeckConversationView: View {
         guard !initialPositionStarted, !store.messages.isEmpty else { return }
         initialPositionStarted = true
         let unread = initialUnread
+        let found = store.messages.contains { $0.id == openedAt } ? openedAt.map(ModemDeckConversationEntry.ID.listed) : nil
         Task { @MainActor in
             await Task.yield()
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                if let unread { position.scrollTo(id: unread, anchor: .top) } else { position.scrollTo(edge: .bottom) }
+                if let found {
+                    position.scrollTo(id: found, anchor: .center)
+                } else if let unread {
+                    position.scrollTo(id: unread, anchor: .top)
+                } else {
+                    position.scrollTo(edge: .bottom)
+                }
             }
             await Task.yield()
             withTransaction(transaction) {
+                marked = found
                 initialViewportReady = true
             }
             acknowledgeInitialSnapshotIfNeeded()
+            guard found != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            modemDeckAnimated(.easeOut(duration: 0.4)) { marked = nil }
         }
     }
 
@@ -2673,7 +2846,12 @@ struct ModemDeckConversationView: View {
         let snapshotID = readThroughMessageID
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 180_000_000)
-            acknowledgeReadIfNeeded(through: snapshotID, force: true)
+            // Opened at an older message, the page has not shown the new ones yet.
+            if openedAt == nil || bottomVisible {
+                acknowledgeReadIfNeeded(through: snapshotID, force: true)
+            } else {
+                hasNewMessagesBelow = true
+            }
         }
     }
 

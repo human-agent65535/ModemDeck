@@ -1700,6 +1700,85 @@ final class CommunicationUXTests: XCTestCase {
         XCTAssertEqual(seen, 2)
     }
 
+    /// What is typed is looked for in every message, not only in the last one of each conversation. A result opens its
+    /// conversation at that message, without counting the new ones further down as read, and is still there afterwards.
+    func testSearchFindsWhatWasSaidLongAgo() async throws {
+        let app = try await launch(configuration: ["longConversation": 300])
+        defer { XCUIDevice.shared.orientation = .portrait }
+        if UIDevice.current.userInterfaceIdiom == .pad { await rotate(app, to: .landscapeLeft) }
+        section(app, "messages").tap()
+        let field = app.searchFields.firstMatch, found = app.buttons["found-1022"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("停水")
+        XCTAssertTrue(found.waitForExistence(timeout: 8))
+        XCTAssertTrue(found.label.contains("点停水，请提前储水"), found.label)
+        XCTAssertFalse(app.staticTexts["对话"].exists, "Nobody is called that")
+        capture("search-found", app: app)
+
+        found.tap()
+        let message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "停水，请提前储水")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 8) && message.isHittable)
+        XCTAssertEqual(message.frame.midY, app.frame.midY, accuracy: app.frame.height / 5, "The conversation opens at the message")
+        capture("search-opened", app: app)
+        func reads() async throws -> Int {
+            let operations = (try await fixture("/__uat/state"))["operations"] as? [[String: Any]] ?? []
+            return operations.filter { $0["pathname"] as? String == "/api/v1/messages/read" }.count
+        }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        var seen = try await reads()
+        XCTAssertEqual(seen, 0, "Nobody has seen the new messages yet")
+        let place = message.frame
+        _ = try await fixture("/__uat/receive", body: ["thread_key": "uat-line-a:+12025550150", "content": "刚到的 UAT 短信"])
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        XCTAssertEqual(message.frame.minY, place.minY, accuracy: 1, "Reading goes on where it was")
+
+        app.buttons["新短信"].tap()
+        XCTAssertTrue(app.staticTexts["刚到的 UAT 短信"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["新短信"].waitForNonExistence(timeout: 5))
+        seen = try await reads()
+        XCTAssertEqual(seen, 1)
+        if !sideBySide(app) { backButton(app).tap() }
+        XCTAssertTrue(found.waitForExistence(timeout: 5) && found.isHittable)
+        XCTAssertEqual(field.value as? String, "停水")
+
+        // Unread is what a conversation is, not a message.
+        app.buttons["未读"].firstMatch.tap()
+        XCTAssertTrue(found.waitForNonExistence(timeout: 3))
+        app.buttons["全部"].firstMatch.tap()
+        XCTAssertTrue(found.waitForExistence(timeout: 5))
+    }
+
+    /// People come first, then what was written. No answer is not the same as nothing found.
+    func testSearchShowsPeopleAndMessagesApart() async throws {
+        let app = try await launch()
+        section(app, "messages").tap()
+        let field = app.searchFields.firstMatch, conversation = app.buttons["message-\(threadID)"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("shili")
+        XCTAssertTrue(app.staticTexts["短信里没有这几个字"].waitForExistence(timeout: 8))
+        XCTAssertTrue(conversation.exists, "Found by the pinyin of the name")
+        XCTAssertTrue(app.staticTexts["对话"].exists)
+        capture("search-people", app: app)
+
+        _ = try await fixture("/__uat/connectivity", body: ["online": false])
+        field.typeText("x")
+        XCTAssertTrue(app.staticTexts["没能查找短信"].waitForExistence(timeout: 8))
+        capture("search-failed", app: app)
+        _ = try await fixture("/__uat/connectivity", body: ["online": true])
+        app.collectionViews.buttons["重试"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["没有匹配结果"].waitForExistence(timeout: 8))
+        capture("search-nothing", app: app)
+
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "uat")
+        let last = app.buttons["found-31"]
+        XCTAssertTrue(last.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["message-uat-line-a:UAT-SERVICE"].exists)
+        XCTAssertLessThan(app.buttons["message-uat-line-a:UAT-SERVICE"].frame.minY, last.frame.minY)
+        capture("search-both", app: app)
+    }
+
     /// When a message came can be read without a swipe, with the hours that the system uses.
     func testConversationSaysWhenMessagesCame() async throws {
         for (region, times) in [("zh_CN", ["今天 09:05", "12:33"]), ("en_US", ["今天 上午9:05", "中午12:33"])] {
