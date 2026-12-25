@@ -1402,11 +1402,23 @@ func mergeLiveDeviceNetwork(
 }
 
 func (api *API) writeInternalError(response http.ResponseWriter, request *http.Request, operation string, err error) {
+	api.writeInternalCommandError(response, request, operation, err, "")
+}
+
+func (api *API) writeInternalCommandError(
+	response http.ResponseWriter,
+	request *http.Request,
+	operation string,
+	err error,
+	outcome messageOutcome,
+) {
 	if requestWasCanceled(request, err) {
 		return
 	}
 	api.logger.Error(operation, "method", request.Method, "path", request.URL.Path, "error", err)
-	writeError(response, http.StatusInternalServerError, "internal_error", "Request could not be completed", "")
+	writeJSON(response, http.StatusInternalServerError, errorResponse{
+		Code: "internal_error", Message: "Request could not be completed", Outcome: outcome,
+	})
 }
 
 func requestWasCanceled(request *http.Request, err error) bool {
