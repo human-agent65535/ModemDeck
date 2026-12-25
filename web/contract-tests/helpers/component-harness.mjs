@@ -80,10 +80,12 @@ export function createTestRenderer(layout = {}) {
       connect(child, parent.isConnected !== false)
     },
     remove(child) {
-      if (!child.parent) return
-      child.parent.children = child.parent.children.filter(item => item !== child)
+      const { parent } = child
+      if (!parent) return
+      parent.children = parent.children.filter(item => item !== child)
       child.parent = null
       connect(child, false)
+      for (let at = parent; at; at = at.parent) at.lost?.(child)
     },
     setText(target, text) { target.text = text },
     setElementText(target, text) { target.children = []; target.text = text },

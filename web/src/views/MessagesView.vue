@@ -605,11 +605,12 @@ watch(entries, () => {
   void reconcileRenderedMessages(followLatest)
 })
 
-/** Goes there as soon as the messages are drawn, which a skeleton can hold up for a moment after they came. */
+/** Goes there as soon as that is drawn, which a skeleton can hold up for a moment after it came. */
 function arrive(): void {
   if (destination === undefined || !messageStack.value) return
-  const row = destination && messageStack.value.querySelector(`[data-message="${destination}"]`)
-  if (row) {
+  if (destination) {
+    const row = messageStack.value.querySelector(`[data-message="${destination}"]`)
+    if (!row) return
     row.scrollIntoView({ block: 'center' })
     foundMessage.value = destination
     unmarkFound.schedule()
@@ -1078,11 +1079,8 @@ onMounted(() => {
   void waitForInitialLoad(
     embedded.value
       ? [() => loadBootstrap(), () => loadContactIndex(), () => loadThreads()]
-      : [
-          () => loadBootstrap(),
-          () => loadContactIndex(),
-          () => refreshMessageWorkspace(selectedKey.value)
-        ]
+      // The conversation itself is loaded by opening it.
+      : [() => loadBootstrap(), () => loadContactIndex(), () => refreshMessageWorkspace()]
   )
   void reconcileRenderedMessages(false)
   void nextTick(resizeComposer)

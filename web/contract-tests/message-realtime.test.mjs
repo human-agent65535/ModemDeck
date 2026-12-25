@@ -223,6 +223,9 @@ test('an SSE reconnect refreshes the thread list and the visible thread, the fir
       messageReads.push(query)
       return { items: [], meta }
     }
+    // The page has opened it.
+    await loadMessages(thread)
+    messageReads.length = 0
     initializeMessageRuntime({
       currentRoute: { value: { ...messageThreadRoute(thread.key), query: {} } }
     })

@@ -115,7 +115,7 @@ let devicesRefresh: Promise<Device[] | null> | undefined
 let callsRefreshRequest: Promise<CallRecord[] | null> | undefined
 let missedCallsReadRequest: Promise<void> | undefined
 let unreadSummaryRequests = 0
-const messageLoads = new Map<string, Promise<Message[] | null>>()
+const messageLoads = new Map<string, { through: string; operation: Promise<Message[] | null> }>()
 const messageRefreshes = new Map<string, Promise<Message[] | null>>()
 const arrivalTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const pendingIncomingThreadMessageIDs = new Map<string, string>()
@@ -1076,24 +1076,27 @@ function messageReadThroughInput(thread: MessageThread): MessageReadThroughInput
   }
 }
 
-/** Loads the latest messages of a conversation, or with `through` all of them back to that one. */
+/**
+ * Loads the latest messages of a conversation, or with `through` all of them back to that one. While
+ * it is being loaded already, only what was asked for last counts, whichever answer comes first.
+ */
 export async function loadMessages(
   thread: MessageThread,
   force = false,
-  through?: string
+  through = ''
 ): Promise<Message[] | null> {
   const target = messagesFor(thread.key)
   if (!force && target.status === 'ready') return target.data
   const pending = messageLoads.get(thread.key)
-  if (pending) return pending
+  if (pending?.through === through) return pending.operation
   const operation = loadFirstPage(
     target,
     messagePaginationFor(thread.key),
     () => gateway.listMessages({ ...messageQueryForThread(thread), through })
   ).finally(() => {
-    if (messageLoads.get(thread.key) === operation) messageLoads.delete(thread.key)
+    if (messageLoads.get(thread.key)?.operation === operation) messageLoads.delete(thread.key)
   })
-  messageLoads.set(thread.key, operation)
+  messageLoads.set(thread.key, { through, operation })
   return operation
 }
 
@@ -1112,10 +1115,15 @@ export function loadMoreMessages(thread: MessageThread): Promise<Message[] | nul
   )
 }
 
+/** The first time a conversation is left to whoever opens it, who knows which message is wanted. */
 export function refreshMessages(thread: MessageThread): Promise<Message[] | null> {
+  // What is only being loaded may lack what came since.
+  const loading = messageLoads.get(thread.key)
+  if (loading) return loading.operation.then(() => refreshMessages(thread))
   const pending = messageRefreshes.get(thread.key)
   if (pending) return pending
   const target = messagesFor(thread.key)
+  if (target.status !== 'ready') return Promise.resolve(null)
   const operation = refreshPages(
     target,
     messagePaginationFor(thread.key),

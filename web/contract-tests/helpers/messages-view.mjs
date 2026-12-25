@@ -48,6 +48,8 @@ const scrolled = {
     return findNodes(toRaw(this), node => hasClass(node, 'message-stack')).length ? this.contentHeight : this.clientHeight
   },
   set scrollHeight(height) { this.contentHeight = height },
+  // Without them there is nothing left to scroll.
+  lost(child) { if (hasClass(child, 'message-stack')) this.scrollTop = 0 },
   focus() { focused = toRaw(this) },
   // Somewhere above the last message.
   scrollIntoView() { inSight = toRaw(this); this.parent.parent.scrollTop = 300 },
@@ -206,8 +208,8 @@ export async function mountMessagesView(t, initialProps = {}) {
   )[0]
   const view = {
     state: null, props, router, events, sends, requests, network, threads, messages, meta,
-    async mount() {
-      await router.push(location)
+    async mount(to = location) {
+      await router.push(to)
       container = { children: [], props: {} }
       app = createTestRenderer(scrolled).createApp({ render: () => h(MessagesView, {
         ...props, onSent: key => events.push(['sent', key]), onClose: () => events.push(['close'])

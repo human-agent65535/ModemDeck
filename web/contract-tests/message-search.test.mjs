@@ -3,7 +3,9 @@ import test from 'node:test'
 import { ApiError } from '../src/api/types.ts'
 import { gateway } from '../src/api/client.ts'
 import { messageThreadRoute } from '../src/router/messageRoute.ts'
-import { bootstrapResource, resetWorkspaceState } from '../src/state/workspace.ts'
+import {
+  bootstrapResource, loadThreads, refreshMessageWorkspace, resetWorkspaceState
+} from '../src/state/workspace.ts'
 import { findNodes, textOf } from './helpers/component-harness.mjs'
 import { flushView, mountMessagesView } from './helpers/messages-view.mjs'
 
@@ -63,7 +65,9 @@ async function mountSearch(t) {
     opened.push({ peer, ...(cursor && { cursor }), ...(through && { through }) })
     const all = history[peer]
     const end = cursor ? Number(cursor) : all.length
-    const start = Math.max(0, (through ? all.findIndex(({ id }) => id === through) : end) - limit)
+    const place = through ? all.findIndex(({ id }) => id === through) : end
+    if (place < 0) throw new ApiError('Message is no longer in this conversation', 404, 'message_not_found')
+    const start = Math.max(0, place - limit)
     return { items: all.slice(start, end), meta: { limit, has_more: start > 0, next_cursor: start ? String(start) : '' } }
   }
   gateway.searchMessages = async ({ q, line_id, cursor = '0' }) => {
@@ -91,7 +95,33 @@ async function mountSearch(t) {
   page.unmount()
   await page.mount()
   opened.length = 0
-  return Object.assign(page, { asked, opened, reads, server, history })
+  return Object.assign(page, {
+    asked, opened, reads, server, history,
+    /** The messages of the open conversation, the first and the last. */
+    shown() {
+      const ids = findNodes(page.viewport, node => node.props?.['data-message']).map(node => node.props['data-message'])
+      return [ids[0], ids.at(-1), ids.length]
+    }
+  })
+}
+
+/** From now on no conversation is answered for before it is let go, and then in the order that is wanted. */
+function holdBack() {
+  const { listMessages } = gateway
+  const held = []
+  gateway.listMessages = query => new Promise((resolve, reject) => {
+    held.push({ query, answer: () => listMessages(query).then(resolve, reject) })
+  })
+  return {
+    held,
+    async letGo(latestFirst) {
+      while (held.length) {
+        const wanted = held.findIndex(({ query }) => Boolean(query.through) !== latestFirst)
+        held.splice(Math.max(0, wanted), 1)[0].answer()
+        await flushView()
+      }
+    }
+  }
 }
 const texts = page => page.matches().map(row => textOf(row))
 
@@ -252,6 +282,50 @@ test('a result opens its conversation at that message, marks it for a moment and
   await flushView()
   assert.deepEqual(page.reads, ['319'], 'whoever goes down to the last one has read them')
 })
+
+for (const [from, prepare] of [
+  // The search at the top has asked for the list, but nobody has opened the conversation.
+  ['another page', () => loadThreads()],
+  ['its address', () => {}],
+]) {
+  for (const latestFirst of [true, false]) {
+    test(`an old message is opened from ${from}, and nothing below it is read, with the ${latestFirst ? 'latest' : 'wanted'} messages first`, async t => {
+      const page = await mountSearch(t)
+      page.unmount()
+      resetWorkspaceState()
+      await prepare()
+      const server = holdBack()
+      await page.mount(messageThreadRoute('A', { at: '230' }))
+      // Something changes on the server meanwhile, as when what was open before is read.
+      void refreshMessageWorkspace('A')
+      await flushView()
+      const asked = server.held.map(({ query }) => query.through)
+      await server.letGo(latestFirst)
+      assert.deepEqual(page.reads, [])
+      assert.equal(page.inSight, 'The water is off on day 30')
+      assert.equal(page.viewport.scrollTop, 300)
+      assert.deepEqual(page.marked(), ['The water is off on day 30'])
+      assert.deepEqual(page.shown(), ['200', '319', 120])
+      assert.deepEqual(asked, ['230'], 'one request, and no other until that is answered')
+    })
+  }
+}
+
+for (const latestFirst of [true, false]) {
+  test(`a message is gone to although its conversation was just being opened, with the ${latestFirst ? 'latest' : 'wanted'} messages first`, async t => {
+    const page = await mountSearch(t)
+    await page.search('water')
+    await page.press('more')
+    const server = holdBack()
+    await page.router.push(messageThreadRoute('A'))
+    await page.click(page.matches().find(row => /on day 30/.test(textOf(row))))
+    await server.letGo(latestFirst)
+    assert.deepEqual(page.reads, [])
+    assert.equal(page.inSight, 'The water is off on day 30')
+    assert.equal(page.viewport.scrollTop, 300)
+    assert.deepEqual(page.shown(), ['200', '319', 120])
+  })
+}
 
 for (const latency of [50, 150, 600]) {
   test(`a result is gone to also when the conversation takes ${latency} ms to come`, async t => {
