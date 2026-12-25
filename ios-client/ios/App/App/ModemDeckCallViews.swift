@@ -1836,12 +1836,12 @@ private struct ModemDeckDetailAction: View {
         VStack(spacing: 4) {
             if busy {
                 ProgressView().tint(prominent ? .mdOnAccent : .mdAccent)
-                    .frame(height: 22)
+                    .frame(minHeight: 22)
             } else {
                 Image(systemName: icon)
                     .symbolVariant(.fill)
                     .font(.title3.weight(.semibold))
-                    .frame(height: 22)
+                    .frame(minHeight: 22)
             }
             Text(title)
                 .font(.caption.weight(.semibold))
@@ -1849,6 +1849,7 @@ private struct ModemDeckDetailAction: View {
                 .minimumScaleFactor(0.8)
         }
         .foregroundColor(prominent ? .mdOnAccent : .mdAccent)
+        .padding(.vertical, ModemDeckSpacing.xs)
         .frame(maxWidth: .infinity, minHeight: 58)
         .background(prominent ? Color.mdAccent : Color.mdSurface)
         .clipShape(RoundedRectangle.modemDeck(ModemDeckRadius.medium))
