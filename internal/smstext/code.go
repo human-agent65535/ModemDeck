@@ -15,7 +15,7 @@ import (
 // A number is the code only if the text itself ties it to a label, as in "code:
 // 1234", "the code for your order is 1234" or "1234 is your code".
 func Code(text string) string {
-	if match := siteBoundCode.FindStringSubmatch(text); match != nil {
+	if match := siteBoundCode.FindStringSubmatch(text); match != nil && strings.ContainsAny(match[1], "0123456789") {
 		return match[1]
 	}
 	m := readMessage(text)
@@ -34,7 +34,7 @@ func Code(text string) string {
 }
 
 // https://wicg.github.io/sms-one-time-codes/ defines this last line of a message.
-var siteBoundCode = regexp.MustCompile(`(?m)^@[^\s@]+ #([0-9A-Za-z]{4,12})(?:\s|$)`)
+var siteBoundCode = regexp.MustCompile(`(?:^|\n)@[^\s@]+\.[^\s@]+ #([0-9A-Za-z]{4,12})(?: %\S+)?\s*$`)
 
 // A label is what a message calls a number.
 type label struct {
