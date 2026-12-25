@@ -3,6 +3,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { gateway } from '../../src/api/client.ts'
 import { createFixtureGateway } from '../../src/api/fixture.ts'
 import { i18n } from '../../src/i18n/index.ts'
+import { resetDeviceConfigurationState } from '../../src/state/deviceConfiguration.ts'
 import { resetFeedback } from '../../src/state/feedback.ts'
 import { resetNetworkState } from '../../src/state/network.ts'
 import { resetRecordingState } from '../../src/state/recording.ts'
@@ -26,10 +27,17 @@ const components = {
 }
 const view = async name => loadComponent(new URL(`../../src/views/${name}.vue`, import.meta.url), { components })
 export const pages = { '/': await view('DashboardView'), '/recordings': await view('RecordingsView') }
+const HeaderControl = await loadComponent(new URL('../../src/components/IncomingCallModeControl.vue', import.meta.url), {
+  globals: { document: globalThis.document }
+})
 const original = { ...gateway }
 
 export async function mountPage(t, path, server, role = 'admin') {
-  const reset = () => { resetWorkspaceState(); resetNetworkState(); resetRecordingState(); resetFeedback() }
+  const reset = () => {
+    for (const forget of [
+      resetWorkspaceState, resetNetworkState, resetRecordingState, resetDeviceConfigurationState, resetFeedback
+    ]) forget()
+  }
   reset()
   Object.assign(gateway, createFixtureGateway(), server, {
     login: async () => ({
@@ -45,7 +53,8 @@ export async function mountPage(t, path, server, role = 'admin') {
   ].map(([name, path]) => ({ name, path, component: {} })) })
   await router.push(path)
   const container = createTestNode()
-  const app = createTestRenderer().createApp({ render: () => h(pages[path]) })
+  // Administrators have the control for incoming calls in the header of every page.
+  const app = createTestRenderer().createApp({ render: () => [role === 'admin' && h(HeaderControl), h(pages[path])] })
   app.use(router)
   app.use(i18n)
   app.mount(container)

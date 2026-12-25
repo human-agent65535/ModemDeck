@@ -6,6 +6,7 @@ import { ApiError } from '../src/api/types.ts'
 import { i18n } from '../src/i18n/index.ts'
 import { feedbackState } from '../src/state/feedback.ts'
 import { loadGlobalIncomingCallSettings, resetDeviceConfigurationState } from '../src/state/deviceConfiguration.ts'
+import { acceptRuntimeState, shutdownRuntimeEvents } from '../src/state/runtimeEvents.ts'
 import { settle } from './helpers/app-shell.mjs'
 import { findNodes, hasClass, loadComponent, mountComponent, textOf } from './helpers/component-harness.mjs'
 import { mountPage } from './helpers/pages.mjs'
@@ -55,6 +56,28 @@ test('a member sees that do not disturb is on, without a button that would be re
   assert.deepEqual(notice(page), [line])
   assert.ok(hasClass(page.byClass('quiet-notice')[0], 'is-only-sign'))
 })
+
+for (const [role, name] of [['admin', 'getGlobalCallSettings'], ['member', 'getDeviceConfiguration']]) {
+  test(`whether it is on is asked for once at a time, for ${role === 'admin' ? 'an administrator' : 'a member'}`, async t => {
+    const demo = await server(false)
+    let asked = 0
+    await mountPage(t, '/', { ...demo, [name]: (...args) => { asked += 1; return demo[name](...args) } }, role)
+    t.after(shutdownRuntimeEvents)
+    assert.equal(asked, 1, 'when the page opens')
+    const change = async revision => {
+      asked = 0
+      acceptRuntimeState({ epoch: 'server', revision, data_revision: revision, observed_at: '2026-12-25T00:00:00Z' })
+      await settle()
+      return asked
+    }
+    await change(1)
+    assert.equal(await change(2), 1, 'when something has changed on the server')
+    asked = 0
+    document.dispatch('visibilitychange')
+    await settle()
+    assert.equal(asked, 1, 'when somebody comes back to the page')
+  })
+}
 
 test('the button in the header stands out while do not disturb is on', async t => {
   const Control = await loadComponent(new URL('../src/components/IncomingCallModeControl.vue', import.meta.url), {
