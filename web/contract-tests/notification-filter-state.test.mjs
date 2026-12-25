@@ -61,21 +61,6 @@ test('dashboard leaves a selected communication detail before marking it unread'
   )
 })
 
-test('opening the unread SMS filter does not acknowledge a conversation', () => {
-  assert.match(
-    messages,
-    /async function acknowledgeSelectedThreadRead[\s\S]*?canAcknowledgeMessageThread\(\{[\s\S]*?messagesReady:[\s\S]*?documentVisible:[\s\S]*?windowFocused:[\s\S]*?atBottom:/
-  )
-  assert.match(
-    messages,
-    /async function openThread[\s\S]*?await acknowledgeSelectedThreadRead\(true\)/
-  )
-  assert.match(
-    messages,
-    /watch\(\[messageFilter, favoriteOnly\], \(\) => \{\s*retainedUnreadThreadKeys\.value\.clear\(\)\s*selection\.clear\(\)\s*\}\)/
-  )
-})
-
 test('unread missed calls have a visible and accessible unread mark', () => {
   assert.match(callRow, /<ListItemAvatarStatus[\s\S]*?:unread-label="unread \? t\('calls\.unreadMissed'\) : undefined"/)
   assert.match(

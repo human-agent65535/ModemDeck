@@ -73,6 +73,18 @@ test('an opened conversation shows its end before it counts as read', async t =>
   assert.deepEqual(reads[1], ['11', view.viewport.scrollHeight, 'text 11'])
 })
 
+test('looking for unread conversations reads none of them', async t => {
+  const view = await mountMessagesView(t)
+  const reads = []
+  gateway.markThreadRead = async input => { reads.push(input) }
+  await view.router.push('/messages')
+  receive(view, 1, '10')
+  await refreshThreads()
+  await view.press('Unread')
+  assert.deepEqual(Array.from(view.state.filteredThreads, thread => thread.key), ['B'])
+  assert.deepEqual(reads, [])
+})
+
 test('a conversation read under the unread filter stays listed until the filter changes', async t => {
   const view = await mountMessagesView(t)
   const listed = () => Array.from(view.state.filteredThreads, thread => thread.key)
