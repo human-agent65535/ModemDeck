@@ -17,7 +17,11 @@ import {
 // Whole pages over the demo server, with the parts that say what is loaded, missing or failed.
 const component = async (name, components) =>
   loadComponent(new URL(`../../src/components/${name}.vue`, import.meta.url), { components })
-const LoadingSkeletonBoundary = await component('skeletons/LoadingSkeletonBoundary')
+// Without the pauses that spare the eye: a slow machine would run into them.
+const LoadingSkeletonBoundary = {
+  props: { loading: Boolean },
+  setup: (props, { slots }) => () => props.loading ? slots.skeleton?.() : slots.default?.()
+}
 const components = {
   '../components/DoNotDisturbNotice.vue': await component('DoNotDisturbNotice'),
   '../components/LoadFailure.vue': await component('LoadFailure'),
