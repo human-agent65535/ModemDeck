@@ -45,7 +45,8 @@ type label struct {
 type labelKind int
 
 const (
-	// anotherNumber is an order number, a coupon, a hotline: never a code.
+	// anotherNumber is an order number, a coupon, a hotline, the day until which a
+	// code is valid: never a code.
 	anotherNumber labelKind = iota
 	// pickupCode gets a parcel or a meal. It may have parts, as in 8-2-1024.
 	pickupCode
@@ -69,7 +70,10 @@ var labelPattern = regexp.MustCompile(
 		`codigos? (?:postal(?:es)?|promocional(?:es)?|qr|iban|d[eo] (?:descuento|desconto|promocion|promocao|cupon|cupom|pedido|reserva|error|erro|barras?|referencia|cliente|seguimiento|rastreo|rastreio|rastreamento)|del \w+)`,
 		`clave (?:interbancaria|catastral|de (?:rastreo|producto))|ma (?:giao dich|gd|don(?: hang)?|khach hang)|so (?:tai khoan|tk|dien thoai|dt|hop dong)`,
 		`(?:[a-z]+-?)?number|no|nr|[a-z]*nummer|numero|reference|ref|id|ending(?: in)?|hotline|support|phone|telefon\w*|tel|call|service client|stk|sdt|tong dai|lien he|goi`,
-	) + `|(?:クーポン|プロモーション|割引|招待|紹介|キャンペーン|優待|エラー|qr|バー|商品|店舗|証券|銘柄|国)コード` +
+		`valid(?: only)? (?:until|till|thru|through|to|for)|expir(?:es?|a|y|ation)(?: date)?(?: on| at| in| le| el| em)?|gultig(?: nur)? bis(?: zum)?|val(?:able|ide) jusqu['’]au`,
+		`valid[oa] (?:hasta(?: el)?|ate(?: o)?)|(?:vence|caduca)(?: el| em)?|vencimiento|vencimento|caducidad|validade|het han|hieu luc (?:den|toi)|han (?:su )?dung|hsd`,
+	) + `|有效(?:期限?|期間|期间|时间|時間|日期|至|到)(?:仅|僅|截止|至|到)*|(?:截止|到期)(?:时间|時間|日期?)?[至到]?|(?:[过過]期|失效)(?:时间|時間|日期)|有効期[限間]|期限[至到]?` +
+		`|(?:クーポン|プロモーション|割引|招待|紹介|キャンペーン|優待|エラー|qr|バー|商品|店舗|証券|銘柄|国)コード` +
 		`|[号號]码?|番号|下4桁|[末后後][四4][位码碼]|邮编|客服|联系|咨询|电话|電話|热线|專線|致电|拨打)` +
 		`|(` + words(
 		`(?:pick-? ?up|collection|locker|delivery|parcel) (?:code|pin)|abhol-?(?:code|pin)|code (?:de )?(?:retrait|livraison)`,
