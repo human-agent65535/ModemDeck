@@ -1337,6 +1337,9 @@ struct ModemDeckDirectMessageView: View {
     @ObservedObject private var pendingSends: ModemDeckMessageOutbox
     /// What is typed here before the number has a conversation. It is kept like a conversation's own draft.
     @ObservedObject private var draft: ModemDeckMessageDraft
+    @Environment(\.modemDeckNavigation) private var navigation
+    @Environment(\.modemDeckInSplitDetail) private var inSplitDetail
+    @State private var usedLineID = ""
     @State private var sending = false
     @FocusState private var composerFocused: Bool
     @State private var thread: ModemDeckMessageThread?
@@ -1361,11 +1364,20 @@ struct ModemDeckDirectMessageView: View {
         _draft = ObservedObject(wrappedValue: controller.messagesStore.draft(for: "to:\(number)"))
     }
 
-    private var defaultLine: ModemDeckLine? {
-        guard let bootstrap = controller.bootstrap, bootstrap.capabilities.message else { return nil }
+    /// The lines that can send now.
+    private var lines: [ModemDeckLine] {
+        guard let bootstrap = controller.bootstrap, bootstrap.capabilities.message else { return [] }
         return bootstrap.lines.filter { $0.capabilities?.message == true }
-            .preferring(preferredLineID, bootstrap.lineSettings.defaultLineId)
     }
+
+    /// The line this page was opened for, or has sent from, also while that cannot send: the message would go out
+    /// from another SIM.
+    private var line: ModemDeckLine? {
+        controller.bootstrap?.catalogLine(id: preferredLineID ?? "") ?? controller.bootstrap?.catalogLine(id: usedLineID) ??
+            lines.preferring(controller.bootstrap?.lineSettings.defaultLineId)
+    }
+
+    private var lineReady: Bool { lines.contains { $0.id == line?.id } }
 
     var body: some View {
         ZStack {
@@ -1431,7 +1443,7 @@ struct ModemDeckDirectMessageView: View {
                 .padding(.vertical, ModemDeckSpacing.md)
             }
             .modemDeckPageNotices(controller)
-            if let line = defaultLine, !modemDeckOneWaySender(number) {
+            if let line, !modemDeckOneWaySender(number) {
                 HStack(spacing: 6) {
                     Text(controller.text("发送线路", "Sending from"))
                         .font(.caption)
@@ -1452,7 +1464,7 @@ struct ModemDeckDirectMessageView: View {
             } else {
                 ModemDeckMessageComposer(
                     controller: controller, draft: draft, focused: $composerFocused,
-                    sending: sending, hasLine: defaultLine != nil, send: send
+                    sending: sending, lineReady: lineReady, send: send
                 )
             }
         }
@@ -1470,7 +1482,7 @@ struct ModemDeckDirectMessageView: View {
     }
 
     private var existingThread: ModemDeckMessageThread? {
-        guard let line = defaultLine else { return nil }
+        guard let line else { return nil }
         return messagesStore.threads.modemDeckThread(lineID: line.id, number: number)
     }
 
@@ -1481,16 +1493,22 @@ struct ModemDeckDirectMessageView: View {
         let handedOff = modemDeckHandOffDirectDraft(typed: draft.text, conversationDraft: reply.text)
         if handedOff != reply.text { reply.write(handedOff) }
         draft.write("")
-        thread = target
+        // Opened from the list beside it, the page gives way to the conversation, which the list has now.
+        if inSplitDetail, let navigation, case .writeTo = navigation.selection {
+            navigation.open(.message(target.id))
+        } else {
+            thread = target
+        }
     }
 
     private var unconfirmed: [ModemDeckOutgoingMessage] {
-        guard let line = defaultLine else { return [] }
+        guard let line else { return [] }
         return pendingSends.messages(lineID: line.id, peer: number)
     }
 
     private func send() {
-        guard controller.isOnline, !sending, let line = defaultLine else { return }
+        guard controller.isOnline, !sending, lineReady, let line else { return }
+        usedLineID = line.id
         let message = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
         // The text moves into a sending bubble at once, as in a conversation; a failure
@@ -1759,6 +1777,9 @@ struct ModemDeckMessagesView: View {
         filteredThreads.filter { selectedIDs.contains($0.id) }
     }
 
+    /// What the server has: a conversation that only this app has can only be opened.
+    private var selectableIDs: [String] { filteredThreads.filter(\.listed).map(\.id) }
+
     private func contact(for thread: ModemDeckMessageThread) -> ModemDeckContact? {
         store.contacts.modemDeckContact(id: thread.contactId, number: thread.peer)
     }
@@ -1853,7 +1874,7 @@ struct ModemDeckMessagesView: View {
         .overlay(alignment: .top) {
             if selecting { messageBatchBar() }
         }
-        .modemDeckPageNotices(controller, error: store.threads.isEmpty ? "" : store.errorMessage)
+        .modemDeckPageNotices(controller, error: store.conversations.isEmpty ? "" : store.errorMessage)
     }
 
     @ViewBuilder
@@ -1913,10 +1934,10 @@ struct ModemDeckMessagesView: View {
 
     @ViewBuilder
     private var threadList: some View {
-        if store.loading && store.threads.isEmpty {
+        if store.loading && store.conversations.isEmpty {
             ProgressView(controller.text("正在载入短信…", "Loading messages…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if !store.errorMessage.isEmpty && store.threads.isEmpty {
+        } else if !store.errorMessage.isEmpty && store.conversations.isEmpty {
             ModemDeckLoadErrorState(
                 controller: controller,
                 detail: store.errorMessage
@@ -1927,10 +1948,10 @@ struct ModemDeckMessagesView: View {
             ScrollView {
                 ModemDeckStateView(
                     icon: query.isEmpty ? "message" : "magnifyingglass",
-                    title: store.threads.isEmpty
+                    title: store.conversations.isEmpty
                         ? controller.text("还没有短信", "No Messages Yet")
                         : controller.text("没有匹配结果", "No Matches"),
-                    detail: store.threads.isEmpty
+                    detail: store.conversations.isEmpty
                         ? controller.text("收到或发出短信后会显示在这里。", "Sent and received messages appear here.")
                         : controller.text("请调整搜索或筛选条件。", "Adjust the search or filters.")
                 )
@@ -1957,7 +1978,7 @@ struct ModemDeckMessagesView: View {
         let unread = thread.unreadCount > 0 || thread.markedUnread
         return ModemDeckListRow(
             controller: controller, selecting: selecting,
-            selected: selecting ? selectedIDs.contains(thread.id) : thread.isOpen(in: selectedRoute),
+            selected: selecting ? selectedIDs.contains(thread.id) : selectedRoute == thread.route,
             enabled: !batchBusy, listed: thread.listed, unread: unread, favorite: thread.favorite,
             accessibilityID: "message-\(thread.id)",
             deleteMessage: controller.text("该对话中的全部短信将被永久删除。", "All messages in this conversation will be permanently deleted."),
@@ -1987,7 +2008,7 @@ struct ModemDeckMessagesView: View {
 
         return ModemDeckBatchActionBar(
             selectedCount: selected.count,
-            totalCount: filteredThreads.count,
+            totalCount: selectableIDs.count,
             busy: batchBusy,
             selectedText: controller.text("已选择 %d 项", "%d selected"),
             selectAllText: controller.text("全选", "Select All"),
@@ -2025,7 +2046,7 @@ struct ModemDeckMessagesView: View {
     }
 
     private func toggleAllThreads() {
-        selectedIDs.modemDeckToggleAll(filteredThreads.filter(\.listed).map(\.id))
+        selectedIDs.modemDeckToggleAll(selectableIDs)
     }
 
     private func endMessageSelection() {
@@ -2833,11 +2854,11 @@ private struct ModemDeckMessageComposer: View {
     @ObservedObject var draft: ModemDeckMessageDraft
     let focused: FocusState<Bool>.Binding
     let sending: Bool
-    var hasLine = true
+    var lineReady = true
     let send: () -> Void
 
     private var canSend: Bool {
-        !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending && hasLine && controller.isOnline
+        !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending && lineReady && controller.isOnline
     }
 
     var body: some View {

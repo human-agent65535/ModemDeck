@@ -405,7 +405,7 @@ test('a line that was picked for a call or a message is never replaced by anothe
       ['private var lines: [ModemDeckLine]', 'private var selectedLine: ModemDeckLine?', 'private func chooseLine()',
         'private var messageLineID: String?']),
     '// INSERT_DIRECT_MESSAGE_METHODS': methods(communication.slice(communication.indexOf('struct ModemDeckDirectMessageView:')),
-      ['private var defaultLine: ModemDeckLine?']),
+      ['private var lines: [ModemDeckLine]', 'private var line: ModemDeckLine?', 'private var lineReady: Bool']),
     '// INSERT_NEW_MESSAGE_METHODS': methods(communication.slice(communication.indexOf('struct ModemDeckNewMessageView:')),
       ['private var lines: [ModemDeckLine]', 'private var selectedLine: ModemDeckLine?', 'private func chooseLine()'])
   })

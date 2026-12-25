@@ -20,10 +20,6 @@ private enum ModemDeckActivityItem: Identifiable {
         if case .message(let thread) = self { return thread.listed }
         return true
     }
-    func isOpen(in selection: ModemDeckRoute?) -> Bool {
-        if case .message(let thread) = self { return thread.isOpen(in: selection) }
-        return selection == route
-    }
     var timestamp: String {
         switch self {
         case .message(let thread): return thread.lastTimestamp
@@ -379,7 +375,7 @@ struct ModemDeckHomeView: View {
     private func activityRow(_ item: ModemDeckActivityItem) -> some View {
         ModemDeckListRow(
             controller: controller,
-            selected: item.isOpen(in: selectedRoute), listed: item.listed,
+            selected: selectedRoute == item.route, listed: item.listed,
             unread: item.unread, favorite: item.favorite,
             accessibilityID: "activity-\(item.id)",
             deleteMessage: {

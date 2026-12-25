@@ -8,7 +8,6 @@ struct ModemDeckMessageThread: Equatable {
     var favorite = false
     var listed = true
     var route: ModemDeckRoute { .message(id) }
-    func isOpen(in selection: ModemDeckRoute?) -> Bool { selection == route }
 }
 struct ModemDeckCallRecord: Equatable {
     let id: String

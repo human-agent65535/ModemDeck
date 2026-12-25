@@ -9,14 +9,17 @@ struct ModemDeckRecording {
     let id: String, call: Call, segment: Segment
 }
 @MainActor final class ModemDeckRecordingPlayer {
-    static var open: Set<String> = [], playing: Set<String> = []
+    static var open: Set<String> = [], playing: Set<String> = [], paused: Set<String> = []
     private let segmentID: String
     init(api: ModemDeckAPIClient, callID: String, segmentID: String) {
         self.segmentID = segmentID
         Self.open.insert(segmentID)
     }
     func play() { Self.playing.insert(segmentID) }
-    func pause() { Self.playing.remove(segmentID) }
+    func pause() {
+        Self.playing.remove(segmentID)
+        Self.paused.insert(segmentID)
+    }
     isolated deinit {
         Self.open.remove(segmentID)
         Self.playing.remove(segmentID)
@@ -43,6 +46,7 @@ struct ModemDeckRecording {
         navigation.open(.call("b"))
         precondition(navigation.selection == .call("b") && navigation.detailPath.isEmpty, "the previous item's pages must go with it")
         precondition(ModemDeckRecordingPlayer.open.isEmpty, "a recording whose page is closed must not play on")
+        precondition(ModemDeckRecordingPlayer.paused == ["a1"], "nor start to play once it is loaded")
 
         // Recordings has its own list; what was open in Calls waits underneath.
         navigation.detailPath = [write]

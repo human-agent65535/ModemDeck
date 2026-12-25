@@ -927,8 +927,8 @@ enum ModemDeckSectionForm: Identifiable {
 final class ModemDeckSectionNavigation: ObservableObject {
     @Published var path: [ModemDeckRoute] = [] {
         didSet {
-            players = players.filter { path.contains(.recording($0.key)) }
             pausePlayback(except: path.last)
+            players = players.filter { path.contains(.recording($0.key)) }
         }
     }
     @Published var form: ModemDeckSectionForm?
