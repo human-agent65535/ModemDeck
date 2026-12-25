@@ -171,7 +171,7 @@ test('sent messages reconcile against refreshed backend threads without making a
     'utf8'
   )
 
-  assert.match(workspace, /const threads = await refreshThreads\(\)/)
-  assert.match(workspace, /findThreadForSentMessage\(threads \|\| threadsResource\.data/)
+  assert.match(workspace, /await refreshThreads\(\)\s*return sent/)
+  assert.match(workspace, /function showSentMessage[\s\S]*?threadsResource\.data\.find\(/)
   assert.doesNotMatch(workspace, /`\$\{sent\.iccid\}\|\$\{sent\.peer\}`/)
 })

@@ -68,8 +68,8 @@ test('message loads and post-send reconciliation use backend line identity', asy
   assert.match(source, /line_id: thread\.line_id/)
   assert.match(source, /peer: thread\.peer/)
   assert.match(source, /gateway\.listMessages\(messageQueryForThread\(thread\)\)/)
-  assert.match(source, /const threads = await refreshThreads\(\)/)
-  assert.match(source, /thread\.line_id === lineID/)
+  assert.match(source, /await refreshThreads\(\)\s*return sent/)
+  assert.match(source, /thread\.line_id === sent\.line_id/)
   assert.match(
     source,
     /normalizedPhoneIdentity\(thread\.peer\) === normalizedPhoneIdentity\(sent\.peer\)/
