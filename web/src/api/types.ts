@@ -686,6 +686,15 @@ export type Message = {
   delivery_status: MessageDeliveryStatus
 }
 
+/** Which country a number goes to that is typed for a line, read as it is when it is dialed. */
+export type NumberDestination = {
+  /** Empty for a short code, and for what is not dialed at all. */
+  country_iso: string
+  calling_code: string
+  /** The same number as one of the country where the line is now, which is another than its own. */
+  local: { country_iso: string; calling_code: string; number: string } | null
+}
+
 /** A message that was found by its text, with the first place where the text stands. */
 export type MessageMatch = Message & {
   thread_key: string

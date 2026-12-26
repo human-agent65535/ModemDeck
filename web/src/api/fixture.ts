@@ -83,6 +83,8 @@ import {
   IOS_PAIRING_DEVICE_LIMIT,
   isLineColorPresetID
 } from './types'
+import { parsePhoneNumberFromString } from 'libphonenumber-js/min'
+import { contactNumberIdentity } from '../utils/communicationAddress'
 import { normalizeDialTarget } from '../utils/dialTarget'
 import { isIPAddress, isLoopbackAddress } from '../utils/ipAddress'
 import { normalizedPhoneIdentity, phoneIdentitiesMatch } from '../utils/lineIdentity'
@@ -2269,6 +2271,12 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       return () => {
         runtimeEventSubscribers.delete(handlers)
       }
+    },
+
+    async numberDestination(lineKey, number) {
+      const home = lines.find(line => line.id === lineKey)?.home_country_iso ?? ''
+      const parsed = parsePhoneNumberFromString(contactNumberIdentity(number, home))
+      return { country_iso: parsed?.country ?? '', calling_code: parsed?.countryCallingCode ?? '', local: null }
     },
 
     async getUnreadSummary() {

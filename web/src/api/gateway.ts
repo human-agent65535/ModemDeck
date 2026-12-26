@@ -49,6 +49,7 @@ import type {
   MobileNetworkScan,
   NetworkSelectionPolicy,
   NetworkStatus,
+  NumberDestination,
   Page,
   ProxyDeleteResult,
   ProxyInstance,
@@ -238,6 +239,7 @@ export interface ModemDeckGateway {
   updateContact?(id: string, input: ContactInput): Promise<Contact>
   deleteContact?(id: string, revision?: number): Promise<void>
   deleteContacts?(contacts: ContactRevision[]): Promise<void>
+  numberDestination(lineKey: string, number: string): Promise<NumberDestination>
   sendMessage(input: SendMessageInput): Promise<Message>
   getActiveCallSnapshot(): Promise<ActiveCallSnapshot>
   prepareCall(lineKey: string, number: string, recordingEnabled?: boolean): Promise<OutgoingCallPreparation>

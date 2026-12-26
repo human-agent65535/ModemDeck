@@ -89,6 +89,7 @@ export const MessagesView = await loadComponent(source('views/MessagesView.vue')
       components: { './MatchText.vue': await loadComponent(source('components/MatchText.vue')) }
     }),
     '../components/MessageThreadListItem.vue': await loadComponent(source('components/MessageThreadListItem.vue')),
+    '../components/NumberCountry.vue': await loadComponent(source('components/NumberCountry.vue'), { globals }),
     '../components/SearchField.vue': await loadComponent(source('components/SearchField.vue')),
     '../components/StatePanel.vue': await loadComponent(source('components/StatePanel.vue')),
     '../components/skeletons/LoadingSkeletonBoundary.vue': await loadComponent(

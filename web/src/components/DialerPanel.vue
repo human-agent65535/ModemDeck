@@ -60,6 +60,7 @@ import CallSurface from './CallSurface.vue'
 import { callTestInProgress, callTestSession, presentedCallSession } from '../state/callTestRuntime'
 import LineSelector from './LineSelector.vue'
 import LoadFailure from './LoadFailure.vue'
+import NumberCountry from './NumberCountry.vue'
 
 const CallerContactEditor = defineAsyncComponent(() => import('./CallerContactEditor.vue'))
 const { t } = useI18n()
@@ -829,6 +830,12 @@ onBeforeUnmount(() => {
                     +{{ keypadSuggestions.length - 1 }}
                   </button>
                 </div>
+                <NumberCountry
+                  v-if="!contactLabel && dialTarget.normalized"
+                  :number="dialTarget.normalized"
+                  :line-id="selectedLineId"
+                  @use="updateNumber"
+                />
                 <p v-if="dialerRecordingState.status === 'ready'" class="dialer-recording-note">
                   {{ t(dialerRecordingState.enabled ? 'dialer.recordingEnabled' : 'dialer.recordingDisabled') }}
                 </p>
@@ -1302,6 +1309,10 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-pill);
 }
 
+.dialer-context > .number-country {
+  justify-content: center;
+}
+
 .dialer-recording-note {
   color: var(--muted);
   font-size: var(--text-xs);
@@ -1380,7 +1391,7 @@ onBeforeUnmount(() => {
   font-size: var(--text-2xs);
 }
 
-/* Without room to spare there is one line below the number, whatever it says: a contact that
+/* Without room to spare there are two lines below the number, whatever they say: a contact that
    is found while somebody dials must not move the keys. */
 @media (max-width: 640px), (max-height: 760px) {
   .dialer-panel__scroll {
@@ -1392,12 +1403,13 @@ onBeforeUnmount(() => {
   }
 
   .dialer-context {
-    height: 40px;
+    height: 62px;
     flex: 0 0 auto;
     align-content: center;
+    gap: 0;
   }
 
-  .dialer-context:has(.dialer-contact-match) .dialer-recording-note {
+  .dialer-context:has(.dialer-contact-match, .number-country:not(:empty)) .dialer-recording-note {
     display: none;
   }
 
@@ -1448,7 +1460,21 @@ onBeforeUnmount(() => {
   }
 
   .dialer-number-entry :deep(.suggest-input__field) {
-    height: 54px;
+    height: 46px;
+  }
+
+  .dialer-context {
+    height: 48px;
+  }
+
+  .dialer-contact-match,
+  .dialer-keypad-match__more {
+    height: 26px;
+    min-height: 0;
+  }
+
+  .dialer-context > .number-country {
+    min-height: 22px;
   }
 }
 

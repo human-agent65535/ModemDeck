@@ -46,6 +46,15 @@ for (const page of ['calls', 'recordings']) test(`calling back and writing start
   })
 })
 
+test('a number that nobody has saved is not passed on as a name', async t => {
+  const { shell } = await open(t, { direction: 'incoming', remote_number: '+12025550177', display_name: undefined })
+  await shell.press('Call back +1 202 555 0177')
+  assert.deepEqual([uiState.dialTarget, uiState.dialLabel], ['+12025550177', ''])
+  await shell.press('Message +1 202 555 0177')
+  const context = messageComposeContextFromReference(shell.router.currentRoute.value.query.compose)
+  assert.deepEqual([context.recipient, context.name], ['+12025550177', ''])
+})
+
 test('a message is not written on a line that is gone', async t => {
   const { shell } = await open(t, { line_id: 'line-of-old', remote_number: '+12025550177', display_name: 'Courier' })
   await shell.press('Message Courier')

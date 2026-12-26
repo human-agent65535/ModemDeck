@@ -79,6 +79,7 @@ export default {
     "saved": "Gespeichert",
     "more": "Mehr",
     "retry": "Erneut versuchen",
+    "useNumberOf": "{country} verwenden",
     "delete": "Löschen",
     "favorite": "Favorit",
     "unfavorite": "Aus Favoriten entfernen",

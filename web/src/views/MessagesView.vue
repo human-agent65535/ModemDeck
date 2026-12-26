@@ -27,6 +27,7 @@ import LineTag from '../components/LineTag.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
 import LoadFailure from '../components/LoadFailure.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
+import NumberCountry from '../components/NumberCountry.vue'
 import MessageLinkDialog from '../components/MessageLinkDialog.vue'
 import MessageMatchListItem from '../components/MessageMatchListItem.vue'
 import MessageText from '../components/MessageText.vue'
@@ -75,7 +76,7 @@ import {
   type OutgoingMessage
 } from '../state/outgoingMessages'
 import { openDialer } from '../state/ui'
-import { phoneDestination } from '../utils/format'
+import { isDialEntry, phoneDestination } from '../utils/format'
 import {
   isContactPhoneCandidate,
   isOneWayMessageSender
@@ -1455,6 +1456,12 @@ onBeforeUnmount(() => {
                   {{ t('messages.noAvailableLines') }}
                 </p>
                 <small v-if="newRecipientName">{{ newRecipientName }}</small>
+                <NumberCountry
+                  v-else-if="isDialEntry(composeRecipient)"
+                  :number="composeRecipient"
+                  :line-id="selectedLineKey"
+                  @use="editRecipient"
+                />
               </div>
             </template>
             <ContactHeaderIdentity
@@ -2037,7 +2044,8 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.conversation-recipient > small {
+.conversation-recipient > small,
+.conversation-recipient > .number-country {
   grid-column: 1 / -1;
   margin-top: -2px;
 }

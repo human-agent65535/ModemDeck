@@ -79,6 +79,7 @@ export default {
     "saved": "Đã lưu",
     "more": "Thêm",
     "retry": "Thử lại",
+    "useNumberOf": "Đổi sang {country}",
     "delete": "Xóa",
     "favorite": "Yêu thích",
     "unfavorite": "Xóa khỏi mục yêu thích",

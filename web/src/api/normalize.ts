@@ -14,6 +14,7 @@ import type {
   MessageLink,
   MessageMatch,
   MessageThread,
+  NumberDestination,
   Page,
   PageMeta,
   RecordingCall,
@@ -305,6 +306,20 @@ function parseMessageMatch(value: unknown): MessageMatch {
     thread_key: requiredString(source, 'message', 'thread_key'),
     contact_name: stringValue(source, 'contact_name') || undefined,
     match: { before: part('before'), text: part('text'), after: part('after') }
+  }
+}
+
+export function parseNumberDestination(value: unknown): NumberDestination {
+  const source = objectValue(value, 'destination')
+  const local = source.local === null ? null : objectValue(source.local, 'destination.local')
+  return {
+    country_iso: parseRequiredString(source, 'destination', 'country_iso', { allowEmpty: true }),
+    calling_code: parseRequiredString(source, 'destination', 'calling_code', { allowEmpty: true }),
+    local: local && {
+      country_iso: requiredString(local, 'destination.local', 'country_iso'),
+      calling_code: requiredString(local, 'destination.local', 'calling_code'),
+      number: requiredString(local, 'destination.local', 'number')
+    }
   }
 }
 

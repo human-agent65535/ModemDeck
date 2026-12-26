@@ -961,7 +961,8 @@ async function mountDialer(t, overrides = {}, extraLineID) {
       './ContactSuggestInput.vue': await component('ContactSuggestInput'),
       './LineSelector.vue': await component('LineSelector', {
         components: { './LineIdentity.vue': await component('LineIdentity') }
-      })
+      }),
+      './NumberCountry.vue': await component('NumberCountry')
     }
   }), { props: { permanent: true }, plugins: [i18n] })
   t.after(() => { view.unmount(); resetUIState(); shutdownCallRuntime() })
@@ -1209,6 +1210,53 @@ test('dialing a French national number on an automatically selected Swiss line s
   call.props.onClick()
   await flush()
   assert.deepEqual(prepared, [{ line: swissLineID, number: frenchCanonicalNumber }])
+})
+
+test('the dialer names the country of the number that it calls, not of the digits that were typed', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const asked = []
+  const { view } = await mountDialer(t, {
+    getBootstrap: frenchAndSwissBootstrap,
+    listContactIndex: async () => [frenchContact],
+    numberDestination: async (line, number) => {
+      asked.push({ line, number })
+      const [country_iso, calling_code] = number.startsWith('+33') ? ['FR', '33'] : number.startsWith('+41') ? ['CH', '41'] : ['', '']
+      return { country_iso, calling_code, local: number.startsWith('+') ? null : { country_iso: 'CH', calling_code: '41', number: '+41446681800' } }
+    }
+  })
+  const note = () => visibleNodes(view, node => hasClass(node, 'number-country')).flatMap(node => node.children.map(textOf)).filter(Boolean)
+  const [input] = visibleNodes(view, node => node.props.role === 'combobox')
+  const type = async value => {
+    input.props.onInput({ target: { value } })
+    await flush()
+    t.mock.timers.tick(300)
+    await flush()
+  }
+  // A contact in France, who is called over the Swiss line.
+  await type(frenchNationalNumber)
+  assert.deepEqual(asked, [{ line: swissLineID, number: frenchCanonicalNumber }])
+  assert.deepEqual(note(), ['France +33'])
+
+  // Nothing but the way out is said of a number that the line cannot read.
+  await type('044 668 18 00')
+  assert.deepEqual(note(), ['Use Switzerland +41'])
+  visibleNodes(view, node => hasClass(node, 'number-country__local'))[0].props.onClick()
+  await flush()
+  assert.equal(input.props.value, '+41 44 668 18 00')
+  assert.deepEqual(note(), [])
+
+  // Somebody who may be meant is offered above it. As long as nobody is chosen, the digits are what is called.
+  await type('3361234567')
+  visibleNodes(view, node => node.props['aria-label'] === '8')[0].props.onClick({ preventDefault() {} })
+  await flush()
+  t.mock.timers.tick(300)
+  await flush()
+  assert.ok(visibleNodes(view, node => hasClass(node, 'dialer-keypad-match__best')).length)
+  assert.equal(asked.at(-1).number, '33612345678')
+  assert.deepEqual(note(), ['Use Switzerland +41'])
+  const { length } = asked
+  await type('*100#')
+  assert.equal(asked.length, length, 'nothing is asked of what is not a number')
 })
 
 test('with the French default lacking browser voice, the selected Swiss line interprets national input', async t => {

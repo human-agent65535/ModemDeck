@@ -9,7 +9,8 @@ import {
   attachedLineForKey,
   capabilityReason,
   communicationPeerName,
-  CONTACT_NAME_FIRST
+  CONTACT_NAME_FIRST,
+  displayPhoneNumber
 } from '../../state/workspace'
 import { isContactPhoneCandidate } from '../../utils/communicationAddress'
 
@@ -26,6 +27,10 @@ const name = computed(() =>
     CONTACT_NAME_FIRST
   )
 )
+/** Whose number it is. A number alone is nobody's name. */
+const knownName = computed(() =>
+  name.value === displayPhoneNumber(props.call.remote_number, props.call.line_id) ? '' : name.value
+)
 const again = computed(() => props.call.direction === 'outgoing')
 const callLabel = computed(() => t(again.value ? 'calls.callAgain' : 'dashboard.callBack'))
 const dialUnavailable = computed(() => capabilityReason('dial'))
@@ -33,7 +38,7 @@ const messageUnavailable = computed(() => capabilityReason('message'))
 
 function sendMessage(): void {
   const { line_id: lineID, remote_number: recipient } = props.call
-  emit('message', { recipient, name: name.value, lineKey: attachedLineForKey(lineID) ? lineID : '' })
+  emit('message', { recipient, name: knownName.value, lineKey: attachedLineForKey(lineID) ? lineID : '' })
 }
 </script>
 
@@ -45,7 +50,7 @@ function sendMessage(): void {
       :disabled="Boolean(dialUnavailable)"
       :title="dialUnavailable || callLabel"
       :aria-label="t(again ? 'calls.callAgainName' : 'calls.callBackName', { name })"
-      @click="openDialerAndCall(call.remote_number, name, call.line_id)"
+      @click="openDialerAndCall(call.remote_number, knownName, call.line_id)"
     >
       <Phone :size="17" />
       <span>{{ callLabel }}</span>

@@ -79,6 +79,7 @@ export default {
     saved: '已保存',
     more: '更多',
     retry: '重试',
+    useNumberOf: '改成{country}',
     delete: '删除',
     favorite: '收藏',
     unfavorite: '取消收藏',

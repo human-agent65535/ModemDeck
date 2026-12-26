@@ -79,6 +79,7 @@ export default {
     "saved": "保存しました",
     "more": "その他",
     "retry": "再試行",
+    "useNumberOf": "{country} に変更",
     "delete": "削除",
     "favorite": "お気に入り",
     "unfavorite": "お気に入りから削除",

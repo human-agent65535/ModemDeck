@@ -98,6 +98,7 @@ import {
   parseLine,
   parseMessageMatches,
   parseMessages,
+  parseNumberDestination,
   parseRuntimeCapabilities,
   parseThreads
 } from './normalize'
@@ -1649,6 +1650,12 @@ const realGateway: ConfiguredModemDeckGateway = {
       await conditionalGet(
         `${API_ROOT}/messages/search${queryString({ ...query, limit: query.limit ? String(query.limit) : undefined })}`
       )
+    )
+  },
+
+  async numberDestination(lineKey, number) {
+    return parseNumberDestination(
+      await get(`${API_ROOT}/numbers/destination${queryString({ line_id: lineKey, number })}`)
     )
   },
 
