@@ -1891,7 +1891,7 @@ final class CommunicationUXTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         XCTAssertFalse(own.exists)
         // Somebody who may be meant is offered, but the digits are still what is dialed.
-        app.buttons["删除一位"].press(forDuration: 2)
+        app.buttons["删除一位"].press(forDuration: 4)
         for key in "2025550107" { app.buttons["dial-key-\(key)"].tap() }
         XCTAssertTrue(own.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["dial-suggestion"].exists)
