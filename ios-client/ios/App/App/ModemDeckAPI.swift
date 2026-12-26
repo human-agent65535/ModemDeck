@@ -48,8 +48,10 @@ enum ModemDeckAPIError: LocalizedError {
     }
 
     /// This app's own code, for a number that the server cannot read in the country of the line. It refuses one like any
-    /// other fault in a request, but the number is all that people write themselves in a request to call or to send.
+    /// other fault in a request, but apart from the text the number is all that people write in one to call or to send.
     private static let unreadableNumber = "unreadable_number"
+    /// As well for a text over the 1,600 characters that the server takes. It says no more of that than of a number.
+    static let messageTooLong = "message_too_long"
 
     static func refusingNumber(_ error: Error) -> Error {
         guard case .server(let status, "invalid_argument", let body) = error as? ModemDeckAPIError else { return error }
@@ -92,6 +94,8 @@ enum ModemDeckAPIError: LocalizedError {
             return text("录音暂时不可用。", "Recording isn't available right now.")
         case "invalid_line":
             return text("请选择可用线路。", "Choose an available line.")
+        case messageTooLong:
+            return text("短信最多 1600 字，请分成几条发。", "A message can have up to 1,600 characters. Send it in parts.")
         case unreadableNumber:
             return text("这条线路认不出这个号码，请加上 + 和国家码，例如 +86…",
                         "This line can’t read the number. Add + and the country code, such as +86…")
@@ -1519,6 +1523,9 @@ final class ModemDeckAPIClient: Sendable {
             let content: String
         }
         let payload = Payload(requestId: requestID, lineId: lineID, to: to, content: content)
+        guard content.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count <= 1_600 else {
+            throw ModemDeckAPIError.server(status: 400, code: ModemDeckAPIError.messageTooLong)
+        }
         do {
             return try await decode(
                 ModemDeckMessageResponse.self,

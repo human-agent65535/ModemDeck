@@ -903,7 +903,13 @@ struct ModemDeckDialerView: View {
             await callController.start(lineID: line.id, number: target.original, displayName: displayName,
                                        recording: draft.recordingInitialized ? draft.recording : nil,
                                        reportsFailureInline: true)
-            if callController.call != nil && callController.errorMessage.isEmpty { draft.clear() }
+            // The call is only prepared so far. The server reads its number when it goes out, under another ID; one that
+            // it refuses stays, to be completed.
+            guard let prepared = callController.call?.callID, callController.errorMessage.isEmpty else { return }
+            for await call in callController.$call.values where call?.callID != prepared {
+                if call != nil { draft.clear() }
+                return
+            }
         }
     }
 }

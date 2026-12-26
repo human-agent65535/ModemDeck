@@ -429,7 +429,8 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
                 DispatchQueue.main.async { [weak self] in self?.onPreparedCallCommitted?(response.call) }
                 self.finishConnection(.success(()))
             case .failure(let error):
-                if !self.stopped { self.failMedia(error) }
+                // Only now has the server read the number.
+                if !self.stopped { self.failMedia(ModemDeckAPIError.refusingNumber(error)) }
             }
         }
     }
