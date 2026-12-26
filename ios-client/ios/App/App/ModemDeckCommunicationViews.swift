@@ -1629,6 +1629,13 @@ struct ModemDeckNewMessageView: View {
                     VStack(alignment: .leading, spacing: ModemDeckSpacing.xs) {
                         composeField(controller.text("收件人", "To")) { recipientField }
                         suggestionList
+                        if chosen == nil, let recipient {
+                            ModemDeckNumberCountry(number: recipient, lineID: draft.lineID, controller: controller) {
+                                draft.typed = $0
+                            }
+                            .font(.footnote)
+                            .padding(.horizontal, ModemDeckSpacing.sm)
+                        }
                     }
 
                     composeField(controller.text("发送线路", "Send From")) {

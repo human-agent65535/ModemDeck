@@ -398,7 +398,8 @@ struct ModemDeckDialerPage: View {
 /// button fit without scrolling on short screens, sheets and iPad form sheets.
 struct ModemDeckDialerMetrics {
     static let numberHeight: CGFloat = 54
-    static let statusHeight: CGFloat = 24
+    /// Two lines: what is found or wrong, and the country. Neither moves the keys when it comes.
+    static let statusHeight: CGFloat = 44
     static let optionsHeight: CGFloat = 52
     static let minimumGap: CGFloat = 8
     static let bottomPadding: CGFloat = 12
@@ -421,6 +422,65 @@ struct ModemDeckDialerMetrics {
         rowSpacing = (key * 0.16).rounded()
         columnSpacing = (key * 0.32).rounded()
         self.callKey = callKey
+    }
+}
+
+/// Says which country a number goes to from this line, once whoever types it pauses. While the line is abroad,
+/// a number without a country code can be made one of the country where it is.
+struct ModemDeckNumberCountry: View {
+    private struct Question: Hashable { let number, lineID: String }
+
+    let number: String
+    let lineID: String
+    @ObservedObject var controller: ModemDeckSessionController
+    let use: (String) -> Void
+    @State private var answer: (question: Question, destination: ModemDeckNumberDestination)?
+
+    private var question: Question { .init(number: number, lineID: lineID) }
+
+    var body: some View {
+        HStack(spacing: ModemDeckSpacing.xs) {
+            if let answer, answer.question == question {
+                if !answer.destination.countryIso.isEmpty {
+                    Text(country(answer.destination.countryIso, answer.destination.callingCode))
+                        .foregroundColor(.mdMuted)
+                }
+                if let local = answer.destination.local {
+                    let name = country(local.countryIso, local.callingCode)
+                    Button { use(local.number) } label: {
+                        Text(controller.text("改成\(name)", "Use \(name)"))
+                            .fontWeight(.semibold)
+                            .foregroundColor(.mdAccent)
+                            .frame(minHeight: ModemDeckLayout.controlHitSize)
+                            .contentShape(Rectangle())
+                            // A full-size hit target without growing the row.
+                            .padding(.vertical, -10)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("use-local-number")
+                }
+            } else {
+                Text(" ").accessibilityHidden(true)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("number-country")
+        .task(id: question) {
+            guard !question.number.isEmpty, !question.lineID.isEmpty else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(300))
+                answer = (question, try await controller.api.numberDestination(lineID: question.lineID, number: question.number))
+            } catch {
+                // Without an answer nothing is said here: the call or the message tells what is wrong.
+                answer = nil
+            }
+        }
+    }
+
+    private func country(_ iso: String, _ callingCode: String) -> String {
+        "\(controller.dateLocale.localizedString(forRegionCode: iso) ?? iso) +\(callingCode)"
     }
 }
 
@@ -544,8 +604,10 @@ struct ModemDeckDialerView: View {
         .onChange(of: lines.map(\.id)) { chooseLine() }
         .onChange(of: draft.number) {
             validationAttempted = false
+            callController.errorMessage = ""
             chooseLine()
         }
+        .onChange(of: draft.selectedLineID) { callController.errorMessage = "" }
         .task {
             await contactsStore.load()
             await loadRecordingPreference()
@@ -591,7 +653,7 @@ struct ModemDeckDialerView: View {
                 Color.clear.frame(width: ModemDeckLayout.controlHitSize, height: 1).accessibilityHidden(true)
             }
             .frame(height: ModemDeckDialerMetrics.numberHeight)
-            Group {
+            VStack(spacing: ModemDeckSpacing.xxs) {
                 if !systemKeyboard, let suggestedContact {
                     HStack(spacing: 8) {
                         Button { choose(suggestedContact) } label: {
@@ -637,12 +699,16 @@ struct ModemDeckDialerView: View {
                         .foregroundColor(statusLine.problem ? .mdDanger : .mdMuted)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
-                } else {
-                    Text(" ").accessibilityHidden(true)
+                }
+                // As long as nobody is matched, the digits are what is dialed.
+                if matchedContact == nil, !dialTarget.normalized.isEmpty {
+                    ModemDeckNumberCountry(number: dialTarget.normalized, lineID: draft.selectedLineID, controller: controller) {
+                        draft.number = $0
+                    }
                 }
             }
             .font(.footnote)
-            .frame(minHeight: ModemDeckDialerMetrics.statusHeight)
+            .frame(minHeight: ModemDeckDialerMetrics.statusHeight, alignment: .top)
         }
     }
 

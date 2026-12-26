@@ -1871,6 +1871,48 @@ final class CommunicationUXTests: XCTestCase {
         capture("dialer-conversation-of-a-sender", app: app)
     }
 
+    /// A number without a country code is one of the country of the card, also while the line is in another.
+    func testNumberSaysWhichCountryItGoesTo() async throws {
+        let app = try await launch(configuration: ["contactWithTwoNumbers": true])
+        let own = app.staticTexts["美国 +1"], local = app.staticTexts["日本 +81"], change = app.buttons["改成日本 +81"]
+        app.buttons["拨号"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["dial-key-0"].waitForExistence(timeout: 5))
+        for key in "09012345678" { app.buttons["dial-key-\(key)"].tap() }
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        capture("dialer-country-of-the-card", app: app)
+        change.tap()
+        XCTAssertTrue(local.waitForExistence(timeout: 5))
+        XCTAssertFalse(own.exists || change.exists)
+        XCTAssertEqual(app.textFields["电话号码或联系人姓名"].value as? String, "+819012345678")
+        // Another number is another question, and of a short one there is nothing to say.
+        app.buttons["删除一位"].press(forDuration: 4)
+        for key in "10086" { app.buttons["dial-key-\(key)"].tap() }
+        XCTAssertTrue(local.waitForNonExistence(timeout: 3))
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertFalse(own.exists)
+        // Somebody who may be meant is offered, but the digits are still what is dialed.
+        app.buttons["删除一位"].press(forDuration: 2)
+        for key in "2025550107" { app.buttons["dial-key-\(key)"].tap() }
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["dial-suggestion"].exists)
+        capture("dialer-country-below-a-contact", app: app)
+        app.buttons["收起拨号盘"].tap()
+
+        section(app, "messages").tap()
+        XCTAssertTrue(app.buttons["新建短信"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["新建短信"].firstMatch.tap()
+        let recipient = app.textFields["姓名或号码"]
+        XCTAssertTrue(recipient.waitForExistence(timeout: 5))
+        recipient.tap()
+        recipient.typeText("090-1234-5678")
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        capture("message-country-of-the-card", app: app)
+        change.tap()
+        XCTAssertTrue(local.waitForExistence(timeout: 5))
+        XCTAssertFalse(own.exists || change.exists)
+        XCTAssertEqual(recipient.value as? String, "+819012345678")
+    }
+
     /// iPadOS floats a number pad over a phone number field, and the first tap beside the pad only closes it.
     private func closeNumberPad(_ app: XCUIApplication) {
         let beside = app.otherElements["PopoverDismissRegion"].firstMatch

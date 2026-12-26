@@ -1222,6 +1222,21 @@ struct ModemDeckMessagesResponse: Decodable {
     let meta: ModemDeckPageMeta
 }
 
+/// Which country a number goes to that is typed for a line, read as it is when it is dialed.
+struct ModemDeckNumberDestination: Decodable, Equatable {
+    /// The same number as one of the country where the line is now, which is another than its own.
+    struct Local: Decodable, Equatable {
+        let countryIso: String
+        let callingCode: String
+        let number: String
+    }
+
+    /// Empty for a short code, and for what is not dialed at all.
+    let countryIso: String
+    let callingCode: String
+    let local: Local?
+}
+
 struct ModemDeckFoundMessagesResponse: Decodable {
     let messages: [ModemDeckFoundMessage]
     let meta: ModemDeckPageMeta
@@ -1485,6 +1500,12 @@ final class ModemDeckAPIClient: Sendable {
             lineID.isEmpty ? nil : URLQueryItem(name: "line_id", value: lineID),
             cursor.isEmpty ? nil : URLQueryItem(name: "cursor", value: cursor)
         ].compactMap { $0 }))
+    }
+
+    func numberDestination(lineID: String, number: String) async throws -> ModemDeckNumberDestination {
+        try await decode(ModemDeckNumberDestination.self, path: path("/api/v1/numbers/destination", queryItems: [
+            URLQueryItem(name: "line_id", value: lineID), URLQueryItem(name: "number", value: number)
+        ]))
     }
 
     func messages(lineID: String, peer: String) async throws -> [ModemDeckMessage] {

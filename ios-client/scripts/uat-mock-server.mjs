@@ -563,6 +563,15 @@ function messagePage(query) {
 /** Neither case nor accents matter. */
 const folded = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('đ', 'd')
 
+/** Which country a number goes to from the line, whose card is American, while it is in Japan. */
+function numberDestination(query) {
+  const digits = (query.get('number') || '').replace(/[^+\d]/g, '')
+  const japan = { country_iso: 'JP', calling_code: '81' }, america = { country_iso: 'US', calling_code: '1' }
+  if (/^\d{0,6}$/.test(digits)) return { country_iso: '', calling_code: '', local: null }
+  if (digits.startsWith('+81')) return { ...japan, local: null }
+  return { ...america, local: /^0[789]0\d{8}$/.test(digits) ? { ...japan, number: `+81${digits.slice(1)}` } : null }
+}
+
 /** Messages with a text in them, the newest first. */
 function foundMessages(query) {
   const wanted = folded((query.get('q') || '').trim())
@@ -1019,7 +1028,8 @@ const server = https.createServer(
       }
       const body = url.pathname === '/api/v1/messages' ? messagePage(url.searchParams)
         : url.pathname === '/api/v1/messages/search' ? foundMessages(url.searchParams)
-          : readOnlyBody(url.pathname)
+          : url.pathname === '/api/v1/numbers/destination' ? numberDestination(url.searchParams)
+            : readOnlyBody(url.pathname)
       if (body !== undefined) {
         send(response, 200, body)
       } else if (url.pathname === '/api/v1/network' || url.pathname === '/api/v1/proxies') {
