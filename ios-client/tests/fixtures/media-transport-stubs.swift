@@ -14,6 +14,7 @@ final class Queue {
 final class Owner {
     var preparation: Int? = nil
     var preparationCommitted = false, reportedActive = false
+    var commitExchange: Int?, socketLoss: Error?
     enum Reason { case send }
     var stopped = false, ready = true, sending = true, pingInFlight = true
     var socket: Socket? = Socket()

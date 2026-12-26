@@ -228,6 +228,8 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
     private var connectDeadline = Date.distantPast
     private var connectTimeout: DispatchWorkItem?
     private var commitExchange: ModemDeckMediaRequest?
+    /// The audio connection broke while the server had yet to answer whether the call goes out.
+    private var socketLoss: Error?
     private var reconnectDeadline = Date.distantPast
     private var reconnectAttempts = 0
     private var reconnectTimeout: DispatchWorkItem?
@@ -428,6 +430,7 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
                 self.recordConnectionEvent("outgoing_commit_completed")
                 DispatchQueue.main.async { [weak self] in self?.onPreparedCallCommitted?(response.call) }
                 self.finishConnection(.success(()))
+                if let loss = self.socketLoss { self.transportFailed(task: self.socket, error: loss) }
             case .failure(let error):
                 // Only now has the server read the number.
                 if !self.stopped { self.failMedia(ModemDeckAPIError.refusingNumber(error)) }
@@ -580,6 +583,9 @@ final class ModemDeckCallAudioSession: NSObject, @unchecked Sendable {
     private func transportFailed(task: URLSessionWebSocketTask?, error: Error) {
         guard !stopped, let task, socket === task else { return }
         if preparation != nil && !preparationCommitted {
+            // The server closes the audio of a call that it refuses before it answers why. Its answer tells what
+            // becomes of the call.
+            if commitExchange != nil { socketLoss = error; return }
             // A disconnected reservation cannot prove current uplink readiness.
             // Close it and let an explicit retry create a fresh reservation.
             failMedia(error); return

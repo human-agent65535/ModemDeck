@@ -40,6 +40,7 @@ final class Owner {
     let queue = Queue()
     let callID = "call", activeCallsPath = "/api/v1/calls/active"
     var preparation: Int?, preparationCommitted = false
+    var commitExchange: Int?, socketLoss: Error?
     var stopped = false, ready = true, sending = false, pingInFlight = false
     var socket: Socket? = Socket()
     var sendQueue: [Data] = [], captureSamples: [Float] = []

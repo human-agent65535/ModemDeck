@@ -147,7 +147,7 @@ test('a number that the line cannot read is told as such, with what to do', { sk
   await verify('number-refusal-stubs.swift',
     ['enum ModemDeckErrorLanguage', 'enum ModemDeckAPIError:', 'struct ModemDeckServerError:'].map(marker => declaration(api, marker)), {
       '// INSERT_API_METHODS': ['func sendMessage(', 'func prepareCall('].map(marker => declaration(api, marker)).join('\n'),
-      '// INSERT_CALL_METHODS': ['private func commitPreparationIfReady()', 'private static func exchangeResult(']
+      '// INSERT_CALL_METHODS': ['private func commitPreparationIfReady()', 'private func transportFailed(', 'private static func exchangeResult(']
         .map(marker => declaration(audio, marker).replace('private ', '')).join('\n')
     })
 })
