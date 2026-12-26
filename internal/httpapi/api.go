@@ -513,6 +513,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.mobileDiagnostics)
 	case "/api/v1/users":
 		api.usersCollection(response, request)
+	case "/api/v1/numbers/destination":
+		api.getOnly(response, request, api.numberDestination)
 	case "/api/v1/calls/prepare":
 		api.postOnly(response, request, api.prepareOutgoingCall)
 	case "/api/v1/unread-summary":
