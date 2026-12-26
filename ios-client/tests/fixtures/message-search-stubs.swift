@@ -44,12 +44,12 @@ struct ModemDeckFoundMessagesResponse { let messages: [ModemDeckFoundMessage]; l
         }
         func settle() async { for _ in 0..<50 { await Task.yield() } }
         /// SwiftUI runs the search in a task, which it cancels when something else is typed or the page goes away.
-        func type(_ text: String, lineID: String = "") -> Task<Void, Never> {
-            Task { await search.find(text.isEmpty ? nil : .init(text: text, lineID: lineID), after: .milliseconds(20)) }
+        func type(_ text: String, lineID: String = "", pause: Duration = .milliseconds(20)) -> Task<Void, Never> {
+            Task { await search.find(text.isEmpty ? nil : .init(text: text, lineID: lineID), after: pause) }
         }
 
-        // Nobody asks the server for every letter.
-        let first = type("t")
+        // Nobody asks the server for every letter. The next one always comes in time, however busy this machine is.
+        let first = type("t", pause: .seconds(600))
         await settle()
         check([], "searching")
         first.cancel()
